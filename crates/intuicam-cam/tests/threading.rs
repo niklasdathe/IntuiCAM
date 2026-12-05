@@ -181,7 +181,14 @@ mod planned {
             &AnalysisOptions::default(),
         )
         .unwrap();
-        plan(&PlanRequest {
+        // shown when a test fails: what the planner was given and what it said
+        for f in &a.features {
+            eprintln!(
+                "{:?} {:?} Ø{:.9}..Ø{:.9} z {:.9}..{:.9} depth {:.9}",
+                f.kind, f.side, f.d_front, f.d_back, f.z_front, f.z_back, f.depth
+            );
+        }
+        let p = plan(&PlanRequest {
             profile: &a.profile,
             features: &a.features,
             stock: &a.stock,
@@ -191,7 +198,9 @@ mod planned {
             quality: Quality::default(),
             threads,
         })
-        .unwrap()
+        .unwrap();
+        eprintln!("warnings: {:?}", p.warnings);
+        p
     }
 
     fn thread(s: &str) -> ThreadRequest {
@@ -208,7 +217,7 @@ mod planned {
         let k = kinds
             .iter()
             .position(|k| *k == OperationKind::Threading)
-            .unwrap();
+            .expect("a threading operation");
         assert_eq!(kinds[k - 1], OperationKind::Grooving, "{kinds:?}");
         assert_eq!(kinds[k + 1], OperationKind::PartingOff, "{kinds:?}");
         assert!(p.warnings.is_empty(), "{:?}", p.warnings);
@@ -270,7 +279,7 @@ mod planned {
             .operations
             .iter()
             .find(|o| o.kind == OperationKind::Threading)
-            .unwrap();
+            .expect("a threading operation");
         let c = op.thread.unwrap();
         let flank = (c.depth + 0.05) * 30f64.to_radians().tan() + 0.05;
         assert!((c.z_end - (-21.0 + flank + 0.5)).abs() < 1e-9);
