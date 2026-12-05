@@ -45,8 +45,25 @@ Changed:
 - **Physics, optimisation and telemetry wait for measurements.** A cutting-force or
   deflection model that has never met a measured value is an opinion. They follow the
   first measured jobs, not precede them.
-- **Product split** (IntuiCNC, IntuiTwin, ...) is not decided here; the crates are
-  kept so that it stays possible.
+- **Four-repository ecosystem split**:
+  - **IntuiCAM** (`MIT OR Apache-2.0`, pure Rust): host-independent CAM core, 2D/3D
+    simulation, G-code post and readback; kept free of heavy non-Rust simulator
+    baggage (only minimal text `.ini`/headless fixtures or CI-fetched external oracles —
+    no Vismach models, large machine meshes, or Docker images inside `IntuiCAM`).
+  - **IntuiGUI** (to be rewritten in Rust): shares the 3D machine viewport and kinematic
+    crates with `IntuiCAM` and talks to LinuxCNC strictly over a thin local IPC/HAL
+    bridge, keeping both `IntuiCAM` and `IntuiGUI` cleanly decoupled from LinuxCNC's GPL
+    runtime.
+  - **Standalone virtual LinuxCNC repo** (e.g. `linuxcnc-lathe-sim`, community-usable):
+    owns the full interactive virtual lathes (`ModuLathe v2` + 6-station desktop turret
+    lathe), modular HAL simulation (spindle encoder, tool changer, simulated `G38.x`
+    probe), Vismach 3D models (MIT-attributed `ModuLathe v2`; clean original/parametric
+    desktop turret lathe without redistributing proprietary Haas STEP files), and
+    standard LinuxCNC `#INCLUDE` configs for stock `AXIS`, `QtDragon`, `Gmoccapy`, and
+    headless CI — compatible with standard published LinuxCNC setups.
+  - **IntuiDATHE** (`https://github.com/niklasdathe/IntuiDATHE`): umbrella repo
+    composing `IntuiCAM`, `IntuiGUI`, and the standalone virtual LinuxCNC repo as
+    submodules for end-to-end CAM → GUI → LinuxCNC testing.
 
 ## Order of work, each with its reference
 
