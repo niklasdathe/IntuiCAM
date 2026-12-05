@@ -12,7 +12,6 @@
 //! happens only at the GPU boundary.
 
 pub mod aabb;
-pub mod brep;
 pub mod frame;
 pub mod lathe;
 pub mod mesh;
