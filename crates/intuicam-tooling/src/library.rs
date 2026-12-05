@@ -1,5 +1,6 @@
 //! Tool libraries.
 
+use crate::holder::HolderBody;
 use crate::tool::{Tool, ToolKind};
 use serde::{Deserialize, Serialize};
 
@@ -61,17 +62,33 @@ impl ToolLibrary {
     /// **unverified**.
     #[must_use]
     pub fn paulimot_12mm() -> Self {
-        let turning = |id: &str, name: &str, number, insert: &str, holder: &str| Tool {
-            id: id.into(),
-            name: name.into(),
-            number,
-            kind: ToolKind::Turning {
-                insert: insert.into(),
-                holder: holder.into(),
-                internal: false,
-                min_bore_diameter: 0.0,
-            },
+        // The holders' bodies as measured on the seller's photo of the set (plan view,
+        // tips up): across, 6.75 px/mm from the 12 mm shanks; along, the same photo's
+        // lengths scaled so that SSSCR1215H09 is l1 = 100 mm (ISO 5608:2012 Table 6,
+        // letter H); the other holders, coded with a dash, measure the same length.
+        // About ±0.5 mm. The 12 mm offset holders measure f = 16.8–17.1, a little more
+        // than the 16 of ISO 5610 holders (Hoffmann Group data sheets).
+        let body = |b: f64, f: f64, l2: f64| HolderBody {
+            h: 12.0,
+            b,
+            f,
+            l1: 100.0,
+            l2,
+            source: "measured on the seller's photo of set 2133 (±0.5 mm)".into(),
         };
+        let turning =
+            |id: &str, name: &str, number, insert: &str, holder: &str, body: HolderBody| Tool {
+                id: id.into(),
+                name: name.into(),
+                number,
+                kind: ToolKind::Turning {
+                    insert: insert.into(),
+                    holder: holder.into(),
+                    internal: false,
+                    min_bore_diameter: 0.0,
+                    body: Some(body),
+                },
+            };
         Self {
             id: "paulimot-12mm".into(),
             name: "Paulimot 12 mm set (9 tools)".into(),
@@ -82,6 +99,7 @@ impl ToolLibrary {
                     1,
                     "CCMT060204",
                     "SCLCR1212-06",
+                    body(12.0, 17.1, 15.0),
                 ),
                 turning(
                     "sdjcr-1212",
@@ -89,6 +107,7 @@ impl ToolLibrary {
                     2,
                     "DCMT070204",
                     "SDJCR1212-07",
+                    body(12.0, 16.8, 17.0),
                 ),
                 turning(
                     "sdncn-1212",
@@ -96,6 +115,7 @@ impl ToolLibrary {
                     3,
                     "DCMT070204",
                     "SDNCN1212-07",
+                    body(12.0, 6.0, 11.0),
                 ),
                 turning(
                     "ssscr-1215",
@@ -103,6 +123,7 @@ impl ToolLibrary {
                     4,
                     "SCMT09T304",
                     "SSSCR1215H09",
+                    body(15.0, 10.0, 11.0),
                 ),
                 turning(
                     "sclcl-1212",
@@ -110,6 +131,7 @@ impl ToolLibrary {
                     5,
                     "CCMT060204",
                     "SCLCL1212-06",
+                    body(12.0, 16.9, 14.0),
                 ),
                 Tool {
                     id: "swucr-1012".into(),
@@ -121,6 +143,7 @@ impl ToolLibrary {
                         internal: true,
                         // the 13 × 12 mm shank and a size 06 trigon: unverified
                         min_bore_diameter: 14.0,
+                        body: None,
                     },
                 },
                 Tool {
@@ -174,6 +197,7 @@ impl ToolLibrary {
                     holder: holder.into(),
                     internal,
                     min_bore_diameter: min_bore,
+                    body: None,
                 },
             };
         let drill = |number, d: f64| Tool {

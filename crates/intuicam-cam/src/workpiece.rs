@@ -187,6 +187,13 @@ impl Workpiece {
             .collect();
     }
 
+    /// The chuck as the simulation checks tools against it: its placed outline, or a
+    /// block when its shape is unknown (see [`Self::jaws`]).
+    #[must_use]
+    pub fn fixture(&self) -> MultiPolygon<f64> {
+        crate::config::union_all(self.jaws())
+    }
+
     /// The chuck: its placed outline, or, when its shape is unknown, a block 40 mm
     /// deep reaching 30 mm above the bar.
     fn jaws(&self) -> Vec<geo::Polygon<f64>> {

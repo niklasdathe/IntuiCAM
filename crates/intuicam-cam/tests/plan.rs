@@ -313,12 +313,12 @@ fn a_cut_into_the_part_is_critical() {
     path.feed(Zr::new(z0, r), 0.1);
     path.feed(Zr::new(z0 - l, r), 0.1);
     path.feed(Zr::new(z0 - l, 12.0), 0.1);
-    let mut cuts: Vec<_> = p
-        .operations
-        .iter()
-        .map(|o| (o.outline.clone(), o.path.clone()))
-        .collect();
-    cuts.push((square, path));
+    let mut cuts = p.cuts();
+    cuts.push(intuicam_cam::simulate::Cut {
+        outline: square,
+        holder: Vec::new(),
+        path,
+    });
     let v = p.simulate(&cuts);
     let want = (l + w) * d;
     assert!(

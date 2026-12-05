@@ -5,6 +5,7 @@
 //! (`+r` side) and its main edge faces `-z`, the usual direction of feed. Internal tools
 //! (boring bars) are the same picture mirrored in `r`: their body is towards the axis.
 
+use crate::holder::HolderBody;
 use crate::iso::{HolderSpec, InsertSpec, IsoError};
 use intuicam_geom::Zr;
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,10 @@ pub enum ToolKind {
         internal: bool,
         /// Smallest bore a boring bar enters (mm, diameter); ignored for external tools.
         min_bore_diameter: f64,
+        /// The holder's body as measured, when known; otherwise it is derived from the
+        /// ISO 5608 code ([`HolderBody::from_code`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<HolderBody>,
     },
     /// Grooving tool with a flat-bottomed insert.
     Grooving {
@@ -119,6 +124,18 @@ impl Tool {
             } => {
                 let i = InsertSpec::parse(insert)?;
                 let h = HolderSpec::parse(holder)?;
+                // An end-cutting style takes its cutting edge angle from a feed along
+                // the shank (ISO 5608:2012 Table 3): along z for a boring bar, but a
+                // facing feed for an external holder across the axis, which the
+                // turning passes here do not model.
+                if h.end_cutting && !internal {
+                    return Err(IsoError::Invalid {
+                        code: holder.clone(),
+                        reason: "an end-cutting style (C, F, K, U, W, Y) on an external \
+                                 holder faces; it is not a turning tool here"
+                            .into(),
+                    });
+                }
                 CuttingGeometry {
                     nose_radius: i.nose_radius,
                     entering_angle_deg: h.entering_angle_deg,
@@ -177,6 +194,51 @@ impl Tool {
                 internal: false,
             },
         })
+    }
+
+    /// Radial projection of an external turning tool's holder about the nose centre
+    /// (see [`HolderBody::outline`]): from the measured body, else from the ISO 5608
+    /// code. `None` for boring bars, blades, drills and codes without a shank size.
+    #[must_use]
+    pub fn holder_outline(&self) -> Option<Vec<Zr>> {
+        let ToolKind::Turning {
+            holder,
+            internal: false,
+            body,
+            ..
+        } = &self.kind
+        else {
+            return None;
+        };
+        let spec = HolderSpec::parse(holder).ok()?;
+        let g = self.geometry().ok()?;
+        let body = match body {
+            Some(b) => b.clone(),
+            None => HolderBody::from_code(&spec)?,
+        };
+        Some(body.outline(&g, spec.hand))
+    }
+
+    /// [`Tool::holder_outline`] in convex parts (see [`HolderBody::parts`]), for sweeping
+    /// along a toolpath; empty where there is no holder outline.
+    #[must_use]
+    pub fn holder_parts(&self) -> Vec<Vec<Zr>> {
+        let ToolKind::Turning {
+            holder,
+            internal: false,
+            body,
+            ..
+        } = &self.kind
+        else {
+            return Vec::new();
+        };
+        let (Ok(spec), Ok(g)) = (HolderSpec::parse(holder), self.geometry()) else {
+            return Vec::new();
+        };
+        match body.clone().or_else(|| HolderBody::from_code(&spec)) {
+            Some(b) => b.parts(&g, spec.hand),
+            None => Vec::new(),
+        }
     }
 
     /// `true` for tools working inside a bore.
@@ -313,6 +375,7 @@ mod tests {
                 holder: holder.into(),
                 internal: false,
                 min_bore_diameter: 0.0,
+                body: None,
             },
         }
     }
