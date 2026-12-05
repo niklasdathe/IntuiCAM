@@ -16,7 +16,7 @@ use intuicam_plugin::{
     choose_body, parse_options, program, settings, slot_dialect, ExportError, MeshReply, Options,
 };
 use intuicam_post::Dialect;
-use intuicam_project::{Job, Settings, ThreadRequest};
+use intuicam_project::{FitRequest, Job, Settings, ThreadRequest};
 use intuicam_tooling::tolerance::GeneralTolerance;
 use intuicam_tooling::MetricThread;
 use serde_json::json;
@@ -112,6 +112,25 @@ fn options_read_like_the_form() {
 }
 
 #[test]
+fn fits_are_finished_as_listed() {
+    // Reference: DIN EN ISO 286-2:2019-09 Tables 22 and 6: the middles of Ø20 h6 and
+    // Ø12 H7 are Ø19.9935 and Ø12.009 (the passes are checked in intuicam-cam/tests/plan.rs)
+    let got = export("fanuc", r#"{"fits":"Ø20 h6, 12H7"}"#, DMat4::IDENTITY).unwrap();
+    let mut job = Job::new(Settings {
+        dialect: Some(Dialect::Fanuc),
+        ..Settings::default()
+    });
+    job.settings.post.program_name = "SHAFT".into();
+    job.settings.fits = vec![
+        FitRequest::parse("Ø20 h6").unwrap(),
+        FitRequest::parse("Ø12 H7").unwrap(),
+    ];
+    job.set_part("Shaft", collar_shaft_mesh());
+    assert_eq!(got, job.program().unwrap().text);
+    assert!(got.contains("D19.9935") && got.contains("D12.009"), "{got}");
+}
+
+#[test]
 fn bad_options_name_their_field() {
     let field = |json: &str| match parse_options(json).and_then(|o| settings(&o, Dialect::Fanuc)) {
         Err(ExportError::Invalid(f, _)) => f,
@@ -125,6 +144,8 @@ fn bad_options_name_their_field() {
     assert_eq!(field(r#"{"feed":1}"#), "options");
     // ISO 965-1 designations start with M
     assert_eq!(field(r#"{"threads":"M20x1.5, 20x1.5"}"#), "threads");
+    // ISO 286-1 has no fundamental deviation q (Tables 4 and 5)
+    assert_eq!(field(r#"{"fits":"Ø20 q6"}"#), "fits");
     assert_eq!(slot_dialect("heidenhain"), None);
 }
 
