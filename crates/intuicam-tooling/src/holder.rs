@@ -32,6 +32,15 @@ pub struct HolderBody {
     /// Where the numbers come from, and which of them are unverified.
     #[serde(default)]
     pub source: String,
+    /// The measured plan view of the whole holder, when known: rows `[s, c_lo, c_hi]`
+    /// (mm) about the insert's nose centre, `s` along the shank from the tip end, `c`
+    /// across it, as the tool is (not mirrored for a left hand), straight between rows,
+    /// a step where two rows share `s`. For an external tool `c` is `z` and `s` is `r`;
+    /// for a boring bar `s` runs along the axis (`z`) and `c` is `−r`. When given, it
+    /// replaces the box head and shank built from `b`, `f`, `l1` and `l2`, which then
+    /// only describe the holder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<[f64; 3]>,
 }
 
 /// `f` of ISO 5610 offset-shank holders by shank width `b`, and whether a source this
@@ -94,6 +103,7 @@ impl HolderBody {
             f,
             l1,
             l2: 4.0 / 3.0 * b,
+            plan: Vec::new(),
             source: format!(
                 "from the ISO 5608 code {}; unverified: {}",
                 spec.code,
@@ -109,6 +119,9 @@ impl HolderBody {
     /// A left-hand holder is the mirror image in `z`.
     #[must_use]
     pub fn outline(&self, g: &CuttingGeometry, hand: Hand) -> Vec<Zr> {
+        if !self.plan.is_empty() {
+            return self.plan_outline(Some((g, hand)));
+        }
         let Layout {
             mut head,
             front,
@@ -152,6 +165,9 @@ impl HolderBody {
     /// exactly the convex hull of its two end positions; the whole outline is not convex.
     #[must_use]
     pub fn parts(&self, g: &CuttingGeometry, hand: Hand) -> Vec<Vec<Zr>> {
+        if !self.plan.is_empty() {
+            return self.plan_parts(Some((g, hand)));
+        }
         let Layout {
             head,
             front,
@@ -200,36 +216,177 @@ impl HolderBody {
             Zr::new(lead.cos(), lead.sin()),
             Zr::new(trail.cos(), trail.sin()),
         );
-        // where the head's front, cut back to the lead edge, stands at l2; from there a
-        // 45° chamfer leads over to the shank's front face (as on the Paulimot holders)
-        let zc = if dl.r > 1e-9 {
-            reach.max((dl.z * r_head - rn) / dl.r)
-        } else {
-            reach
-        };
-        let r_top = r_head + (front - zc).max(0.0);
+        // The head steps over to the plain shank at l2 (as on the Paulimot holders).
         // The head starts at the nose centre's height: below it, round the nose, the
         // insert alone stands (the sharp corner ahead of the nose arc is not holder:
         // it would reach into the material the nose radius leaves on the part).
         let head = vec![
             Zr::new(reach, 0.0),
             Zr::new(back, 0.0),
-            Zr::new(back, r_top),
-            Zr::new(reach, r_top),
+            Zr::new(back, r_head),
+            Zr::new(reach, r_head),
         ];
         // signed distance behind the lead edge (towards +z), above the trail edge
         // (towards +r) and below the chamfer
         let head = clip(&head, |p| rn - (dl.z * p.r - dl.r * p.z));
-        let head = clip(&head, |p| rn + (dt.z * p.r - dt.r * p.z));
-        let mut head = clip(&head, |p| (p.z - zc) - (p.r - r_head));
+        let mut head = clip(&head, |p| rn + (dt.z * p.r - dt.r * p.z));
         dedup(&mut head);
         Layout {
             head,
             front,
             back,
-            r_head: r_top,
+            r_head,
             r_end,
         }
+    }
+}
+
+impl HolderBody {
+    /// The measured [`HolderBody::plan`] as one polygon, counter-clockwise, in the
+    /// plan's own frame (`z = c`, `r = s`: the lathe frame of an external tool). With
+    /// `edges`, the head (all but the plain shank, the last band) is cut back behind the
+    /// insert's two cutting edges, extended (the lines tangent to the nose in the edges'
+    /// directions, mirrored for a left hand), as [`HolderBody::outline`] does: for
+    /// turning tools, whose photographed head includes the insert. Empty without a plan.
+    #[must_use]
+    pub fn plan_outline(&self, edges: Option<(&CuttingGeometry, Hand)>) -> Vec<Zr> {
+        let rows = self.plan_rows(edges);
+        if rows.len() < 2 {
+            return Vec::new();
+        }
+        // up the c_hi side, down the c_lo side: counter-clockwise in (z, r)
+        let mut p: Vec<Zr> = rows.iter().map(|r| Zr::new(r[2], r[0])).collect();
+        p.extend(rows.iter().rev().map(|r| Zr::new(r[1], r[0])));
+        dedup(&mut p);
+        p
+    }
+
+    /// [`HolderBody::plan_outline`] in convex parts, counter-clockwise: runs of rows over
+    /// which the `c_lo` side is convex and the `c_hi` side concave (as functions of `s`),
+    /// broken at every step.
+    #[must_use]
+    pub fn plan_parts(&self, edges: Option<(&CuttingGeometry, Hand)>) -> Vec<Vec<Zr>> {
+        let rows = self.plan_rows(edges);
+        let slope =
+            |i: usize, c: usize| (rows[i + 1][c] - rows[i][c]) / (rows[i + 1][0] - rows[i][0]);
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i + 1 < rows.len() {
+            if rows[i + 1][0] - rows[i][0] < 1e-9 {
+                i += 1;
+                continue;
+            }
+            // extend the run [i, j] while the next band keeps both sides convex
+            let mut j = i + 1;
+            while j + 1 < rows.len()
+                && rows[j + 1][0] - rows[j][0] >= 1e-9
+                && slope(j, 1) >= slope(j - 1, 1) - 1e-12
+                && slope(j, 2) <= slope(j - 1, 2) + 1e-12
+            {
+                j += 1;
+            }
+            let mut p: Vec<Zr> = rows[i..=j].iter().map(|r| Zr::new(r[2], r[0])).collect();
+            p.extend(rows[i..=j].iter().rev().map(|r| Zr::new(r[1], r[0])));
+            dedup(&mut p);
+            if p.len() >= 3 {
+                out.push(p);
+            }
+            i = j;
+        }
+        out
+    }
+
+    /// The plan's rows, ordered along the shank, each with `c_lo ≤ c_hi`; with `edges`,
+    /// the head's rows narrowed to the side of both edge lines that holds the nose
+    /// centre, with a row added wherever a side crosses a line (so that the sides stay
+    /// exact between rows), and rows the lines leave empty dropped.
+    fn plan_rows(&self, edges: Option<(&CuttingGeometry, Hand)>) -> Vec<[f64; 3]> {
+        let rows: Vec<[f64; 3]> = self
+            .plan
+            .iter()
+            .filter(|r| r.iter().all(|v| v.is_finite()) && r[1] <= r[2])
+            .copied()
+            .collect();
+        let Some((g, hand)) = edges else { return rows };
+        if rows.len() < 3 {
+            return rows;
+        }
+        // a·z + b·r + c ≥ 0 behind each edge line (see `layout`)
+        let rn = g.nose_radius.max(0.0);
+        let lead = g.lead_direction_deg().to_radians();
+        let trail = g.trail_direction_deg().to_radians();
+        let flip = if hand == Hand::Left { -1.0 } else { 1.0 };
+        let lines = [
+            (flip * lead.sin(), -lead.cos(), rn),
+            (-flip * trail.sin(), trail.cos(), rn),
+        ];
+        // z bounds of one row: (lowest, highest) z the lines allow at r
+        let bounds = |r: f64| {
+            let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+            for &(a, b, c) in &lines {
+                if a > 1e-12 {
+                    lo = lo.max(-(b * r + c) / a);
+                } else if a < -1e-12 {
+                    hi = hi.min(-(b * r + c) / a);
+                } else if b * r + c < 0.0 {
+                    return (f64::INFINITY, f64::NEG_INFINITY);
+                }
+            }
+            (lo, hi)
+        };
+        // the plain shank (the last band) is kept whole: an edge line, extended that
+        // far, may cross it
+        let head = rows.len() - 2;
+        let mut dense: Vec<[f64; 3]> = Vec::new();
+        for i in 0..rows.len() {
+            dense.push(rows[i]);
+            if i + 1 >= head || rows[i + 1][0] - rows[i][0] < 1e-9 {
+                continue;
+            }
+            // where a side meets a bound inside the band [i, i+1]: both are straight
+            // over the band only between the bounds' own corners, so sample the crossings
+            // of each side with each line
+            let (s0, s1) = (rows[i][0], rows[i + 1][0]);
+            let mut cuts = Vec::new();
+            for &(a, b, c) in &lines {
+                for k in 1..=2 {
+                    let f = |row: &[f64; 3]| a * row[k] + b * row[0] + c;
+                    let (f0, f1) = (f(&rows[i]), f(&rows[i + 1]));
+                    if f0 * f1 < 0.0 {
+                        cuts.push(s0 + (s1 - s0) * f0 / (f0 - f1));
+                    }
+                }
+            }
+            // and where the two lines' bounds cross each other
+            let (b0, b1) = (bounds(s0), bounds(s1));
+            let g0 = b0.1 - b0.0;
+            let g1 = b1.1 - b1.0;
+            if g0.is_finite() && g1.is_finite() && g0 * g1 < 0.0 {
+                cuts.push(s0 + (s1 - s0) * g0 / (g0 - g1));
+            }
+            cuts.sort_by(f64::total_cmp);
+            for s in cuts {
+                let t = (s - s0) / (s1 - s0);
+                dense.push([
+                    s,
+                    rows[i][1] + t * (rows[i + 1][1] - rows[i][1]),
+                    rows[i][2] + t * (rows[i + 1][2] - rows[i][2]),
+                ]);
+            }
+        }
+        let shank_from = dense.len() - 2;
+        dense
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, [s, lo, hi])| {
+                if i >= shank_from {
+                    return Some([s, lo, hi]);
+                }
+                let (bl, bh) = bounds(s);
+                let (lo, hi) = (lo.max(bl), hi.min(bh));
+                (lo <= hi).then_some([s, lo, hi])
+            })
+            .collect()
     }
 }
 
@@ -290,7 +447,8 @@ fn convex_hull(mut p: Vec<Zr>) -> Vec<Zr> {
     lower
 }
 
-/// Sutherland–Hodgman: the part of convex polygon `poly` where `side(p) ≥ 0`.
+/// Sutherland–Hodgman: the part of `poly` where `side(p) ≥ 0`; exact for a convex
+/// polygon, and for any simple one whose part on that side is connected.
 fn clip(poly: &[Zr], side: impl Fn(Zr) -> f64) -> Vec<Zr> {
     let mut out = Vec::with_capacity(poly.len() + 2);
     for (i, &a) in poly.iter().enumerate() {
@@ -429,6 +587,7 @@ mod tests {
             l1: 100.0,
             l2: 11.0,
             source: String::new(),
+            plan: Vec::new(),
         };
         let o = body.outline(&g, Hand::Neutral);
         for r in [0.0, 2.0, 5.0, 10.0, 10.9, 11.0, 30.0, 99.0] {

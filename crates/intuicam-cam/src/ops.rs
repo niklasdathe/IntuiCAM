@@ -97,30 +97,127 @@ pub fn rough_turn(
         return p;
     }
     let floor = floor.max(r_min) + 1e-6;
-    for level in levels(stock_radius, floor - nose_radius, ap) {
+    // Pockets behind the front obstacle go deeper: the lowest the tool may stand anywhere
+    // along the part, sampled every half millimetre.
+    let mut deepest = floor;
+    let mut z = z_front;
+    while z > z_limit {
+        if let Some(&(lo, _)) = cs.free_intervals_at_z(z, r_min, top).first() {
+            deepest = deepest.min(lo.max(r_min) + 1e-6);
+        }
+        z -= 0.5;
+    }
+    // the lowest level whose pass ran in from the front, and how far: pockets behind
+    // an obstacle are entered from above at this height
+    let mut clear: Option<(f64, f64)> = None;
+    let mut front_open = true;
+    // the front's levels as a G71 cycle steps them, then the pockets' below its floor
+    let mut all = levels(stock_radius, floor - nose_radius, ap);
+    if deepest < floor - 1e-6 {
+        let base = all.last().copied().unwrap_or(stock_radius);
+        all.extend(levels(base, deepest - nose_radius, ap));
+    }
+    let mut rc_prev = top;
+    for level in all {
         let rc = level + nose_radius;
-        let Some(&(lo, hi)) = cs.free_intervals_at_r(rc, z_limit, z_start).first() else {
-            break;
-        };
-        if hi < z_start - 1e-9 {
-            break; // blocked in front
+        let above = std::mem::replace(&mut rc_prev, rc);
+        if rc < floor - 1e-9 {
+            front_open = false; // below the front's floor only pockets remain
         }
-        let z_end = lo.max(z_limit);
-        if z_end >= z_front + nose_radius - 1e-6 {
-            continue; // nothing to cut at this level
+        let intervals = cs.free_intervals_at_r(rc, z_limit, z_start);
+        for (k, &(lo, hi)) in intervals.iter().enumerate() {
+            let z_end = lo.max(z_limit);
+            let from_front = k == 0 && hi >= z_start - 1e-9;
+            if from_front {
+                if !front_open || z_end >= z_front + nose_radius - 1e-6 {
+                    continue; // nothing to cut at this level
+                }
+                p.rapid(Zr::new(z_start, rc));
+                p.feed(Zr::new(z_end, rc), feed);
+                retract(cs, &mut p, z_end, rc, feed);
+                p.rapid(Zr::new(z_start, p.end().r));
+                clear = Some((rc, z_end));
+                continue;
+            }
+            // A pocket behind an obstacle (G71 type II): from above its +z end, where
+            // the tool (holder included) clears the obstacle, down to this level and
+            // along it. The levels above have opened the pocket from the front.
+            let Some((rc_clear, z_clear)) = clear else {
+                continue;
+            };
+            if hi - z_end < 1e-3 || z_clear > hi + 1e-9 {
+                continue;
+            }
+            // a hair inside the interval: its end lies on the obstacle's boundary
+            let z_in = hi - 1e-4;
+            let (high, down) = (Zr::new(z_in, rc_clear + RETRACT), Zr::new(z_in, rc));
+            if !cs.segment_is_free(Zr::new(z_start, high.r), high)
+                || !cs.segment_is_free(high, down)
+            {
+                continue;
+            }
+            // Ramp in along the obstacle's +z side from the level above, so that the
+            // stair the level above left behind its own entry (where the holder, not
+            // the insert, kept it off) goes too: a plunge would sweep the holder over it.
+            let ramp = ramp_start(cs, z_in, rc, above);
+            let top_of = Zr::new(ramp.z, high.r);
+            let (entry, via) = if cs.segment_is_free(top_of, ramp) {
+                (top_of, Some(ramp))
+            } else {
+                (high, None)
+            };
+            p.rapid(Zr::new(z_start, high.r));
+            p.rapid(entry);
+            if let Some(q) = via {
+                p.feed(q, feed);
+            }
+            p.feed(down, feed);
+            p.feed(Zr::new(z_end, rc), feed);
+            retract(cs, &mut p, z_end, rc, feed);
+            p.rapid(Zr::new(p.end().z, high.r));
+            p.rapid(Zr::new(z_start, high.r));
         }
-        p.rapid(Zr::new(z_start, rc));
-        p.feed(Zr::new(z_end, rc), feed);
-        let off = Zr::new(z_end + RETRACT, rc + RETRACT);
-        if cs.segment_is_free(Zr::new(z_end, rc), off) {
-            p.feed(off, feed);
-        } else {
-            p.feed(Zr::new(z_end, rc + RETRACT), feed);
+        if intervals.first().is_none_or(|&(_, hi)| hi < z_start - 1e-9) {
+            front_open = false; // blocked in front: below here only pockets remain
         }
-        p.rapid(Zr::new(z_start, p.end().r));
     }
     p.rapid(Zr::new(z_start, top));
     p
+}
+
+/// The start of a ramp down to `(z_in, rc)` on the level `above`: the furthest towards
+/// +z, within the free stretch of that level over `z_in`, from which the straight way
+/// down is free (found by bisection), or right over `z_in`.
+fn ramp_start(cs: &ConfigSpace, z_in: f64, rc: f64, above: f64) -> Zr {
+    let to = Zr::new(z_in, rc);
+    let up = cs
+        .free_intervals_at_r(above, z_in - 1e-9, z_in + 1e3)
+        .into_iter()
+        .find(|&(lo, hi)| lo <= z_in + 1e-9 && hi >= z_in)
+        .map_or(z_in, |(_, hi)| hi);
+    let (mut a, mut b) = (z_in, up);
+    if cs.segment_is_free(Zr::new(b, above), to) {
+        return Zr::new(b, above);
+    }
+    for _ in 0..30 {
+        let m = 0.5 * (a + b);
+        if cs.segment_is_free(Zr::new(m, above), to) {
+            a = m;
+        } else {
+            b = m;
+        }
+    }
+    Zr::new(a, above)
+}
+
+/// Lifts off the end of a pass at 45° where that is free, else straight up.
+fn retract(cs: &ConfigSpace, p: &mut Toolpath, z_end: f64, rc: f64, feed: f64) {
+    let off = Zr::new(z_end + RETRACT, rc + RETRACT);
+    if cs.segment_is_free(Zr::new(z_end, rc), off) {
+        p.feed(off, feed);
+    } else {
+        p.feed(Zr::new(z_end, rc + RETRACT), feed);
+    }
 }
 
 /// The contour a tool follows along the obstacle boundary, from where it crosses the

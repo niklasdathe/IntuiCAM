@@ -1,13 +1,21 @@
-//! The Paulimot 2133 holders' outlines against their plan view on the seller's photo.
+//! The Paulimot 2133 tools' holders against their plan view on the seller's photo.
 //!
 //! Reference: the seller's photo of set 2133, measured by
 //! `tests/reference/tooling/paulimot_photo.py` into `paulimot_holders_photo.json` (see
-//! `tests/reference/SOURCE.md`): each holder's silhouette, insert included, as z extents
-//! per radial depth about the nose centre. The photo's own accuracy is about ±0.5 mm
-//! (a pixel is 0.15 mm, the edges are soft, the shanks' side faces show a little).
+//! `tests/reference/SOURCE.md`): each tool's silhouette, insert included, as rows
+//! `[s, c_lo, c_hi]` along the shank about the nose centre. The photo's own accuracy is
+//! about ±0.5 mm (a pixel is 0.15 mm, the edges are soft, the shanks' side faces show a
+//! little); its scale is checked on the DCMT insert, whose width ISO 1832 gives in
+//! closed form (see [`UNDER`]).
+//!
+//! The library's measured plans come from the same photo, simplified: this test holds
+//! the transcribed numbers and the polygons built from them (cut back behind the
+//! cutting edges, split into convex parts) to the sparse rows measured independently
+//! of that simplification.
 
+use intuicam_geom::lathe::polygon_area;
 use intuicam_geom::Zr;
-use intuicam_tooling::ToolLibrary;
+use intuicam_tooling::{Tool, ToolKind, ToolLibrary};
 
 /// z extent of the polygon's section at radius `r`.
 fn slice(p: &[Zr], r: f64) -> Option<(f64, f64)> {
@@ -32,78 +40,170 @@ const UNDER: f64 = 0.75;
 /// The model may stand out of the silhouette by no more than this (mm): it is an
 /// envelope, a little larger than the holder, but not a loose one.
 const OVER: f64 = 1.5;
-/// Radial depth (mm) below which the trailing side is not held to [`OVER`]: the inserts
-/// (all of 9.525 mm or less) and their seats.
-const RELIEF: f64 = 10.0;
 
-#[test]
-fn holders_match_the_photo() {
+fn photo() -> serde_json::Value {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/reference/tooling/paulimot_holders_photo.json"
     );
-    let photo: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let lib = ToolLibrary::paulimot_12mm();
-    let tools = photo["tools"].as_object().unwrap();
-    assert_eq!(tools.len(), 5);
-    let mut bad = Vec::new();
-    for (id, m) in tools {
-        let tool = lib.tools.iter().find(|t| &t.id == id).unwrap();
-        let g = tool.geometry().unwrap();
-        let holder = tool.holder_outline().unwrap();
-        let mut insert = g.outline();
-        if tool.name.contains("left") {
-            insert = insert.iter().rev().map(|p| Zr::new(-p.z, p.r)).collect();
-        }
-        for row in m["profile"].as_array().unwrap() {
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn rows(m: &serde_json::Value) -> Vec<[f64; 3]> {
+    m["profile"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
             let v: Vec<f64> = row
                 .as_array()
                 .unwrap()
                 .iter()
                 .map(|x| x.as_f64().unwrap())
                 .collect();
-            let (r, lo, hi) = (v[0], v[1], v[2]);
-            let (a, b) = [slice(&holder, r), slice(&insert, r)]
+            [v[0], v[1], v[2]]
+        })
+        .collect()
+}
+
+/// The insert's outline in the plan frame (`z = c`, `r = s`) of an external tool: the
+/// whole ISO 1832 shape of a turning insert, placed by the holder's ISO 5608 style.
+fn insert_outline(tool: &Tool) -> Vec<Zr> {
+    tool.insert_outline().unwrap()
+}
+
+#[test]
+fn holders_match_the_photo() {
+    let photo = photo();
+    let lib = ToolLibrary::paulimot_12mm();
+    let tools = photo["tools"].as_object().unwrap();
+    assert_eq!(tools.len(), 9);
+    let mut bad = Vec::new();
+    for (id, m) in tools {
+        let tool = lib.tools.iter().find(|t| &t.id == id).unwrap();
+        let body = tool
+            .body()
+            .expect("every Paulimot tool has a measured body");
+        let first = body.plan[0][0];
+        let internal = tool.is_internal();
+        // external tools: the swept holder with its insert, in the lathe frame (z = c,
+        // r = s); boring bars: the plan, of which only the bar's back (c_hi), away from
+        // the insert, and the plain bar are judged
+        let (holder, insert) = if internal {
+            (body.plan_outline(None), Vec::new())
+        } else {
+            (tool.holder_outline().unwrap(), insert_outline(tool))
+        };
+        let left = tool.name.contains("left");
+        for [s, lo, hi] in rows(m) {
+            if s < first {
+                continue; // only the insert stands here
+            }
+            let (a, b) = [slice(&holder, s), slice(&insert, s)]
                 .into_iter()
                 .flatten()
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), (c, d)| {
                     (a.min(c), b.max(d))
                 });
-            if !(a <= lo + UNDER && b >= hi - UNDER) {
+            // on a step the section holds both widths: judge tightness just off it
+            let (ta, tb) = [s - 0.01, s + 0.01]
+                .into_iter()
+                .filter_map(|q| slice(&holder, q))
+                .fold((f64::NEG_INFINITY, f64::INFINITY), |(a, b), (c, d)| {
+                    (a.max(c), b.min(d))
+                });
+            let (ta, tb) = match slice(&insert, s) {
+                Some((c, d)) => (ta.min(c), tb.max(d)),
+                None => (ta, tb),
+            };
+            let judge_lo = !internal || s > body.l2;
+            let covers = b >= hi - UNDER && (!judge_lo || a <= lo + UNDER);
+            let tight = tb <= hi + OVER && (!judge_lo || ta >= lo - OVER);
+            if !covers {
                 bad.push(format!(
-                    "{id} at r {r}: model [{a:.2}, {b:.2}] does not cover photo [{lo}, {hi}]"
+                    "{id} at s {s}: model [{a:.2}, {b:.2}] does not cover photo [{lo}, {hi}]"
                 ));
             }
-            // The real heads are relieved behind the insert's trailing edge (the
-            // SCLCR/SCLCL underside rises at about 38° from the insert's end, the
-            // SSSCR's 45° flank stands 1.6 mm behind the edge line); the model keeps the
-            // head out to the trailing edge line, conservative, which the profile behind
-            // the tool already stays below. Judge the trailing side above the inserts
-            // and their seats, from RELIEF up.
-            let trailing_ok = if tool.name.contains("left") {
-                a >= lo - OVER || r < RELIEF
-            } else {
-                b <= hi + OVER || r < RELIEF
-            };
-            let leading_ok = if tool.name.contains("left") {
-                b <= hi + OVER
-            } else {
-                a >= lo - OVER
-            };
-            if !(leading_ok && trailing_ok) {
+            if !tight {
                 bad.push(format!(
-                    "{id} at r {r}: model [{a:.2}, {b:.2}] far outside photo [{lo}, {hi}]"
+                    "{id} at s {s}: model [{a:.2}, {b:.2}] far outside photo [{lo}, {hi}]"
                 ));
+            }
+            // no turning holder stands ahead of its insert's leading edge
+            if !internal && matches!(tool.kind, ToolKind::Turning { .. }) {
+                let lead = if left { b } else { a };
+                // against the cutting edges (the cutting outline), where they reach
+                let mut edges = tool.geometry().unwrap().outline();
+                if left {
+                    edges = edges.iter().rev().map(|p| Zr::new(-p.z, p.r)).collect();
+                }
+                let ins = slice(&edges, s);
+                if let Some((il, ih)) = ins {
+                    let ahead = if left { lead - ih } else { il - lead };
+                    if ahead > 1e-6 {
+                        bad.push(format!(
+                            "{id} at s {s}: holder {ahead:.3} ahead of the insert"
+                        ));
+                    }
+                }
             }
         }
-        // l1 from the cutting corner, the photo's from the nose bottom: both r = −RE
-        let top = holder.iter().map(|p| p.r).fold(f64::NEG_INFINITY, f64::max);
+        // l1 from the cutting corner, the photo's from the nose bottom: both s = −RE
+        let rn = tool.geometry().unwrap().nose_radius;
+        let end = body.plan.last().unwrap()[0];
         let len = m["length_from_nose_bottom"].as_f64().unwrap();
+        // (a bar's insert stands out across the bar, beyond the nose along it: not judged)
         assert!(
-            (top + g.nose_radius - len).abs() < 2.0,
-            "{id}: {top} vs {len}"
+            internal || (end + rn - len).abs() < 0.5,
+            "{id}: plan ends at {end}, photo {len}"
         );
+        assert!((body.l1 - len).abs() < 2.0, "{id}: l1 {} vs {len}", body.l1);
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+// Reference: closed form — the convex parts tile the outline: their areas add up to the
+// outline's, and each part turns one way only.
+#[test]
+fn measured_plans_split_into_convex_parts() {
+    for tool in ToolLibrary::paulimot_12mm().tools {
+        let body = tool.body().unwrap();
+        let edges = tool.geometry().unwrap();
+        let turning = matches!(
+            tool.kind,
+            ToolKind::Turning {
+                internal: false,
+                ..
+            }
+        );
+        let hand = intuicam_tooling::iso::HolderSpec::parse(match &tool.kind {
+            ToolKind::Turning { holder, .. } => holder,
+            _ => "SCLCR1212-06",
+        })
+        .unwrap()
+        .hand;
+        let g = turning.then_some((&edges, hand));
+        let whole = polygon_area(&body.plan_outline(g));
+        let parts = body.plan_parts(g);
+        let sum: f64 = parts.iter().map(|p| polygon_area(p)).sum();
+        assert!(whole > 0.0, "{}: counter-clockwise", tool.id);
+        assert!(
+            (whole - sum).abs() < 1e-9 * whole,
+            "{}: {whole} vs {sum}",
+            tool.id
+        );
+        for p in &parts {
+            for i in 0..p.len() {
+                let (a, b, c) = (p[i], p[(i + 1) % p.len()], p[(i + 2) % p.len()]);
+                let cross = (b.z - a.z) * (c.r - b.r) - (b.r - a.r) * (c.z - b.z);
+                assert!(cross > -1e-9, "{}: part not convex at {b:?}", tool.id);
+            }
+        }
+        // the external tools sweep exactly these parts
+        if !tool.is_internal() {
+            assert_eq!(tool.holder_parts(), parts, "{}", tool.id);
+        } else {
+            assert!(tool.holder_parts().is_empty(), "{}", tool.id);
+        }
+    }
 }

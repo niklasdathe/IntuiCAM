@@ -335,7 +335,9 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
         .tools
         .iter()
         .filter_map(|t| match t.kind {
-            ToolKind::Parting { width, max_depth } => Some((t, width, max_depth)),
+            ToolKind::Parting {
+                width, max_depth, ..
+            } => Some((t, width, max_depth)),
             _ => None,
         })
         .filter(|(_, _, depth)| *depth >= req.stock.radius())
@@ -641,7 +643,13 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
     }
 
     // 3. rough turning: G71-style passes, then a contour pass at the allowance
-    let cs_r = ConfigSpace::new(&wp.protected(allowance), &kr);
+    // (the holder too: a pass stops where its holder would meet the part)
+    let cs_r = ConfigSpace::with_holder(
+        &wp.protected(allowance),
+        &kr,
+        &rough.tool.holder_parts(),
+        gr.nose_radius,
+    );
     let mut roughing = ops::rough_turn(
         &cs_r,
         wp.stock_radius,
@@ -753,7 +761,12 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
     }
 
     // 5. finish turning
-    let cs_f = ConfigSpace::new(&wp.protected(0.0), &kf);
+    let cs_f = ConfigSpace::with_holder(
+        &wp.protected(0.0),
+        &kf,
+        &finish.tool.holder_parts(),
+        gf.nose_radius,
+    );
     let chain = ops::contour_chain(&cs_f, r_start, wp.remnant_start() + 1.0)
         .ok_or(PlanError::NoContour("finishing"))?;
     let fhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
@@ -828,7 +841,9 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
                 max_depth,
                 internal,
             } => Some((t, width, corner_radius, max_depth, internal)),
-            ToolKind::Parting { width, max_depth } => {
+            ToolKind::Parting {
+                width, max_depth, ..
+            } => {
                 let rc = t.geometry().map_or(0.0, |g| g.nose_radius);
                 Some((t, width, rc, max_depth, false))
             }
@@ -973,6 +988,7 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
                 max_pitch,
                 internal,
                 min_bore_diameter,
+                ..
             } => {
                 (profile_angle_deg - 60.0).abs() < 1e-6
                     && (min_pitch - 1e-9..=max_pitch + 1e-9).contains(&th.pitch)

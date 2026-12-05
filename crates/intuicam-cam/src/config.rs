@@ -8,7 +8,10 @@
 //! can gouge the part as long as it stays outside the obstacle — whatever the tool's
 //! shape, including undercuts a tool cannot reach.
 
-use geo::{BooleanOps, ConvexHull, Coord, LineString, MultiPoint, MultiPolygon, Point, Polygon};
+use geo::{
+    BooleanOps, BoundingRect, ConvexHull, Coord, LineString, MultiPoint, MultiPolygon, Point,
+    Polygon,
+};
 use intuicam_geom::lathe::Zr;
 
 /// Converts a (z, r) point to a geo coordinate (`x = z`, `y = r`).
@@ -63,6 +66,60 @@ pub fn minkowski(material: &MultiPolygon<f64>, outline: &[Zr]) -> MultiPolygon<f
     union_all(pieces)
 }
 
+/// The steepest descent towards −z (degrees below `−z`) along which a holder's parts
+/// trailing behind the nose (towards +z) stay clear of the surface the nose follows:
+/// for each vertex `p` of the parts behind the nose and outside the nose circle, the
+/// line through `p` tangent to the nose circle on its underside falls at
+/// `atan2(p.r, p.z) + asin(rε/|p|)` (on the minor cutting edge's tangent line this is
+/// exactly κr'); the smallest over the vertices, at least 0. 90 when no part trails.
+#[must_use]
+pub fn trailing_clearance_deg(parts: &[&Vec<Zr>], nose_radius: f64) -> f64 {
+    let rn = nose_radius.max(0.0);
+    parts
+        .iter()
+        .flat_map(|p| p.iter())
+        .filter(|p| p.z > 1e-9 && p.z.hypot(p.r) > rn + 1e-9)
+        .map(|p| (p.r.atan2(p.z) + (rn / p.z.hypot(p.r)).asin()).to_degrees())
+        .fold(90.0, f64::min)
+        .max(0.0)
+}
+
+/// `material` with its shadow for a holder of trailing clearance `theta_deg`: below the
+/// lines falling at that angle towards −z from every point of it. Material there stands
+/// behind (+z of) a tool turning towards −z, under its holder: no pass reaches it
+/// without the holder meeting the part or that same material, so it is an obstacle to
+/// the holder as much as the part is.
+#[must_use]
+pub fn shadow(material: &MultiPolygon<f64>, theta_deg: f64) -> MultiPolygon<f64> {
+    if theta_deg >= 89.9 {
+        return material.clone();
+    }
+    // long enough to leave the part, along −z and down past the axis, but no longer:
+    // the Boolean operations work on a grid scaled to the extent, so a needlessly long
+    // shadow costs precision
+    let Some(bb) = material.bounding_rect() else {
+        return material.clone();
+    };
+    let reach = 2.0 * (bb.width() + bb.height()) + 10.0;
+    let t = theta_deg.to_radians();
+    let away = Coord {
+        x: -t.cos() * reach,
+        y: -t.sin() * reach,
+    };
+    let down = Coord { x: 0.0, y: -reach };
+    let mut pieces: Vec<Polygon<f64>> = material.0.clone();
+    for poly in &material.0 {
+        for w in poly.exterior().0.windows(2) {
+            let mut pts = Vec::with_capacity(6);
+            for c in [w[0], w[1]] {
+                pts.extend([Point::from(c), Point::from(c + away), Point::from(c + down)]);
+            }
+            pieces.push(MultiPoint::from(pts).convex_hull());
+        }
+    }
+    union_all(pieces)
+}
+
 /// Union of many polygons, merged pairwise for speed.
 #[must_use]
 pub fn union_all(mut parts: Vec<Polygon<f64>>) -> MultiPolygon<f64> {
@@ -98,6 +155,29 @@ impl ConfigSpace {
     #[must_use]
     pub fn new(material: &MultiPolygon<f64>, outline: &[Zr]) -> Self {
         Self::from_obstacle(minkowski(material, outline))
+    }
+
+    /// Builds the configuration space of a tool with a holder, turning towards −z: the
+    /// reference points where the insert's `outline` stays off `material` and none of
+    /// the holder's convex `parts` meets it or its shadow (see [`shadow`]) — the union of
+    /// their Minkowski obstacles (each part convex, so each obstacle is exact; see
+    /// [`minkowski`]).
+    #[must_use]
+    pub fn with_holder(
+        material: &MultiPolygon<f64>,
+        outline: &[Zr],
+        parts: &[Vec<Zr>],
+        nose_radius: f64,
+    ) -> Self {
+        let mut obstacle = minkowski(material, outline);
+        let parts: Vec<&Vec<Zr>> = parts.iter().filter(|p| p.len() >= 3).collect();
+        if !parts.is_empty() {
+            let behind = shadow(material, trailing_clearance_deg(&parts, nose_radius));
+            for part in parts {
+                obstacle = obstacle.union(&minkowski(&behind, part));
+            }
+        }
+        Self::from_obstacle(obstacle)
     }
 
     /// Wraps a ready obstacle.
@@ -229,7 +309,42 @@ fn segments_cross(a: Zr, b: Zr, p: Zr, q: Zr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use geo::Area;
+    use geo::{Area, Contains};
+
+    // Reference: closed form — a point on the minor cutting edge's tangent line (the line
+    // tangent to the nose circle that falls at κr' towards −z) gives exactly κr'
+    // (ISO 3002-1 tool minor cutting edge angle); a point straight above the nose centre
+    // gives 90° + asin(rε/h) and so does not limit.
+    #[test]
+    fn trailing_clearance_of_the_minor_edge_line() {
+        let (rn, kr2) = (0.4_f64, 32f64.to_radians());
+        // the tangent point at the nose circle's underside, then 5 mm up the line
+        let t = Zr::new(rn * kr2.sin(), -rn * kr2.cos());
+        let on_line = Zr::new(t.z + 5.0 * kr2.cos(), t.r + 5.0 * kr2.sin());
+        let above = Zr::new(0.0, 3.0);
+        let part = vec![on_line, above, Zr::new(-1.0, 3.0)];
+        let theta = trailing_clearance_deg(&[&part], rn);
+        assert!((theta - 32.0).abs() < 1e-9, "{theta}");
+        assert!((trailing_clearance_deg(&[&vec![above]], rn) - 90.0).abs() < 1e-12);
+    }
+
+    // Reference: closed form — the shadow of the rectangle [0, 4] × [0, 2] at θ is
+    // bounded above, for z < 0, by the line through its corner (0, 2) falling at θ.
+    #[test]
+    fn shadow_falls_from_the_corner() {
+        let m = MultiPolygon(vec![rect(0.0, 4.0, 0.0, 2.0)]);
+        let theta = 10f64;
+        let s = shadow(&m, theta);
+        let line = |z: f64| 2.0 + z * theta.to_radians().tan();
+        for z in [-1.0, -5.0, -20.0] {
+            assert!(s.contains(&Point::new(z, line(z) - 1e-3)), "{z}");
+            assert!(!s.contains(&Point::new(z, line(z) + 1e-3)), "{z}");
+        }
+        // over the rectangle and in front of it nothing is added
+        assert!(!s.contains(&Point::new(2.0, 2.001)));
+        assert!(!s.contains(&Point::new(4.001, 1.0)));
+        assert!((shadow(&m, 90.0).unsigned_area() - 8.0).abs() < 1e-12);
+    }
 
     // Reference: the Minkowski sum of two convex polygons has area
     // A(P) + A(K) + 2·V(P, K) (mixed area); for two axis-aligned rectangles a×b and c×d it

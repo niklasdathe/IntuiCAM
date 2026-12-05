@@ -8,6 +8,7 @@
 //! insert's included angle, inscribed circle, edge length and nose radius, and the
 //! holder's approach angle and hand.
 
+use intuicam_geom::Zr;
 use serde::{Deserialize, Serialize};
 
 /// Errors while decoding a designation.
@@ -261,6 +262,71 @@ pub struct InsertSpec {
 }
 
 impl InsertSpec {
+    /// The insert's plan outline, counter-clockwise in (z, r), with its cutting corner's
+    /// nose centre at the origin: the shape of ISO 1832 Table 1 drawn about its
+    /// inscribed circle `d` (Table A.1: every shape here is tangential, an edge between
+    /// corners of angles ε₁ and ε₂ being `d/2·(cot ε₁/2 + cot ε₂/2)` long), every corner
+    /// rounded with the corner radius `rε`. The edge leaving the cutting corner
+    /// counter-clockwise points along `trail_direction_deg` (from `+z`); the other one,
+    /// the major edge, then follows at the corner angle εr. `None` for round inserts.
+    /// Parallelograms and rectangles are drawn as their rhombus or square.
+    #[must_use]
+    pub fn outline(&self, trail_direction_deg: f64) -> Option<Vec<Zr>> {
+        let e = self.shape.included_angle_deg();
+        let corners: Vec<f64> = match self.shape {
+            InsertShape::R => return None,
+            InsertShape::W => [80.0, 160.0].repeat(3),
+            InsertShape::S | InsertShape::L => vec![90.0; 4],
+            InsertShape::T => vec![60.0; 3],
+            InsertShape::H => vec![120.0; 6],
+            InsertShape::O => vec![135.0; 8],
+            InsertShape::P => vec![108.0; 5],
+            _ => [e, 180.0 - e].repeat(2),
+        };
+        let rho = self.ic / 2.0;
+        let rn = self.nose_radius.max(0.0);
+        let cot_half = |a: f64| 1.0 / (a / 2.0).to_radians().tan();
+        // sharp corners, walking counter-clockwise from the cutting corner at the origin
+        let mut sharp = Vec::with_capacity(corners.len());
+        let (mut p, mut dir) = (Zr::new(0.0, 0.0), trail_direction_deg);
+        for i in 0..corners.len() {
+            sharp.push(p);
+            let next = corners[(i + 1) % corners.len()];
+            let len = rho * (cot_half(corners[i]) + cot_half(next));
+            p = p + Zr::new(dir.to_radians().cos(), dir.to_radians().sin()) * len;
+            dir += 180.0 - next;
+        }
+        // round every corner: the arc's centre lies on the bisector, rε/sin(ε/2) in
+        let n = corners.len();
+        let mut out = Vec::new();
+        let mut nose = Zr::new(0.0, 0.0);
+        for i in 0..n {
+            let (a, b, c) = (sharp[(i + n - 1) % n], sharp[i], sharp[(i + 1) % n]);
+            let unit = |v: Zr| v * (1.0 / v.z.hypot(v.r));
+            let (u, w) = (unit(a - b), unit(c - b));
+            let bis = unit(u + w);
+            let half = corners[i].to_radians() / 2.0;
+            let centre = b + bis * (rn / half.sin());
+            if i == 0 {
+                nose = centre;
+            }
+            // from the tangent point on the incoming edge to the one on the outgoing
+            let t0 = b + u * (rn / half.tan());
+            let t1 = b + w * (rn / half.tan());
+            let a0 = (t0.r - centre.r).atan2(t0.z - centre.z);
+            let mut a1 = (t1.r - centre.r).atan2(t1.z - centre.z);
+            while a1 < a0 {
+                a1 += std::f64::consts::TAU;
+            }
+            for k in 0..=6 {
+                let t = a0 + (a1 - a0) * f64::from(k) / 6.0;
+                out.push(Zr::new(centre.z + rn * t.cos(), centre.r + rn * t.sin()));
+            }
+        }
+        out.dedup_by(|a, b| (a.z - b.z).abs() < 1e-12 && (a.r - b.r).abs() < 1e-12);
+        Some(out.into_iter().map(|q| q - nose).collect())
+    }
+
     /// Decodes a metric ISO 1832 designation such as `CNMG 120408-PM` or `VBMT160404`.
     ///
     /// # Errors
@@ -479,6 +545,58 @@ impl HolderSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Reference: ISO 1832:2017 Table A.1 — the inscribed circle d of each size (6.35 for
+    // size 06 C/07 D/11 V…, 9.525 for 09 S, 16 T, 06 W) and the cutting edge length the
+    // code gives; closed form for a tangential polygon: every edge stands d/2 from the
+    // inscribed circle's centre, and the edges at the cutting corner leave at the given
+    // trail direction and at εr from it.
+    #[test]
+    fn insert_outline_is_iso_1832_shape() {
+        for (code, d) in [
+            ("CCMT 060204", 6.35),
+            ("DCMT 070204", 6.35),
+            ("SCMT 09T304", 9.525),
+            ("TCMT 16T304", 9.525),
+            ("WCMT 06T304", 9.525),
+            ("VBMT 160404", 9.525),
+        ] {
+            let i = InsertSpec::parse(code).unwrap();
+            assert!((i.ic - d).abs() < 1e-9, "{code}: {}", i.ic);
+            let o = i.outline(5.0).unwrap();
+            // the area of a tangential polygon less the corner cut-outs: compare with
+            // the sharp polygon's inradius via the rounded outline's distances
+            let rn = i.nose_radius;
+            let ctr = {
+                // the incircle centre: the cutting corner's nose centre (origin) moved
+                // along the bisector by (d/2 − rε)/sin(ε/2)
+                let e = i.shape.included_angle_deg();
+                let b = (5.0 + e / 2.0).to_radians();
+                Zr::new(b.cos(), b.sin()) * ((d / 2.0 - rn) / (e / 2.0).to_radians().sin())
+            };
+            // every outline point lies within d/2 of the centre's tangent lines: the
+            // farthest edge point from the centre along any outward normal is d/2
+            let mut lo = f64::INFINITY;
+            for k in 0..360 {
+                let a = f64::from(k).to_radians();
+                let n = Zr::new(a.cos(), a.sin());
+                let support = o
+                    .iter()
+                    .map(|p| (p.z - ctr.z) * n.z + (p.r - ctr.r) * n.r)
+                    .fold(f64::NEG_INFINITY, f64::max);
+                lo = lo.min(support);
+            }
+            assert!(
+                (lo - d / 2.0).abs() < 1e-6,
+                "{code}: inradius {lo} vs {}",
+                d / 2.0
+            );
+            // the cutting corner: nose arc about the origin, radius rε
+            let near: Vec<_> = o.iter().filter(|p| p.z.hypot(p.r) < rn + 1e-9).collect();
+            assert!(near.len() >= 7, "{code}: nose arc");
+            assert!(intuicam_geom::lathe::polygon_area(&o) > 0.0, "{code}: CCW");
+        }
+    }
 
     // Reference: ISO 1832:2017 — C = 80° rhombic, N = 0° clearance, M tolerance,
     // G = double-sided with hole, size 12 → IC 12.7 (cutting edge 12.9 in catalogues),
