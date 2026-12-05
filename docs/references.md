@@ -15,6 +15,7 @@ Each algorithm and data table and the authority its tests are checked against.
 | IT grades | DIN EN ISO 286-1:2019-09 Table 1, IT01–IT18 up to 3150 mm, generated from the standard's text; checked with its Note 2 (×10 every fifth grade) | **verified** |
 | Roughness grades | ISO 1302 N1–N12 | in tests |
 | Bar diameters (`stock.rs`) | EN 10060:2003 Table 1 | 10–19 and 110–165 mm checked against an excerpt; **rest unverified** |
+| Metric threads (`thread.rs`) | ISO 68-1 basic profile built from its fundamental triangle (closed form); ISO 724 / DIN 13-1 diameters as widely tabulated; ISO 261 coarse pitches and ISO 965-1 Table 1 g/G deviations compared with FreeCAD's PartDesign hole tables (commit 8c0b399d), deviations also within 3 µm of `15 + 11·P` | in tests; **ISO 261 and ISO 965-1 values unverified** against the standards; tolerance grades not implemented |
 | Feature recognition | ISO 14649-12 entity names; analytic construction drawings | in tests |
 | Profile extraction | analytic sections revolved to meshes; later: STEP files from NIST CAx-IF / ISO 10303 test suites | partial |
 | Axis detection | analytic solids of revolution; boxes as negatives | in tests |
