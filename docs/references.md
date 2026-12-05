@@ -28,4 +28,31 @@ Each algorithm and data table and the authority its tests are checked against.
 | Operation names | ISO 14649-121 / -11 entity names (`contouring_rough`, `cutting_in`, ...) | **unverified**: names as best known, check against the standard's text |
 | Peck drilling | "no pecking up to 3×D, then every 1.5×D" | **rule of thumb, unverified**: find a manufacturer recommendation |
 | Roughing / finishing toolpaths | LinuxCNC G71/G70 output on the same profile (differential) | to do |
-| G-code syntax | ISO 6983-1, LinuxCNC and Fanuc manuals; parse back with LinuxCNC `rs274` | to do |
+| G-code, LinuxCNC dialect | LinuxCNC's own interpreter `rs274` (LinuxCNC 2.10.0~pre2, commit `f6d2c4e`): the posted program is interpreted and every commanded position compared with the plan (`intuicam-post/tests/post.rs`) | **in tests** (with `LINUXCNC_RS274`) |
+| Imaginary tool tip | LinuxCNC `latheorigin_x`/`latheorigin_z` (`src/emc/rs274ngc/interp_queue.cc`): orientation 2 → `(−rε, −rε)`, 3 → `(−rε, +rε)` | in tests |
+| G-code, Fanuc dialect | Fanuc 0i-TF operator's manual (system A: `G99`, `G50 S`, `T0101`) | replayed with ISO 6983 modal semantics only; **unverified** against a Fanuc control or simulator |
+
+## Running the LinuxCNC differential tests
+
+LinuxCNC is not packaged for Ubuntu 24.04, so the interpreter is built from source
+(GPL-2.0; only its *output* is compared, no code is copied):
+
+```bash
+git clone --depth 1 https://github.com/LinuxCNC/linuxcnc.git && cd linuxcnc/src
+sudo apt-get install autoconf automake intltool asciidoctor libboost-python-dev libtirpc-dev \
+  libreadline-dev libedit-dev libfmt-dev libudev-dev libmodbus-dev libgpiod-dev libcap-dev \
+  libxmu-dev libxinerama-dev libglu1-mesa-dev python3-dev python3-pybind11 tcl8.6-dev tk8.6-dev \
+  tclx bwidget yapps2 kmod
+./autogen.sh
+PATH=/usr/sbin:/usr/bin:/sbin:/bin ./configure --with-realtime=uspace --disable-gtk --disable-gui \
+  --without-libusb-1.0 --disable-check-runtime-deps --disable-build-documentation
+make -j"$(nproc)"
+```
+
+Then point the tests at a wrapper that sets the library path:
+
+```bash
+printf '#!/bin/sh\nLD_LIBRARY_PATH=%s/../lib exec %s/../bin/rs274 "$@"\n' "$PWD" "$PWD" > rs274.sh
+chmod +x rs274.sh
+LINUXCNC_RS274=$PWD/rs274.sh cargo test -p intuicam-post
+```

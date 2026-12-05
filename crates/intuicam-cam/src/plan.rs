@@ -149,7 +149,10 @@ pub struct Plan {
     pub workpiece: Workpiece,
     /// Operations in machining order.
     pub operations: Vec<Operation>,
-    /// Simulation of all operations on the bar.
+    /// Where every tool starts and ends (reference point): in front of the bar and
+    /// above it, reached by moving Z at this X, then X.
+    pub tool_change: Zr,
+    /// Simulation of all operations on the bar, approach and retract moves included.
     pub verification: Verification,
     /// Total time including tool changes (s).
     pub cycle_time_s: f64,
@@ -299,6 +302,9 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
         wp.stock_radius + gr.nose_radius + CLEARANCE,
     );
 
+    // tool change point: clear of the bar for every tool outline (they extend at
+    // most CLEARANCE + their length behind or above the reference point)
+    let tool_change = Zr::new(wp.stock_front + 10.0, wp.stock_radius + 10.0);
     let mut push = |kind: OperationKind,
                     tool: &Tool,
                     internal: bool,
@@ -311,6 +317,14 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
         if path.moves.is_empty() {
             return;
         }
+        // approach: Z at the safe X, then X; retract: X, then Z
+        let mut full = Toolpath::new(tool_change);
+        full.rapid(Zr::new(path.start.z, tool_change.r));
+        full.rapid(path.start);
+        full.moves.extend(path.moves.iter().copied());
+        full.rapid(Zr::new(full.end().z, tool_change.r));
+        full.rapid(tool_change);
+        let path = full;
         let time_s = path.time_s(&spindle, rapid);
         operations.push(Operation {
             kind,
@@ -748,6 +762,7 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
     Ok(Plan {
         workpiece: wp,
         operations,
+        tool_change,
         verification,
         cycle_time_s: cycle,
         warnings,

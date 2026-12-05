@@ -1,0 +1,416 @@
+//! G-code post-processors for lathe plans.
+//!
+//! Programs are written in the word-address format of ISO 6983-1 / DIN 66025
+//! (`N`, `G`, `X`, `Z`, `F`, `S`, `T`, `M` words), in two dialects:
+//!
+//! * **Fanuc** lathe, G-code system A: `G99` feed per revolution, `G50 S` spindle
+//!   speed clamp, `G96`/`G97`, `T0101` tool and offset (Fanuc 0i-TF operator's manual;
+//!   **unverified** here, no Fanuc control or simulator is available to test against).
+//! * **LinuxCNC**: `G7` diameter mode, `G95`, `G96 D S`, `T1 M6 G43` (LinuxCNC G-code
+//!   reference; programs are checked by LinuxCNC's own interpreter in the tests).
+//!
+//! `X` is a diameter (ISO 6983-1 recommends diameter programming on lathes; LinuxCNC
+//! needs `G7`). Plans carry the path of each tool's nose-radius centre; the program
+//! carries the path of the *imaginary tool tip*, the point a machinist touches off on
+//! the diameter and the face. The offset between them is that of LinuxCNC's lathe
+//! tool orientations (`latheorigin_x`/`latheorigin_z` in its interpreter): orientation
+//! 2 (external tools, grooving and parting blades) puts the tip at `(−rε, −rε)` from
+//! the centre in `(z, r)`, orientation 3 (boring bars) at `(−rε, +rε)`. Because the
+//! centre path is already offset from the part, translating it by a constant is exact
+//! on tapers and radii: no `G41`/`G42` is needed.
+//!
+//! The crate does no I/O: it returns text.
+
+use intuicam_cam::{MoveKind, Operation, OperationKind, Plan, Spindle};
+use intuicam_geom::lathe::Zr;
+use intuicam_tooling::MachineProfile;
+use serde::{Deserialize, Serialize};
+
+/// G-code dialect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Dialect {
+    /// Fanuc lathe, G-code system A.
+    Fanuc,
+    /// LinuxCNC (`rs274ngc` interpreter) in lathe mode.
+    LinuxCnc,
+}
+
+impl Dialect {
+    /// The dialect a machine profile's `post` identifier names.
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id.to_ascii_lowercase().as_str() {
+            "fanuc" => Some(Self::Fanuc),
+            "linuxcnc" => Some(Self::LinuxCnc),
+            _ => None,
+        }
+    }
+}
+
+/// Which point of the tool the program moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProgrammedPoint {
+    /// The imaginary tool tip (tools touched off on diameter and face).
+    ImaginaryTip,
+    /// The nose-radius centre (tools set to their centre: LinuxCNC orientation 9).
+    NoseCentre,
+}
+
+/// Post-processor settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PostOptions {
+    /// Program number (`O` word, Fanuc).
+    pub program_number: u32,
+    /// Name written in the header comment.
+    pub program_name: String,
+    /// Write `N` sequence numbers.
+    pub line_numbers: bool,
+    /// Step between sequence numbers.
+    pub line_step: u32,
+    /// Write comments.
+    pub comments: bool,
+    /// Decimals for `X` and `Z` (3 = 1 µm).
+    pub decimals: usize,
+    /// Point the program moves.
+    pub programmed_point: ProgrammedPoint,
+}
+
+impl Default for PostOptions {
+    fn default() -> Self {
+        Self {
+            program_number: 1,
+            program_name: "INTUICAM".into(),
+            line_numbers: false,
+            line_step: 10,
+            comments: true,
+            decimals: 3,
+            programmed_point: ProgrammedPoint::ImaginaryTip,
+        }
+    }
+}
+
+/// A tool as the control must know it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolEntry {
+    /// Tool number.
+    pub number: u32,
+    /// Nose (corner) radius (mm).
+    pub nose_radius: f64,
+    /// LinuxCNC lathe tool orientation (0–9; Fanuc's imaginary tip numbers differ
+    /// with the turret position, so only this geometric one is given).
+    pub orientation: u8,
+    /// Tool name.
+    pub name: String,
+}
+
+/// A posted program.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Program {
+    /// Dialect it was written in.
+    pub dialect: Dialect,
+    /// The G-code.
+    pub text: String,
+    /// Tools used, in order of first use.
+    pub tools: Vec<ToolEntry>,
+}
+
+impl Program {
+    /// A LinuxCNC tool table (`tool.tbl`) for the tools of this program, with zero
+    /// offsets to be touched off on the machine.
+    #[must_use]
+    pub fn linuxcnc_tool_table(&self) -> String {
+        let mut s = String::new();
+        for t in &self.tools {
+            s.push_str(&format!(
+                "T{n} P{n} X0 Z0 D{d} Q{q} ;{name}\n",
+                n = t.number,
+                d = format_number(2.0 * t.nose_radius, 4),
+                q = t.orientation,
+                name = ascii(&t.name)
+            ));
+        }
+        s
+    }
+}
+
+/// LinuxCNC lathe tool orientation of an operation's tool.
+#[must_use]
+pub fn orientation(op: &Operation, point: ProgrammedPoint) -> u8 {
+    if op.kind == OperationKind::Drilling || op.nose_radius <= 0.0 {
+        0
+    } else if point == ProgrammedPoint::NoseCentre {
+        9
+    } else if op.internal {
+        3
+    } else {
+        2
+    }
+}
+
+/// The programmed point for nose-centre position `c` of `op`'s tool (radius `r`, not
+/// diameter), per LinuxCNC's `latheorigin_x`/`latheorigin_z`.
+#[must_use]
+pub fn control_point(op: &Operation, c: Zr, point: ProgrammedPoint) -> Zr {
+    let rn = op.nose_radius;
+    match orientation(op, point) {
+        2 => Zr::new(c.z - rn, c.r - rn),
+        3 => Zr::new(c.z - rn, c.r + rn),
+        _ => c,
+    }
+}
+
+/// Formats a number with at most `decimals` decimals, always with a decimal point
+/// (Fanuc reads `X20` as 20 µm on some controls, `X20.` as 20 mm) and without
+/// trailing zeros: `20.`, `-1.25`, `0.`.
+#[must_use]
+pub fn format_number(v: f64, decimals: usize) -> String {
+    let s = format!("{:.*}", decimals, v);
+    let s = if s.contains('.') {
+        s.trim_end_matches('0').to_string()
+    } else {
+        format!("{s}.")
+    };
+    if s == "-0." {
+        "0.".into()
+    } else {
+        s
+    }
+}
+
+/// Comment text reduced to printable ASCII without parentheses (controls reject
+/// nested parentheses, and Fanuc only takes ISO 646 characters in comments).
+#[must_use]
+pub fn ascii(s: &str) -> String {
+    let mut out = String::new();
+    for ch in s.chars() {
+        match ch {
+            'Ø' | 'ø' | '⌀' => out.push('D'),
+            '°' => out.push_str("deg"),
+            'ε' => out.push('e'),
+            'κ' => out.push('k'),
+            '≤' => out.push_str("<="),
+            '≥' => out.push_str(">="),
+            '×' => out.push('x'),
+            '²' => out.push('2'),
+            'µ' | 'μ' => out.push('u'),
+            '–' | '—' | '→' => out.push('-'),
+            '(' | '[' => out.push('<'),
+            ')' | ']' => out.push('>'),
+            c if c.is_ascii() && !c.is_ascii_control() => out.push(c),
+            _ => out.push('?'),
+        }
+    }
+    out
+}
+
+struct Writer<'a> {
+    out: String,
+    n: u32,
+    opts: &'a PostOptions,
+    dialect: Dialect,
+    pos: Option<Zr>,
+    motion: Option<u8>,
+    feed: Option<f64>,
+}
+
+impl Writer<'_> {
+    fn line(&mut self, words: &str) {
+        if self.opts.line_numbers {
+            self.n += self.opts.line_step;
+            self.out.push_str(&format!("N{} ", self.n));
+        }
+        self.out.push_str(words);
+        self.out.push('\n');
+    }
+
+    fn comment(&mut self, text: &str) {
+        if self.opts.comments {
+            let c = ascii(text);
+            let c = if self.dialect == Dialect::Fanuc {
+                c.to_ascii_uppercase()
+            } else {
+                c
+            };
+            self.out.push_str(&format!("({c})\n"));
+        }
+    }
+
+    /// Rapid (`g` 0) or feed (`g` 1) to programmed point `p`, writing only what
+    /// changes (ISO 6983 modal words).
+    fn motion(&mut self, g: u8, p: Zr, feed: Option<f64>) {
+        let d = self.opts.decimals;
+        let mut words = Vec::new();
+        if self.motion != Some(g) {
+            words.push(format!("G0{g}"));
+        }
+        let x = format_number(2.0 * p.r, d);
+        let z = format_number(p.z, d);
+        let (px, pz) = self.pos.map_or((None, None), |q| {
+            (
+                Some(format_number(2.0 * q.r, d)),
+                Some(format_number(q.z, d)),
+            )
+        });
+        if px.as_deref() != Some(x.as_str()) {
+            words.push(format!("X{x}"));
+        }
+        if pz.as_deref() != Some(z.as_str()) {
+            words.push(format!("Z{z}"));
+        }
+        if let Some(f) = feed {
+            if self.feed.is_none_or(|old| (old - f).abs() > 1e-9) {
+                words.push(format!("F{}", format_number(f, 4)));
+                self.feed = Some(f);
+            }
+        }
+        if words.len() == usize::from(self.motion != Some(g)) && words.len() <= 1 {
+            // nothing moves: skip (a lone G word would only change the mode)
+            return;
+        }
+        self.motion = Some(g);
+        self.pos = Some(p);
+        self.line(&words.join(" "));
+    }
+}
+
+/// Writes the program for `plan` on `machine`.
+#[must_use]
+pub fn post(
+    plan: &Plan,
+    machine: &MachineProfile,
+    dialect: Dialect,
+    opts: &PostOptions,
+) -> Program {
+    let mut w = Writer {
+        out: String::new(),
+        n: 0,
+        opts,
+        dialect,
+        pos: None,
+        motion: None,
+        feed: None,
+    };
+    let mut tools: Vec<ToolEntry> = Vec::new();
+    w.out.push_str("%\n");
+    match dialect {
+        Dialect::Fanuc => {
+            w.out.push_str(&format!(
+                "O{:04} ({})\n",
+                opts.program_number,
+                ascii(&opts.program_name).to_ascii_uppercase()
+            ));
+        }
+        Dialect::LinuxCnc => w.comment(&opts.program_name),
+    }
+    w.comment(&format!("Generated by IntuiCAM for {}", machine.name));
+    w.comment(&format!(
+        "Bar D{} - part length {} - cycle {:.0} s",
+        format_number(2.0 * plan.workpiece.stock_radius, 3),
+        format_number(plan.workpiece.length, 3),
+        plan.cycle_time_s
+    ));
+    w.comment("Work zero on the finished front face, X diameter");
+    match dialect {
+        // mm, XZ plane, no nose radius compensation, rpm mode, feed per revolution
+        Dialect::Fanuc => w.line("G21 G18 G40 G97 G99"),
+        Dialect::LinuxCnc => w.line("G7 G18 G21 G40 G80 G90 G95"),
+    }
+
+    let mut current_tool: Option<u32> = None;
+    for (i, op) in plan.operations.iter().enumerate() {
+        let point = opts.programmed_point;
+        let o = orientation(op, point);
+        if !tools.iter().any(|t| t.number == op.tool_number) {
+            tools.push(ToolEntry {
+                number: op.tool_number,
+                nose_radius: op.nose_radius,
+                orientation: o,
+                name: op.tool_name.clone(),
+            });
+        }
+        w.comment(&format!(
+            "OP{} {} - {} - {}",
+            i + 1,
+            op.kind.label(),
+            op.kind.iso_14649_name(),
+            op.reason
+        ));
+        if current_tool != Some(op.tool_number) {
+            w.comment(&format!(
+                "T{} {} - r{} orientation {}",
+                op.tool_number,
+                op.tool_name,
+                format_number(op.nose_radius, 3),
+                o
+            ));
+            match dialect {
+                Dialect::Fanuc => w.line(&format!("T{0:02}{0:02}", op.tool_number)),
+                Dialect::LinuxCnc => w.line(&format!("T{} M06 G43", op.tool_number)),
+            }
+            current_tool = Some(op.tool_number);
+            w.pos = None; // a new tool: write both axes
+        }
+        match (dialect, op.spindle) {
+            (Dialect::Fanuc, Spindle::ConstantSurfaceSpeed { vc, max_rpm }) => {
+                w.line(&format!("G50 S{:.0}", max_rpm.min(machine.max_rpm)));
+                w.line(&format!("G96 S{vc:.0} M03"));
+            }
+            (Dialect::LinuxCnc, Spindle::ConstantSurfaceSpeed { vc, max_rpm }) => {
+                w.line(&format!(
+                    "G96 D{:.0} S{vc:.0} M03",
+                    max_rpm.min(machine.max_rpm)
+                ));
+            }
+            (_, Spindle::Fixed { rpm }) => w.line(&format!("G97 S{rpm:.0} M03")),
+        }
+        if machine.coolant {
+            w.line("M08");
+        }
+        w.motion(0, control_point(op, op.path.start, point), None);
+        for m in &op.path.moves {
+            let p = control_point(op, m.to, point);
+            match m.kind {
+                MoveKind::Rapid => w.motion(0, p, None),
+                MoveKind::Feed { feed } => w.motion(1, p, Some(feed)),
+            }
+        }
+        if machine.coolant {
+            w.line("M09");
+        }
+    }
+    w.line("M05");
+    w.line(match dialect {
+        Dialect::Fanuc => "M30",
+        Dialect::LinuxCnc => "M02",
+    });
+    w.out.push_str("%\n");
+    Program {
+        dialect,
+        text: w.out,
+        tools,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Reference: ISO 6983-1 word address format with decimal point; Fanuc's rule that a
+    // number without a decimal point is read in least input increments.
+    #[test]
+    fn numbers_always_carry_a_decimal_point() {
+        assert_eq!(format_number(20.0, 3), "20.");
+        assert_eq!(format_number(-1.25, 3), "-1.25");
+        assert_eq!(format_number(0.0004, 3), "0.");
+        assert_eq!(format_number(-0.0004, 3), "0.");
+        assert_eq!(format_number(12.3456, 3), "12.346");
+    }
+
+    #[test]
+    fn comments_are_plain_ascii() {
+        assert_eq!(
+            ascii("Ø10 (κr 95°, εr ≤ 80°)"),
+            "D10 <kr 95deg, er <= 80deg>"
+        );
+    }
+}

@@ -12,8 +12,6 @@ use intuicam_cam::shape::turning_outline;
 use intuicam_cam::simulate::sweep;
 use intuicam_cam::{plan, MoveKind, PlanRequest, Toolpath};
 use intuicam_geom::lathe::Zr;
-use intuicam_geom::mesh::revolve;
-use intuicam_geom::{DVec3, Frame};
 use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary};
 
 const STOCK: &str = "#c9ced6";
@@ -23,30 +21,6 @@ const OBST: &str = "#e8a33d";
 const FEED: &str = "#1b7f3b";
 const RAPID: &str = "#c0392b";
 const LEFT: &str = "#d35400";
-
-fn sample_section() -> Vec<Zr> {
-    // Ø20 shaft with 1×45° chamfer, 3 mm groove, Ø30 collar and a Ø12 blind bore 10 deep
-    // with a 118° drill-point bottom
-    let apex = -10.0 - 6.0 / 59f64.to_radians().tan();
-    let pts = [
-        (apex, 0.0),
-        (-60.0, 0.0),
-        (-60.0, 15.0),
-        (-30.0, 15.0),
-        (-30.0, 10.0),
-        (-24.0, 10.0),
-        (-24.0, 8.5),
-        (-21.0, 8.5),
-        (-21.0, 10.0),
-        (-1.0, 10.0),
-        (0.0, 9.0),
-        (0.0, 6.0),
-        (-10.0, 6.0),
-    ];
-    let mut v: Vec<Zr> = pts.iter().map(|(z, r)| Zr::new(*z, *r)).collect();
-    v.reverse();
-    v
-}
 
 /// Simulates `path` on `material` move by move; returns the material left and the
 /// regions rapid moves would have cut.
@@ -76,12 +50,7 @@ fn main() {
     };
 
     // analysis of a tilted mesh
-    let frame = Frame::from_z(
-        DVec3::new(40.0, 7.0, -3.0),
-        -DVec3::new(1.0, -2.0, 0.5).normalize(),
-        DVec3::X,
-    );
-    let mesh = revolve(&sample_section(), 160, &frame);
+    let mesh = intuicam_cam::samples::collar_shaft_mesh();
     let machine = MachineProfile::generic_fanuc();
     let a = analyze(&mesh, &machine.chuck, &AnalysisOptions::default()).expect("analysis");
     let material = builtin_material("c45").expect("material");

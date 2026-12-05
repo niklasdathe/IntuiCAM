@@ -1,0 +1,19 @@
+[package]
+name = "intuicam-post"
+description = "G-code post-processors (ISO 6983 / DIN 66025; Fanuc and LinuxCNC dialects) for IntuiCAM lathe plans."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+intuicam-geom.workspace = true
+intuicam-tooling.workspace = true
+intuicam-cam.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+intuicam-analysis.workspace = true
+serde_json.workspace = true

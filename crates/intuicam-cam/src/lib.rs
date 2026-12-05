@@ -11,6 +11,7 @@ pub mod ops;
 pub mod path;
 pub mod plan;
 pub mod render;
+pub mod samples;
 pub mod shape;
 pub mod simulate;
 pub mod workpiece;

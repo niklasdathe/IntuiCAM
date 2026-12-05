@@ -177,6 +177,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "intuicam-post"
+version = "0.1.0"
+dependencies = [
+ "intuicam-analysis",
+ "intuicam-cam",
+ "intuicam-geom",
+ "intuicam-tooling",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "intuicam-tooling"
 version = "0.1.0"
 dependencies = [
