@@ -359,21 +359,7 @@ pub fn it_tolerance(grade: u8, nominal: f64) -> Option<f64> {
     v.is_finite().then_some(v / 1000.0)
 }
 
-/// Limit deviations (mm) of the tolerance classes that need no fundamental-deviation
-/// table: `h` shafts (es = 0), `H` holes (EI = 0) and `js`/`JS` (±IT/2), as
-/// `(lower, upper)`. Other letters are not yet supported.
-///
-/// Reference: DIN EN ISO 286-1:2019-09, 4.1.2 and Tables 2–4 (columns H, h, JS, js).
-#[must_use]
-pub fn limit_deviations(letter: &str, grade: u8, nominal: f64) -> Option<(f64, f64)> {
-    let it = it_tolerance(grade, nominal)?;
-    match letter {
-        "h" => Some((-it, 0.0)),
-        "H" => Some((0.0, it)),
-        "js" | "JS" => Some((-it / 2.0, it / 2.0)),
-        _ => None,
-    }
-}
+pub use crate::fits::limit_deviations;
 
 /// Ra (µm) of the ISO 1302 roughness grade number `N<grade>` (1–12): N7 = 1.6 µm.
 #[must_use]
