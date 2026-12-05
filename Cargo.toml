@@ -36,7 +36,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 log = "0.4"
-geo = "0.34"
+geo = { version = "0.34", default-features = false }
 bytemuck = { version = "1", features = ["derive"] }
 
 # UI / rendering
