@@ -80,18 +80,18 @@ pub struct Tool {
 /// The planning-relevant geometry of a tool, decoded from its [`ToolKind`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CuttingGeometry {
-    /// Nose (corner) radius (mm).
+    /// Corner (nose) radius rε (ISO 3002-1; `RE` in ISO 13399), mm.
     pub nose_radius: f64,
-    /// Direction of the leading cutting edge from the tip, as an angle from `+z`
-    /// (degrees). `180 - κr` for turning tools.
-    pub lead_angle_deg: f64,
-    /// Direction of the trailing edge from the tip, from `+z` (degrees). The tool can
-    /// descend (follow a profile whose radius falls towards `-z`) at slopes up to this
-    /// angle less a clearance.
-    pub trail_angle_deg: f64,
-    /// Length of the cutting edges drawn in the outline (mm).
+    /// Tool cutting edge angle κr (ISO 3002-1; `KAPR` in ISO 13399), degrees: the angle
+    /// between the major cutting edge and the feed direction (`-z` for longitudinal
+    /// turning towards the chuck).
+    pub entering_angle_deg: f64,
+    /// Tool included angle εr (ISO 3002-1; `EPSR` in ISO 13399), degrees: the angle
+    /// between the major and minor cutting edges.
+    pub included_angle_deg: f64,
+    /// Cutting edge length (`L` in ISO 13399), mm.
     pub edge_length: f64,
-    /// Width for grooving and parting tools (mm), `0` otherwise.
+    /// Cutting width (`CW` in ISO 13399) of grooving and parting tools, mm; 0 otherwise.
     pub width: f64,
     /// `true` for internal tools.
     pub internal: bool,
@@ -116,12 +116,10 @@ impl Tool {
             } => {
                 let i = InsertSpec::parse(insert)?;
                 let h = HolderSpec::parse(holder)?;
-                let lead = 180.0 - h.approach_deg;
-                let trail = lead - i.shape.included_angle_deg().min(180.0);
                 CuttingGeometry {
                     nose_radius: i.nose_radius,
-                    lead_angle_deg: lead,
-                    trail_angle_deg: trail,
+                    entering_angle_deg: h.entering_angle_deg,
+                    included_angle_deg: i.shape.included_angle_deg().min(180.0),
                     edge_length: i.edge_length,
                     width: 0.0,
                     internal: *internal,
@@ -134,16 +132,16 @@ impl Tool {
                 internal,
             } => CuttingGeometry {
                 nose_radius: *corner_radius,
-                lead_angle_deg: 90.0,
-                trail_angle_deg: 90.0,
+                entering_angle_deg: 90.0,
+                included_angle_deg: 0.0,
                 edge_length: *max_depth,
                 width: *width,
                 internal: *internal,
             },
             ToolKind::Parting { width, max_depth } => CuttingGeometry {
                 nose_radius: 0.1,
-                lead_angle_deg: 90.0,
-                trail_angle_deg: 90.0,
+                entering_angle_deg: 90.0,
+                included_angle_deg: 0.0,
                 edge_length: *max_depth,
                 width: *width,
                 internal: false,
@@ -156,8 +154,8 @@ impl Tool {
                 let half = profile_angle_deg / 2.0;
                 CuttingGeometry {
                     nose_radius: 0.05,
-                    lead_angle_deg: 90.0 + half,
-                    trail_angle_deg: 90.0 - half,
+                    entering_angle_deg: 90.0 - half,
+                    included_angle_deg: *profile_angle_deg,
                     edge_length: 3.0,
                     width: 0.0,
                     internal: *internal,
@@ -169,8 +167,8 @@ impl Tool {
                 ..
             } => CuttingGeometry {
                 nose_radius: 0.0,
-                lead_angle_deg: 180.0 - point_angle_deg / 2.0,
-                trail_angle_deg: 0.0,
+                entering_angle_deg: point_angle_deg / 2.0,
+                included_angle_deg: 180.0 - point_angle_deg / 2.0,
                 edge_length: diameter / 2.0,
                 width: *diameter,
                 internal: false,
@@ -212,18 +210,37 @@ impl Tool {
 }
 
 impl CuttingGeometry {
+    /// Minor (trailing) cutting edge angle κr' = 180° − κr − εr (ISO 3002-1), degrees.
+    #[must_use]
+    pub fn minor_entering_angle_deg(&self) -> f64 {
+        180.0 - self.entering_angle_deg - self.included_angle_deg
+    }
+
+    /// Direction of the major cutting edge from the tip, as an angle from `+z` in the
+    /// (z, r) half-plane: `180° − κr`.
+    #[must_use]
+    pub fn lead_direction_deg(&self) -> f64 {
+        180.0 - self.entering_angle_deg
+    }
+
+    /// Direction of the minor cutting edge from the tip, from `+z`: equal to κr'.
+    #[must_use]
+    pub fn trail_direction_deg(&self) -> f64 {
+        self.minor_entering_angle_deg()
+    }
+
     /// Steepest descent (degrees below `-z`) the tool can follow without its trailing
     /// edge rubbing: profiles falling faster need another tool or direction.
     #[must_use]
     pub fn max_descent_deg(&self) -> f64 {
-        (self.trail_angle_deg - TRAIL_CLEARANCE_DEG).max(0.0)
+        (self.minor_entering_angle_deg() - TRAIL_CLEARANCE_DEG).max(0.0)
     }
 
     /// Steepest ascent (degrees above `-z`) the leading edge can climb, e.g. 90 for a
     /// tool that can face up a square shoulder.
     #[must_use]
     pub fn max_ascent_deg(&self) -> f64 {
-        (180.0 - self.lead_angle_deg).min(90.0)
+        self.entering_angle_deg.min(90.0)
     }
 
     /// Closed outline of the cutting part relative to the nose centre, in the
@@ -232,7 +249,7 @@ impl CuttingGeometry {
     #[must_use]
     pub fn outline(&self) -> Vec<Zr> {
         let rn = self.nose_radius.max(0.0);
-        if self.width > 0.0 && (self.lead_angle_deg - 90.0).abs() < 1e-9 {
+        if self.width > 0.0 && (self.entering_angle_deg - 90.0).abs() < 1e-9 {
             // Blade: a rectangle `width` wide with rounded bottom corners, nose centre at
             // the leading (−z) corner.
             let w = self.width;
@@ -243,8 +260,8 @@ impl CuttingGeometry {
             pts.push(Zr::new(-rn, h));
             return pts;
         }
-        let lead = self.lead_angle_deg.to_radians();
-        let trail = self.trail_angle_deg.to_radians();
+        let lead = self.lead_direction_deg().to_radians();
+        let trail = self.trail_direction_deg().to_radians();
         let l = self.edge_length.max(rn * 2.0 + 0.5);
         // The nose arc spans the outward normals between the two edges.
         let n_lead = lead + std::f64::consts::FRAC_PI_2;
@@ -300,7 +317,10 @@ mod tests {
     #[test]
     fn rough_tool_cannot_plunge_profile_tool_can() {
         let rough = turning("CNMG 120408", "PCLNR 2525M12").geometry().unwrap();
-        assert!((rough.lead_angle_deg - 85.0).abs() < 1e-9);
+        // Reference: ISO 5608 style L → κr = 95°; ISO 1832 shape C → εr = 80°;
+        // ISO 3002-1 κr' = 180 − 95 − 80 = 5°.
+        assert!((rough.entering_angle_deg - 95.0).abs() < 1e-9);
+        assert!((rough.minor_entering_angle_deg() - 5.0).abs() < 1e-9);
         assert!(rough.max_descent_deg() < 5.0);
         assert!((rough.max_ascent_deg() - 90.0).abs() < 1e-9);
         let finish = turning("VBMT 160404", "SVJBR 2525M16").geometry().unwrap();

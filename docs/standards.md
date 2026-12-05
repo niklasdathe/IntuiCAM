@@ -1,0 +1,26 @@
+# Standards map
+
+Which standard governs which part of IntuiCAM. ✔ = followed in code, ○ = planned.
+
+| Topic | Standard | Where | |
+|---|---|---|---|
+| Machine axes and directions | ISO 841:2001 / DIN 66217 | lathe frame, `intuicam-geom` | ✔ |
+| Tool angles (κr, εr, κr', rε) | ISO 3002-1 | `intuicam-tooling::tool` | ✔ |
+| Cutting-tool data symbols (`KAPR`, `EPSR`, `RE`, `L`, `CW`) | ISO 13399 | tool library fields | ✔ names; ○ full ISO 13399 / GTC exchange |
+| Indexable insert designation | ISO 1832 | `iso.rs` | ✔ |
+| Toolholder designation | ISO 5608 | `iso.rs` | ✔ |
+| Boring bar designation | ISO 6261 | `iso.rs` | ○ |
+| Workpiece material groups | ISO 513 | `material.rs` | ✔ |
+| Material names / numbers | EN 10027-1/-2, EN 573-3 (Al), EN 1982/12164 (Cu) | `material.rs` | ✔ |
+| Bar stock sizes | EN 10060 (hot rolled), EN 10278 (bright) | `stock.rs` | ✔ partly verified |
+| General tolerances | ISO 2768-1 | `tolerance.rs`, `Quality` | ✔ |
+| Limits and fits, IT grades | ISO 286-1/-2 | `tolerance.rs` | ✔ IT5–IT11 |
+| Surface texture | ISO 21920-1/-2 (Ra), ISO 1302 N-grades | `tolerance.rs`, `Quality` | ✔ |
+| Turning features, workingsteps | ISO 14649-12 (STEP-NC) | `intuicam-analysis::features`, planner | ✔ names; ○ workingsteps |
+| Turning tools in STEP-NC | ISO 14649-121 | tool library export | ○ |
+| Undercuts | DIN 509 (forms E, F) | feature recognition | ○ |
+| Thread run-outs / undercuts | DIN 76-1 | feature recognition, threading | ○ |
+| Metric threads | ISO 68-1 (profile), ISO 261 (pitches), ISO 965-1 (tolerances) | threading | ○ |
+| Centre holes | ISO 6411 / DIN 332 | drilling | ○ |
+| G-code | ISO 6983-1 / DIN 66025 | `intuicam-post` | ○ |
+| CAD exchange | ISO 10303-21 (Part 21), AP203/AP214/AP242 | `intuicam-io` via solidcore-step | ○ |

@@ -7,9 +7,13 @@ Each algorithm and data table and the authority its tests are checked against.
 | Insert codes (`iso.rs`) | ISO 1832:2017 designation examples, manufacturer catalogue codes | in tests |
 | Holder codes (`iso.rs`) | ISO 5608:2012 style letters and approach angles | in tests |
 | Material groups / `kc1.1`, `mc` | ISO 513:2012; Kienzle law per Sandvik formula sheet | law in tests; **table values unverified**: check against Sandvik CMC, ISCAR "Materials group" table or König–Klocke |
-| Theoretical roughness | `Ra ≈ f²/(32·rε)` (Shaw, *Metal Cutting Principles*; ISO 4287 Ra definition) | in tests |
+| Theoretical roughness | `Ra ≈ f²/(32·rε)` (Sandvik formula sheet; Shaw, *Metal Cutting Principles*; Ra per ISO 21920-2) | in tests |
 | Cutting power, chip thickness, spindle speed | Sandvik turning formulas: `Pc = vc·ap·fn·kc/60000`, `hm = fn·sin κr`, `n = 1000·vc/(π·D)` | in tests |
 | Revolved meshes, volumes | Pappus–Guldinus theorem, closed form | in tests |
+| Tool angles (`tool.rs`) | ISO 3002-1 κr, εr, κr' with ISO 5608 / ISO 1832 letter values | in tests |
+| General tolerances | ISO 2768-1 Tables 1–2 | in tests |
+| IT grades | ISO 286-1 Table 1, cross-checked against its tolerance-factor formula | in tests |
+| Roughness grades | ISO 1302 N1–N12 | in tests |
 | Bar diameters (`stock.rs`) | EN 10060:2003 Table 1 | 10–19 and 110–165 mm checked against an excerpt; **rest unverified** |
 | Feature recognition | ISO 14649-12 entity names; analytic construction drawings | in tests |
 | Profile extraction | analytic sections revolved to meshes; later: STEP files from NIST CAx-IF / ISO 10303 test suites | partial |

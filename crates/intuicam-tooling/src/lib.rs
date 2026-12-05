@@ -18,10 +18,12 @@ pub mod iso;
 pub mod library;
 pub mod machine;
 pub mod material;
+pub mod tolerance;
 pub mod tool;
 
 pub use cutting::{recommend, CuttingData, CuttingRequest, OperationClass, Quality};
 pub use library::ToolLibrary;
 pub use machine::MachineProfile;
 pub use material::{builtin_material, builtin_materials, IsoGroup, Material};
+pub use tolerance::GeneralTolerance;
 pub use tool::{CuttingGeometry, Tool, ToolKind};
