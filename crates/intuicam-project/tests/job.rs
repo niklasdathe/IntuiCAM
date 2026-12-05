@@ -228,3 +228,87 @@ fn a_critical_finding_blocks_release() {
     );
     assert!(!clean.text.lines().any(|l| l == "M00"));
 }
+
+/// Every job reads its program back. A plan whose own findings are clean but whose
+/// toolpath was changed afterwards (as a faulty post or a hand edit would) must be
+/// caught on the program as written: refused, or released with the findings and `M00`.
+/// Reference: closed form. The finishing nose, a circle of radius `rε` whose centre is
+/// fed along the Ø20 cylinder at `r = 10 − d + rε`, reaches exactly `d` into it;
+/// ISO 6983-1 for `M00`.
+#[test]
+fn every_job_reads_its_program_back() {
+    use intuicam_cam::{MoveKind, OperationKind};
+    use intuicam_geom::lathe::Zr;
+    use intuicam_project::{post_checked, read_back};
+    use intuicam_tooling::MachineProfile;
+
+    let mut j = job();
+    let clean = j.readback().unwrap().clone();
+    assert!(clean.findings.is_empty(), "{:?}", clean.findings);
+    assert!(clean.motions > 50);
+    let mut p = j.plan().unwrap().clone();
+    let machine = MachineProfile::bench_linuxcnc();
+    let program = intuicam_post::post(&p, &machine, Dialect::LinuxCnc, &Default::default());
+    assert!(read_back(&p, &program, &machine, 0.0035)
+        .findings
+        .is_empty());
+
+    // the longest stretch of the section on the Ø20 cylinder
+    let s = &p.workpiece.section;
+    let (a, b) = s
+        .iter()
+        .zip(s.iter().cycle().skip(1))
+        .filter(|(a, b)| (a.r - 10.0).abs() < 1e-3 && (b.r - 10.0).abs() < 1e-3)
+        .max_by(|x, y| (x.0.z - x.1.z).abs().total_cmp(&(y.0.z - y.1.z).abs()))
+        .expect("a Ø20 cylinder");
+    let (z_hi, z_lo) = (a.z.max(b.z), a.z.min(b.z));
+    let op = p
+        .operations
+        .iter_mut()
+        .find(|o| o.kind == OperationKind::FinishTurning)
+        .expect("external finishing");
+    let (re, d) = (op.nose_radius, 0.2);
+    let feed = op
+        .path
+        .moves
+        .iter()
+        .find_map(|m| match m.kind {
+            MoveKind::Feed { feed } => Some(feed),
+            _ => None,
+        })
+        .unwrap();
+    let r = 10.0 - d + re;
+    let (z0, z1) = (z_hi - 1.5, z_lo + 1.5);
+    op.path.rapid(Zr::new(op.path.end().z, 30.0));
+    op.path.rapid(Zr::new(z0, 30.0));
+    op.path.rapid(Zr::new(z0, 12.0));
+    op.path.feed(Zr::new(z0, r), feed);
+    op.path.feed(Zr::new(z1, r), feed);
+    op.path.feed(Zr::new(z1, 30.0), feed);
+    assert!(p.warnings.iter().all(|f| !f.is_critical()));
+
+    let report = read_back(
+        &p,
+        &intuicam_post::post(&p, &machine, Dialect::LinuxCnc, &Default::default()),
+        &machine,
+        0.0035,
+    );
+    let v = report.verification.as_ref().expect("read back");
+    assert!((v.gouge_depth - d).abs() < 1e-3, "{}", v.gouge_depth);
+    assert!(report.findings.iter().any(|f| f.is_critical()));
+
+    for dialect in [Dialect::LinuxCnc, Dialect::Fanuc] {
+        match post_checked(&p, &machine, dialect, &Default::default(), &[], false) {
+            Err(JobError::NotReleased(f)) => {
+                assert!(f.iter().any(|f| f.contains("posted program")), "{f:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+        let (program, readback) =
+            post_checked(&p, &machine, dialect, &Default::default(), &[], true).unwrap();
+        assert!(readback.findings.iter().any(|f| f.is_critical()));
+        assert!(program.text.lines().any(|l| l == "M00"), "{}", program.text);
+        let upper = program.text.to_uppercase();
+        assert!(upper.contains("(CRITICAL: POSTED PROGRAM"), "{upper}");
+    }
+}

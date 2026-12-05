@@ -440,7 +440,8 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             format!("{reason}; {}", fits.join(", "))
         }
     };
-    let wp = Workpiece::new(&profile, req.stock, parting_width);
+    let mut wp = Workpiece::new(&profile, req.stock, parting_width);
+    wp.place_chuck(&req.machine.chuck);
     let d_stock = 2.0 * wp.stock_radius;
     let rapid = req.machine.rapid_rate;
     let mut operations: Vec<Operation> = Vec::new();
@@ -1209,6 +1210,11 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
         &cuts,
     );
     warnings.extend(simulation_findings(&verification, "simulation"));
+    warnings.extend(tool_changer_findings(
+        &operations,
+        &req.machine.tool_changer,
+    ));
+    warnings.extend(machine_findings(&wp, req.machine));
     let mut cycle = 0.0;
     let mut last: Option<&str> = None;
     for o in &operations {
@@ -1243,6 +1249,63 @@ fn protected_part(wp: &Workpiece, zones: &[[f64; 4]]) -> MultiPolygon<f64> {
 /// tessellation of the model, not the toolpath.
 pub const COLLISION_DEPTH: f64 = MODEL_TOL;
 
+/// Whether the bar fits the machine: larger than the largest turning diameter it
+/// would hit the bed or the slides, larger than the chuck opens it cannot be held.
+#[must_use]
+pub fn machine_findings(wp: &Workpiece, machine: &MachineProfile) -> Vec<Finding> {
+    let d = 2.0 * wp.stock_radius;
+    let mut out = Vec::new();
+    if d > machine.max_turning_diameter + 1e-9 {
+        out.push(Finding::critical(format!(
+            "the Ø{d:.1} bar is larger than the {}'s largest turning diameter, Ø{:.2}",
+            machine.name, machine.max_turning_diameter
+        )));
+    }
+    if d > machine.chuck.max_grip_diameter + 1e-9 {
+        out.push(Finding::critical(format!(
+            "the Ø{d:.1} bar is larger than the chuck grips, Ø{:.1}",
+            machine.chuck.max_grip_diameter
+        )));
+    }
+    out
+}
+
+/// What the tool changer means for the plan: more tools than it holds is incomplete
+/// (the operator must reload during the program); a toolpost changed by hand stops the
+/// program at every change. Tool numbers are the library's (the crib's), not stations:
+/// which station holds which tool is set up on the machine.
+#[must_use]
+pub fn tool_changer_findings(
+    operations: &[Operation],
+    changer: &intuicam_tooling::ToolChanger,
+) -> Vec<Finding> {
+    let mut tools: Vec<u32> = operations.iter().map(|o| o.tool_number).collect();
+    tools.sort_unstable();
+    tools.dedup();
+    let mut out = Vec::new();
+    let held = changer.stations();
+    #[allow(clippy::cast_possible_truncation)]
+    let used = tools.len() as u32;
+    if used > held {
+        out.push(Finding::incomplete(format!(
+            "the plan uses {used} tools, the {} holds {held}: reload tools during the program",
+            changer.label()
+        )));
+    }
+    if !changer.automatic() {
+        let changes = operations
+            .windows(2)
+            .filter(|w| w[0].tool_number != w[1].tool_number)
+            .count()
+            + usize::from(!operations.is_empty());
+        out.push(Finding::info(format!(
+            "{} stops the program {changes} times for the operator to change tools",
+            changer.label()
+        )));
+    }
+    out
+}
+
 /// The critical findings of a simulation, the `source` naming what was simulated (the
 /// plan's toolpaths, the posted program read back).
 #[must_use]
@@ -1270,12 +1333,31 @@ impl Plan {
     /// read back.
     #[must_use]
     pub fn simulate(&self, cuts: &[(Vec<Zr>, Toolpath)]) -> Verification {
+        self.simulate_material(cuts).0
+    }
+
+    /// [`Plan::simulate`], with the material left standing after the cuts.
+    #[must_use]
+    pub fn simulate_material(
+        &self,
+        cuts: &[(Vec<Zr>, Toolpath)],
+    ) -> (Verification, MultiPolygon<f64>) {
         verify(
             &self.workpiece.stock(),
             &protected_part(&self.workpiece, &self.thread_zones),
             &self.workpiece.keep_after_turning(),
             cuts,
         )
-        .0
+    }
+
+    /// The material the plan's own operations leave standing.
+    #[must_use]
+    pub fn remaining_material(&self) -> MultiPolygon<f64> {
+        let cuts: Vec<(Vec<Zr>, Toolpath)> = self
+            .operations
+            .iter()
+            .map(|o| (o.outline.clone(), o.path.clone()))
+            .collect();
+        self.simulate_material(&cuts).1
     }
 }

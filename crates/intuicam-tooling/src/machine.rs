@@ -1,6 +1,95 @@
 //! Lathe profiles: what the machine can do, configured once.
+//!
+//! Axes per ISO 841 / DIN 66217: `Z` along the spindle, `X` radial. A value no
+//! published source could be checked for is marked **unverified** where it is set.
 
+use intuicam_geom::lathe::Zr;
 use serde::{Deserialize, Serialize};
+
+/// The axis a turret indexes about, relative to the machine axes (ISO 841).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IndexAxis {
+    /// Parallel to `Z`: a disc or drum turret, tools on its face and rim (slant-bed
+    /// lathes, the Haas Desktop Lathe).
+    ParallelToZ,
+    /// Perpendicular to `X` and `Z`: a toolpost-style turret on the cross slide, as on
+    /// bench lathes.
+    Perpendicular,
+}
+
+/// How the lathe holds its tools and changes them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ToolChanger {
+    /// An indexing turret: the program changes tools (`T`, LinuxCNC `M6`).
+    Turret {
+        /// Stations.
+        stations: u32,
+        /// The axis it indexes about.
+        index_axis: IndexAxis,
+    },
+    /// A toolpost the operator indexes or reloads by hand: a four-way post
+    /// (`positions: 4`), or a block holding one tool (`positions: 1`). Every tool
+    /// change stops the program for the operator.
+    Toolpost {
+        /// Tools held at once.
+        positions: u32,
+    },
+    /// A gang plate: tools side by side on the cross slide, changed by moving to them.
+    Gang {
+        /// Tool slots.
+        slots: u32,
+    },
+}
+
+impl Default for ToolChanger {
+    /// An eight-station turret, the standard configuration.
+    fn default() -> Self {
+        Self::Turret {
+            stations: 8,
+            index_axis: IndexAxis::Perpendicular,
+        }
+    }
+}
+
+impl ToolChanger {
+    /// Tools held at once.
+    #[must_use]
+    pub fn stations(&self) -> u32 {
+        match *self {
+            Self::Turret { stations, .. } => stations,
+            Self::Toolpost { positions } => positions,
+            Self::Gang { slots } => slots,
+        }
+    }
+
+    /// `true` when the program changes tools without the operator.
+    #[must_use]
+    pub fn automatic(&self) -> bool {
+        !matches!(self, Self::Toolpost { .. })
+    }
+
+    /// Display text: "6-station turret", "1-position toolpost", "5-slot gang plate".
+    #[must_use]
+    pub fn label(&self) -> String {
+        match *self {
+            Self::Turret { stations, .. } => format!("{stations}-station turret"),
+            Self::Toolpost { positions } => {
+                format!("{positions}-position toolpost (manual change)")
+            }
+            Self::Gang { slots } => format!("{slots}-slot gang plate"),
+        }
+    }
+}
+
+/// Strokes of the slides (mm): `x` radial, `z` along the spindle (ISO 841).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Travel {
+    /// Cross-slide stroke (mm, radial).
+    pub x: f64,
+    /// Carriage stroke (mm, along the spindle).
+    pub z: f64,
+}
 
 /// Work-holding chuck.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -13,6 +102,22 @@ pub struct Chuck {
     pub grip_length: f64,
     /// Axial distance kept between the jaws and any tool (mm).
     pub jaw_clearance: f64,
+    /// The chuck body's radial projection (ISO 841 half-plane `(z, r)`): a closed
+    /// polygon, `z = 0` at the jaws' front face, `z < 0` towards the spindle. Empty
+    /// when unknown; a block 40 mm deep reaching 30 mm above the bar then stands for
+    /// the chuck.
+    #[serde(default)]
+    pub body: Vec<Zr>,
+    /// One jaw's radial projection as a closed polygon, `z = 0` at its front face and
+    /// `r = 0` at its gripping face: placed at the bar's radius when it grips. Empty
+    /// when unknown.
+    #[serde(default)]
+    pub jaw: Vec<Zr>,
+}
+
+/// A polygon from `(z, r)` pairs.
+fn poly(pts: &[(f64, f64)]) -> Vec<Zr> {
+    pts.iter().map(|&(z, r)| Zr::new(z, r)).collect()
 }
 
 /// A lathe.
@@ -38,8 +143,12 @@ pub struct MachineProfile {
     pub max_feed_rate: f64,
     /// Time for one tool change (s).
     pub tool_change_time: f64,
-    /// Number of turret stations.
-    pub turret_stations: u32,
+    /// How tools are held and changed (a turret unless configured otherwise).
+    #[serde(default)]
+    pub tool_changer: ToolChanger,
+    /// Slide strokes, when known.
+    #[serde(default)]
+    pub travel: Option<Travel>,
     /// Chuck.
     pub chuck: Chuck,
     /// Identifier of the post-processor that writes this machine's G-code.
@@ -63,12 +172,18 @@ impl MachineProfile {
             rapid_rate: 20000.0,
             max_feed_rate: 5000.0,
             tool_change_time: 1.5,
-            turret_stations: 12,
+            tool_changer: ToolChanger::Turret {
+                stations: 12,
+                index_axis: IndexAxis::ParallelToZ,
+            },
+            travel: None,
             chuck: Chuck {
                 min_grip_diameter: 8.0,
                 max_grip_diameter: 200.0,
                 grip_length: 15.0,
                 jaw_clearance: 3.0,
+                body: Vec::new(),
+                jaw: Vec::new(),
             },
             post: "fanuc".into(),
             coolant: true,
@@ -89,22 +204,158 @@ impl MachineProfile {
             rapid_rate: 3000.0,
             max_feed_rate: 1500.0,
             tool_change_time: 5.0,
-            turret_stations: 8,
+            tool_changer: ToolChanger::default(),
+            travel: None,
             chuck: Chuck {
                 min_grip_diameter: 3.0,
                 max_grip_diameter: 100.0,
                 grip_length: 12.0,
                 jaw_clearance: 3.0,
+                body: Vec::new(),
+                jaw: Vec::new(),
             },
             post: "linuxcnc".into(),
             coolant: false,
         }
     }
 
+    /// The Haas Desktop Lathe, a benchtop teaching lathe for plastics, wax and soft
+    /// metals, with a six-station drum turret (three OD, three ID stations).
+    ///
+    /// Sources: Haas's published specification table (as summarised by a web search
+    /// on 2026-12-05; the pages themselves could not be read from here, so every value
+    /// from it is **unverified**), and Haas's machine model `10000261263 Desktop lathe
+    /// Master Assembly` (STEP AP203, 2024-04-19), measured with two independent STEP
+    /// readers (see `tests/reference/machines/SOURCE.md`).
+    #[must_use]
+    pub fn haas_desktop_lathe() -> Self {
+        Self {
+            id: "haas-desktop-lathe".into(),
+            name: "Haas Desktop Lathe".into(),
+            // 3000 rpm, 1.5 hp: unverified
+            max_rpm: 3000.0,
+            spindle_power_kw: 1.1,
+            // 0.75 in largest cutting diameter: unverified
+            max_turning_diameter: 19.05,
+            // the Z travel, 2.75 in: unverified
+            max_turning_length: 69.85,
+            // the chuck's through hole in the model: Ø10.0
+            spindle_bore: 10.0,
+            // not published where it could be read: unverified
+            rapid_rate: 2500.0,
+            max_feed_rate: 1000.0,
+            tool_change_time: 2.0,
+            tool_changer: ToolChanger::Turret {
+                stations: 6,
+                // the model's drum indexes about an axis parallel to the spindle, at
+                // the spindle's height
+                index_axis: IndexAxis::ParallelToZ,
+            },
+            // 2.70 in × 2.75 in: unverified
+            travel: Some(Travel { x: 68.58, z: 69.85 }),
+            // 2.5 in three-jaw chuck; body Ø66.55 in the model. Grip range: unverified.
+            chuck: Chuck {
+                min_grip_diameter: 2.0,
+                max_grip_diameter: 50.0,
+                grip_length: 8.0,
+                jaw_clearance: 2.0,
+                body: Self::haas_chuck_body(),
+                jaw: Self::haas_chuck_jaw(),
+            },
+            // Haas controls read Fanuc-style ISO 6983 G-code (system A): unverified
+            post: "fanuc".into(),
+            coolant: false,
+        }
+    }
+
+    /// ModuLathe v2, the open-source concrete-bed lathe by Maxim Kachurovskiy (MIT):
+    /// 125 mm chuck, MT5 spindle with a 38 mm through hole, 136 mm cross-slide travel,
+    /// 300 mm largest turning diameter, 800 mm bed with 600 mm rails, 1.1 kW spindle
+    /// motor. Tools sit in a 60 mm tool-holder block that holds one tool, changed by
+    /// hand.
+    ///
+    /// Source: `github.com/kachurovskiy/modulathe`, `v2/README.md` and the FreeCAD
+    /// assembly `v2/freecad/Assembly.FCStd` (see `tests/reference/machines/SOURCE.md`).
+    /// Spindle speed and feed rates are not published: **unverified**.
+    #[must_use]
+    pub fn modulathe_v2() -> Self {
+        Self {
+            id: "modulathe-v2".into(),
+            name: "ModuLathe v2".into(),
+            // not published: unverified
+            max_rpm: 2000.0,
+            // Motor1100w in the assembly
+            spindle_power_kw: 1.1,
+            max_turning_diameter: 300.0,
+            // Z stroke from the assembly: 600 mm rails less the carriage block
+            max_turning_length: 400.0,
+            spindle_bore: 38.0,
+            // NEMA 23 on 5 mm and 4 mm lead ball screws: unverified
+            rapid_rate: 3000.0,
+            max_feed_rate: 1500.0,
+            // the operator swaps the tool
+            tool_change_time: 60.0,
+            tool_changer: ToolChanger::Toolpost { positions: 1 },
+            // 136 mm cross slide; Z: unverified
+            travel: Some(Travel { x: 136.0, z: 400.0 }),
+            // Sanou 125 mm three-jaw chuck. Grip range: unverified.
+            chuck: Chuck {
+                min_grip_diameter: 3.0,
+                max_grip_diameter: 100.0,
+                grip_length: 12.0,
+                jaw_clearance: 3.0,
+                body: Vec::new(),
+                jaw: Vec::new(),
+            },
+            // run from a PC: LinuxCNC
+            post: "linuxcnc".into(),
+            coolant: false,
+        }
+    }
+
+    /// The Haas Desktop Lathe's chuck body, the radial projection of the solid in
+    /// Haas's model, stepped outward to whole 0.01 mm (a conservative envelope): Ø66.55
+    /// from 14 mm behind the jaw faces to 37 mm, a Ø30 boss behind it to 47.5 mm.
+    /// Measured with Open CASCADE and IntuiCAM's reader alike
+    /// (`tests/reference/SOURCE.md`).
+    #[must_use]
+    pub fn haas_chuck_body() -> Vec<Zr> {
+        poly(&[
+            (-47.5, 0.0),
+            (-13.95, 0.0),
+            (-13.95, 33.28),
+            (-37.0, 33.28),
+            (-37.0, 15.0),
+            (-47.5, 15.0),
+        ])
+    }
+
+    /// One jaw of the Haas Desktop Lathe's chuck, above its gripping face, stepped
+    /// outward like the body: 10.06 mm high over its front 4 mm, 17.55 mm to 5 mm back,
+    /// 18.0 mm back to the body's face.
+    #[must_use]
+    pub fn haas_chuck_jaw() -> Vec<Zr> {
+        poly(&[
+            (-13.95, 0.0),
+            (0.0, 0.0),
+            (0.0, 10.06),
+            (-4.0, 10.06),
+            (-4.0, 17.55),
+            (-5.0, 17.55),
+            (-5.0, 18.0),
+            (-13.95, 18.0),
+        ])
+    }
+
     /// The built-in profiles.
     #[must_use]
     pub fn builtin() -> Vec<Self> {
-        vec![Self::generic_fanuc(), Self::bench_linuxcnc()]
+        vec![
+            Self::generic_fanuc(),
+            Self::bench_linuxcnc(),
+            Self::haas_desktop_lathe(),
+            Self::modulathe_v2(),
+        ]
     }
 
     /// Spindle speed (rpm) for cutting speed `vc` (m/min) at `diameter` (mm), limited to
@@ -122,6 +373,51 @@ mod tests {
 
     // Reference: n = 1000·vc / (π·D) (Sandvik formula sheet): 200 m/min on Ø50 is
     // 1273.24 rpm.
+    // No outside reference: a regression test of the stored form. A profile saved
+    // before the tool changer existed (with `turret_stations`) still opens, with the
+    // standard turret; every changer survives a JSON round trip.
+    #[test]
+    fn tool_changer_is_stored_and_old_profiles_open() {
+        let mut v = serde_json::to_value(MachineProfile::bench_linuxcnc()).unwrap();
+        let o = v.as_object_mut().unwrap();
+        o.remove("tool_changer");
+        o.remove("travel");
+        o.insert("turret_stations".into(), 8.into());
+        let old: MachineProfile = serde_json::from_value(v).unwrap();
+        assert_eq!(old.tool_changer, ToolChanger::default());
+        assert_eq!(old.travel, None);
+        for m in MachineProfile::builtin() {
+            let back: MachineProfile =
+                serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+            assert_eq!(back, m);
+        }
+        assert!(MachineProfile::haas_desktop_lathe()
+            .tool_changer
+            .automatic());
+        assert!(!MachineProfile::modulathe_v2().tool_changer.automatic());
+        assert_eq!(
+            MachineProfile::haas_desktop_lathe().tool_changer.label(),
+            "6-station turret"
+        );
+    }
+
+    // Reference: the makers' published figures, converted from inches by the exact
+    // 25.4 mm/in (ISO 31-1 / NIST SP 811): Haas Desktop Lathe X 2.70 in, Z 2.75 in,
+    // largest cutting diameter 0.75 in (values unverified, see the profile);
+    // ModuLathe v2 README: 136 mm cross slide, 125 mm chuck, 38 mm through hole.
+    #[test]
+    fn machine_figures_follow_their_sources() {
+        let h = MachineProfile::haas_desktop_lathe();
+        let t = h.travel.unwrap();
+        assert!((t.x - 2.70 * 25.4).abs() < 1e-9);
+        assert!((t.z - 2.75 * 25.4).abs() < 1e-9);
+        assert!((h.max_turning_diameter - 0.75 * 25.4).abs() < 1e-9);
+        let m = MachineProfile::modulathe_v2();
+        assert_eq!(m.travel.unwrap().x, 136.0);
+        assert_eq!(m.spindle_bore, 38.0);
+        assert_eq!(m.max_turning_diameter, 300.0);
+    }
+
     #[test]
     fn rpm_is_clamped() {
         let m = MachineProfile::generic_fanuc();

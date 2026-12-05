@@ -1,0 +1,144 @@
+//! Whole jobs on the two validation machines: the Haas Desktop Lathe (six-station drum
+//! turret, about 70 × 70 mm of travel, Ø19 largest cutting diameter) and ModuLathe v2
+//! (one tool block changed by hand).
+//!
+//! References: the machines' published figures (Haas: unverified, see
+//! `MachineProfile::haas_desktop_lathe`; ModuLathe: its README), ISO 6983-1 for `M00`
+//! and `M05`, and closed forms: a bar fits a machine when its diameter does not exceed
+//! the largest turning diameter; a tool's moves fit the slides when their span along
+//! each axis does not exceed the stroke.
+
+use intuicam_cam::samples::collar_shaft_mesh;
+use intuicam_geom::{mesh::revolve, Frame, Zr};
+use intuicam_project::{Job, JobError, Settings};
+use intuicam_tooling::MachineProfile;
+
+fn job(machine: MachineProfile, name: &str, mesh: intuicam_geom::TriMesh) -> Job {
+    let mut j = Job::new(Settings {
+        machine,
+        ..Settings::default()
+    });
+    j.set_part(name, mesh);
+    j
+}
+
+/// A Ø12 × 25 pin with a Ø8 × 8 spigot and 0.5 mm chamfers: small enough for the Haas.
+fn pin() -> intuicam_geom::TriMesh {
+    let section: Vec<Zr> = [
+        (-25.0, 0.0),
+        (-25.0, 5.5),
+        (-24.5, 6.0),
+        (-8.0, 6.0),
+        (-8.0, 4.0),
+        (-0.5, 4.0),
+        (0.0, 3.5),
+        (0.0, 0.0),
+    ]
+    .iter()
+    .map(|&(z, r)| Zr::new(z, r))
+    .collect();
+    revolve(&section, 128, &Frame::default())
+}
+
+#[test]
+fn modulathe_stops_for_every_tool_change() {
+    let mut j = job(
+        MachineProfile::modulathe_v2(),
+        "collar shaft",
+        collar_shaft_mesh(),
+    );
+    let plan = j.plan().unwrap().clone();
+    let mut changes = 0;
+    let mut last = None;
+    for o in &plan.operations {
+        if last != Some(o.tool_number) {
+            changes += 1;
+        }
+        last = Some(o.tool_number);
+    }
+    let text = j.program().unwrap().text.clone();
+    let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with('(')).collect();
+    let t_lines: Vec<usize> = (0..lines.len())
+        .filter(|&i| lines[i].starts_with('T'))
+        .collect();
+    assert_eq!(t_lines.len(), changes);
+    for i in t_lines {
+        assert_eq!(&lines[i - 2..i], ["M05", "M00"], "{text}");
+    }
+    let r = j.readback().unwrap();
+    assert!(
+        r.findings.iter().all(|f| !f.is_critical()),
+        "{:?}",
+        r.findings
+    );
+    assert!(plan
+        .warnings
+        .iter()
+        .any(|f| f.contains(&format!("stops the program {changes} times"))));
+}
+
+#[test]
+fn the_haas_refuses_a_bar_it_cannot_swing() {
+    // the collar shaft is turned from a Ø32 bar; the Haas cuts up to Ø19.05
+    let mut j = job(
+        MachineProfile::haas_desktop_lathe(),
+        "collar shaft",
+        collar_shaft_mesh(),
+    );
+    let p = j.plan().unwrap();
+    let d = 2.0 * p.workpiece.stock_radius;
+    assert!(d > 0.75 * 25.4);
+    match j.program() {
+        Err(JobError::NotReleased(f)) => {
+            assert!(
+                f.iter().any(|f| f.contains("largest turning diameter")),
+                "{f:?}"
+            );
+        }
+        other => panic!("released: {other:?}"),
+    }
+}
+
+#[test]
+fn a_pin_runs_within_the_haas_strokes() {
+    let machine = MachineProfile::haas_desktop_lathe();
+    let travel = machine.travel.unwrap();
+    let mut j = job(machine, "pin", pin());
+    let p = j.plan().unwrap().clone();
+    assert!(
+        2.0 * p.workpiece.stock_radius <= 0.75 * 25.4,
+        "{}",
+        p.workpiece.stock_radius
+    );
+    let crit: Vec<_> = p.warnings.iter().filter(|f| f.is_critical()).collect();
+    assert!(crit.is_empty(), "{crit:?}");
+    // every tool's planned moves span less than the strokes
+    for o in &p.operations {
+        let pts: Vec<Zr> = std::iter::once(o.path.start)
+            .chain(o.path.moves.iter().map(|m| m.to))
+            .collect();
+        let span = |f: fn(&Zr) -> f64| {
+            pts.iter().map(f).fold(f64::NEG_INFINITY, f64::max)
+                - pts.iter().map(f).fold(f64::INFINITY, f64::min)
+        };
+        assert!(
+            span(|q| q.r) <= travel.x,
+            "{} X {}",
+            o.kind.label(),
+            span(|q| q.r)
+        );
+        assert!(
+            span(|q| q.z) <= travel.z,
+            "{} Z {}",
+            o.kind.label(),
+            span(|q| q.z)
+        );
+    }
+    let r = j.readback().unwrap().clone();
+    assert!(
+        r.findings.iter().all(|f| !f.is_critical()),
+        "{:?}",
+        r.findings
+    );
+    j.program().unwrap();
+}

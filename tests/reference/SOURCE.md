@@ -56,3 +56,41 @@ records where it came from and its licence.
   in a CERN-OHL-S project gives a Ø8 bore both `LIMITS_AND_FITS('H','hole','8','')`
   and explicit limits 0/+0.022 mm, which is H8 by ISO 286-2 Table 6: the grade is the
   IT number.
+
+## `machines/haas_desktop_lathe_occt.json`
+
+- **What:** volume, area, centroid and box (mm) of each of the 21 solids of Haas's
+  Desktop Lathe model, as Open CASCADE reads them: the reference for IntuiCAM's own
+  STEP reader on the same file (`crates/intuicam-io/tests/machines.rs`).
+- **Source:** the model is Haas Automation's `desktop_lathe_solid_models_08_2024.STEP`
+  (`10000261263 Desktop lathe Master Assembly`, SolidWorks 2022, AP203, 2024-04-19),
+  published by Haas for CAM simulation and supplied by the project owner. The values
+  were computed by Open CASCADE 7.8 (OCP 8.0.1.1, `STEPControl_Reader`,
+  `BRepGProp`, `BRepBndLib::AddOptimal`), run offline; Open CASCADE is not a
+  dependency of any IntuiCAM crate.
+- **Licence:** the model is Haas's and is **not** in the repository; these are
+  measurements of it. Set `INTUICAM_HAAS_STEP` to the file to run the test.
+- **Measured from it** (also by Open CASCADE): spindle axis along the model's `x`,
+  centre at `(y, z) = (23.957, 96.612)`; chuck body Ø66.55; three jaws closed to
+  Ø10.0, their tips at `x = 10.1`; a Ø99.6 drum turret whose axis is parallel to the
+  spindle at the same height, 96.67 mm from it at home. Haas's model notes put the
+  origin where the X and Z ball screws cross, with the turret at home.
+- **Regenerate:** `python machines/occ_solids.py desktop_lathe_solid_models_08_2024.STEP`
+  with OCP installed (`pip install cadquery-ocp`), outside the build.
+
+## `machines/modulathe_v2/*.step`, `*_occt.json`, `LICENSE`
+
+- **What:** two parts of ModuLathe v2, the tool-holder block `Toolpost60Simple.step`
+  and the spindle front `Head-SpindleFront.step`, and Open CASCADE's volume, area,
+  centroid and box of each solid in them.
+- **Source:** `https://github.com/kachurovskiy/modulathe`, `v2/step/`, commit
+  `12fb197bc0caeaf15062fc1c5869d2be6af981cf` (files written by FreeCAD with Open
+  CASCADE's STEP processor 7.8). The values were computed as for the Haas model.
+- **Licence:** MIT, Copyright (c) 2024 Maxim Kachurovskiy; the licence text is in
+  `machines/modulathe_v2/LICENSE`.
+- **Also measured** from the FreeCAD assembly `v2/freecad/Assembly.FCStd` (Open
+  CASCADE reading the parts' BRep, placed by the assembly's links; not in the
+  repository): spindle centre at `(x, y) = (0, 15)`, tailstock towards `-z` (so ISO
+  841 `+Z` is the assembly's `-z`); the spindle bore opens at Ø44.40, the MT5
+  large-end diameter of DIN 228-1 (44.399 mm), and narrows to Ø38.5, the README's
+  38 mm through hole; the tool block is a 60 mm cube holding one tool.

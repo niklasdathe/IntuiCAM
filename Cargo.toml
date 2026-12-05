@@ -19,6 +19,7 @@ intuicam-analysis = { path = "crates/intuicam-analysis" }
 intuicam-tooling = { path = "crates/intuicam-tooling" }
 intuicam-cam = { path = "crates/intuicam-cam" }
 intuicam-post = { path = "crates/intuicam-post" }
+intuicam-nc = { path = "crates/intuicam-nc" }
 intuicam-project = { path = "crates/intuicam-project" }
 intuicam-render = { path = "crates/intuicam-render" }
 intuicam-plugin = { path = "crates/intuicam-plugin" }

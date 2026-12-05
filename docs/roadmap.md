@@ -55,7 +55,7 @@ Changed:
 | # | Step | Verified against |
 |---|------|------------------|
 | 1 | **Release gate**: findings carry a severity (info, quality, incomplete, critical); a program with a critical finding is not posted unless released on purpose, and then stops with `M00` before its first move. **Done.** | Closed form: a square tool fed `d` below a cylinder over `l` must report a gouge of exactly `(l + w)·d`, `d` deep, and be refused. ISO 12100 (risk before use), ISO 6983-1 (`M00`). |
-| 2 | **Program readback in every job**: a strict reader of the G-code IntuiCAM writes (both dialects), independent of the post; the motions it reads are simulated against the same stock and part; spindle-off feeds, unknown words and moves past travel are critical. | **LinuxCNC's `rs274` interpreter** on the same programs: every canonical motion it reports (`STRAIGHT_TRAVERSE`, `STRAIGHT_FEED`, `ARC_FEED`) must equal the reader's within 1 µm. Recorded canon files under `tests/reference/linuxcnc/` keep the test running without LinuxCNC. Fanuc: Fanuc 0i-TF manual only, **unverified** until a Fanuc control or a certified simulator is available. |
+| 2 | **Program readback in every job**: a strict reader of the G-code IntuiCAM writes (both dialects), independent of the post; the motions it reads are simulated against the same stock and part; spindle-off feeds, unknown words and moves past travel are critical. **Done** (`intuicam-nc`, run by every `Job`). | **LinuxCNC's `rs274` interpreter** on the same programs: every canonical motion it reports (`STRAIGHT_TRAVERSE`, `STRAIGHT_FEED`, `ARC_FEED`) must equal the reader's within 1 µm. Recorded canon files under `tests/reference/linuxcnc/` keep the test running without LinuxCNC. Fanuc: Fanuc 0i-TF manual only, **unverified** until a Fanuc control or a certified simulator is available. |
 | 3 | **Tool assemblies with holders**: insert, holder (ISO 5608), adapter, drill chuck or collet holder, station; their radial projections swept in the simulation; holder collisions critical. Drills come with their holder (Paulimot MK2 chuck, ER collet holder in the toolpost). | ISO 5608 and ISO 13399 dimensions; manufacturer STEP models (Sandvik CoroPlus, ISO 13399 GTC packages) compared with the outlines built from the codes; closed form for the radial projection of a box. |
 | 4 | **Machine limits in the plan**: X/Z travel, tool-change position, chuck and turret envelopes, max rpm per chuck. | **LinuxCNC `sim` lathe configs** (`configs/sim/axis/lathe.ini`): limits read from the INI must equal what LinuxCNC's own INI reader reports; a program that passes must also run in the sim without a soft-limit error, and one that fails must fail there too. |
 | 5 | **Editable operations and overrides** (tool, feeds, allowances, strategy per operation), re-verified after every edit. | The same simulation and readback; LinuxCNC G71/G70 for edited roughing on the same profile. |
@@ -107,6 +107,21 @@ check. Not before phases 1–2 are verified on a real lathe.
 | Step | Status |
 |------|--------|
 | 1 Release gate | done |
-| 2 Program readback | next |
+| 2 Program readback | done: `intuicam-nc` reads every program back and simulates it; 6000 mutated programs, none accepted that LinuxCNC refuses, every one both accept moving alike |
 | 3 Tool assemblies with holders | planned; drills with their holders first |
-| 4–8 | planned |
+| 4 Machine limits | started: tool changer (turret by default; toolpost changed by hand; gang plate), bar size against the machine and chuck, each tool's moves against the slide strokes |
+| 5–8 | planned |
+
+## Validation machines
+
+Two real machines anchor the machine model until the user's own lathe is described:
+
+- **Haas Desktop Lathe**: six-station drum turret indexing about an axis parallel to
+  `Z`, 2.5 in chuck, about 70 × 70 mm of travel. Haas's own STEP model (not in the
+  repository) is read by IntuiCAM's reader and by Open CASCADE, solid by solid.
+  Published figures could not be read from here and are marked unverified.
+- **ModuLathe v2** (MIT): 125 mm chuck, MT5 spindle, 136 mm cross slide, a tool block
+  holding one tool, changed by hand. Its README figures are checked against its own
+  FreeCAD assembly (MT5 bore Ø44.40 against DIN 228-1's 44.399; 38 mm through hole).
+
+Open CASCADE is used only offline, as a reference, never in a shipped build.

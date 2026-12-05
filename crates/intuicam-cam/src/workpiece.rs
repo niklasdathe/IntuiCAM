@@ -31,6 +31,10 @@ pub struct Workpiece {
     pub front_bore_radius: f64,
     /// Outer radius where the front face meets the outer profile (mm).
     pub front_outer_radius: f64,
+    /// The chuck as it holds this bar: its body and a jaw gripping the bar's radius,
+    /// placed at [`Self::chuck_face`]. Empty when the chuck's shape is unknown.
+    #[serde(default)]
+    pub chuck: Vec<Vec<Zr>>,
 }
 
 /// How far (mm) a profile point may lie from an end face and still count as on it.
@@ -70,6 +74,7 @@ impl Workpiece {
             stock_radius: stock.radius(),
             stock_front: stock.front_allowance,
             chuck_face: stock.chuck_face_z,
+            chuck: Vec::new(),
             parting_width,
             back_radius,
             back_bore_radius,
@@ -118,7 +123,7 @@ impl Workpiece {
             self.back_radius + allowance,
         ));
         parts.push(self.remnant());
-        parts.push(self.jaws());
+        parts.extend(self.jaws());
         union_all(parts)
     }
 
@@ -127,16 +132,15 @@ impl Workpiece {
     /// parting).
     #[must_use]
     pub fn keep_after_turning(&self) -> MultiPolygon<f64> {
-        union_all(vec![
-            polygon(&self.section),
-            self.jaws(),
-            rect(
-                self.chuck_face - 1.0,
-                -self.length,
-                0.0,
-                self.stock_radius + 1.0,
-            ),
-        ])
+        let mut parts = vec![polygon(&self.section)];
+        parts.extend(self.jaws());
+        parts.push(rect(
+            self.chuck_face - 1.0,
+            -self.length,
+            0.0,
+            self.stock_radius + 1.0,
+        ));
+        union_all(parts)
     }
 
     /// Material a boring tool must not touch, *mirrored* (`r → −r`) so that boring is
@@ -153,13 +157,13 @@ impl Workpiece {
     /// bar behind the part).
     #[must_use]
     pub fn protected_for_drilling(&self) -> MultiPolygon<f64> {
-        union_all(vec![polygon(&self.section), self.jaws()])
+        union_all([vec![polygon(&self.section)], self.jaws()].concat())
     }
 
     /// Material the parting tool must not touch: the part and the jaws.
     #[must_use]
     pub fn protected_for_parting(&self) -> MultiPolygon<f64> {
-        union_all(vec![polygon(&self.section), self.jaws()])
+        union_all([vec![polygon(&self.section)], self.jaws()].concat())
     }
 
     fn remnant(&self) -> geo::Polygon<f64> {
@@ -171,13 +175,30 @@ impl Workpiece {
         )
     }
 
-    fn jaws(&self) -> geo::Polygon<f64> {
-        rect(
+    /// Places `chuck`'s body at the jaw face and its jaws on the bar's radius.
+    pub fn place_chuck(&mut self, chuck: &intuicam_tooling::machine::Chuck) {
+        let (z0, r0) = (self.chuck_face, self.stock_radius);
+        let at = |pts: &[Zr], dr: f64| -> Vec<Zr> {
+            pts.iter().map(|p| Zr::new(p.z + z0, p.r + dr)).collect()
+        };
+        self.chuck = [at(&chuck.body, 0.0), at(&chuck.jaw, r0)]
+            .into_iter()
+            .filter(|p| p.len() >= 3)
+            .collect();
+    }
+
+    /// The chuck: its placed outline, or, when its shape is unknown, a block 40 mm
+    /// deep reaching 30 mm above the bar.
+    fn jaws(&self) -> Vec<geo::Polygon<f64>> {
+        if !self.chuck.is_empty() {
+            return self.chuck.iter().map(|p| polygon(p)).collect();
+        }
+        vec![rect(
             self.chuck_face - 40.0,
             self.chuck_face,
             0.0,
             self.stock_radius + 30.0,
-        )
+        )]
     }
 }
 
