@@ -61,6 +61,7 @@ fn face_rough_finish_a_cylinder() {
         0.0,
         z_limit,
         rough.nose_radius,
+        rough.nose_radius,
         2.0,
         0.3,
     );
