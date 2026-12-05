@@ -135,12 +135,25 @@ pub fn simplify(points: &[Zr], tol: f64) -> ZrPolyline {
             stack.push((best.1, e));
         }
     }
-    points
+    let mut out: Vec<Zr> = points
         .iter()
         .zip(keep)
         .filter(|(_, k)| *k)
         .map(|(p, _)| *p)
-        .collect()
+        .collect();
+    // Douglas–Peucker keeps the point it splits at, even when several lie equally far
+    // from the chord and the one picked (by rounding) lies on a straight run between two
+    // others: drop kept points that lie within `tol` of the line through their neighbours.
+    let mut i = 1;
+    while i + 1 < out.len() {
+        if point_segment_distance(out[i], out[i - 1], out[i + 1]) <= tol {
+            out.remove(i);
+            i = i.saturating_sub(1).max(1);
+        } else {
+            i += 1;
+        }
+    }
+    out
 }
 
 /// Signed area of a closed polygon (positive when counter-clockwise in (z, r)).
@@ -207,5 +220,22 @@ mod tests {
     fn simplify_collinear() {
         let p: Vec<Zr> = (0..10).map(|i| Zr::new(f64::from(i), 1.0)).collect();
         assert_eq!(simplify(&p, 1e-6).len(), 2);
+    }
+
+    // Reference: construction — a rectangle's outline (axis, front face, cylinder, back
+    // face) is four corners; a point on the cylinder that lies, by rounding, a hair further
+    // from the chord than the corners must not survive.
+    #[test]
+    fn simplify_keeps_only_corners() {
+        let p = [
+            Zr::new(0.0, 0.0),
+            Zr::new(0.0, 6.750_000_000_000_002),
+            Zr::new(-16.992, 6.750_000_000_000_004),
+            Zr::new(-36.0, 6.750_000_000_000_002),
+            Zr::new(-36.0, 0.0),
+        ];
+        let s = simplify(&p, 1e-5);
+        assert_eq!(s.len(), 4, "{s:?}");
+        assert!(s.iter().all(|q| q.z == 0.0 || q.z == -36.0));
     }
 }

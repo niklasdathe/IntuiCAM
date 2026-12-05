@@ -149,6 +149,13 @@ fn inside_material(crossings: &[f64], z: f64) -> bool {
         .any(|c| c.len() == 2 && z > c[0] && z < c[1])
 }
 
+/// Largest angle (rad) between a triangle's plane and the plane perpendicular to the
+/// axis for the triangle to count as part of a face.
+const FACE_ANGLE_TOL: f64 = 1e-4;
+/// How far (mm) from the front face the bore's rim may lie, and how thin a wall may be
+/// still taken for one surface, when the face is a few µm out of square.
+const FACE_Z_TOL: f64 = 1e-3;
+
 /// Extracts the turning profiles from a mesh given in setup coordinates.
 #[must_use]
 pub fn extract_profile(mesh: &TriMesh) -> TurnProfile {
@@ -189,8 +196,12 @@ pub fn extract_profile(mesh: &TriMesh) -> TurnProfile {
     for (i, t) in tris.iter().enumerate() {
         let lo = t.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
         let hi = t.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
-        if hi - lo < eps * 0.5 {
-            continue; // perpendicular to the axis: seen as a jump between stations
+        // perpendicular to the axis (a face or shoulder): seen as a jump between
+        // stations. Judged by the normal, so that a face a few µrad out of square (the
+        // axis fitted to a moved mesh) does not spread over the stations beside it.
+        let n = (t[1] - t[0]).cross(t[2] - t[0]);
+        if hi - lo < eps * 0.5 || n.x.hypot(n.y) <= FACE_ANGLE_TOL * n.length() {
+            continue;
         }
         #[allow(clippy::cast_possible_truncation)]
         for b in &mut buckets[bucket(lo)..=bucket(hi)] {
@@ -226,13 +237,32 @@ pub fn extract_profile(mesh: &TriMesh) -> TurnProfile {
     // Outer profile, front (z_hi) to back (z_lo), shifted so the front face is z = 0.
     let mut outer: Vec<Zr> = Vec::with_capacity(samples.len() + 2);
     let front_bore = !inside_material(&crossings, z_hi - eps * 10.0);
-    let first_inner_r = samples.last().map_or(0.0, |s| s.2);
+    // A face a few µm out of square (a moved mesh, an axis fitted to it) leaves stations
+    // in front of the bore's rim that meet only the outside: no bore there yet.
+    let rimless = |s: &(f64, f64, f64)| s.0 > z_hi - FACE_Z_TOL && s.1 - s.2 < FACE_Z_TOL;
+    let lead = if front_bore {
+        samples.iter().rev().take_while(|s| rimless(s)).count()
+    } else {
+        0
+    };
+    let back_open = !inside_material(&crossings, z_lo + eps * 10.0);
+    // likewise behind the rim of a bore that opens at the back
+    let rimless_back = |s: &(f64, f64, f64)| s.0 < z_lo + FACE_Z_TOL && s.1 - s.2 < FACE_Z_TOL;
+    let tail = if back_open {
+        samples[..samples.len() - lead]
+            .iter()
+            .take_while(|s| rimless_back(s))
+            .count()
+    } else {
+        0
+    };
+    let bore_samples = &samples[tail..samples.len() - lead];
+    let first_inner_r = bore_samples.last().map_or(0.0, |s| s.2);
     outer.push(Zr::new(0.0, if front_bore { first_inner_r } else { 0.0 }));
     for &(z, rmax, _) in samples.iter().rev() {
         outer.push(Zr::new(z - z_hi, rmax));
     }
-    let back_open = !inside_material(&crossings, z_lo + eps * 10.0);
-    let last_inner_r = samples.first().map_or(0.0, |s| s.2);
+    let last_inner_r = bore_samples.first().map_or(0.0, |s| s.2);
     outer.push(Zr::new(-length, if back_open { last_inner_r } else { 0.0 }));
 
     // Bore from the front: follow it while the axis is outside material.
@@ -240,7 +270,7 @@ pub fn extract_profile(mesh: &TriMesh) -> TurnProfile {
     let mut through_bore = false;
     if front_bore {
         let mut ended = false;
-        for &(z, _, rmin) in samples.iter().rev() {
+        for &(z, _, rmin) in bore_samples.iter().rev() {
             if inside_material(&crossings, z) {
                 // bottom of a blind hole: close on the axis
                 inner.push(Zr::new(z - z_hi, 0.0));

@@ -285,8 +285,12 @@ fn bore_is_plain(profile: &TurnProfile) -> bool {
         .map(|p| p.r)
         .filter(|r| *r > 1e-6)
         .collect();
-    walls.windows(2).all(|w| (w[0] - w[1]).abs() < 1e-6)
+    walls.windows(2).all(|w| (w[0] - w[1]).abs() < MODEL_TOL)
 }
+
+/// How closely sizes read from a model agree with what they stand for (mm): a mesh, or
+/// an axis fitted to one, puts a 5 mm radius anywhere within a few µm of 5.
+const MODEL_TOL: f64 = 1e-3;
 
 fn constant_speed(c: &CuttingData) -> Spindle {
     Spindle::ConstantSurfaceSpeed {
@@ -543,7 +547,7 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             .iter()
             .find(|(_, d)| plain && (d - 2.0 * r_bore).abs() <= tol);
         let for_boring = drills.iter().find(|(_, d)| {
-            *d <= 2.0 * r_bore - 1.0 && internal.iter().any(|b| b.min_bore <= *d + 1e-9)
+            *d <= 2.0 * r_bore - 1.0 + MODEL_TOL && internal.iter().any(|b| b.min_bore <= *d + 1e-9)
         });
         if let Some(&(tool, d)) = exact.or(for_boring) {
             let ToolKind::Drill {
@@ -559,7 +563,22 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
                 f64::NEG_INFINITY
             };
             let k = tool_outline(tool).expect("drill outline");
-            let cs = ConfigSpace::new(&wp.protected_for_drilling(), &k);
+            // A drill that makes the hole directly has the hole's diameter, which the
+            // model gives to within its tessellation (a few 0.1 µm under, say): find the
+            // path with a drill a hair narrower than the modelled hole, or the front face
+            // would stop it. The simulation still checks the real drill.
+            let cs = if exact.is_some() {
+                let ToolKind::Drill { flute_length, .. } = tool.kind else {
+                    unreachable!()
+                };
+                let fit = d.min(2.0 * r_bore) - 2e-6;
+                ConfigSpace::new(
+                    &wp.protected_for_drilling(),
+                    &crate::shape::drill_outline(fit, point_angle_deg, flute_length),
+                )
+            } else {
+                ConfigSpace::new(&wp.protected_for_drilling(), &k)
+            };
             let depth_hint = if req.profile.through_bore {
                 wp.length + cone
             } else {
@@ -874,6 +893,17 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             pos.len()
         );
         if let Some(g) = grooving.iter_mut().find(|g| g.0.id == tool.id) {
+            // between grooves, retract clear of everything first: outside above the bar,
+            // inside to the new groove's start, already within the narrowest bore in
+            // front of it; then along z, then in
+            let safe = if inside {
+                path.start.r
+            } else {
+                wp.stock_radius + rc + CLEARANCE
+            };
+            let end = g.1.end();
+            g.1.rapid(Zr::new(end.z, safe));
+            g.1.rapid(Zr::new(path.start.z, safe));
             g.1.append(&path);
             g.5.push(note);
         } else {
@@ -1146,13 +1176,13 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
     }
     let part = wp.part().difference(&MultiPolygon(thread_zones));
     let (verification, _) = verify(&wp.stock(), &part, &wp.keep_after_turning(), &cuts);
-    if verification.gouge_area > 1e-4 {
+    if verification.gouge_area > 1e-4 && verification.gouge_depth > MODEL_TOL {
         warnings.push(format!(
-            "simulation: {:.4} mm² cut from the part",
-            verification.gouge_area
+            "simulation: {:.4} mm² cut from the part, up to {:.3} mm deep",
+            verification.gouge_area, verification.gouge_depth
         ));
     }
-    if verification.rapid_collision_area > 1e-6 {
+    if verification.rapid_collision_area > 1e-6 && verification.rapid_collision_depth > MODEL_TOL {
         warnings.push(format!(
             "simulation: a rapid move runs through {:.4} mm² of material",
             verification.rapid_collision_area
