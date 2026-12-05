@@ -258,6 +258,42 @@ pub fn limit_deviations(letter: &str, grade: u8, nominal: f64) -> Option<(f64, f
     }
 }
 
+/// The hole classes for general use, DIN EN ISO 286-1:2019-09, 4.4 and Figure 10 (row
+/// by row; `X7` left out, as `x`/`X` is not covered here). The first choice, framed
+/// in the figure, is [`FIRST_CHOICE_HOLES`].
+pub const GENERAL_HOLES: [&str; 44] = [
+    "G6", "H6", "JS6", "K6", "M6", "N6", "P6", "R6", "S6", "T6", //
+    "F7", "G7", "H7", "JS7", "K7", "M7", "N7", "P7", "R7", "S7", "T7", "U7", //
+    "E8", "F8", "H8", "JS8", "K8", "M8", "N8", "P8", "R8", //
+    "D9", "E9", "F9", "H9", //
+    "C10", "D10", "E10", "H10", //
+    "A11", "B11", "C11", "D11", "H11",
+];
+
+/// The framed hole classes of Figure 10, ISO 286-1 4.4: the first choice.
+pub const FIRST_CHOICE_HOLES: [&str; 17] = [
+    "G7", "H7", "JS7", "K7", "N7", "P7", "R7", "S7", "F8", "H8", "E9", "H9", "D10", "A11", "B11",
+    "C11", "H11",
+];
+
+/// The shaft classes for general use, DIN EN ISO 286-1:2019-09, 4.4 and Figure 11
+/// (row by row; `x6` left out). The first choice is [`FIRST_CHOICE_SHAFTS`].
+pub const GENERAL_SHAFTS: [&str; 49] = [
+    "g5", "h5", "js5", "k5", "m5", "n5", "p5", "r5", "s5", "t5", //
+    "f6", "g6", "h6", "js6", "k6", "m6", "n6", "p6", "r6", "s6", "t6", "u6", //
+    "e7", "f7", "h7", "js7", "k7", "m7", "n7", "p7", "r7", "s7", "t7", "u7", //
+    "d8", "e8", "f8", "h8", //
+    "b9", "c9", "d9", "e9", "h9", //
+    "d10", "h10", //
+    "a11", "b11", "c11", "h11",
+];
+
+/// The framed shaft classes of Figure 11, ISO 286-1 4.4: the first choice.
+pub const FIRST_CHOICE_SHAFTS: [&str; 17] = [
+    "g6", "h6", "js6", "k6", "n6", "p6", "r6", "s6", "f7", "h7", "e8", "d9", "h9", "a11", "b11",
+    "c11", "h11",
+];
+
 /// An ISO 286 tolerance class: fundamental deviation and grade, e.g. `h6` or `H7`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ToleranceClass {
@@ -269,7 +305,8 @@ pub struct ToleranceClass {
 
 impl ToleranceClass {
     /// Reads a class such as `h6`, `H7`, `js9` or `K7`; `None` if it is not one this
-    /// module can give limit deviations for (at 10 mm).
+    /// module can give limit deviations for (at 10 mm, or at 30 mm for `t` and `T`,
+    /// which start above 24 mm).
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         let t = text.trim();
@@ -281,7 +318,10 @@ impl ToleranceClass {
         };
         let same_case =
             letter.chars().all(char::is_uppercase) || letter.chars().all(char::is_lowercase);
-        (same_case && class.limit_deviations(10.0).is_some()).then_some(class)
+        let known = [10.0, 30.0]
+            .iter()
+            .any(|&d| class.limit_deviations(d).is_some());
+        (same_case && known).then_some(class)
     }
 
     /// A hole class (upper-case letter).
@@ -313,6 +353,25 @@ mod tests {
             (lo * 1000.0 * 10.0).round() / 10.0,
             (hi * 1000.0 * 10.0).round() / 10.0,
         )
+    }
+
+    // Reference: DIN EN ISO 286-1:2019-09, 4.4, Figures 10 and 11: the first choice
+    // is part of the general-use set, and every class there is one we give
+    #[test]
+    fn classes_for_general_use_are_covered() {
+        for (all, first, hole) in [
+            (&GENERAL_HOLES[..], &FIRST_CHOICE_HOLES[..], true),
+            (&GENERAL_SHAFTS[..], &FIRST_CHOICE_SHAFTS[..], false),
+        ] {
+            assert!(first.iter().all(|c| all.contains(c)));
+            for c in all {
+                let class = ToleranceClass::parse(c).unwrap_or_else(|| panic!("{c}"));
+                assert_eq!(class.is_hole(), hole);
+                assert_eq!(&class.to_string(), c);
+                // t and T start above 24 mm (ISO 286-1 Table 5)
+                assert!(class.limit_deviations(30.0).is_some(), "{c}");
+            }
+        }
     }
 
     // Reference: the worked examples of DIN EN ISO 286-1:2019-09

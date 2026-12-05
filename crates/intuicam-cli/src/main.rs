@@ -4,6 +4,7 @@
 //! intuicam plan part.step -o part.nc
 //! intuicam plan part.step --machine bench-linuxcnc --ra 0.8 -o part.ngc --tool-table tool.tbl
 //! intuicam plan part.step --thread M20x1.5 -o part.nc
+//! intuicam plan part.step --fit "Ø20 h6" --fit "Ø12 H7" -o part.nc
 //! intuicam materials | machines | tools
 //! ```
 
@@ -11,7 +12,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use intuicam_cam::ThreadRequest;
+use intuicam_cam::{FitRequest, ThreadRequest};
 use intuicam_post::Dialect;
 use intuicam_project::{Job, Project, Settings};
 use intuicam_tooling::{
@@ -74,6 +75,11 @@ struct PlanArgs {
     /// letter case gives the side; repeat for more threads).
     #[arg(long = "thread", value_name = "DESIGNATION")]
     threads: Vec<String>,
+    /// Machine the cylinders of a diameter to the middle of an ISO 286 tolerance class,
+    /// e.g. `Ø20 h6` or `12H7` (the class's letter case gives the side: shafts outside,
+    /// holes in a bore; repeat for more diameters).
+    #[arg(long = "fit", value_name = "CALLOUT")]
+    fits: Vec<String>,
     /// LinuxCNC: write each thread as one G76 cycle instead of its G33 passes.
     #[arg(long)]
     g76: bool,
@@ -193,6 +199,11 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
             thread,
             length: None,
         });
+    }
+    for f in &a.fits {
+        s.fits.push(FitRequest::parse(f).ok_or_else(|| {
+            format!("--fit: {f:?} is not a diameter and ISO 286 class, such as \"Ø20 h6\"")
+        })?);
     }
 
     let an = job.analysis().map_err(|e| e.to_string())?.clone();

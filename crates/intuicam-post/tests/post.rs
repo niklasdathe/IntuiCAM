@@ -39,6 +39,7 @@ fn plan_of(mesh: &intuicam_geom::mesh::TriMesh, thread: &str, machine: &MachineP
         machine,
         tools: &ToolLibrary::default_lathe(),
         quality: Quality::default(),
+        fits: &[],
         threads: &[ThreadRequest {
             thread: MetricThread::parse(thread, false).unwrap(),
             length: None,

@@ -3,8 +3,9 @@
 **CNC turning CAM that is as easy to use as a 3D-printing slicer.** Open a part, pick a
 material and a machine, and get a lathe program: IntuiCAM finds the spindle axis,
 chooses the bar stock, plans facing, drilling, roughing, finishing, grooving, metric
-threads and parting off, checks every move in a simulation, and posts G-code for Fanuc
-or LinuxCNC.
+threads and parting off, finishes toleranced diameters (ISO 286 fits such as Ø20 h6)
+to the middle of their zone, checks every move in a simulation, and posts G-code for
+Fanuc or LinuxCNC.
 
 IntuiCAM is written in Rust. Its geometry engine is
 [solidcore](https://github.com/tangency-labs/solidcore) (STEP, B-rep, tessellation).
@@ -26,6 +27,8 @@ cargo run --release -p intuicam-cli -- plan part.step --machine bench-linuxcnc -
 cargo run --release -p intuicam-cli -- plan part.step --thread M20x1.5 -o part.nc
 cargo run --release -p intuicam-cli -- plan assets/models/threaded_sleeve.step \
     --thread M24x1.5-6H -o sleeve.nc
+cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step \
+    --fit "Ø20 h6" --fit "Ø12 H7" -o part.nc
 
 # the web app (needs `cargo install trunk`)
 cd crates/intuicam-app && trunk serve --release
@@ -75,6 +78,9 @@ working implementation, or trusted published data. Examples:
 - Threads follow **ISO 68-1, ISO 261, ISO 965-1 and DIN 13-1**: the crest is turned to
   d + es and the passes go to the depth h3; internal threads are bored to D1 + EI and cut
   to 5/8·H.
+- Fits follow **ISO 286-1**: the limit deviations of 34 letters are compared with the
+  5904 values printed in ISO 286-2, and a fitted cylinder is finished to the middle of
+  its zone.
 - STEP import is checked against **Pappus's theorems** and against **solidcore's exact
   B-rep volumes**.
 - Material left in corners is checked against the **closed-form area** of a radius in a

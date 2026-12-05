@@ -14,8 +14,8 @@
 //! here; front ends read and write the bytes.
 
 use intuicam_analysis::{analyze, AnalysisError, AnalysisOptions, PartAnalysis};
-pub use intuicam_cam::ThreadRequest;
 use intuicam_cam::{plan, Plan, PlanError, PlanRequest};
+pub use intuicam_cam::{FitRequest, ThreadRequest};
 use intuicam_geom::mesh::TriMesh;
 use intuicam_post::{post, Dialect, PostOptions, Program};
 use intuicam_tooling::{builtin_material, MachineProfile, Material, Quality, ToolLibrary};
@@ -44,6 +44,8 @@ pub struct Settings {
     pub post: PostOptions,
     /// Metric threads to cut on the part's cylinders (ISO 965-1 designations).
     pub threads: Vec<ThreadRequest>,
+    /// ISO 286 tolerance classes on the part's cylinders (`Ø20 h6`).
+    pub fits: Vec<FitRequest>,
 }
 
 impl Default for Settings {
@@ -59,6 +61,7 @@ impl Default for Settings {
             dialect: None,
             post: PostOptions::default(),
             threads: Vec::new(),
+            fits: Vec::new(),
         }
     }
 }
@@ -101,6 +104,7 @@ type PlanKey = (
     ToolLibrary,
     Quality,
     Vec<ThreadRequest>,
+    Vec<FitRequest>,
 );
 type PostKey = (Dialect, PostOptions, MachineProfile);
 
@@ -191,8 +195,8 @@ impl Job {
             .map_err(Clone::clone)
     }
 
-    /// The plan, recomputed if the analysis or material, machine, tools, quality or
-    /// threads changed.
+    /// The plan, recomputed if the analysis or material, machine, tools, quality,
+    /// threads or fits changed.
     ///
     /// # Errors
     ///
@@ -206,6 +210,7 @@ impl Job {
             s.tools.clone(),
             s.quality,
             s.threads.clone(),
+            s.fits.clone(),
         );
         if self.plan.as_ref().is_none_or(|c| c.key != key) {
             let a = self
@@ -222,6 +227,7 @@ impl Job {
                 machine: &key.1,
                 tools: &key.2,
                 quality: key.3,
+                fits: &key.5,
                 threads: &key.4,
             })
             .map_err(JobError::from);
