@@ -1,0 +1,211 @@
+//! STEP import, end to end: the collar shaft is modelled in the solidcore kernel (a
+//! revolve of its drawing section), written as an AP242 file, read back and meshed, then
+//! analysed and planned like any part.
+//!
+//! References:
+//! * Pappus's centroid theorems (closed form): a section of area `A` revolved about an
+//!   axis sweeps `V = 2π ∫ r dA`; a profile of length `L` sweeps `S = 2π ∫ r ds`.
+//! * A mesh within `c` of the surface it stands for differs from the solid's volume by at
+//!   most `c · S` (each facet lies in the shell of thickness `c` about the surface).
+//! * The drawing of the part (`intuicam_cam::samples::collar_shaft_section`).
+
+use std::f64::consts::PI;
+
+use intuicam_analysis::{analyze, AnalysisOptions, FeatureKind};
+use intuicam_cam::samples::collar_shaft_section;
+use intuicam_cam::{plan, OperationKind, PlanRequest};
+use intuicam_geom::lathe::Zr;
+use intuicam_geom::DVec3;
+use intuicam_io::{read_model, read_step, StepOptions};
+use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary};
+use solidcore_ops::sweep::{revolve, Curve};
+use solidcore_step::write::product::{bodies, ExportBody, Header};
+
+/// The drawing section's 3D placement: (z, r) ↦ (r, 0, z), turned about the world z
+/// axis. Segments on the axis are left out; the revolve closes there.
+fn section_curves() -> Vec<Curve> {
+    let s = collar_shaft_section();
+    let n = s.len();
+    (0..n)
+        .map(|i| (s[i], s[(i + 1) % n]))
+        .filter(|(a, b)| a.r > 0.0 || b.r > 0.0)
+        .map(|(a, b)| Curve::Line {
+            start: [a.r, 0.0, a.z],
+            end: [b.r, 0.0, b.z],
+        })
+        .collect()
+}
+
+/// `∫ r dA` over a polygon in (z, r) (Green's theorem on `r`).
+fn first_moment(s: &[Zr]) -> f64 {
+    let n = s.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (s[i], s[(i + 1) % n]);
+            (a.z * b.r - b.z * a.r) * (a.r + b.r) / 6.0
+        })
+        .sum::<f64>()
+        .abs()
+}
+
+/// `∫ r ds` along the polygon's edges off the axis.
+fn surface_moment(s: &[Zr]) -> f64 {
+    let n = s.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (s[i], s[(i + 1) % n]);
+            (b - a).length() * (a.r + b.r) / 2.0
+        })
+        .sum()
+}
+
+fn shaft_step() -> String {
+    let body = revolve(&section_curves(), [0.0; 3], [0.0, 0.0, 1.0], 2.0 * PI, false)
+        .expect("revolve");
+    let (record, _) = body.to_record().expect("record");
+    bodies(
+        vec![ExportBody {
+            name: "collar shaft".into(),
+            record: &record,
+            color: None,
+            faces: vec![],
+            layer: String::new(),
+        }],
+        &Header {
+            file_name: "collar_shaft.step".into(),
+            preprocessor_version: "intuicam-io test".into(),
+            ..Header::default()
+        },
+    )
+    .expect("write")
+}
+
+#[test]
+fn round_trip_volume_and_area_match_pappus() {
+    let text = shaft_step();
+    let s = collar_shaft_section();
+    let v = 2.0 * PI * first_moment(&s);
+    let area = 2.0 * PI * surface_moment(&s);
+    for chord in [0.05, 0.002] {
+        let m = read_step(&text, &StepOptions { chord }).expect("read");
+        assert_eq!(m.bodies.len(), 1, "{:?}", m.failures);
+        let b = &m.bodies[0];
+        assert!(b.solid && b.left_out_faces.is_empty(), "{:?}", b.left_out_faces);
+        let vm = b.mesh.volume();
+        eprintln!(
+            "chord {chord}: {} triangles, volume {vm:.4} (Pappus {v:.4}, bound ±{:.4}), area {:.4} (Pappus {area:.4})",
+            b.mesh.triangles.len(),
+            chord * area,
+            b.mesh.area()
+        );
+        assert!((vm - v).abs() <= chord * area, "volume {vm} vs {v}");
+        // an inscribed facet is shorter than its arc: area never above, and within
+        // the same first-order bound relative to the radii (r ≥ 6 off the cone tip)
+        assert!(b.mesh.area() <= area * (1.0 + 1e-9));
+        // bounding box: Ø30 × 60, with the front face at z = 0
+        let bb = b.mesh.bounds();
+        assert!((bb.max.x - 15.0).abs() < 1e-6 && (bb.min.z + 60.0).abs() < 1e-6);
+        assert!(bb.max.z.abs() < 1e-6);
+    }
+}
+
+/// A watertight, consistently oriented mesh uses each directed edge once and its reverse
+/// once (the 2-manifold condition); returns the Euler characteristic V − E + F.
+fn assert_closed(mesh: &intuicam_geom::mesh::TriMesh) -> i64 {
+    let mut edges = std::collections::HashMap::new();
+    for t in &mesh.triangles {
+        for k in 0..3 {
+            *edges.entry((t[k], t[(k + 1) % 3])).or_insert(0) += 1;
+        }
+    }
+    for (&(a, b), &n) in &edges {
+        assert_eq!(n, 1, "edge {a}-{b} used {n} times");
+        assert_eq!(edges.get(&(b, a)), Some(&1), "edge {a}-{b} has no twin");
+    }
+    mesh.positions.len() as i64 - edges.len() as i64 / 2 + mesh.triangles.len() as i64
+}
+
+#[test]
+fn closed_mesh_every_edge_twice() {
+    // Euler: χ = 2 for a solid without handles (a sphere's topology)
+    let m = read_step(&shaft_step(), &StepOptions::default()).unwrap();
+    assert_eq!(assert_closed(&m.bodies[0].mesh), 2);
+}
+
+#[test]
+fn analysis_of_the_step_part_reads_the_drawing() {
+    let m = read_model("collar_shaft.step", shaft_step().as_bytes()).unwrap();
+    let machine = MachineProfile::generic_fanuc();
+    let a = analyze(&m.merged(), &machine.chuck, &AnalysisOptions::default()).unwrap();
+    // axis: the world z axis, either way round
+    assert!(a.axis.direction.cross(DVec3::Z).length() < 1e-6, "{:?}", a.axis);
+    assert!((a.profile.length - 60.0).abs() < 1e-3, "{}", a.profile.length);
+    assert!((a.profile.max_radius - 15.0).abs() < 1e-3);
+    let groove = a
+        .features
+        .iter()
+        .find(|f| f.kind == FeatureKind::Groove)
+        .expect("groove");
+    // 3 wide to Ø17 at z −24..−21; widths and depths within the chord tolerance
+    assert!((groove.z_front - -21.0).abs() < 0.01 && (groove.z_back - -24.0).abs() < 0.01);
+    assert!((groove.depth - 1.5).abs() < 0.01, "{}", groove.depth);
+    assert!(a.features.iter().any(|f| f.kind == FeatureKind::HoleBottom));
+    assert!(a.features.iter().any(|f| f.kind == FeatureKind::Chamfer));
+
+    let material = builtin_material("c45").unwrap();
+    let tools = ToolLibrary::default_lathe();
+    let p = plan(&PlanRequest {
+        profile: &a.profile,
+        features: &a.features,
+        stock: &a.stock,
+        material: &material,
+        machine: &machine,
+        tools: &tools,
+        quality: Quality::default(),
+    })
+    .unwrap();
+    let kinds: Vec<OperationKind> = p.operations.iter().map(|o| o.kind).collect();
+    // the same shop order as for the drawing's own mesh (tests/plan.rs of intuicam-cam)
+    assert_eq!(
+        kinds,
+        [
+            OperationKind::Facing,
+            OperationKind::Drilling,
+            OperationKind::RoughTurning,
+            OperationKind::RoughBoring,
+            OperationKind::FinishTurning,
+            OperationKind::FinishBoring,
+            OperationKind::Grooving,
+            OperationKind::PartingOff,
+        ]
+    );
+    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+}
+
+/// A real-world file: a three-jaw chuck exported by Autodesk Translation Framework through
+/// ST-Developer (AP214, two solids, the jaw placed three times).
+///
+/// Reference: solidcore's own B-rep volume (`solidcore_ops::body::Body::volume`, a known
+/// working implementation, integrating the exact surfaces) for each solid, compared with
+/// the mesh's; the bound is again `chord · area`.
+#[test]
+fn chuck_file_reads_watertight_and_matches_the_kernel_volume() {
+    let text = include_str!("../../../assets/models/three_jaw_chuck.step");
+    let options = StepOptions::default();
+    let m = read_step(text, &options).unwrap();
+    assert!(m.failures.is_empty(), "{:?}", m.failures);
+    assert_eq!(m.bodies.len(), 2);
+
+    let ex = solidcore_step::p21::parse(text).unwrap();
+    let read = solidcore_step::topology::read_solids_with(&ex, &intuicam_io::step::KernelTrims);
+    for (b, s) in m.bodies.iter().zip(&read.solids) {
+        assert!(b.solid && b.left_out_faces.is_empty(), "{}: {:?}", b.name, b.left_out_faces);
+        assert_closed(&b.mesh);
+        let (body, _) = solidcore_ops::body::Body::from_record(&s.brep, false).unwrap();
+        let exact = body.volume(1e-9).unwrap();
+        let vm = b.mesh.volume();
+        let bound = options.chord * b.mesh.area() * 1.01;
+        eprintln!("{}: mesh {vm:.3}, kernel {exact:.3} mm³, bound ±{bound:.3}", b.name);
+        assert!((vm - exact).abs() <= bound, "{}: {vm} vs {exact}", b.name);
+    }
+}

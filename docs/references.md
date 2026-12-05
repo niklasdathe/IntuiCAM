@@ -31,6 +31,10 @@ Each algorithm and data table and the authority its tests are checked against.
 | G-code, LinuxCNC dialect | LinuxCNC's own interpreter `rs274` (LinuxCNC 2.10.0~pre2, commit `f6d2c4e`): the posted program is interpreted and every commanded position compared with the plan (`intuicam-post/tests/post.rs`) | **in tests** (with `LINUXCNC_RS274`) |
 | Imaginary tool tip | LinuxCNC `latheorigin_x`/`latheorigin_z` (`src/emc/rs274ngc/interp_queue.cc`): orientation 2 → `(−rε, −rε)`, 3 → `(−rε, +rε)` | in tests |
 | G-code, Fanuc dialect | Fanuc 0i-TF operator's manual (system A: `G99`, `G50 S`, `T0101`) | replayed with ISO 6983 modal semantics only; **unverified** against a Fanuc control or simulator |
+| STEP import (`intuicam-io`) | Pappus volume and surface area of the collar shaft revolved in the solidcore kernel, written as AP242 and read back; mesh volume within `chord × area`; manifold mesh (each directed edge once, χ = 2) (`intuicam-io/tests/step.rs`) | in tests |
+| STEP import, real file | `assets/models/three_jaw_chuck.step` (Autodesk Translation Framework / ST-Developer, AP214): each solid's mesh volume against solidcore's exact B-rep volume (agree to 1.4·10⁻⁵), meshes watertight; 7 faces need fitted pcurves (NURBS edge on a periodic spline surface) | in tests; later: NIST CAx-IF / ISO 10303 test files |
+| STL import | 3D Systems *StereoLithography Interface Specification* (1989) record layout; unit tetrahedron volume 1/6 | in tests |
+| Job pipeline, project file (`intuicam-project`) | no outside reference: stages equal the crates called directly; a stage reruns exactly when an input changes; finishing feed follows `Ra = f²/(32·rε)` when the target changes; JSON round trip exact (`serde_json` `float_roundtrip`) | regression tests |
 
 ## Running the LinuxCNC differential tests
 

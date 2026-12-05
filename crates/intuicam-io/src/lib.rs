@@ -1,0 +1,120 @@
+//! Model import for IntuiCAM.
+//!
+//! - STEP (ISO 10303-21 exchange structure, ISO 10303-42 B-rep) through the
+//!   solidcore kernel ([`step`]),
+//! - STL, ASCII and binary ([`stl`]).
+//!
+//! Everything here works on bytes in memory, so the crate builds for the browser too;
+//! reading files is the front end's job.
+
+pub mod step;
+pub mod stl;
+
+use intuicam_geom::mesh::TriMesh;
+
+pub use step::{read_step, Body, StepModel, StepOptions};
+pub use stl::read_stl;
+
+/// Why a model could not be imported.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ImportError {
+    /// The data is not in the format it claims.
+    #[error("cannot parse the file: {0}")]
+    Parse(String),
+    /// The file was read but holds no body that could be meshed.
+    #[error("no body could be read: {0}")]
+    NoBody(String),
+    /// The file name's extension names no format we read.
+    #[error("unknown model format '{0}' (STEP .stp/.step or STL .stl)")]
+    UnknownFormat(String),
+}
+
+/// Model formats we read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    /// ISO 10303-21.
+    Step,
+    /// Stereolithography.
+    Stl,
+}
+
+impl Format {
+    /// The format a file name's extension names.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        let ext = name.rsplit('.').next()?.to_ascii_lowercase();
+        match ext.as_str() {
+            "stp" | "step" | "p21" => Some(Self::Step),
+            "stl" => Some(Self::Stl),
+            _ => None,
+        }
+    }
+
+    /// The format the content shows: ISO 10303-21 §5 requires the first token to be
+    /// `ISO-10303-21;`.
+    #[must_use]
+    pub fn sniff(bytes: &[u8]) -> Self {
+        let head = &bytes[..bytes.len().min(64)];
+        let text = String::from_utf8_lossy(head);
+        if text.trim_start().starts_with("ISO-10303-21") {
+            Self::Step
+        } else {
+            Self::Stl
+        }
+    }
+}
+
+/// An imported model: one mesh per body, in millimetres.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Model {
+    /// Bodies with their names.
+    pub bodies: Vec<(String, TriMesh)>,
+    /// What could not be read, and notes.
+    pub warnings: Vec<String>,
+}
+
+impl Model {
+    /// All bodies in one mesh.
+    #[must_use]
+    pub fn merged(&self) -> TriMesh {
+        let mut m = TriMesh::new();
+        for (_, b) in &self.bodies {
+            m.append(b);
+        }
+        m
+    }
+}
+
+/// Reads a model from its bytes, by the file name's extension or, failing that, by
+/// its content.
+///
+/// # Errors
+///
+/// See [`ImportError`].
+pub fn read_model(name: &str, bytes: &[u8]) -> Result<Model, ImportError> {
+    let format = Format::from_name(name).unwrap_or_else(|| Format::sniff(bytes));
+    match format {
+        Format::Step => {
+            let text = std::str::from_utf8(bytes)
+                .map_err(|_| ImportError::Parse("STEP text is not UTF-8".into()))?;
+            let m = read_step(text, &StepOptions::default())?;
+            let mut warnings = m.failures;
+            for b in &m.bodies {
+                warnings.extend(b.left_out_faces.iter().map(|f| format!("{}: {f}", b.name)));
+            }
+            Ok(Model {
+                bodies: m.bodies.into_iter().map(|b| (b.name, b.mesh)).collect(),
+                warnings,
+            })
+        }
+        Format::Stl => Ok(Model {
+            bodies: vec![(stem(name).to_string(), read_stl(bytes)?)],
+            warnings: vec![],
+        }),
+    }
+}
+
+fn stem(name: &str) -> &str {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    base.rsplit_once('.').map_or(base, |(s, _)| s)
+}
