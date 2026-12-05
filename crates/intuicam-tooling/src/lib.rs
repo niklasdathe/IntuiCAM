@@ -15,6 +15,7 @@
 //! target, including sandboxed WebAssembly plugins.
 
 pub mod cutting;
+pub mod fits;
 pub mod iso;
 pub mod library;
 pub mod machine;
@@ -24,6 +25,7 @@ pub mod tolerance;
 pub mod tool;
 
 pub use cutting::{recommend, CuttingData, CuttingRequest, OperationClass, Quality};
+pub use fits::ToleranceClass;
 pub use library::ToolLibrary;
 pub use machine::MachineProfile;
 pub use material::{builtin_material, builtin_materials, IsoGroup, Material};
