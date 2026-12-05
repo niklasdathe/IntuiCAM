@@ -1,0 +1,18 @@
+[package]
+name = "intuicam-project"
+description = "IntuiCAM job pipeline: settings, part → analysis → plan → G-code, recomputing only what a change affects; the project file format."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+intuicam-geom.workspace = true
+intuicam-analysis.workspace = true
+intuicam-tooling.workspace = true
+intuicam-cam.workspace = true
+intuicam-post.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,23 @@
+[package]
+name = "intuicam-io"
+description = "Model import for IntuiCAM: STEP (ISO 10303-21/-42) through the solidcore kernel, and STL."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+intuicam-geom.workspace = true
+solidcore-step.workspace = true
+solidcore-tess.workspace = true
+solidcore-ops.workspace = true
+solidcore-record.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+intuicam-analysis.workspace = true
+intuicam-tooling.workspace = true
+intuicam-cam.workspace = true
