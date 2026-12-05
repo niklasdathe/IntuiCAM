@@ -48,7 +48,7 @@ fn face_rough_finish_a_cylinder() {
 
     let face = facing(
         &levels(1.0, 0.0, 0.5),
-        rough.nose_radius,
+        intuicam_cam::shape::front_reach(&k_rough),
         wp.stock_radius,
         0.25,
         -0.1,
