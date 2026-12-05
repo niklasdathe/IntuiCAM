@@ -108,7 +108,7 @@ check. Not before phases 1–2 are verified on a real lathe.
 |------|--------|
 | 1 Release gate | done |
 | 2 Program readback | done: `intuicam-nc` reads every program back and simulates it; 6000 mutated programs, none accepted that LinuxCNC refuses, every one both accept moving alike |
-| 3 Tool assemblies with holders | in progress: holder codes per ISO 5608:2012 Tables 3, 5, 6; holder bodies (ISO 5610 symbols) from the code, or measured (Paulimot set, on the seller's photo); their convex parts swept in the simulation and in the readback against the standing material, and every sweep against the chuck; both critical. Open: measured plan views of all nine Paulimot tools (parting, threading, boring bars included), drills with their holders, adapters and stations |
+| 3 Tool assemblies with holders | in progress: holder codes per ISO 5608:2012 Tables 3, 5, 6; holder bodies (ISO 5610 symbols) from the code, or measured (Paulimot set, on the seller's photo); their convex parts swept in the simulation and in the readback against the standing material, and every sweep against the chuck; both critical. All nine Paulimot tools measured on the photo as straight-edged plan views with steps (parting, threading and boring bars included), with ISO 1832 insert outlines placed by the ISO 5608 κr. The planner keeps the holder off the part and off the material standing behind the tool (its shadow at the holder's trailing clearance), and enters pockets behind a collar on a ramp. Open: drills with their holders, adapters and stations; back turning of holder-shadowed pockets with a left-hand tool |
 | 4 Machine limits | started: tool changer (turret by default; toolpost changed by hand; gang plate), bar size against the machine and chuck, each tool's moves against the slide strokes |
 | 5–8 | planned |
 
@@ -116,17 +116,7 @@ check. Not before phases 1–2 are verified on a real lathe.
 
 In order; each item names its reference, as in the phase tables above.
 
-1. **Paulimot holders matched to the photo** (step 3). The owner marked on the photo
-   that the head-to-shank transitions are steps, not 45° chamfers, and that the heads
-   are relieved behind the insert (SDJCR's curved top right, the SCLCR/SCLCL chamfers,
-   the SDNCN's lower, steeper flanks, the SSSCR's right flank). Plan: measured plan
-   views as rows along the shank (`tests/reference/tooling/paulimot_photo.py`), kept in
-   the library, split into convex parts for the sweep; the generic ISO model steps at
-   `l2`; the QA1212R parting and LW1212R threading holders swept like the turning
-   holders; the boring bars (SWUCR1012J06, LN12R) as plan views only, because a bar's
-   radial projection depends on its height (`min_bore_diameter` covers them). Reference:
-   the photo, calibrated on the DCMT insert's ISO 1832 width; then an overlay of all nine
-   tools over the photo for the owner.
+1. ~~Paulimot holders matched to the photo~~ (step 3): done; see the status above.
 2. **Threads and chamfers picked in the viewer**: the user selects a cylindrical face
    for a thread (ISO 261 size suggested from its diameter) and an edge or face for a
    chamfer. **Deburring by default**: every sharp edge broken per ISO 13715 (edge

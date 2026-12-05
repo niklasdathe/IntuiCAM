@@ -62,19 +62,24 @@ impl ToolLibrary {
     /// **unverified**.
     #[must_use]
     pub fn paulimot_12mm() -> Self {
-        // The holders' bodies as measured on the seller's photo of the set (plan view,
-        // tips up): across, 6.75 px/mm from the 12 mm shanks; along, the same photo's
-        // lengths scaled so that SSSCR1215H09 is l1 = 100 mm (ISO 5608:2012 Table 6,
-        // letter H); the other holders, coded with a dash, measure the same length.
-        // About ±0.5 mm. The 12 mm offset holders measure f = 16.8–17.1, a little more
-        // than the 16 of ISO 5610 holders (Hoffmann Group data sheets).
-        let body = |b: f64, f: f64, l2: f64| HolderBody {
+        // The holders as measured on the seller's photo of the set (plan view, tips up),
+        // by tests/reference/tooling/paulimot_photo.py: across, 6.75 px/mm from the 12 mm
+        // shanks; along, the same photo's lengths scaled so that SSSCR1215H09 is
+        // l1 = 100 mm (ISO 5608:2012 Table 6, letter H); the other holders, coded with a
+        // dash, measure the same length. About ±0.5 mm. `plan` is each holder's measured
+        // outline (rows [s, c_lo, c_hi] about the nose centre, see HolderBody::plan): the
+        // steps from head to shank, and the heads relieved behind the inserts; b, f and
+        // l2 only describe it. The 12 mm offset holders measure f = 16.8–17.1, a little
+        // more than the 16 of ISO 5610 holders (Hoffmann Group data sheets).
+        const PHOTO: &str = "measured on the seller's photo of set 2133 (±0.5 mm)";
+        let body = |b: f64, f: f64, l2: f64, plan: &[[f64; 3]]| HolderBody {
             h: 12.0,
             b,
             f,
             l1: 100.0,
             l2,
-            source: "measured on the seller's photo of set 2133 (±0.5 mm)".into(),
+            source: PHOTO.into(),
+            plan: plan.to_vec(),
         };
         let turning =
             |id: &str, name: &str, number, insert: &str, holder: &str, body: HolderBody| Tool {
@@ -99,7 +104,30 @@ impl ToolLibrary {
                     1,
                     "CCMT060204",
                     "SCLCR1212-06",
-                    body(12.0, 17.1, 15.0),
+                    // the head's left side shows dark below the insert (a side face
+                    // seen at a slant), kept: an envelope
+                    body(
+                        12.0,
+                        17.1,
+                        16.7,
+                        &[
+                            [0.0, 0.34, 6.56],
+                            [1.0, 0.13, 7.16],
+                            [1.0, 0.13, 12.49],
+                            [1.25, 0.07, 12.49],
+                            [2.5, -0.2, 13.68],
+                            [2.75, -0.25, 13.81],
+                            [5.75, 0.19, 15.44],
+                            [6.75, 1.38, 15.98],
+                            [8.25, 1.38, 16.79],
+                            [14.25, 1.38, 16.79],
+                            [15.0, 1.97, 16.79],
+                            [16.0, 3.75, 16.79],
+                            [16.75, 4.34, 16.79],
+                            [16.75, 4.65, 16.65],
+                            [99.07, 4.65, 16.65],
+                        ],
+                    ),
                 ),
                 turning(
                     "sdjcr-1212",
@@ -107,7 +135,25 @@ impl ToolLibrary {
                     2,
                     "DCMT070204",
                     "SDJCR1212-07",
-                    body(12.0, 16.8, 17.0),
+                    body(
+                        12.0,
+                        16.8,
+                        18.9,
+                        &[
+                            [0.0, -0.4, 0.93],
+                            [2.25, -0.4, 4.64],
+                            [5.25, -0.4, 8.35],
+                            [7.5, -0.4, 12.05],
+                            [8.25, -0.4, 13.83],
+                            [10.0, -0.4, 16.2],
+                            [10.0, -0.4, 16.36],
+                            [16.75, -0.4, 16.36],
+                            [17.75, 1.7, 16.36],
+                            [18.5, 3.62, 16.36],
+                            [18.5, 3.97, 15.97],
+                            [100.05, 3.97, 15.97],
+                        ],
+                    ),
                 ),
                 turning(
                     "sdncn-1212",
@@ -115,7 +161,20 @@ impl ToolLibrary {
                     3,
                     "DCMT070204",
                     "SDNCN1212-07",
-                    body(12.0, 6.0, 11.0),
+                    body(
+                        12.0,
+                        6.0,
+                        13.4,
+                        &[
+                            [0.0, -0.42, 0.62],
+                            [5.0, -3.67, 3.6],
+                            [6.25, -3.54, 3.6],
+                            [8.0, -3.36, 4.47],
+                            [11.0, -5.43, 5.98],
+                            [11.0, -5.63, 6.37],
+                            [98.08, -5.63, 6.37],
+                        ],
+                    ),
                 ),
                 turning(
                     "ssscr-1215",
@@ -123,7 +182,20 @@ impl ToolLibrary {
                     4,
                     "SCMT09T304",
                     "SSSCR1215H09",
-                    body(15.0, 10.0, 11.0),
+                    body(
+                        15.0,
+                        10.0,
+                        10.9,
+                        &[
+                            [0.0, -0.76, 0.88],
+                            [5.25, -6.2, 5.87],
+                            [5.75, -6.72, 6.02],
+                            [7.75, -5.87, 6.6],
+                            [10.5, -5.87, 9.39],
+                            [10.5, -5.32, 9.68],
+                            [100.05, -5.32, 9.68],
+                        ],
+                    ),
                 ),
                 turning(
                     "sclcl-1212",
@@ -131,7 +203,25 @@ impl ToolLibrary {
                     5,
                     "CCMT060204",
                     "SCLCL1212-06",
-                    body(12.0, 16.9, 14.0),
+                    body(
+                        12.0,
+                        16.9,
+                        16.2,
+                        &[
+                            [0.0, -6.27, 0.25],
+                            [0.5, -6.56, 0.19],
+                            [0.5, -10.11, 0.19],
+                            [0.75, -10.11, 0.16],
+                            [0.75, -12.18, 0.16],
+                            [1.0, -12.18, 0.13],
+                            [1.5, -13.21, 0.07],
+                            [7.75, -16.56, -0.67],
+                            [13.75, -16.56, -1.38],
+                            [15.75, -16.56, -4.03],
+                            [15.75, -16.14, -4.14],
+                            [99.49, -16.14, -4.14],
+                        ],
+                    ),
                 ),
                 Tool {
                     id: "swucr-1012".into(),
@@ -141,9 +231,31 @@ impl ToolLibrary {
                         insert: "WCMT06T304".into(),
                         holder: "SWUCR1012J06".into(),
                         internal: true,
-                        // the 13 × 12 mm shank and a size 06 trigon: unverified
+                        // a 12 mm wide bar (photo) and a size 06 trigon: unverified
                         min_bore_diameter: 14.0,
-                        body: None,
+                        // the plan along the bar: s is z, c is −r (the insert's corner
+                        // stands out 3.5 mm beyond the bar's side towards the bore wall)
+                        body: Some(HolderBody {
+                            h: 10.0,
+                            b: 12.0,
+                            f: 15.7,
+                            l1: 106.0,
+                            l2: 13.4,
+                            source: "measured on the seller's photo of set 2133 (±0.5 mm; \
+                                     l1 106, where the length letter J would be 110; h from \
+                                     the code, unverified)"
+                                .into(),
+                            plan: vec![
+                                [1.5, 10.71, 14.12],
+                                [1.75, 10.59, 14.71],
+                                [2.75, 10.12, 15.11],
+                                [3.25, 9.68, 15.3],
+                                [9.5, 4.19, 15.3],
+                                [13.0, 3.75, 15.3],
+                                [13.0, 3.45, 15.45],
+                                [105.8, 3.45, 15.45],
+                            ],
+                        }),
                     },
                 },
                 Tool {
@@ -151,9 +263,29 @@ impl ToolLibrary {
                     name: "QA1212R-03 parting and grooving, CK3".into(),
                     number: 7,
                     kind: ToolKind::Parting {
-                        // the "-03" of the code; reach unverified
+                        // the "-03" of the code; the reach where the head starts to
+                        // widen, measured on the photo
                         width: 3.0,
-                        max_depth: 10.0,
+                        max_depth: 9.5,
+                        // the blade under the insert held to the insert's width (its side
+                        // clearance is finer than the photo shows); the head widens at a
+                        // slant from 9.5 mm and steps to the shank at 33 mm
+                        body: Some(body(
+                            12.0,
+                            12.15,
+                            33.1,
+                            &[
+                                [4.75, -0.1, 2.86],
+                                [9.5, -0.1, 2.86],
+                                [9.75, -0.69, 3.09],
+                                [11.25, -0.84, 4.47],
+                                [19.5, -0.84, 12.05],
+                                [31.75, -0.84, 12.05],
+                                [33.0, 0.05, 12.05],
+                                [33.0, 0.34, 12.34],
+                                [99.51, 0.34, 12.34],
+                            ],
+                        )),
                     },
                 },
                 Tool {
@@ -166,6 +298,29 @@ impl ToolLibrary {
                         max_pitch: 1.5,
                         internal: false,
                         min_bore_diameter: 0.0,
+                        // the clamp from 4 mm behind the tip, its top slanting back to
+                        // the right; a block stands out on the left at 17–21 mm
+                        body: Some(body(
+                            12.0,
+                            13.9,
+                            22.3,
+                            &[
+                                [4.0, -1.93, 3.11],
+                                [6.75, -1.93, 6.37],
+                                [9.0, -1.93, 11.41],
+                                [10.5, -1.93, 13.93],
+                                [16.5, -1.93, 13.93],
+                                [17.75, -2.52, 13.93],
+                                [21.0, -2.52, 13.93],
+                                [21.25, -2.52, 13.93],
+                                [21.25, -0.3, 13.93],
+                                [21.5, -0.3, 13.93],
+                                [21.5, 0.89, 13.93],
+                                [22.25, 1.18, 13.93],
+                                [22.25, 1.48, 13.48],
+                                [99.0, 1.48, 13.48],
+                            ],
+                        )),
                     },
                 },
                 Tool {
@@ -178,6 +333,31 @@ impl ToolLibrary {
                         max_pitch: 1.5,
                         internal: true,
                         min_bore_diameter: 14.0,
+                        // the plan along the bar: s is z, c is −r; an 11 mm neck steps
+                        // out to the 12 mm bar at 46 mm
+                        body: Some(HolderBody {
+                            h: 12.0,
+                            b: 12.0,
+                            f: 21.8,
+                            l1: 107.0,
+                            l2: 46.0,
+                            source: "measured on the seller's photo of set 2133 (±0.5 mm; \
+                                     h unverified)"
+                                .into(),
+                            plan: vec![
+                                [0.0, 6.17, 21.58],
+                                [0.0, 6.17, 21.73],
+                                [2.0, 6.17, 21.73],
+                                [2.0, 4.69, 21.73],
+                                [2.25, 4.69, 21.73],
+                                [5.75, 4.69, 21.73],
+                                [6.75, 5.88, 16.84],
+                                [40.5, 5.88, 16.84],
+                                [46.0, 4.99, 16.84],
+                                [46.0, 4.69, 16.69],
+                                [105.08, 4.69, 16.69],
+                            ],
+                        }),
                     },
                 },
             ],
@@ -253,6 +433,7 @@ impl ToolLibrary {
                         max_pitch: 3.0,
                         internal: false,
                         min_bore_diameter: 0.0,
+                        body: None,
                     },
                 },
                 Tool {
@@ -262,6 +443,7 @@ impl ToolLibrary {
                     kind: ToolKind::Parting {
                         width: 3.0,
                         max_depth: 32.0,
+                        body: None,
                     },
                 },
                 turning(
@@ -294,6 +476,7 @@ impl ToolLibrary {
                         max_pitch: 2.0,
                         internal: true,
                         min_bore_diameter: 12.0,
+                        body: None,
                     },
                 },
                 // an internal grooving bar; width and reach are typical catalogue values,
