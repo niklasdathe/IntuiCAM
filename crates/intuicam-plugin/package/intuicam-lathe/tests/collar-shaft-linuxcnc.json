@@ -1,0 +1,6 @@
+{
+  "entry": "linuxcnc",
+  "description": "The same part for LinuxCNC, on the bench machine, finer finish.",
+  "design": "collar_shaft.sc",
+  "params": {"machine": "bench-linuxcnc", "roughness_ra_um": 0.8}
+}

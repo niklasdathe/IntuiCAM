@@ -37,6 +37,7 @@ Each algorithm and data table and the authority its tests are checked against.
 | Job pipeline, project file (`intuicam-project`) | no outside reference: stages equal the crates called directly; a stage reruns exactly when an input changes; finishing feed follows `Ra = f²/(32·rε)` when the target changes; JSON round trip exact (`serde_json` `float_roundtrip`) | regression tests |
 | Command line (`intuicam-cli`) | the drawing of the sample part (Ø30 × 60, operations); the program written equals the library's; its LinuxCNC output interprets in `rs274` without error | in tests |
 | App views (`intuicam-app`) | ISO 841 / DIN 66217 axes for the camera at rest, orthonormal right-handed basis; arc length along a polyline | in tests; the UI itself is checked by screenshots only |
+| SolidCraft plugin (`intuicam-plugin`) | SolidCraft's plugin interface (`craft:plugin@0.2.0` WIT) and `model.mesh` reply; its own `solidcraft-cli plugin check` and `plugin test` on the built component; rigid motion of the part leaves the program unchanged; ISO 2768-1 classes; the program equals the job's | in tests |
 
 ## Running the LinuxCNC differential tests
 

@@ -58,6 +58,16 @@ jobs:
         with:
           name: intuicam-web
           path: crates/intuicam-app/dist
+      - name: The SolidCraft plugin component
+        run: |
+          cargo install --locked wasm-tools
+          crates/intuicam-plugin/build-package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: intuicam-lathe-plugin
+          path: |
+            crates/intuicam-plugin/package/intuicam-lathe/plugin.json
+            crates/intuicam-plugin/package/intuicam-lathe/intuicam-lathe.wasm
 
   linuxcnc:
     name: G-code against LinuxCNC's interpreter

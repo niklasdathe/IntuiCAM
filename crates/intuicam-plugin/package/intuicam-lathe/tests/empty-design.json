@@ -1,0 +1,5 @@
+{
+  "entry": "linuxcnc",
+  "description": "A design without a body has nothing to turn.",
+  "expect": {"error": "unsupported", "message": "no body"}
+}
