@@ -83,7 +83,7 @@ jobs:
             libboost-python-dev libudev-dev libmodbus-dev libusb-1.0-0-dev libgtk-3-dev \
             libreadline-dev libedit-dev libtirpc-dev libxmu-dev libglu1-mesa-dev libgl1-mesa-dev \
             libxinerama-dev tcl-dev tk-dev bwidget tclx yapps2 python3-dev intltool \
-            libfmt-dev kmod psmisc
+            libfmt-dev kmod psmisc asciidoctor
           # the commit the reference outputs in tests/reference/linuxcnc were made with
           git init lcnc && cd lcnc
           git fetch --depth 1 https://github.com/LinuxCNC/linuxcnc.git f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f
