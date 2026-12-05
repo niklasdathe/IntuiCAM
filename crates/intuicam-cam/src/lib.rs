@@ -7,7 +7,11 @@
 //! toolpath can gouge the part, whatever the tool's shape.
 
 pub mod config;
+pub mod ops;
 pub mod path;
+pub mod render;
 pub mod shape;
+pub mod simulate;
+pub mod workpiece;
 
 pub use path::{Move, MoveKind, Spindle, Toolpath};
