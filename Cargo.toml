@@ -1,0 +1,64 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+default-members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/niklasdathe/IntuiCAM"
+authors = ["IntuiCAM contributors"]
+
+[workspace.dependencies]
+# Internal crates
+intuicam-geom = { path = "crates/intuicam-geom" }
+intuicam-kernel = { path = "crates/intuicam-kernel" }
+intuicam-step = { path = "crates/intuicam-step" }
+intuicam-io = { path = "crates/intuicam-io" }
+intuicam-analysis = { path = "crates/intuicam-analysis" }
+intuicam-tooling = { path = "crates/intuicam-tooling" }
+intuicam-cam = { path = "crates/intuicam-cam" }
+intuicam-post = { path = "crates/intuicam-post" }
+intuicam-project = { path = "crates/intuicam-project" }
+intuicam-render = { path = "crates/intuicam-render" }
+
+# Geometry kernel
+solidcore = "1.0.1"
+
+# Shared third-party crates
+glam = { version = "0.34", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+log = "0.4"
+geo = "0.34"
+bytemuck = { version = "1", features = ["derive"] }
+
+# UI / rendering
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "persistence", "x11", "wayland", "clipboard", "links", "accesskit"] }
+egui = "0.38"
+egui-wgpu = "0.38"
+rfd = "0.18"
+env_logger = "0.11"
+wasm-bindgen-futures = "0.4"
+web-sys = "0.3"
+
+[profile.dev]
+opt-level = 1
+
+# The B-rep kernel is numerically heavy: keep dependencies optimised even in debug builds.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+
+# Size-optimised profile for the WebAssembly build (used by Trunk).
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
