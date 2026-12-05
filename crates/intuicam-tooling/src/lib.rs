@@ -28,7 +28,10 @@ pub use cutting::{recommend, CuttingData, CuttingRequest, OperationClass, Qualit
 pub use fits::ToleranceClass;
 pub use library::ToolLibrary;
 pub use machine::MachineProfile;
-pub use material::{builtin_material, builtin_materials, IsoGroup, Material};
+pub use material::{
+    builtin_material, builtin_materials, material_group, IsoGroup, Material, MaterialGroup,
+    MATERIAL_GROUPS,
+};
 pub use thread::MetricThread;
 pub use tolerance::GeneralTolerance;
 pub use tool::{CuttingGeometry, Tool, ToolKind};
