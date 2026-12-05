@@ -135,14 +135,22 @@ pub fn simplify(points: &[Zr], tol: f64) -> ZrPolyline {
             stack.push((best.1, e));
         }
     }
-    points.iter().zip(keep).filter(|(_, k)| *k).map(|(p, _)| *p).collect()
+    points
+        .iter()
+        .zip(keep)
+        .filter(|(_, k)| *k)
+        .map(|(p, _)| *p)
+        .collect()
 }
 
 /// Signed area of a closed polygon (positive when counter-clockwise in (z, r)).
 #[must_use]
 pub fn polygon_area(poly: &[Zr]) -> f64 {
     let n = poly.len();
-    (0..n).map(|i| poly[i].cross(poly[(i + 1) % n])).sum::<f64>() * 0.5
+    (0..n)
+        .map(|i| poly[i].cross(poly[(i + 1) % n]))
+        .sum::<f64>()
+        * 0.5
 }
 
 /// Volume of the solid obtained by revolving a closed (z, r) polygon a full turn
@@ -185,7 +193,12 @@ mod tests {
     #[test]
     fn cylinder_volume() {
         // rectangle z 0..10, r 0..5 -> cylinder r5 h10
-        let p = [Zr::new(0.0, 0.0), Zr::new(10.0, 0.0), Zr::new(10.0, 5.0), Zr::new(0.0, 5.0)];
+        let p = [
+            Zr::new(0.0, 0.0),
+            Zr::new(10.0, 0.0),
+            Zr::new(10.0, 5.0),
+            Zr::new(0.0, 5.0),
+        ];
         let v = revolved_volume(&p);
         assert!((v - std::f64::consts::PI * 25.0 * 10.0).abs() < 1e-9);
     }

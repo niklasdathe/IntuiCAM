@@ -28,7 +28,10 @@ impl Aabb {
     /// Box spanning two corners (in any order).
     #[must_use]
     pub fn from_corners(a: DVec3, b: DVec3) -> Self {
-        Self { min: a.min(b), max: a.max(b) }
+        Self {
+            min: a.min(b),
+            max: a.max(b),
+        }
     }
 
     /// Smallest box containing all `points`.
@@ -55,7 +58,10 @@ impl Aabb {
     /// Union of two boxes.
     #[must_use]
     pub fn union(&self, other: &Self) -> Self {
-        Self { min: self.min.min(other.min), max: self.max.max(other.max) }
+        Self {
+            min: self.min.min(other.min),
+            max: self.max.max(other.max),
+        }
     }
 
     /// Box centre (NaN-free only for non-empty boxes).

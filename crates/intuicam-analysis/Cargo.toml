@@ -1,0 +1,18 @@
+[package]
+name = "intuicam-analysis"
+description = "Turning analysis for IntuiCAM: spindle-axis detection, setup orientation, turning-profile extraction, feature recognition and stock sizing from triangle meshes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+intuicam-geom.workspace = true
+intuicam-tooling.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+glam.workspace = true

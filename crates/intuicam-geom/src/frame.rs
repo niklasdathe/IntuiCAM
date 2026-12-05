@@ -27,7 +27,12 @@ impl Default for Frame {
 
 impl Frame {
     /// The world frame.
-    pub const WORLD: Self = Self { origin: DVec3::ZERO, x: DVec3::X, y: DVec3::Y, z: DVec3::Z };
+    pub const WORLD: Self = Self {
+        origin: DVec3::ZERO,
+        x: DVec3::X,
+        y: DVec3::Y,
+        z: DVec3::Z,
+    };
 
     /// Frame at `origin` whose Z axis is `z_dir`; X is chosen perpendicular to it,
     /// preferring `x_hint` when that is not parallel to `z_dir`.
@@ -93,7 +98,11 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let f = Frame::from_z(DVec3::new(1.0, 2.0, 3.0), DVec3::new(1.0, 1.0, 0.0), DVec3::Z);
+        let f = Frame::from_z(
+            DVec3::new(1.0, 2.0, 3.0),
+            DVec3::new(1.0, 1.0, 0.0),
+            DVec3::Z,
+        );
         let p = DVec3::new(0.3, -4.0, 7.5);
         let back = f.to_local(f.to_world(p));
         assert!((back - p).length() < 1e-12);

@@ -1,0 +1,46 @@
+# IntuiCAM — working rules
+
+## Rule 1: every test is anchored to an outside authority
+
+Always test against **a standard, a known working implementation, or a source
+that holds a lot of trust**. A test that only checks the code against the
+author's own expectations is not enough.
+
+Acceptable references, in order of preference:
+
+1. **Standards** — ISO 1832 (insert codes), ISO 5608 (holder codes),
+   ISO 513 (material groups), ISO 4287/4288 (roughness), ISO 6983 (G-code),
+   ISO 14649-12 (turning features and workingsteps), ISO 10303 (STEP test files).
+2. **Closed-form / analytic results** — e.g. Pappus volume of a revolved
+   section, the kinematic roughness `Ra = f²/(32·r)`, exact intersections.
+3. **Known working implementations**, compared differentially on the same
+   input — LinuxCNC (G70/G71 lathe cycles, `sim` configs), LibLathe,
+   solidcore's own measuring ops. Licences are respected: compare *outputs*,
+   never copy GPL code.
+4. **Trusted published data** — manufacturer handbooks (Sandvik Coromant,
+   Kennametal, ISCAR) and textbook tables (Kienzle `kc1.1`/`mc`), with the
+   edition/page cited.
+
+How to apply it:
+
+- Each test names its reference in a comment (`// Reference: ISO 1832:2017 §4`).
+- Expected values come from the reference, not from running the code.
+- Where no outside reference exists, say so in the test and keep it a
+  regression test; open an item in `docs/references.md` to find one.
+- Reference data files live under `tests/reference/` with a `SOURCE.md`
+  that records where each file came from and its licence.
+
+## Architecture
+
+- `intuicam-geom`, `-tooling`, `-analysis`, `-cam`, `-post`, `-project` form a
+  host-independent core: no threads, clocks or file I/O, so it builds for
+  `wasm32-unknown-unknown` unchanged.
+- STEP import, tessellation and B-rep work reuse solidcore crates
+  (`solidcore-step`, `-tess`, `-ops`, `-record`) via `intuicam-io`.
+- Front ends (app, CLI, SolidCraft plugin) are thin.
+
+## Lathe conventions
+
+- `z` along the spindle, from the chuck towards the tailstock; work zero on
+  the front face, so the part lies in `z ∈ [-L, 0]`.
+- Profiles are `(z, r)` polylines; G-code `X` is a diameter.
