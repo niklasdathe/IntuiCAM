@@ -52,6 +52,9 @@ pub enum ToolKind {
         max_pitch: f64,
         /// `true` for internal threads.
         internal: bool,
+        /// Smallest bore the bar enters (mm, diameter); ignored for external tools.
+        #[serde(default)]
+        min_bore_diameter: f64,
     },
     /// Twist drill on the spindle axis.
     Drill {

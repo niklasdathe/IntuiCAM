@@ -174,13 +174,12 @@ mod planned {
     use intuicam_tooling::{builtin_material, MachineProfile, MetricThread, Quality, ToolLibrary};
 
     fn planned(threads: &[ThreadRequest]) -> Plan {
+        planned_on(&collar_shaft_mesh(), threads)
+    }
+
+    fn planned_on(mesh: &intuicam_geom::mesh::TriMesh, threads: &[ThreadRequest]) -> Plan {
         let machine = MachineProfile::generic_fanuc();
-        let a = analyze(
-            &collar_shaft_mesh(),
-            &machine.chuck,
-            &AnalysisOptions::default(),
-        )
-        .unwrap();
+        let a = analyze(mesh, &machine.chuck, &AnalysisOptions::default()).unwrap();
         // shown when a test fails: what the planner was given and what it said
         for f in &a.features {
             eprintln!(
@@ -303,12 +302,24 @@ mod planned {
             "{:?}",
             p.warnings
         );
+        // M12 inside: its minor diameter D1 = 10.106 (ISO 68-1) is below the Ø12 the
+        // internal threading bar needs
         let p = planned(&[ThreadRequest {
             thread: MetricThread::parse("M12-6H", true).unwrap(),
             length: None,
         }]);
         assert!(
-            p.warnings.iter().any(|w| w.contains("internal threads")),
+            p.warnings
+                .iter()
+                .any(|w| w
+                    .contains("no internal 60° threading tool for pitch 1.75 that enters Ø10.106")),
+            "{:?}",
+            p.warnings
+        );
+        // and a bore no thread fits
+        let p = planned(&[thread("M10-6H")]);
+        assert!(
+            p.warnings.iter().any(|w| w.contains("no Ø8.376 bore")),
             "{:?}",
             p.warnings
         );
@@ -316,7 +327,8 @@ mod planned {
 
     #[test]
     fn suggestions_are_the_iso_261_threads_of_each_cylinder() {
-        // ISO 261: Ø20 coarse 2.5, fine 2 / 1.5 / 1; Ø30 coarse 3.5, fine 3 / 2 / 1.5 / 1
+        // ISO 261: Ø20 coarse 2.5, fine 2 / 1.5 / 1; Ø30 coarse 3.5, fine 3 / 2 / 1.5 / 1;
+        // M12 coarse 1.75, fine 1.5 / 1.25 / 1; M14 coarse 2
         let machine = MachineProfile::generic_fanuc();
         let a = analyze(
             &collar_shaft_mesh(),
@@ -340,10 +352,93 @@ mod planned {
             ("M30x2", false),
             ("M30x1.5", false),
             ("M30x1", false),
+            // the Ø12 bore: M12 drawn at its major diameter (a cosmetic thread), and M14,
+            // whose tap drill D − P = 12 it is (minor D1 = 11.835 … D1 + P/4 = 12.335)
+            ("M12-6H", false),
+            ("M14-6H", false),
+            ("M12x1.5-6H", false),
+            ("M12x1.25-6H", false),
+            ("M12x1-6H", false),
         ]
         .iter()
-        .map(|(d, u)| (format!("{d}-6g"), *u))
+        .map(|(d, u)| {
+            let d = if d.contains('-') {
+                d.to_string()
+            } else {
+                format!("{d}-6g")
+            };
+            (d, *u)
+        })
         .collect();
         assert_eq!(got, want);
+    }
+
+    /// The radius (to the surface) of the finish-boring cut along the tapped bore.
+    fn bored(p: &Plan) -> f64 {
+        let op = p
+            .operations
+            .iter()
+            .find(|o| o.kind == OperationKind::FinishBoring)
+            .expect("finish boring");
+        op.path
+            .segments()
+            .find(|(a, m)| a.z >= -2.0 && m.to.z <= -15.0 && (a.r - m.to.r).abs() < 1e-12)
+            .map(|(a, _)| a.r + op.nose_radius)
+            .expect("a cut along the bore")
+    }
+
+    #[test]
+    fn internal_thread_runs_into_its_undercut() {
+        let mesh = intuicam_cam::samples::threaded_sleeve_mesh();
+        let p = planned_on(&mesh, &[thread("M24x1.5-6H")]);
+        let kinds: Vec<_> = p.operations.iter().map(|o| o.kind).collect();
+        let k = kinds
+            .iter()
+            .position(|k| *k == OperationKind::Threading)
+            .expect("a threading operation");
+        assert_eq!(kinds[k - 1], OperationKind::Grooving, "{kinds:?}");
+        assert_eq!(kinds[k + 1], OperationKind::PartingOff, "{kinds:?}");
+        assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+        assert!(p.verification.gouge_area < 1e-4, "{:?}", p.verification);
+        assert!(
+            p.verification.rapid_collision_area < 1e-6,
+            "{:?}",
+            p.verification
+        );
+        let op = &p.operations[k];
+        assert!(op.internal);
+        let c = op.thread.unwrap();
+        let h = 3f64.sqrt() / 2.0 * 1.5;
+        // ISO 68-1: the crests at D1 = D − (5/4)H = 22.376 (6H: EI = 0), cut (5/8)H deep
+        // outwards to D, the nose inside the cut
+        assert!((2.0 * (c.crest_r + op.nose_radius) - (24.0 - 1.25 * h)).abs() < 1e-9);
+        assert!((c.depth - 5.0 / 8.0 * h).abs() < 1e-9);
+        assert!(c.root_r() > c.crest_r && c.drive_r < c.crest_r);
+        // the full thread reaches the end of the bore (z −16), the run-out stays in the
+        // undercut (z −16 … −19)
+        assert!(c.z_end <= -16.0 && c.z_end > -19.0, "{}", c.z_end);
+        // the bore is finished to D1 (to the tessellation's noise)
+        assert!(
+            (bored(&p) - (24.0 - 1.25 * h) / 2.0).abs() < 1e-3,
+            "{}",
+            bored(&p)
+        );
+    }
+
+    #[test]
+    fn a_6g_nut_is_bored_ei_larger() {
+        // ISO 965-1 Table 1: EI = +32 µm for G at P 1.5, on every diameter
+        let mesh = intuicam_cam::samples::threaded_sleeve_mesh();
+        let h6 = planned_on(&mesh, &[thread("M24x1.5-6H")]);
+        let g6 = planned_on(&mesh, &[thread("M24x1.5-6G")]);
+        assert!(g6.warnings.is_empty(), "{:?}", g6.warnings);
+        assert!(((bored(&g6) - bored(&h6)) - 0.016).abs() < 1e-6);
+        let c = |p: &Plan| {
+            p.operations
+                .iter()
+                .find_map(|o| o.thread)
+                .expect("a threading cycle")
+        };
+        assert!(((c(&g6).root_r() - c(&h6).root_r()) - 0.016).abs() < 1e-9);
     }
 }

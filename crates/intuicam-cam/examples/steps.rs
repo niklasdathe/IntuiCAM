@@ -1,6 +1,9 @@
 //! Renders each planning step for a sample part to SVG.
 //!
-//! `cargo run -p intuicam-cam --example steps -- <out-dir> [thread, e.g. M20x1.5]`
+//! `cargo run -p intuicam-cam --example steps -- <out-dir> [thread, e.g. M20x1.5] [sleeve]`
+//!
+//! Give `-` for no thread; `sleeve` plans the threaded sleeve instead of the collar
+//! shaft (an internal thread needs its class, e.g. `M24x1.5-6H`).
 
 use std::path::PathBuf;
 
@@ -46,6 +49,7 @@ fn main() {
     let out = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "renders".into()));
     let threads: Vec<ThreadRequest> = std::env::args()
         .nth(2)
+        .filter(|t| t != "-")
         .map(|t| ThreadRequest {
             thread: MetricThread::parse(&t, false).expect("thread designation"),
             length: None,
@@ -59,7 +63,11 @@ fn main() {
     };
 
     // analysis of a tilted mesh
-    let mesh = intuicam_cam::samples::collar_shaft_mesh();
+    let mesh = if std::env::args().nth(3).as_deref() == Some("sleeve") {
+        intuicam_cam::samples::threaded_sleeve_mesh()
+    } else {
+        intuicam_cam::samples::collar_shaft_mesh()
+    };
     let machine = MachineProfile::generic_fanuc();
     let a = analyze(&mesh, &machine.chuck, &AnalysisOptions::default()).expect("analysis");
     let material = builtin_material("c45").expect("material");
@@ -241,10 +249,9 @@ fn thread_detail(
     wp: &intuicam_cam::workpiece::Workpiece,
 ) -> Scene {
     let c = o.thread.expect("threading cycle");
-    let crest = t.cut_diameters().0 / 2.0;
-    let root = c.root_r() - o.nose_radius;
+    let (crest, root) = (t.cut_diameters().0 / 2.0, t.cut_diameters().1 / 2.0);
     let mut s = Scene::new(&format!(
-        "{} · {} with {}: {} passes, {} spring pass, compound {}°, depth h3 {:.3} mm",
+        "{} · {} with {}: {} passes, {} spring pass, compound {}°, depth {:.3} mm",
         t,
         o.kind.label(),
         o.tool_name,
@@ -253,14 +260,19 @@ fn thread_detail(
         c.compound_deg,
         c.depth
     ))
-    .view(c.z_end - 3.0, c.z_start + 10.0, root - 2.5, crest + 4.0);
+    .view(
+        c.z_end - 3.0,
+        c.z_start + 10.0,
+        crest.min(root) - 3.0,
+        crest.max(root) + 4.0,
+    );
     s.region(before, STOCK, "#888", 0.6, true);
     s.region(after, "#aab4c0", "#666", 0.0, false);
     s.region(&wp.part(), PART, "#1d3557", 0.85, true);
     s.toolpath(&o.path, FEED, RAPID);
     // the thread's flanks: 60° Vs at the pitch from the end of the run-out forward
-    let (p, h) = (c.pitch, crest - root);
-    let half = h * 30f64.to_radians().tan();
+    let p = c.pitch;
+    let half = (root - crest).abs() * 30f64.to_radians().tan();
     let mut teeth = Vec::new();
     let mut z = c.z_end + half;
     let front = 0.0; // work zero on the finished front face (ISO 841)
@@ -281,7 +293,11 @@ fn thread_detail(
         "start, 3 P before the part",
         "#333",
     );
-    s.label(Zr::new(c.z_end, root - 0.8), "end in the undercut", "#333");
+    s.label(
+        Zr::new(c.z_end, crest.min(root) - 1.2),
+        "end of the run-out",
+        "#333",
+    );
     s.legend(FEED, "synchronised feed (G32 / G33)")
         .legend(RAPID, "rapid")
         .legend("#ffffff", "basic profile, ISO 68-1");

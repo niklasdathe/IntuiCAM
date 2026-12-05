@@ -20,12 +20,12 @@ use intuicam_post::{control_point, post, Dialect, PostOptions, ProgrammedPoint};
 use intuicam_tooling::{builtin_material, MachineProfile, MetricThread, Quality, ToolLibrary};
 
 fn sample(machine: &MachineProfile) -> Plan {
-    let a = analyze(
-        &collar_shaft_mesh(),
-        &machine.chuck,
-        &AnalysisOptions::default(),
-    )
-    .expect("analysis");
+    plan_of(&collar_shaft_mesh(), "M20x1.5", machine)
+}
+
+/// A sample planned with one thread, which the plan must cut.
+fn plan_of(mesh: &intuicam_geom::mesh::TriMesh, thread: &str, machine: &MachineProfile) -> Plan {
+    let a = analyze(mesh, &machine.chuck, &AnalysisOptions::default()).expect("analysis");
     let p = plan(&PlanRequest {
         profile: &a.profile,
         features: &a.features,
@@ -35,7 +35,7 @@ fn sample(machine: &MachineProfile) -> Plan {
         tools: &ToolLibrary::default_lathe(),
         quality: Quality::default(),
         threads: &[ThreadRequest {
-            thread: MetricThread::parse("M20x1.5", false).unwrap(),
+            thread: MetricThread::parse(thread, false).unwrap(),
             length: None,
         }],
     })
@@ -205,13 +205,30 @@ fn canon_moves(out: &str) -> Vec<(u8, Zr)> {
 
 #[test]
 fn linuxcnc_interprets_the_program_as_planned() {
+    let machine = MachineProfile::bench_linuxcnc();
+    run_in_linuxcnc("shaft", &sample(&machine), &machine);
+}
+
+#[test]
+fn linuxcnc_cuts_the_internal_thread_as_planned() {
+    // an internal M24×1.5 (G76 with I > 0, the passes going outwards)
+    let machine = MachineProfile::bench_linuxcnc();
+    let p = plan_of(
+        &intuicam_cam::samples::threaded_sleeve_mesh(),
+        "M24x1.5-6H",
+        &machine,
+    );
+    run_in_linuxcnc("sleeve", &p, &machine);
+}
+
+/// Runs the plan's LinuxCNC program, as G33 passes and as G76 cycles, for both
+/// programmed points, through LinuxCNC's interpreter and compares the motion.
+fn run_in_linuxcnc(name: &str, p: &Plan, machine: &MachineProfile) {
     let Ok(rs274) = std::env::var("LINUXCNC_RS274") else {
         eprintln!("skipped: set LINUXCNC_RS274 to LinuxCNC's rs274 interpreter");
         return;
     };
-    let machine = MachineProfile::bench_linuxcnc();
-    let p = sample(&machine);
-    let dir = std::env::temp_dir().join(format!("intuicam-post-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("intuicam-post-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let cases = [ProgrammedPoint::ImaginaryTip, ProgrammedPoint::NoseCentre]
         .into_iter()
@@ -222,7 +239,7 @@ fn linuxcnc_interprets_the_program_as_planned() {
             linuxcnc_g76: g76,
             ..PostOptions::default()
         };
-        let prog = post(&p, &machine, Dialect::LinuxCnc, &opts);
+        let prog = post(p, machine, Dialect::LinuxCnc, &opts);
         // with G76 the thread is one cycle line, which LinuxCNC expands to the passes
         let cycles = prog.text.lines().filter(|l| l.starts_with("G76")).count();
         let passes = prog.text.lines().filter(|l| l.starts_with("G33")).count();
@@ -248,7 +265,7 @@ fn linuxcnc_interprets_the_program_as_planned() {
             text.contains(&format!("SET_SPINDLE_MODE(0 {:.4})", machine.max_rpm)),
             "{text}"
         );
-        assert_same(&canon_moves(&text), &expected(&p, point));
+        assert_same(&canon_moves(&text), &expected(p, point));
         // the thread's passes, and only those, run synchronised at the pitch
         let synced: Vec<&str> = text
             .lines()
