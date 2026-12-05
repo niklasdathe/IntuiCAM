@@ -23,6 +23,7 @@ use intuicam_tooling::{
 use serde::{Deserialize, Serialize};
 
 use crate::config::ConfigSpace;
+use crate::finding::Finding;
 use crate::ops::{self, CLEARANCE};
 use crate::path::{Spindle, Toolpath};
 use crate::shape::{blade_outline, tool_outline, turning_outline};
@@ -171,8 +172,13 @@ pub struct Plan {
     pub verification: Verification,
     /// Total time including tool changes (s).
     pub cycle_time_s: f64,
-    /// Things the user should look at.
-    pub warnings: Vec<String>,
+    /// Boxes `[z0, z1, r0, r1]` threads cut into: the model draws a thread as its
+    /// cylinder, so the simulation does not count them as part.
+    #[serde(default)]
+    pub thread_zones: Vec<[f64; 4]>,
+    /// Things the user should look at, each with its weight: a critical one (a gouge, a
+    /// rapid through material) keeps the program from being released as verified.
+    pub warnings: Vec<Finding>,
 }
 
 /// Why planning failed.
@@ -336,7 +342,7 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
     for t in req.threads {
         match threading::place(t, req.features) {
             Ok(p) => placed.push((*t, p)),
-            Err(e) => warnings.push(e),
+            Err(e) => warnings.push(Finding::incomplete(e)),
         }
     }
     let mut profile = req.profile.clone();
@@ -368,7 +374,7 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
         };
         let cylinders = fit.cylinders(req.features);
         if cylinders.is_empty() {
-            warnings.push(format!(
+            warnings.push(Finding::quality(format!(
                 "{fit}: no Ø{:.3} cylinder {} (the model's nominal diameter must be within \
                  {} mm)",
                 fit.diameter(),
@@ -378,7 +384,7 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
                     "outside"
                 },
                 crate::fit::MATCH
-            ));
+            )));
             continue;
         }
         let side = if fit.class.is_hole() {
@@ -394,10 +400,10 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
                     && p.back >= f.z_back - 1e-3
             });
             if threaded {
-                warnings.push(format!(
+                warnings.push(Finding::quality(format!(
                     "{fit}: the cylinder at z {:.2} carries a thread, which sets its diameter",
                     f.z_front
-                ));
+                )));
                 continue;
             }
             let model_r = f.d_front / 2.0;
@@ -413,12 +419,12 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             continue;
         }
         if fit.class.grade < crate::fit::FINISH_TURNING_IT {
-            warnings.push(format!(
+            warnings.push(Finding::quality(format!(
                 "{fit}: IT{} is finer than finish turning holds (about IT{}, unverified); \
                  plan a fine finishing or grinding step",
                 fit.class.grade,
                 crate::fit::FINISH_TURNING_IT
-            ));
+            )));
         }
         let note = format!("{fit} ({:+.3}/{:+.3}, ISO 286) to Ø{target:.4}", lo, hi);
         if fit.class.is_hole() {
@@ -616,10 +622,10 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
                 bore_from = Some(d / 2.0);
             }
         } else {
-            warnings.push(format!(
+            warnings.push(Finding::incomplete(format!(
                 "no drill in the library opens the Ø{:.3} bore; it is not machined",
                 2.0 * r_bore
-            ));
+            )));
         }
     }
 
@@ -789,13 +795,13 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
                 ),
             );
         } else {
-            warnings.push("could not trace the bore contour".into());
+            warnings.push(Finding::incomplete("could not trace the bore contour"));
         }
     } else if !inner_fits.is_empty() {
-        warnings.push(format!(
+        warnings.push(Finding::quality(format!(
             "{}: the bore is not finish-bored, so its tolerance is not held",
             inner_fits.join(", ")
-        ));
+        )));
     }
 
     // 7. grooves, with grooving blades and, outside, parting blades (a parting tool also
@@ -843,11 +849,11 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
                 a.1.total_cmp(&b.1).then(grooving(a.0).cmp(&grooving(b.0)))
             })
         else {
-            warnings.push(format!(
+            warnings.push(Finding::incomplete(format!(
                 "no {}grooving blade fits the {width:.2} mm groove at z {:.2}",
                 if inside { "internal " } else { "" },
                 f.z_front
-            ));
+            )));
             continue;
         };
         // where the blade starts: outside it comes down from above, so above the larger
@@ -888,10 +894,10 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             let mut path = Toolpath::new(Zr::new(home.z, top));
             let plunges = ops::plunges(&cs, &pos, top, c.feed_per_rev);
             if plunges.moves.is_empty() {
-                warnings.push(format!(
+                warnings.push(Finding::incomplete(format!(
                     "the internal grooving blade does not reach the groove at z {:.2}",
                     f.z_front
-                ));
+                )));
                 continue;
             }
             path.rapid(plunges.start);
@@ -971,7 +977,7 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             .find(fits)
             .and_then(|t| Some((t, t.geometry().ok()?)))
         else {
-            warnings.push(if th.internal {
+            warnings.push(Finding::incomplete(if th.internal {
                 format!(
                     "{th}: no internal 60° threading tool for pitch {} that enters Ø{:.3}",
                     th.pitch,
@@ -979,7 +985,7 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
                 )
             } else {
                 format!("{th}: no 60° threading tool for pitch {}", th.pitch)
-            });
+            }));
             continue;
         };
         let rn = g.nose_radius;
@@ -988,7 +994,9 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             z_end = z_end.max(p.front - l);
         }
         if z_end > p.front - th.pitch {
-            warnings.push(format!("{th}: the cylinder is too short to thread"));
+            warnings.push(Finding::incomplete(format!(
+                "{th}: the cylinder is too short to thread"
+            )));
             continue;
         }
         let (crest_d, root_d) = th.cut_diameters();
@@ -1006,10 +1014,10 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
                 .any(|q| q.z > p.front + 1e-3 && q.r > root_r + 1e-3)
         };
         if blocked {
-            warnings.push(format!(
+            warnings.push(Finding::incomplete(format!(
                 "{th}: the part is {} in front of the thread, so the tool cannot run in",
                 if th.internal { "narrower" } else { "wider" }
-            ));
+            )));
             continue;
         }
         let Some(outline) = tool_outline(tool) else {
@@ -1021,21 +1029,22 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             outline
         };
         // the thread's own groove may be cut from the part; nothing else
-        let zone = if th.internal {
-            crate::config::rect(
+        let zone_box = if th.internal {
+            [
                 p.back,
                 p.front + 1.0,
                 (p.model_radius.min(crest_r) - 1.0).max(0.0),
                 root_r + 1e-3,
-            )
+            ]
         } else {
-            crate::config::rect(
+            [
                 p.back,
                 p.front + 1.0,
                 root_r - 1e-3,
                 p.model_radius.max(crest_r) + 1.0,
-            )
+            ]
         };
+        let zone = crate::config::rect(zone_box[0], zone_box[1], zone_box[2], zone_box[3]);
         let keep = wp.part().difference(&MultiPolygon(vec![zone.clone()]));
         let z_start = p.front + threading::RUN_IN_PITCHES * th.pitch;
         let path_of = |c: &ThreadCycle| {
@@ -1063,7 +1072,9 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             cycle = threading::cycle_for(th, z_start, z_end, rn, 1.0);
         }
         if z_end > p.front - th.pitch {
-            warnings.push(format!("{th}: the insert does not fit the thread's length"));
+            warnings.push(Finding::incomplete(format!(
+                "{th}: the insert does not fit the thread's length"
+            )));
             continue;
         }
         // a shorter run-out is worth a warning only once the full thread no longer
@@ -1121,7 +1132,7 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             )
         };
         if let Some(n) = note {
-            warnings.push(format!("{th}: {n}"));
+            warnings.push(Finding::quality(format!("{th}: {n}")));
             reason.push_str("; ");
             reason.push_str(&n);
         }
@@ -1129,7 +1140,7 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             reason.push_str("; ");
             reason.push_str(&a);
         }
-        thread_zones.push(zone);
+        thread_zones.push(zone_box);
         push(
             OperationKind::Threading,
             tool,
@@ -1174,7 +1185,9 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             format!("narrowest blade reaching the centre ({w} mm); half feed over the last 2 mm"),
         );
     } else {
-        warnings.push("no parting tool reaches the centre; the part is not cut off".into());
+        warnings.push(Finding::incomplete(
+            "no parting tool reaches the centre; the part is not cut off",
+        ));
     }
 
     // simulation and time
@@ -1189,20 +1202,13 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
     {
         op.thread = Some(c);
     }
-    let part = wp.part().difference(&MultiPolygon(thread_zones));
-    let (verification, _) = verify(&wp.stock(), &part, &wp.keep_after_turning(), &cuts);
-    if verification.gouge_area > 1e-4 && verification.gouge_depth > MODEL_TOL {
-        warnings.push(format!(
-            "simulation: {:.4} mm² cut from the part, up to {:.3} mm deep",
-            verification.gouge_area, verification.gouge_depth
-        ));
-    }
-    if verification.rapid_collision_area > 1e-6 && verification.rapid_collision_depth > MODEL_TOL {
-        warnings.push(format!(
-            "simulation: a rapid move runs through {:.4} mm² of material",
-            verification.rapid_collision_area
-        ));
-    }
+    let (verification, _) = verify(
+        &wp.stock(),
+        &protected_part(&wp, &thread_zones),
+        &wp.keep_after_turning(),
+        &cuts,
+    );
+    warnings.extend(simulation_findings(&verification, "simulation"));
     let mut cycle = 0.0;
     let mut last: Option<&str> = None;
     for o in &operations {
@@ -1219,5 +1225,57 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
         verification,
         cycle_time_s: cycle,
         warnings,
+        thread_zones,
     })
+}
+
+/// The part less the zones threads cut into (the model draws a thread as its cylinder).
+fn protected_part(wp: &Workpiece, zones: &[[f64; 4]]) -> MultiPolygon<f64> {
+    let zones: Vec<_> = zones
+        .iter()
+        .map(|b| crate::config::rect(b[0], b[1], b[2], b[3]))
+        .collect();
+    wp.part().difference(&MultiPolygon(zones))
+}
+
+/// Deepest (mm) a cut may reach into the part, or a rapid into material, before it is a
+/// collision: the model's own accuracy. Smaller is the polygon arithmetic and the
+/// tessellation of the model, not the toolpath.
+pub const COLLISION_DEPTH: f64 = MODEL_TOL;
+
+/// The critical findings of a simulation, the `source` naming what was simulated (the
+/// plan's toolpaths, the posted program read back).
+#[must_use]
+pub fn simulation_findings(v: &Verification, source: &str) -> Vec<Finding> {
+    let mut out = Vec::new();
+    if v.gouge_area > 1e-4 && v.gouge_depth > COLLISION_DEPTH {
+        out.push(Finding::critical(format!(
+            "{source}: {:.4} mm² cut from the part, up to {:.3} mm deep",
+            v.gouge_area, v.gouge_depth
+        )));
+    }
+    if v.rapid_collision_area > 1e-6 && v.rapid_collision_depth > COLLISION_DEPTH {
+        out.push(Finding::critical(format!(
+            "{source}: a rapid move runs through {:.4} mm² of material, up to {:.3} mm deep",
+            v.rapid_collision_area, v.rapid_collision_depth
+        )));
+    }
+    out
+}
+
+impl Plan {
+    /// Simulates `cuts` (outline about the reference point, path) on this plan's bar,
+    /// as the plan's own operations were: the same stock, part and material to keep.
+    /// Used to check toolpaths that come from elsewhere, such as the posted program
+    /// read back.
+    #[must_use]
+    pub fn simulate(&self, cuts: &[(Vec<Zr>, Toolpath)]) -> Verification {
+        verify(
+            &self.workpiece.stock(),
+            &protected_part(&self.workpiece, &self.thread_zones),
+            &self.workpiece.keep_after_turning(),
+            cuts,
+        )
+        .0
+    }
 }

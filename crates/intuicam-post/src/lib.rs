@@ -28,7 +28,7 @@
 //!
 //! The crate does no I/O: it returns text.
 
-use intuicam_cam::{MoveKind, Operation, OperationKind, Plan, Spindle, Toolpath};
+use intuicam_cam::{Finding, MoveKind, Operation, OperationKind, Plan, Spindle, Toolpath};
 use intuicam_geom::arc_fit::{fit_arcs, Arc, Piece};
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::MachineProfile;
@@ -492,13 +492,22 @@ pub fn post_with_notes(
         plan.cycle_time_s
     ));
     w.comment("Work zero on the finished front face, X diameter");
-    for note in notes.iter().chain(&plan.warnings) {
+    for note in notes {
         w.comment(&format!("WARNING: {note}"));
+    }
+    for f in &plan.warnings {
+        w.comment(&format!("{}: {f}", f.severity.label()));
     }
     match dialect {
         // mm, XZ plane, no nose radius compensation, rpm mode, feed per revolution
         Dialect::Fanuc => w.line("G21 G18 G40 G97 G99"),
         Dialect::LinuxCnc => w.line("G7 G18 G21 G40 G80 G90 G95"),
+    }
+    // a program the simulation found unsafe stops before the first move, whoever
+    // released it (ISO 6983-1 M00 program stop: the operator must restart it)
+    if plan.warnings.iter().any(Finding::is_critical) {
+        w.comment("NOT VERIFIED: the simulation found the CRITICAL problems above");
+        w.line("M00");
     }
 
     let mut current_tool: Option<u32> = None;

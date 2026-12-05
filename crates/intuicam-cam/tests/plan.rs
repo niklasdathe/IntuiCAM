@@ -268,3 +268,69 @@ fn toleranced_diameters_are_machined_to_the_middle_of_their_zone() {
         assert!((-1e-9..=ARC_TOLERANCE).contains(&off), "{r}");
     }
 }
+
+/// A deliberate interference: after the plan, a square tool of side `w` feeds `l` along
+/// the Ø20 shaft `d` below its surface.
+// Reference: closed form. A square translated along z sweeps the rectangle
+// (l + w) × w, so the part it cuts from a cylinder of radius R is the band
+// (l + w) × d, d deep; the simulation must find that area and depth, and the plan's
+// findings must call it critical (ISO 12100: a hazard to the part and the machine).
+#[test]
+fn a_cut_into_the_part_is_critical() {
+    use intuicam_cam::plan::simulation_findings;
+    use intuicam_cam::{Severity, Toolpath};
+    use intuicam_geom::lathe::Zr;
+
+    let p = sample_plan(Quality::default());
+    assert!(
+        p.warnings.iter().all(|f| !f.is_critical()),
+        "{:?}",
+        p.warnings
+    );
+    // the longest stretch of the section on the Ø20 cylinder
+    let s = &p.workpiece.section;
+    let (a, b) = s
+        .iter()
+        .zip(s.iter().cycle().skip(1))
+        .filter(|(a, b)| (a.r - 10.0).abs() < 1e-3 && (b.r - 10.0).abs() < 1e-3)
+        .max_by(|x, y| (x.0.z - x.1.z).abs().total_cmp(&(y.0.z - y.1.z).abs()))
+        .expect("a Ø20 cylinder");
+    let (z_hi, z_lo) = (a.z.max(b.z), a.z.min(b.z));
+    let (w, d) = (1.0, 0.2);
+    let l = (z_hi - z_lo) - 2.0 * w - 2.0;
+    assert!(l > 3.0, "cylinder too short: {z_lo}..{z_hi}");
+    let square = vec![
+        Zr::new(0.0, 0.0),
+        Zr::new(w, 0.0),
+        Zr::new(w, w),
+        Zr::new(0.0, w),
+    ];
+    // the square's lower edge is the reference: start above the bar, plunge, feed
+    let z0 = z_hi - 1.0 - w;
+    let r = 10.0 - d;
+    let mut path = Toolpath::new(Zr::new(z0, 30.0));
+    path.rapid(Zr::new(z0, 12.0));
+    path.feed(Zr::new(z0, r), 0.1);
+    path.feed(Zr::new(z0 - l, r), 0.1);
+    path.feed(Zr::new(z0 - l, 12.0), 0.1);
+    let mut cuts: Vec<_> = p
+        .operations
+        .iter()
+        .map(|o| (o.outline.clone(), o.path.clone()))
+        .collect();
+    cuts.push((square, path));
+    let v = p.simulate(&cuts);
+    let want = (l + w) * d;
+    assert!(
+        (v.gouge_area - want).abs() < 1e-3 * want,
+        "{} vs {want}",
+        v.gouge_area
+    );
+    assert!((v.gouge_depth - d).abs() < 1e-6, "{}", v.gouge_depth);
+    let f = simulation_findings(&v, "test");
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].severity, Severity::Critical);
+    // the plan's own cuts, simulated again, are clean
+    let own: Vec<_> = cuts[..cuts.len() - 1].to_vec();
+    assert!(simulation_findings(&p.simulate(&own), "test").is_empty());
+}

@@ -180,7 +180,11 @@ fn main() {
                         ),
                         "#186a1d",
                     ));
-                    for wmsg in a.warnings.iter().chain(&plan.warnings) {
+                    for wmsg in a
+                        .warnings
+                        .iter()
+                        .chain(plan.warnings.iter().map(|f| &f.message))
+                    {
                         lines.extend(
                             wrap(&format!("warning: {wmsg}"), 92)
                                 .into_iter()

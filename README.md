@@ -113,6 +113,12 @@ working implementation, or trusted published data. Examples:
   cargo run --release -p intuicam-bench -- robust --mutants 1000
   ```
 
+Programs are released only when the simulation is clean: a plan with a gouge or a rapid
+through material is not exported. Released on purpose (`--release-unverified`), it names
+the problems in its header and stops with `M00` before its first move.
+
+[`docs/roadmap.md`](docs/roadmap.md) is the plan towards a machine-aware, closed-loop
+system, with the outside reference each step is verified against.
 [`docs/references.md`](docs/references.md) lists every reference and its status, and
 says which tables are still **unverified**. [`docs/standards.md`](docs/standards.md)
 maps the standards that IntuiCAM follows: ISO 841 axes, ISO 3002-1 tool angles,

@@ -14,7 +14,7 @@
 //! here; front ends read and write the bytes.
 
 use intuicam_analysis::{analyze, AnalysisError, AnalysisOptions, PartAnalysis};
-use intuicam_cam::{plan, Plan, PlanError, PlanRequest};
+use intuicam_cam::{plan, Finding, Plan, PlanError, PlanRequest};
 pub use intuicam_cam::{FitRequest, ThreadRequest};
 use intuicam_geom::mesh::TriMesh;
 use intuicam_post::{post_with_notes, Dialect, PostOptions, Program};
@@ -46,6 +46,11 @@ pub struct Settings {
     pub threads: Vec<ThreadRequest>,
     /// ISO 286 tolerance classes on the part's cylinders (`Ø20 h6`).
     pub fits: Vec<FitRequest>,
+    /// Write the program even when the simulation found something critical (a gouge, a
+    /// rapid through material). Off by default: such a program is not released. When
+    /// on, the program still names the problems in its header and stops with `M00`
+    /// before its first move.
+    pub release_unverified: bool,
 }
 
 impl Default for Settings {
@@ -62,6 +67,7 @@ impl Default for Settings {
             post: PostOptions::default(),
             threads: Vec::new(),
             fits: Vec::new(),
+            release_unverified: false,
         }
     }
 }
@@ -88,6 +94,37 @@ pub enum JobError {
     /// The part could not be planned.
     #[error(transparent)]
     Plan(#[from] PlanError),
+    /// The program is not released: the simulation found what the findings say.
+    #[error("the program is not released, the simulation found: {}", list(.0))]
+    NotReleased(Vec<Finding>),
+}
+
+/// Whether `plan` may be posted: not when it has a critical finding, unless
+/// `release_unverified` says to write it anyway (it then stops with `M00` first).
+///
+/// # Errors
+///
+/// [`JobError::NotReleased`] with the critical findings.
+pub fn release(plan: &Plan, release_unverified: bool) -> Result<(), JobError> {
+    let critical: Vec<Finding> = plan
+        .warnings
+        .iter()
+        .filter(|f| f.is_critical())
+        .cloned()
+        .collect();
+    if critical.is_empty() || release_unverified {
+        Ok(())
+    } else {
+        Err(JobError::NotReleased(critical))
+    }
+}
+
+fn list(findings: &[Finding]) -> String {
+    findings
+        .iter()
+        .map(|f| f.message.as_str())
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// A stage result and the inputs it was computed from.
@@ -106,7 +143,7 @@ type PlanKey = (
     Vec<ThreadRequest>,
     Vec<FitRequest>,
 );
-type PostKey = (Dialect, PostOptions, MachineProfile);
+type PostKey = (Dialect, PostOptions, MachineProfile, bool);
 
 /// How many times each stage ran (for front ends that show progress, and for tests).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -247,13 +284,15 @@ impl Job {
     ///
     /// # Errors
     ///
-    /// Those of [`Job::plan`].
+    /// Those of [`Job::plan`], and [`JobError::NotReleased`] when the simulation found
+    /// something critical and [`Settings::release_unverified`] is off.
     pub fn program(&mut self) -> Result<&Program, JobError> {
         self.plan()?;
         let key = (
             self.settings.dialect(),
             self.settings.post.clone(),
             self.settings.machine.clone(),
+            self.settings.release_unverified,
         );
         if self.program.as_ref().is_none_or(|c| c.key != key) {
             let p = self
@@ -268,7 +307,8 @@ impl Job {
                 .map(|a| a.warnings.clone())
                 .unwrap_or_default();
             self.runs.post += 1;
-            let value = Ok(post_with_notes(p, &key.2, key.0, &key.1, &notes));
+            let value =
+                release(p, key.3).map(|()| post_with_notes(p, &key.2, key.0, &key.1, &notes));
             self.program = Some(Cached { key, value });
         }
         self.program
