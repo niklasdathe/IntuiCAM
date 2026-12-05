@@ -231,3 +231,46 @@ fn toleranced_diameters_are_finished_to_the_middle_of_their_zone() {
     assert!(!o.status.success());
     assert!(String::from_utf8_lossy(&o.stderr).contains("--fit"));
 }
+
+#[test]
+fn tolerance_classes_in_the_file_are_used() {
+    // Reference: tests/reference/step/collar_shaft_fits_occt.step, Ø20 h6 and Ø12 H7
+    // written by Open CASCADE's AP242 GD&T writer; ISO 286-2 Tables 22, 6 and 21 (g6 at
+    // Ø20: −0.020/−0.007, so Ø19.9865)
+    let step = root().join("tests/reference/step/collar_shaft_fits_occt.step");
+    let run = |extra: &[&str], out: &str| {
+        let nc = out_dir().join(out);
+        let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+            .args(["plan", step.to_str().unwrap()])
+            .args(extra)
+            .arg("-o")
+            .arg(&nc)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        (
+            String::from_utf8_lossy(&o.stdout).to_string(),
+            std::fs::read_to_string(&nc).unwrap(),
+        )
+    };
+    let (stdout, nc) = run(&[], "pmi.nc");
+    assert!(
+        stdout.contains("fit       Ø20 h6 (from the file)"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("fit       Ø12 H7 (from the file)"),
+        "{stdout}"
+    );
+    assert!(
+        nc.contains("TO D19.9935") && nc.contains("TO D12.0090"),
+        "{nc}"
+    );
+    // a class on the command line replaces the file's on that diameter
+    let (_, nc) = run(&["--fit", "Ø20 g6"], "pmi_g6.nc");
+    assert!(
+        nc.contains("TO D19.9865") && !nc.contains("TO D19.9935"),
+        "{nc}"
+    );
+    assert!(nc.contains("TO D12.0090"));
+}

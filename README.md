@@ -3,9 +3,9 @@
 **CNC turning CAM that is as easy to use as a 3D-printing slicer.** Open a part, pick a
 material and a machine, and get a lathe program: IntuiCAM finds the spindle axis,
 chooses the bar stock, plans facing, drilling, roughing, finishing, grooving, metric
-threads and parting off, finishes toleranced diameters (ISO 286 fits such as Ø20 h6)
-to the middle of their zone, checks every move in a simulation, and posts G-code for
-Fanuc or LinuxCNC.
+threads and parting off, finishes toleranced diameters (ISO 286 fits such as Ø20 h6,
+given in the app or read from the STEP file's PMI) to the middle of their zone, checks
+every move in a simulation, and posts G-code for Fanuc or LinuxCNC.
 
 IntuiCAM is written in Rust. Its geometry engine is
 [solidcore](https://github.com/tangency-labs/solidcore) (STEP, B-rep, tessellation).
@@ -80,7 +80,8 @@ working implementation, or trusted published data. Examples:
   to 5/8·H.
 - Fits follow **ISO 286-1**: the limit deviations of 34 letters are compared with the
   5904 values printed in ISO 286-2, and a fitted cylinder is finished to the middle of
-  its zone.
+  its zone. Classes in a STEP file's semantic PMI are read from a file written by
+  **Open CASCADE**'s AP242 writer.
 - STEP import is checked against **Pappus's theorems** and against **solidcore's exact
   B-rep volumes**.
 - Material left in corners is checked against the **closed-form area** of a radius in a

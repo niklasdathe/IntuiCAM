@@ -96,7 +96,20 @@ impl IntuiCamApp {
                     let stem = name.rsplit(['/', '\\']).next().unwrap_or(name);
                     let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s).to_string();
                     self.job.set_part(stem, m.merged());
-                    m.warnings
+                    // the part's own ISO 286 classes (STEP semantic PMI)
+                    let (fits, left_out) = FitRequest::from_callouts(
+                        m.callouts
+                            .iter()
+                            .map(|c| (c.size.as_str(), c.nominal, c.letter.as_str(), c.grade)),
+                    );
+                    self.job.settings.fits = fits;
+                    let mut warnings = m.warnings;
+                    warnings.extend(
+                        left_out
+                            .into_iter()
+                            .map(|w| format!("tolerance class in the file not used: {w}")),
+                    );
+                    warnings
                 })
         };
         match result {

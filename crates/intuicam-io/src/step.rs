@@ -53,6 +53,8 @@ pub struct StepModel {
     pub bodies: Vec<Body>,
     /// Solid items that could not be read or meshed, with why.
     pub failures: Vec<String>,
+    /// ISO 286 classes on the file's sizes ([`crate::pmi`]).
+    pub callouts: Vec<crate::pmi::ToleranceCallout>,
 }
 
 /// The kernel's own pcurves for edge uses the file gives none of (SMLib's trims, through
@@ -290,7 +292,11 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
     if bodies.is_empty() {
         return Err(ImportError::NoBody(failures.join("; ")));
     }
-    Ok(StepModel { bodies, failures })
+    Ok(StepModel {
+        bodies,
+        failures,
+        callouts: crate::pmi::tolerance_callouts(&ex),
+    })
 }
 
 /// Box diagonal of a record's vertices (mm), the size the mesher scales its limits by.

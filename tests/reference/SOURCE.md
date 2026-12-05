@@ -33,3 +33,26 @@ records where it came from and its licence.
 - **Licence:** as above: program output for our input, no LinuxCNC code.
 - **Regenerate:** `rs274 -g g76_external_m20.ngc | awk '{$1="";$2=""; sub(/^  /,""); print}'`
   (likewise for the others).
+
+## `step/collar_shaft_fits_occt.step`, `step/write_fits.py`
+
+- **What:** the collar shaft (`assets/models/collar_shaft.step`) as an AP242 file with
+  semantic PMI: a diameter dimension with the ISO 286 class h6 on each of the two
+  cylindrical faces of its Ø20 shaft, and one with H7 on its Ø12 bore
+  (`dimensional_size` 'diameter', `limits_and_fits`, `plus_minus_tolerance`).
+- **Source:** written by Open CASCADE 8.0's STEP translator (`STEPCAFControl_Writer`
+  with GD&T, through the `cadquery-ocp` 8.0.1.1 Python binding from PyPI) with
+  `write_fits.py`, which was written for IntuiCAM:
+  `python write_fits.py assets/models/collar_shaft.step collar_shaft_fits_occt.step 20:h6 12:H7`.
+- **Licence:** Open CASCADE is LGPL-2.1 with an exception; this file is its *output*
+  for our input (MIT OR Apache-2.0). No Open CASCADE code is used by IntuiCAM.
+- **Note:** Open CASCADE's writer puts `(enum value + 1)` into `limits_and_fits.grade`,
+  two above the IT number (IT6 is written as `'8'`;
+  `STEPCAFControl_GDTProperty::GetLimitsAndFits`, OCCT 7.8 and master), while its
+  reader (`GetDimClassOfTolerance`) and NIST's STEP File Analyzer and Viewer
+  (`sfa-dimtol.tcl`) take the grade as the IT number. The script passes the grade
+  two below, so the file holds `'6'` and `'7'` as the CAx-IF practice means.
+- **Cross-check (not in the repository):** an AP242 file written by Open CASCADE 7.8
+  in a CERN-OHL-S project gives a Ø8 bore both `LIMITS_AND_FITS('H','hole','8','')`
+  and explicit limits 0/+0.022 mm, which is H8 by ISO 286-2 Table 6: the grade is the
+  IT number.

@@ -2,16 +2,19 @@
 //!
 //! - STEP (ISO 10303-21 exchange structure, ISO 10303-42 B-rep) through the
 //!   solidcore kernel ([`step`]),
-//! - STL, ASCII and binary ([`stl`]).
+//! - STL, ASCII and binary ([`stl`]),
+//! - ISO 286 classes on sizes from a STEP file's semantic PMI ([`pmi`]).
 //!
 //! Everything here works on bytes in memory, so the crate builds for the browser too;
 //! reading files is the front end's job.
 
+pub mod pmi;
 pub mod step;
 pub mod stl;
 
 use intuicam_geom::mesh::TriMesh;
 
+pub use pmi::{tolerance_callouts, ToleranceCallout};
 pub use step::{read_step, Body, StepModel, StepOptions};
 pub use stl::read_stl;
 
@@ -71,6 +74,8 @@ pub struct Model {
     pub bodies: Vec<(String, TriMesh)>,
     /// What could not be read, and notes.
     pub warnings: Vec<String>,
+    /// ISO 286 classes the file gives its sizes (STEP semantic PMI; none for STL).
+    pub callouts: Vec<ToleranceCallout>,
 }
 
 impl Model {
@@ -105,11 +110,13 @@ pub fn read_model(name: &str, bytes: &[u8]) -> Result<Model, ImportError> {
             Ok(Model {
                 bodies: m.bodies.into_iter().map(|b| (b.name, b.mesh)).collect(),
                 warnings,
+                callouts: m.callouts,
             })
         }
         Format::Stl => Ok(Model {
             bodies: vec![(stem(name).to_string(), read_stl(bytes)?)],
             warnings: vec![],
+            callouts: vec![],
         }),
     }
 }
