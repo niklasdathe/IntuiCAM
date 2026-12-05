@@ -14,9 +14,6 @@ use std::f64::consts::PI;
 use intuicam_analysis::{analyze, AnalysisOptions};
 use intuicam_cam::shape::ARC_TOLERANCE;
 use intuicam_cam::{plan, OperationKind, Plan, PlanRequest};
-use intuicam_geom::lathe::Zr;
-use intuicam_geom::mesh::revolve;
-use intuicam_geom::{DVec3, Frame};
 use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary};
 
 fn corner_leftover(r: f64, alpha_deg: f64) -> f64 {
@@ -24,35 +21,8 @@ fn corner_leftover(r: f64, alpha_deg: f64) -> f64 {
     r * r * (1.0 / (a / 2.0).tan() - (PI - a) / 2.0)
 }
 
-fn sample_section() -> Vec<Zr> {
-    let apex = -10.0 - 6.0 / 59f64.to_radians().tan();
-    let pts = [
-        (apex, 0.0),
-        (-60.0, 0.0),
-        (-60.0, 15.0),
-        (-30.0, 15.0),
-        (-30.0, 10.0),
-        (-24.0, 10.0),
-        (-24.0, 8.5),
-        (-21.0, 8.5),
-        (-21.0, 10.0),
-        (-1.0, 10.0),
-        (0.0, 9.0),
-        (0.0, 6.0),
-        (-10.0, 6.0),
-    ];
-    let mut v: Vec<Zr> = pts.iter().map(|(z, r)| Zr::new(*z, *r)).collect();
-    v.reverse();
-    v
-}
-
 fn sample_plan(quality: Quality) -> Plan {
-    let frame = Frame::from_z(
-        DVec3::new(40.0, 7.0, -3.0),
-        -DVec3::new(1.0, -2.0, 0.5).normalize(),
-        DVec3::X,
-    );
-    let mesh = revolve(&sample_section(), 160, &frame);
+    let mesh = intuicam_cam::samples::collar_shaft_mesh();
     let machine = MachineProfile::generic_fanuc();
     let a = analyze(&mesh, &machine.chuck, &AnalysisOptions::default()).expect("analysis");
     let material = builtin_material("c45").unwrap();
