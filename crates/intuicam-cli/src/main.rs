@@ -61,6 +61,9 @@ struct PlanArgs {
     /// Machine (see `intuicam machines`).
     #[arg(long)]
     machine: Option<String>,
+    /// Load machine limits and travel from a LinuxCNC `.ini` file.
+    #[arg(long, value_name = "FILE")]
+    machine_ini: Option<PathBuf>,
     /// Tool library (see `intuicam tools`).
     #[arg(long)]
     tools: Option<String>,
@@ -205,6 +208,19 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
             .into_iter()
             .find(|m| &m.id == id)
             .ok_or_else(|| format!("unknown machine '{id}' (see `intuicam machines`)"))?;
+    }
+    if let Some(ini_path) = &a.machine_ini {
+        let raw = std::fs::read_to_string(ini_path)
+            .map_err(|e| format!("{}: {e}", ini_path.display()))?;
+        let ini = intuicam_tooling::LinuxCncIni::parse(&raw)
+            .map_err(|e| format!("{}: {e}", ini_path.display()))?;
+        let id = ini_path.file_stem().map_or_else(
+            || "linuxcnc-ini".into(),
+            |f| f.to_string_lossy().to_string(),
+        );
+        s.machine = ini
+            .to_machine_profile(&id, None)
+            .map_err(|e| format!("{}: {e}", ini_path.display()))?;
     }
     if let Some(id) = &a.tools {
         s.tools = ToolLibrary::builtin_by_id(id)
