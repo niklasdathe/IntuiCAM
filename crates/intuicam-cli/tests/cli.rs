@@ -199,3 +199,35 @@ fn arcs_can_be_turned_off() {
     assert!(!o.status.success());
     assert!(String::from_utf8_lossy(&o.stderr).contains("--arc-tolerance"));
 }
+
+#[test]
+fn toleranced_diameters_are_finished_to_the_middle_of_their_zone() {
+    // Reference: DIN EN ISO 286-2:2019-09 Table 22: Ø20 h6 = 0/−0.013 mm, so the
+    // finishing pass aims at Ø19.9935; the plan itself is checked in
+    // intuicam-cam/tests/plan.rs
+    let step = root().join("assets/models/collar_shaft.step");
+    let run = |extra: &[&str], out: &str| {
+        let nc = out_dir().join(out);
+        let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+            .args(["plan", step.to_str().unwrap()])
+            .args(extra)
+            .arg("-o")
+            .arg(&nc)
+            .output()
+            .unwrap();
+        (o, std::fs::read_to_string(&nc).unwrap_or_default())
+    };
+    let (o, fit) = run(&["--fit", "Ø20 h6", "--fit", "25h7"], "fit.nc");
+    assert!(o.status.success());
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        stdout.contains("Ø25 h7: no Ø25.000 cylinder outside"),
+        "{stdout}"
+    );
+    assert!(fit.contains("ISO 286> TO D19.9935"), "{fit}");
+    let (_, plain) = run(&[], "nofit.nc");
+    assert_ne!(fit, plain);
+    let (o, _) = run(&["--fit", "Ø20 x6"], "badfit.nc");
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("--fit"));
+}

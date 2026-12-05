@@ -33,6 +33,7 @@ fn stages_equal_the_crates_called_directly() {
         machine: &s.machine,
         tools: &s.tools,
         quality: s.quality,
+        fits: &[],
         threads: &[],
     })
     .unwrap();

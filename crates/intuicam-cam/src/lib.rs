@@ -7,6 +7,7 @@
 //! toolpath can gouge the part, whatever the tool's shape.
 
 pub mod config;
+pub mod fit;
 pub mod ops;
 pub mod path;
 pub mod plan;
@@ -17,6 +18,7 @@ pub mod simulate;
 pub mod thread;
 pub mod workpiece;
 
+pub use fit::FitRequest;
 pub use path::{Move, MoveKind, Spindle, Toolpath};
 pub use plan::{plan, Operation, OperationKind, Plan, PlanError, PlanRequest};
 pub use thread::{ThreadCycle, ThreadRequest};

@@ -196,6 +196,7 @@ mod planned {
             tools: &ToolLibrary::default_lathe(),
             quality: Quality::default(),
             threads,
+            fits: &[],
         })
         .unwrap();
         eprintln!("warnings: {:?}", p.warnings);

@@ -180,6 +180,7 @@ fn analysis_of_the_step_part_reads_the_drawing() {
         machine: &machine,
         tools: &tools,
         quality: Quality::default(),
+        fits: &[],
         threads: &[],
     })
     .unwrap();

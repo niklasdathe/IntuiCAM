@@ -38,6 +38,7 @@ fn plan_of(mesh: &intuicam_geom::mesh::TriMesh, quality: Quality) -> Plan {
         machine: &machine,
         tools: &tools,
         quality,
+        fits: &[],
         threads: &[],
     })
     .expect("plan")
@@ -180,4 +181,88 @@ fn cycle_time_adds_up() {
         "{}",
         p.cycle_time_s
     );
+}
+
+#[test]
+fn toleranced_diameters_are_machined_to_the_middle_of_their_zone() {
+    // Reference: DIN EN ISO 286-2:2019-09, Table 22: Ø20 h6 = 0/−0.013, Table 6:
+    // Ø12 H7 = +0.018/0; the middle of the zones: Ø19.9935 and Ø12.009. Offsetting a
+    // cylinder by the nose radius is exact, so the finishing passes run at those
+    // radii ± rε (VBMT rε 0.4 outside, DCMT rε 0.2 in the bore), plus at most
+    // ARC_TOLERANCE by which the planner's circumscribed tool polygons keep off the part.
+    use intuicam_cam::FitRequest;
+    let machine = MachineProfile::generic_fanuc();
+    let a = analyze(
+        &intuicam_cam::samples::collar_shaft_mesh(),
+        &machine.chuck,
+        &AnalysisOptions::default(),
+    )
+    .expect("analysis");
+    let fits = [
+        FitRequest::parse("Ø20 h6").unwrap(),
+        FitRequest::parse("Ø12 H7").unwrap(),
+        FitRequest::parse("Ø25 h7").unwrap(), // no such cylinder
+        FitRequest::parse("Ø30 h5").unwrap(), // finer than turning holds
+    ];
+    let p = plan(&PlanRequest {
+        profile: &a.profile,
+        features: &a.features,
+        stock: &a.stock,
+        material: &builtin_material("c45").unwrap(),
+        machine: &machine,
+        tools: &ToolLibrary::default_lathe(),
+        quality: Quality::default(),
+        threads: &[],
+        fits: &fits,
+    })
+    .expect("plan");
+    assert_eq!(p.warnings.len(), 2, "{:?}", p.warnings);
+    assert!(p.warnings[0].contains("Ø25 h7: no Ø25.000 cylinder outside"));
+    assert!(p.warnings[1].contains("Ø30 h5: IT5 is finer"));
+    let v = &p.verification;
+    assert!(
+        v.gouge_area < 1e-4 && v.rapid_collision_area < 1e-9,
+        "{v:?}"
+    );
+
+    let radii = |kind: OperationKind, z0: f64, z1: f64| -> Vec<f64> {
+        let op = p.operations.iter().find(|o| o.kind == kind).unwrap();
+        op.path
+            .segments()
+            .filter(|(a, m)| {
+                m.kind.cuts() && (a.r - m.to.r).abs() < 1e-12 && (a.z - m.to.z).abs() > 1.0
+            })
+            .filter(|(a, m)| (z0..=z1).contains(&((a.z + m.to.z) / 2.0)))
+            .map(|(_, m)| m.to.r)
+            .collect()
+    };
+    // the Ø20 shaft between the chamfer and the groove, the Ø12 bore below its mouth
+    let outside = radii(OperationKind::FinishTurning, -21.0, -1.0);
+    assert!(!outside.is_empty());
+    for r in outside {
+        let off = r - (19.9935 / 2.0 + 0.4);
+        assert!((-1e-9..=ARC_TOLERANCE).contains(&off), "{r}");
+    }
+    let fin = p
+        .operations
+        .iter()
+        .find(|o| o.kind == OperationKind::FinishTurning)
+        .unwrap();
+    assert!(
+        fin.reason
+            .contains("Ø20 h6 (-0.013/+0.000, ISO 286) to Ø19.9935"),
+        "{}",
+        fin.reason
+    );
+    // (the pass also crosses the bore's floor near the axis)
+    let bore: Vec<f64> = radii(OperationKind::FinishBoring, -9.0, 0.0)
+        .into_iter()
+        .filter(|r| r.abs() > 5.0)
+        .collect();
+    assert!(!bore.is_empty());
+    for r in bore {
+        // the bore is planned mirrored and flipped back: r is the radius itself
+        let off = (12.009 / 2.0 - 0.2) - r.abs();
+        assert!((-1e-9..=ARC_TOLERANCE).contains(&off), "{r}");
+    }
 }

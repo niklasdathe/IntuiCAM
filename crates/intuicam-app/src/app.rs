@@ -5,9 +5,14 @@
 use std::sync::{Arc, Mutex};
 
 use egui::{Color32, RichText, Ui};
-use intuicam_cam::ThreadRequest;
+use intuicam_analysis::features::Side;
+use intuicam_analysis::FeatureKind;
+use intuicam_cam::{FitRequest, ThreadRequest};
 use intuicam_post::{Dialect, PostOptions};
 use intuicam_project::{Job, Project, Settings};
+use intuicam_tooling::fits::{
+    ToleranceClass, FIRST_CHOICE_HOLES, FIRST_CHOICE_SHAFTS, GENERAL_HOLES, GENERAL_SHAFTS,
+};
 use intuicam_tooling::tolerance::GeneralTolerance;
 use intuicam_tooling::{builtin_materials, MachineProfile};
 
@@ -213,6 +218,8 @@ impl IntuiCamApp {
         });
         ui.separator();
         self.threads_section(ui);
+        ui.separator();
+        self.fits_section(ui);
         let s = &mut self.job.settings;
         ui.separator();
         ui.label("G-code");
@@ -307,6 +314,119 @@ impl IntuiCamApp {
                     }
                 }
             });
+    }
+
+    /// Tolerance classes on the part's cylinders (ISO 286): one picker per diameter,
+    /// the framed first choice of ISO 286-1 Figures 10 and 11 above the rest.
+    fn fits_section(&mut self, ui: &mut Ui) {
+        ui.label("Fits (ISO 286)");
+        let mut cylinders: Vec<(Side, f64)> = Vec::new();
+        if let Ok(a) = self.job.analysis() {
+            for f in &a.features {
+                if f.kind == FeatureKind::Diameter
+                    && !cylinders.iter().any(|&(s, d)| {
+                        s == f.side && (d - f.d_front).abs() <= intuicam_cam::fit::MATCH
+                    })
+                {
+                    cylinders.push((f.side, f.d_front));
+                }
+            }
+        }
+        cylinders.sort_by(|a, b| {
+            (a.0 == Side::Inner)
+                .cmp(&(b.0 == Side::Inner))
+                .then(b.1.total_cmp(&a.1))
+        });
+        let fits = &mut self.job.settings.fits;
+        // callouts from a project that no cylinder of this part has
+        let mut remove = None;
+        for (i, f) in fits.iter().enumerate() {
+            let used = cylinders.iter().any(|&(s, d)| {
+                s == f.side() && (d - f.diameter()).abs() <= intuicam_cam::fit::MATCH
+            });
+            if !used {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(f.to_string()).monospace());
+                    ui.label(RichText::new("no such cylinder").weak());
+                    if ui.small_button("remove").clicked() {
+                        remove = Some(i);
+                    }
+                });
+            }
+        }
+        if let Some(i) = remove {
+            fits.remove(i);
+        }
+        if cylinders.is_empty() {
+            ui.label(RichText::new("no cylinders").weak());
+            return;
+        }
+        egui::Grid::new("fits").num_columns(2).show(ui, |ui| {
+            for (side, d) in cylinders {
+                let at = fits.iter().position(|f| {
+                    f.side() == side && (d - f.diameter()).abs() <= intuicam_cam::fit::MATCH
+                });
+                ui.label(match side {
+                    Side::Outer => format!("Ø{d:.3}"),
+                    Side::Inner => format!("Ø{d:.3} bore"),
+                });
+                let (first, all) = match side {
+                    Side::Outer => (&FIRST_CHOICE_SHAFTS[..], &GENERAL_SHAFTS[..]),
+                    Side::Inner => (&FIRST_CHOICE_HOLES[..], &GENERAL_HOLES[..]),
+                };
+                let zone = |c: &str| {
+                    let class = ToleranceClass::parse(c)?;
+                    let (lo, hi) = class.limit_deviations(d)?;
+                    Some((class, format!("{c:<4} {lo:+.3}/{hi:+.3}")))
+                };
+                let selected = at.map_or_else(
+                    || "none".to_string(),
+                    |i| {
+                        zone(&fits[i].class.to_string())
+                            .map_or_else(|| fits[i].class.to_string(), |z| z.1)
+                    },
+                );
+                let mut choice: Option<Option<ToleranceClass>> = None;
+                egui::ComboBox::from_id_salt((
+                    "fit",
+                    side == Side::Inner,
+                    (d * 1000.0).round() as i64,
+                ))
+                .selected_text(RichText::new(selected).monospace())
+                .width(150.0)
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(at.is_none(), "none").clicked() {
+                        choice = Some(None);
+                    }
+                    ui.label(RichText::new("first choice (ISO 286-1)").weak());
+                    let rest = all.iter().filter(|c| !first.contains(c));
+                    for (n, c) in first.iter().chain(rest).enumerate() {
+                        if n == first.len() {
+                            ui.label(RichText::new("other classes").weak());
+                        }
+                        let Some((class, label)) = zone(c) else {
+                            continue;
+                        };
+                        let on = at.is_some_and(|i| fits[i].class == class);
+                        if ui
+                            .selectable_label(on, RichText::new(label).monospace())
+                            .clicked()
+                        {
+                            choice = Some(Some(class));
+                        }
+                    }
+                });
+                if let Some(c) = choice {
+                    if let Some(i) = at {
+                        fits.remove(i);
+                    }
+                    if let Some(f) = c.and_then(|c| FitRequest::new(d, c)) {
+                        fits.push(f);
+                    }
+                }
+                ui.end_row();
+            }
+        });
     }
 
     fn operations_panel(&mut self, ui: &mut Ui) {

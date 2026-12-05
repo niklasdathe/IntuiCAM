@@ -35,6 +35,7 @@ fn main() {
         machine: &machine,
         tools: &ToolLibrary::default_lathe(),
         quality: Quality::default(),
+        fits: &[],
         threads: &[],
     })
     .unwrap();

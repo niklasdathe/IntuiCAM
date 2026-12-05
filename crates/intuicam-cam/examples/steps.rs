@@ -80,6 +80,7 @@ fn main() {
         machine: &machine,
         tools: &lib,
         quality: Quality::default(),
+        fits: &[],
         threads: &threads,
     })
     .expect("plan");

@@ -49,6 +49,8 @@ pub struct PlanRequest<'a> {
     pub quality: Quality,
     /// Threads to cut (the geometry carries none: they are the user's choice).
     pub threads: &'a [ThreadRequest],
+    /// ISO 286 tolerance classes on cylinders (drawing callouts such as `Ø20 h6`).
+    pub fits: &'a [crate::fit::FitRequest],
 }
 
 /// Kind of operation.
@@ -321,6 +323,80 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             }
         }
     }
+    // toleranced cylinders are machined to the middle of their ISO 286 zone
+    let (mut outer_fits, mut inner_fits) = (Vec::new(), Vec::new());
+    for fit in req.fits {
+        let (Some((lo, hi)), Some(target)) = (fit.limits(), fit.target()) else {
+            continue;
+        };
+        let cylinders = fit.cylinders(req.features);
+        if cylinders.is_empty() {
+            warnings.push(format!(
+                "{fit}: no Ø{:.3} cylinder {} (the model's nominal diameter must be within \
+                 {} mm)",
+                fit.diameter(),
+                if fit.class.is_hole() {
+                    "inside"
+                } else {
+                    "outside"
+                },
+                crate::fit::MATCH
+            ));
+            continue;
+        }
+        let side = if fit.class.is_hole() {
+            &mut profile.inner
+        } else {
+            &mut profile.outer
+        };
+        let mut moved = 0;
+        for f in &cylinders {
+            let threaded = placed.iter().any(|(t, p)| {
+                t.thread.internal == fit.class.is_hole()
+                    && p.front <= f.z_front + 1e-3
+                    && p.back >= f.z_back - 1e-3
+            });
+            if threaded {
+                warnings.push(format!(
+                    "{fit}: the cylinder at z {:.2} carries a thread, which sets its diameter",
+                    f.z_front
+                ));
+                continue;
+            }
+            let model_r = f.d_front / 2.0;
+            for q in side.iter_mut() {
+                let on = q.z <= f.z_front + 1e-3 && q.z >= f.z_back - 1e-3;
+                if on && (q.r - model_r).abs() < 1e-3 {
+                    q.r = target / 2.0;
+                }
+            }
+            moved += 1;
+        }
+        if moved == 0 {
+            continue;
+        }
+        if fit.class.grade < crate::fit::FINISH_TURNING_IT {
+            warnings.push(format!(
+                "{fit}: IT{} is finer than finish turning holds (about IT{}, unverified); \
+                 plan a fine finishing or grinding step",
+                fit.class.grade,
+                crate::fit::FINISH_TURNING_IT
+            ));
+        }
+        let note = format!("{fit} ({:+.3}/{:+.3}, ISO 286) to Ø{target:.4}", lo, hi);
+        if fit.class.is_hole() {
+            inner_fits.push(note);
+        } else {
+            outer_fits.push(note);
+        }
+    }
+    let with_fits = |reason: String, fits: &[String]| {
+        if fits.is_empty() {
+            reason
+        } else {
+            format!("{reason}; {}", fits.join(", "))
+        }
+    };
     let wp = Workpiece::new(&profile, req.stock, parting_width);
     let d_stock = 2.0 * wp.stock_radius;
     let rapid = req.machine.rapid_rate;
@@ -622,13 +698,16 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
         finishing,
         kf.clone(),
         gf.nose_radius,
-        format!(
-            "best access (εr {:.0}°); feed {:.3} mm/rev for Ra {:.1} µm with rε {:.1} \
-             (Ra = f²/(32 rε))",
-            gf.included_angle_deg,
-            finish_data.feed_per_rev,
-            finish_data.expected_ra_um.unwrap_or(f64::NAN),
-            gf.nose_radius
+        with_fits(
+            format!(
+                "best access (εr {:.0}°); feed {:.3} mm/rev for Ra {:.1} µm with rε {:.1} \
+                 (Ra = f²/(32 rε))",
+                gf.included_angle_deg,
+                finish_data.feed_per_rev,
+                finish_data.expected_ra_um.unwrap_or(f64::NAN),
+                gf.nose_radius
+            ),
+            &outer_fits,
         ),
     );
 
@@ -648,15 +727,23 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
                 mirror_path(&path),
                 mirror_outline(&k),
                 g.nose_radius,
-                format!(
-                    "bore contour; feed {:.3} mm/rev for Ra {:.1} µm",
-                    c.feed_per_rev,
-                    c.expected_ra_um.unwrap_or(f64::NAN)
+                with_fits(
+                    format!(
+                        "bore contour; feed {:.3} mm/rev for Ra {:.1} µm",
+                        c.feed_per_rev,
+                        c.expected_ra_um.unwrap_or(f64::NAN)
+                    ),
+                    &inner_fits,
                 ),
             );
         } else {
             warnings.push("could not trace the bore contour".into());
         }
+    } else if !inner_fits.is_empty() {
+        warnings.push(format!(
+            "{}: the bore is not finish-bored, so its tolerance is not held",
+            inner_fits.join(", ")
+        ));
     }
 
     // 7. grooves
