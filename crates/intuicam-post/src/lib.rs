@@ -565,18 +565,18 @@ pub fn post_with_notes(
             current_tool = Some(op.tool_number);
             w.pos = None; // a new tool: write both axes
         }
+        let rpm_cap = machine.effective_max_rpm();
         match (dialect, op.spindle) {
             (Dialect::Fanuc, Spindle::ConstantSurfaceSpeed { vc, max_rpm }) => {
-                w.line(&format!("G50 S{:.0}", max_rpm.min(machine.max_rpm)));
+                w.line(&format!("G50 S{:.0}", max_rpm.min(rpm_cap)));
                 w.line(&format!("G96 S{vc:.0} M03"));
             }
             (Dialect::LinuxCnc, Spindle::ConstantSurfaceSpeed { vc, max_rpm }) => {
-                w.line(&format!(
-                    "G96 D{:.0} S{vc:.0} M03",
-                    max_rpm.min(machine.max_rpm)
-                ));
+                w.line(&format!("G96 D{:.0} S{vc:.0} M03", max_rpm.min(rpm_cap)));
             }
-            (_, Spindle::Fixed { rpm }) => w.line(&format!("G97 S{rpm:.0} M03")),
+            (_, Spindle::Fixed { rpm }) => {
+                w.line(&format!("G97 S{:.0} M03", rpm.min(rpm_cap)));
+            }
         }
         if machine.coolant {
             w.line("M08");
