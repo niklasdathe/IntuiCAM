@@ -16,7 +16,7 @@ It runs natively on Windows, macOS and Linux and in the browser (WebAssembly).
 ## Use it
 
 ```bash
-# the desktop app (opens with a sample part)
+# the desktop app (opens with a sample part; two samples are bundled)
 cargo run --release -p intuicam-app
 
 # the command line
@@ -24,6 +24,8 @@ cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step -o p
 cargo run --release -p intuicam-cli -- plan part.step --machine bench-linuxcnc --ra 0.8 \
     -o part.ngc --tool-table tool.tbl
 cargo run --release -p intuicam-cli -- plan part.step --thread M20x1.5 -o part.nc
+cargo run --release -p intuicam-cli -- plan assets/models/threaded_sleeve.step \
+    --thread M24x1.5-6H -o sleeve.nc
 
 # the web app (needs `cargo install trunk`)
 cd crates/intuicam-app && trunk serve --release
