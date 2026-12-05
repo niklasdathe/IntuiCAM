@@ -23,4 +23,4 @@ Which standard governs which part of IntuiCAM. ✔ = followed in code, ○ = pla
 | Metric threads | ISO 68-1 (profile), DIN 13-1 (h3, d3), ISO 261 (pitches), ISO 965-1 (designation, g/G/h/H deviations) | `intuicam-tooling::thread` | ✔ profile; ○ ISO 261 and ISO 965-1 values unverified against the standards; ○ tolerance grades (Td2, TD2) |
 | Centre holes | ISO 6411 / DIN 332 | drilling | ○ |
 | G-code | ISO 6983-1 / DIN 66025 | `intuicam-post` | ○ |
-| CAD exchange | ISO 10303-21 (Part 21), AP203/AP214/AP242 | `intuicam-io` via solidcore-step | ○ |
+| CAD exchange | ISO 10303-21 (Part 21), AP203/AP214/AP242 | `intuicam-io` via solidcore-step | ○; ✔ AP242 semantic PMI: ISO 286 classes on diameters (`limits_and_fits`, CAx-IF PMI practice 5.2.5) |

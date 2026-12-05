@@ -153,6 +153,20 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
             eprintln!("warning: {w}");
         }
         let mut job = Job::new(Settings::default());
+        // ISO 286 classes the file's semantic PMI gives; --fit can replace them
+        let (fits, left_out) = FitRequest::from_callouts(
+            model
+                .callouts
+                .iter()
+                .map(|c| (c.size.as_str(), c.nominal, c.letter.as_str(), c.grade)),
+        );
+        for f in &fits {
+            println!("fit       {f} (from the file)");
+        }
+        for w in left_out {
+            eprintln!("warning: tolerance class in the file not used: {w}");
+        }
+        job.settings.fits = fits;
         let stem = a
             .input
             .file_stem()
@@ -201,9 +215,13 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
         });
     }
     for f in &a.fits {
-        s.fits.push(FitRequest::parse(f).ok_or_else(|| {
+        let fit = FitRequest::parse(f).ok_or_else(|| {
             format!("--fit: {f:?} is not a diameter and ISO 286 class, such as \"Ø20 h6\"")
-        })?);
+        })?;
+        // a class given here replaces the file's on the same diameter and side
+        s.fits
+            .retain(|o| o.diameter_um != fit.diameter_um || o.side() != fit.side());
+        s.fits.push(fit);
     }
 
     let an = job.analysis().map_err(|e| e.to_string())?.clone();

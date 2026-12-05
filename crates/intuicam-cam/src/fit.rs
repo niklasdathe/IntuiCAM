@@ -52,6 +52,41 @@ impl FitRequest {
         )
     }
 
+    /// The fit a model's callout stands for: a size named `diameter` (as STEP semantic PMI
+    /// names it), its nominal value (mm), fundamental deviation letter and IT grade.
+    ///
+    /// # Errors
+    ///
+    /// Why it is no fit this crate machines to: not a diameter, or a class ISO 286 does
+    /// not give (or this crate does not cover) at that size.
+    pub fn from_callout(size: &str, nominal: f64, letter: &str, grade: u8) -> Result<Self, String> {
+        let name = format!("Ø{} {letter}{grade}", trim(nominal));
+        if !size.eq_ignore_ascii_case("diameter") {
+            return Err(format!("{name}: a {size}, not a diameter"));
+        }
+        ToleranceClass::parse(&format!("{letter}{grade}"))
+            .and_then(|c| Self::new(nominal, c))
+            .ok_or_else(|| format!("{name}: no ISO 286 limits for this class and size here"))
+    }
+
+    /// Fits for a model's callouts, `(size, nominal, letter, grade)`, each nominal diameter
+    /// and side once, with why any was left out.
+    #[must_use]
+    pub fn from_callouts<'a>(
+        callouts: impl IntoIterator<Item = (&'a str, f64, &'a str, u8)>,
+    ) -> (Vec<Self>, Vec<String>) {
+        let mut fits: Vec<Self> = Vec::new();
+        let mut left_out = Vec::new();
+        for (size, nominal, letter, grade) in callouts {
+            match Self::from_callout(size, nominal, letter, grade) {
+                Ok(f) if fits.contains(&f) => {}
+                Ok(f) => fits.push(f),
+                Err(e) => left_out.push(e),
+            }
+        }
+        (fits, left_out)
+    }
+
     /// Nominal diameter (mm).
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
@@ -128,5 +163,23 @@ mod tests {
             FitRequest::parse("Ø600 k6").is_none(),
             "k is transcribed up to 500 mm"
         );
+    }
+
+    // Reference: ISO 286-1 Table 5 gives t only above 24 mm; CAx-IF PMI practice names a
+    // diameter's dimensional_size 'diameter'
+    #[test]
+    fn callouts_become_fits_once() {
+        let (fits, left_out) = FitRequest::from_callouts([
+            ("diameter", 20.0, "h", 6),
+            ("diameter", 20.0, "h", 6),
+            ("diameter", 12.0, "H", 7),
+            ("radius", 6.0, "H", 7),
+            ("diameter", 10.0, "t", 6),
+        ]);
+        let names: Vec<String> = fits.iter().map(ToString::to_string).collect();
+        assert_eq!(names, ["Ø20 h6", "Ø12 H7"]);
+        assert_eq!(left_out.len(), 2, "{left_out:?}");
+        assert!(left_out[0].contains("a radius"));
+        assert!(left_out[1].starts_with("Ø10 t6"));
     }
 }
