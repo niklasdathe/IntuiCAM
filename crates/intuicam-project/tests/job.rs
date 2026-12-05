@@ -9,9 +9,10 @@
 
 use intuicam_analysis::analyze;
 use intuicam_cam::samples::collar_shaft_mesh;
-use intuicam_cam::{plan, OperationKind, PlanRequest};
+use intuicam_cam::{plan, OperationKind, PlanRequest, ThreadRequest};
 use intuicam_post::{post, Dialect};
 use intuicam_project::{Job, JobError, Project, Runs, Settings};
+use intuicam_tooling::MetricThread;
 
 fn job() -> Job {
     let mut j = Job::new(Settings::default());
@@ -126,6 +127,35 @@ fn only_affected_stages_rerun() {
             post: 4
         }
     );
+}
+
+#[test]
+fn threads_are_a_planning_setting() {
+    let mut j = job();
+    j.program().unwrap();
+    j.settings.threads.push(ThreadRequest {
+        thread: MetricThread::parse("M20x1.5", false).unwrap(),
+        length: None,
+    });
+    let text = j.program().unwrap().text.clone();
+    assert_eq!(
+        j.runs(),
+        Runs {
+            analysis: 1,
+            plan: 2,
+            post: 2
+        }
+    );
+    // Fanuc's G32 single-pass threading with the lead as F (Fanuc 0i-TF manual, G32);
+    // the passes themselves are checked against LinuxCNC's G76 in intuicam-cam
+    assert!(
+        text.lines()
+            .any(|l| l.starts_with("G32") && l.ends_with("F1.5")),
+        "{text}"
+    );
+    // and a project keeps them
+    let back = Project::from_json(&j.to_project().to_json()).unwrap();
+    assert_eq!(back.settings.threads, j.settings.threads);
 }
 
 #[test]

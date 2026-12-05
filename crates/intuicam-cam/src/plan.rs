@@ -790,6 +790,14 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             .machine
             .rpm_for(c.cutting_speed, th.diameter)
             .min(req.machine.max_feed_rate / th.pitch);
+        // in threading the feed per revolution is the lead, and the first pass the
+        // deepest (ISO 3002-3 feed f per revolution); vc follows the speed actually run
+        let c = CuttingData {
+            cutting_speed: std::f64::consts::PI * th.diameter * rpm / 1000.0,
+            feed_per_rev: th.pitch,
+            depth_of_cut: cycle.depths()[0],
+            ..c
+        };
         let Some(outline) = tool_outline(tool) else {
             continue;
         };
