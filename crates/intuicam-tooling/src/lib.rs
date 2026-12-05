@@ -1,0 +1,19 @@
+//! # intuicam-tooling
+//!
+//! The resources a turning job is planned against, as plain serialisable data:
+//!
+//! - [`material`]: workpiece materials with their ISO 513 group and cutting-force data,
+//! - [`iso`]: ISO 1832 insert and ISO 5608 holder designations, decoded into geometry,
+//! - [`tool`]: turning, grooving, threading, parting tools and drills, and their 2D cutting
+//!   outline in the lathe half-plane,
+//! - [`library`]: a ready-to-use default tool library,
+//! - [`machine`]: lathe profiles (spindle, power, travel, chuck),
+//! - [`cutting`]: speeds, feeds and depths of cut from material, tool and quality targets.
+//!
+//! Nothing here performs I/O or depends on a geometry kernel, so it compiles for every
+//! target, including sandboxed WebAssembly plugins.
+
+// Work in progress: `iso`, `tool`, `library`, `machine` and `cutting` follow.
+pub mod material;
+
+pub use material::{IsoGroup, Material};

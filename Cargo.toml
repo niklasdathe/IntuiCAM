@@ -14,8 +14,6 @@ authors = ["IntuiCAM contributors"]
 [workspace.dependencies]
 # Internal crates
 intuicam-geom = { path = "crates/intuicam-geom" }
-intuicam-kernel = { path = "crates/intuicam-kernel" }
-intuicam-step = { path = "crates/intuicam-step" }
 intuicam-io = { path = "crates/intuicam-io" }
 intuicam-analysis = { path = "crates/intuicam-analysis" }
 intuicam-tooling = { path = "crates/intuicam-tooling" }
@@ -23,9 +21,14 @@ intuicam-cam = { path = "crates/intuicam-cam" }
 intuicam-post = { path = "crates/intuicam-post" }
 intuicam-project = { path = "crates/intuicam-project" }
 intuicam-render = { path = "crates/intuicam-render" }
+intuicam-plugin = { path = "crates/intuicam-plugin" }
 
-# Geometry kernel
-solidcore = "1.0.1"
+# Geometry kernel and exchange: the shared solidcore crates (STEP, tessellation, modelling ops).
+# Not on crates.io yet, so pinned to one commit of the solidcore repository.
+solidcore-step = { git = "https://github.com/tangency-labs/solidcore", rev = "a03e09107ac550b2d37cf98204bc1ece325c2527" }
+solidcore-tess = { git = "https://github.com/tangency-labs/solidcore", rev = "a03e09107ac550b2d37cf98204bc1ece325c2527" }
+solidcore-ops = { git = "https://github.com/tangency-labs/solidcore", rev = "a03e09107ac550b2d37cf98204bc1ece325c2527" }
+solidcore-record = { git = "https://github.com/tangency-labs/solidcore", rev = "a03e09107ac550b2d37cf98204bc1ece325c2527" }
 
 # Shared third-party crates
 glam = { version = "0.34", features = ["serde"] }
