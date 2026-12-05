@@ -14,7 +14,7 @@
 //! here; front ends read and write the bytes.
 
 use intuicam_analysis::{analyze, AnalysisError, AnalysisOptions, PartAnalysis};
-use intuicam_cam::{plan, Plan, PlanError, PlanRequest};
+use intuicam_cam::{plan, Plan, PlanError, PlanRequest, ThreadRequest};
 use intuicam_geom::mesh::TriMesh;
 use intuicam_post::{post, Dialect, PostOptions, Program};
 use intuicam_tooling::{builtin_material, MachineProfile, Material, Quality, ToolLibrary};
@@ -41,6 +41,8 @@ pub struct Settings {
     pub dialect: Option<Dialect>,
     /// Post-processor options.
     pub post: PostOptions,
+    /// Metric threads to cut on the part's cylinders (ISO 965-1 designations).
+    pub threads: Vec<ThreadRequest>,
 }
 
 impl Default for Settings {
@@ -55,6 +57,7 @@ impl Default for Settings {
             analysis: AnalysisOptions::default(),
             dialect: None,
             post: PostOptions::default(),
+            threads: Vec::new(),
         }
     }
 }
@@ -91,7 +94,13 @@ struct Cached<K, V> {
 }
 
 type AnalysisKey = (AnalysisOptions, intuicam_tooling::machine::Chuck);
-type PlanKey = (Material, MachineProfile, ToolLibrary, Quality);
+type PlanKey = (
+    Material,
+    MachineProfile,
+    ToolLibrary,
+    Quality,
+    Vec<ThreadRequest>,
+);
 type PostKey = (Dialect, PostOptions, MachineProfile);
 
 /// How many times each stage ran (for front ends that show progress, and for tests).
@@ -181,8 +190,8 @@ impl Job {
             .map_err(Clone::clone)
     }
 
-    /// The plan, recomputed if the analysis or material, machine, tools or quality
-    /// changed.
+    /// The plan, recomputed if the analysis or material, machine, tools, quality or
+    /// threads changed.
     ///
     /// # Errors
     ///
@@ -195,6 +204,7 @@ impl Job {
             s.machine.clone(),
             s.tools.clone(),
             s.quality,
+            s.threads.clone(),
         );
         if self.plan.as_ref().is_none_or(|c| c.key != key) {
             let a = self
@@ -211,7 +221,7 @@ impl Job {
                 machine: &key.1,
                 tools: &key.2,
                 quality: key.3,
-                threads: &[],
+                threads: &key.4,
             })
             .map_err(JobError::from);
             self.plan = Some(Cached { key, value });

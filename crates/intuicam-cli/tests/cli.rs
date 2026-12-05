@@ -90,3 +90,42 @@ fn unknown_material_is_reported() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("unknown material"));
 }
+
+#[test]
+fn threads_are_cut_as_requested() {
+    let step = root().join("assets/models/collar_shaft.step");
+    let nc = out_dir().join("t.nc");
+    let out = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+        .args(["plan", step.to_str().unwrap(), "--thread", "M20x1.5"])
+        .arg("-o")
+        .arg(&nc)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(stdout.contains("Threading"), "{stdout}");
+    assert!(!stdout.contains("warning"), "{stdout}");
+
+    // the program the library posts with the thread in the settings
+    let bytes = std::fs::read(&step).unwrap();
+    let model = intuicam_io::read_model("collar_shaft.step", &bytes).unwrap();
+    let mut job = Job::new(Settings::default());
+    job.set_part("collar_shaft", model.merged());
+    job.settings.post.program_name = "COLLAR_SHAFT".into();
+    job.settings.threads.push(intuicam_cam::ThreadRequest {
+        thread: intuicam_tooling::MetricThread::parse("M20x1.5", false).unwrap(),
+        length: None,
+    });
+    assert_eq!(
+        std::fs::read_to_string(&nc).unwrap(),
+        job.program().unwrap().text
+    );
+
+    // a designation that is not ISO 965-1's is refused with its reason
+    let out = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+        .args(["plan", step.to_str().unwrap(), "--thread", "20x1.5"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("thread '20x1.5'"));
+}

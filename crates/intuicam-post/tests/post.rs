@@ -7,15 +7,17 @@
 //!   (a script that runs `bin/rs274` with `LD_LIBRARY_PATH` set) to run that test;
 //!   without it the test reports that it was skipped.
 //! * ISO 6983-1 modal word semantics, for the replay of both dialects.
+//! * The part carries an M20×1.5 thread, so the programs include thread cutting
+//!   (Fanuc G32, LinuxCNC G33), which LinuxCNC must run synchronised to the spindle.
 //! * LinuxCNC's lathe tool orientations (`latheorigin_x`/`latheorigin_z` in
 //!   `src/emc/rs274ngc/interp_queue.cc`) for the imaginary tip.
 
 use intuicam_analysis::{analyze, AnalysisOptions};
 use intuicam_cam::samples::collar_shaft_mesh;
-use intuicam_cam::{plan, Plan, PlanRequest};
+use intuicam_cam::{plan, OperationKind, Plan, PlanRequest, ThreadRequest};
 use intuicam_geom::lathe::Zr;
 use intuicam_post::{control_point, post, Dialect, PostOptions, ProgrammedPoint};
-use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary};
+use intuicam_tooling::{builtin_material, MachineProfile, MetricThread, Quality, ToolLibrary};
 
 fn sample(machine: &MachineProfile) -> Plan {
     let a = analyze(
@@ -24,7 +26,7 @@ fn sample(machine: &MachineProfile) -> Plan {
         &AnalysisOptions::default(),
     )
     .expect("analysis");
-    plan(&PlanRequest {
+    let p = plan(&PlanRequest {
         profile: &a.profile,
         features: &a.features,
         stock: &a.stock,
@@ -32,9 +34,17 @@ fn sample(machine: &MachineProfile) -> Plan {
         machine,
         tools: &ToolLibrary::default_lathe(),
         quality: Quality::default(),
-        threads: &[],
+        threads: &[ThreadRequest {
+            thread: MetricThread::parse("M20x1.5", false).unwrap(),
+            length: None,
+        }],
     })
-    .expect("plan")
+    .expect("plan");
+    assert!(p
+        .operations
+        .iter()
+        .any(|o| o.kind == OperationKind::Threading));
+    p
 }
 
 /// The positions (r, z) and kinds (0 rapid, 1 feed) the plan asks for, as programmed
@@ -220,5 +230,21 @@ fn linuxcnc_interprets_the_program_as_planned() {
             "{text}"
         );
         assert_same(&canon_moves(&text), &expected(&p, point));
+        // the thread's passes, and only those, run synchronised at the pitch
+        let synced: Vec<&str> = text
+            .lines()
+            .filter(|l| l.contains("START_SPEED_FEED_SYNC("))
+            .collect();
+        let passes = p
+            .operations
+            .iter()
+            .filter_map(|o| o.thread)
+            .map(|c| c.depths().len())
+            .sum::<usize>();
+        assert_eq!(synced.len(), passes, "{text}");
+        assert!(
+            synced.iter().all(|l| l.contains("SYNC(1.500000,")),
+            "{synced:?}"
+        );
     }
 }

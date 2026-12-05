@@ -3,6 +3,7 @@
 //! ```text
 //! intuicam plan part.step -o part.nc
 //! intuicam plan part.step --machine bench-linuxcnc --ra 0.8 -o part.ngc --tool-table tool.tbl
+//! intuicam plan part.step --thread M20x1.5 -o part.nc
 //! intuicam materials | machines | tools
 //! ```
 
@@ -10,9 +11,12 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use intuicam_cam::ThreadRequest;
 use intuicam_post::Dialect;
 use intuicam_project::{Job, Project, Settings};
-use intuicam_tooling::{builtin_material, builtin_materials, MachineProfile, ToolLibrary};
+use intuicam_tooling::{
+    builtin_material, builtin_materials, MachineProfile, MetricThread, ToolLibrary,
+};
 
 #[derive(Parser)]
 #[command(
@@ -65,6 +69,10 @@ struct PlanArgs {
     /// Turn the part end for end in the chuck.
     #[arg(long)]
     flip: bool,
+    /// Cut an external metric thread on the cylinder of its diameter, e.g. `M20`,
+    /// `M20x1.5` or `M20x1.5-6g` (ISO 965-1 designation; repeat for more threads).
+    #[arg(long = "thread", value_name = "DESIGNATION")]
+    threads: Vec<String>,
     /// Bar stock diameter in mm, instead of the next EN 10060 size.
     #[arg(long)]
     stock_diameter: Option<f64>,
@@ -163,6 +171,13 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
     s.analysis.flip ^= a.flip;
     if let Some(d) = a.stock_diameter {
         s.analysis.stock.diameter = Some(d);
+    }
+    for t in &a.threads {
+        let thread = MetricThread::parse(t, false).map_err(|e| format!("thread '{t}': {e}"))?;
+        s.threads.push(ThreadRequest {
+            thread,
+            length: None,
+        });
     }
 
     let an = job.analysis().map_err(|e| e.to_string())?.clone();
