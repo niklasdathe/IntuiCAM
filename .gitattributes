@@ -1,2 +1,5 @@
-*.cpp text diff
-*.h text diff
+* text=auto eol=lf
+*.rs text diff=rust
+*.step -text
+*.stp -text
+*.stl -text

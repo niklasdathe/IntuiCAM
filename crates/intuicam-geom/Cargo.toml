@@ -1,0 +1,13 @@
+[package]
+name = "intuicam-geom"
+description = "Shared geometry primitives for IntuiCAM: vectors, bounding boxes, triangle meshes, lathe (Z/R) profiles and STL I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+thiserror.workspace = true
