@@ -187,9 +187,13 @@ fn haas_chuck_outline_holds_the_model() {
     };
     let m = MachineProfile::haas_desktop_lathe();
     let check = |mesh: &TriMesh, outline: &[intuicam_geom::Zr], dr: f64, what: &str| {
-        let prof = extract_profile(&local(mesh));
+        let l = local(mesh);
+        // the profile's front face is put at z = 0; back to the chuck's frame
+        let front = l.bounds().max.z;
+        let prof = extract_profile(&l);
         let pg = poly(outline, dr);
         for p in prof.outer.iter().filter(|p| p.r > 0.0) {
+            let p = intuicam_geom::Zr::new(p.z + front, p.r);
             // on or inside the outline (its edges count: the profile touches them)
             let inside = pg.contains(&Point::new(p.z, p.r - 1e-3))
                 || pg.contains(&Point::new(p.z + 1e-3, p.r - 1e-3))
@@ -210,10 +214,11 @@ fn haas_chuck_outline_holds_the_model() {
     );
     for j in &jaws {
         let p = check(&j.mesh, &m.chuck.jaw, grip, "jaw");
+        // Open CASCADE: 30.014 mm at the base, over 0.25 mm bins
         assert!(
-            (p.max_radius - grip - 18.0).abs() < 0.6,
-            "jaw height {}",
-            p.max_radius - grip
+            (p.max_radius - 30.014).abs() < 0.01,
+            "jaw radius {}",
+            p.max_radius
         );
     }
 }

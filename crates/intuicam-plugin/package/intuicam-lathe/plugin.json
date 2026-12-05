@@ -52,7 +52,9 @@
               "title": "Machine",
               "enum": [
                 "generic-fanuc",
-                "bench-linuxcnc"
+                "bench-linuxcnc",
+                "haas-desktop-lathe",
+                "modulathe-v2"
               ],
               "default": "generic-fanuc"
             },
@@ -158,7 +160,9 @@
               "title": "Machine",
               "enum": [
                 "generic-fanuc",
-                "bench-linuxcnc"
+                "bench-linuxcnc",
+                "haas-desktop-lathe",
+                "modulathe-v2"
               ],
               "default": "generic-fanuc"
             },

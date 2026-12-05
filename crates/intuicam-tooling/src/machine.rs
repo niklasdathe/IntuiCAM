@@ -330,20 +330,23 @@ impl MachineProfile {
         ])
     }
 
-    /// One jaw of the Haas Desktop Lathe's chuck, above its gripping face, stepped
-    /// outward like the body: 10.06 mm high over its front 4 mm, 17.55 mm to 5 mm back,
-    /// 18.0 mm back to the body's face.
+    /// One jaw of the Haas Desktop Lathe's chuck, above its gripping face (r 5.0092 mm in
+    /// the model), stepped outward: 10.06 mm high over its front 4.8 mm, 18.0 mm to 9.8 mm
+    /// back, and its 25.01 mm base, which runs back into the body's slot, to 25.56 mm. The
+    /// radial projection of the solid in Haas's model, measured with Open CASCADE over
+    /// 0.25 mm bins (steps on the bins' edges, a conservative envelope) and checked against
+    /// IntuiCAM's reader (`tests/reference/SOURCE.md`).
     #[must_use]
     pub fn haas_chuck_jaw() -> Vec<Zr> {
         poly(&[
-            (-13.95, 0.0),
+            (-25.56, 0.0),
             (0.0, 0.0),
             (0.0, 10.06),
-            (-4.0, 10.06),
-            (-4.0, 17.55),
-            (-5.0, 17.55),
-            (-5.0, 18.0),
-            (-13.95, 18.0),
+            (-4.8, 10.06),
+            (-4.8, 18.0),
+            (-9.8, 18.0),
+            (-9.8, 25.01),
+            (-25.56, 25.01),
         ])
     }
 

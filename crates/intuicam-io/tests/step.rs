@@ -207,18 +207,45 @@ fn analysis_of_the_step_part_reads_the_drawing() {
 ///
 /// Reference: solidcore's own B-rep volume (`solidcore_ops::body::Body::volume`, a known
 /// working implementation, integrating the exact surfaces) for each solid, compared with
-/// the mesh's; the bound is again `chord · area`.
+/// the mesh's; the bound is again `chord · area`. The placements: a three-jaw chuck's
+/// jaws stand 120° apart about its axis (closed form: their centroids lie on one circle
+/// about their mean, 120° from each other).
 #[test]
 fn chuck_file_reads_watertight_and_matches_the_kernel_volume() {
     let text = include_str!("../../../assets/models/three_jaw_chuck.step");
     let options = StepOptions::default();
     let m = read_step(text, &options).unwrap();
     assert!(m.failures.is_empty(), "{:?}", m.failures);
-    assert_eq!(m.bodies.len(), 2);
+    assert_eq!(m.bodies.len(), 4, "the body and three placed jaws");
 
     let ex = solidcore_step::p21::parse(text).unwrap();
     let read = solidcore_step::topology::read_solids_with(&ex, &intuicam_io::step::KernelTrims);
-    for (b, s) in m.bodies.iter().zip(&read.solids) {
+    assert_eq!(read.solids.len(), 2);
+    let jaw_item = read
+        .solids
+        .iter()
+        .map(|s| s.item)
+        .find(|&i| m.bodies.iter().filter(|b| b.item == i).count() == 3)
+        .expect("one item placed three times");
+    let c: Vec<intuicam_geom::DVec3> = m
+        .bodies
+        .iter()
+        .filter(|b| b.item == jaw_item)
+        .map(|b| centroid(&b.mesh))
+        .collect();
+    let mid = (c[0] + c[1] + c[2]) / 3.0;
+    let (a, b, d) = (c[0] - mid, c[1] - mid, c[2] - mid);
+    let r = a.length();
+    assert!(r > 1.0, "jaws apart: {r}");
+    for v in [b, d] {
+        assert!((v.length() - r).abs() < 1e-3 * r, "{} vs {r}", v.length());
+    }
+    for (u, v) in [(a, b), (b, d), (d, a)] {
+        let angle = u.angle_between(v).to_degrees();
+        assert!((angle - 120.0).abs() < 0.01, "{angle}°");
+    }
+    for b in &m.bodies {
+        let s = read.solids.iter().find(|s| s.item == b.item).unwrap();
         assert!(
             b.solid && b.left_out_faces.is_empty(),
             "{}: {:?}",
@@ -262,4 +289,15 @@ fn sleeve_file_matches_its_drawing() {
     )
     .unwrap();
     assert_eq!(assert_closed(&st.bodies[0].mesh), 0);
+}
+
+/// Centroid of a closed mesh (divergence theorem over its triangles).
+fn centroid(m: &intuicam_geom::mesh::TriMesh) -> intuicam_geom::DVec3 {
+    let (mut v, mut c) = (0.0, intuicam_geom::DVec3::ZERO);
+    for [a, b, d] in m.triangle_points() {
+        let w = a.dot(b.cross(d)) / 6.0;
+        v += w;
+        c += w * (a + b + d) / 4.0;
+    }
+    c / v
 }
