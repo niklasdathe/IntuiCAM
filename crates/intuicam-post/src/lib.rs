@@ -21,7 +21,7 @@
 //!
 //! The crate does no I/O: it returns text.
 
-use intuicam_cam::{MoveKind, Operation, OperationKind, Plan, Spindle};
+use intuicam_cam::{MoveKind, Operation, OperationKind, Plan, Spindle, Toolpath};
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::MachineProfile;
 use serde::{Deserialize, Serialize};
@@ -73,6 +73,12 @@ pub struct PostOptions {
     pub decimals: usize,
     /// Point the program moves.
     pub programmed_point: ProgrammedPoint,
+    /// LinuxCNC: write each thread as one `G76` cycle instead of its `G33` passes. The
+    /// cycle is the planned one: LinuxCNC's G76 makes exactly the planned passes
+    /// (`intuicam-cam/tests/threading.rs`). Fanuc's G76 counts its passes differently
+    /// and is not written.
+    #[serde(default)]
+    pub linuxcnc_g76: bool,
 }
 
 impl Default for PostOptions {
@@ -85,6 +91,7 @@ impl Default for PostOptions {
             comments: true,
             decimals: 3,
             programmed_point: ProgrammedPoint::ImaginaryTip,
+            linuxcnc_g76: false,
         }
     }
 }
@@ -203,6 +210,28 @@ pub fn ascii(s: &str) -> String {
     out
 }
 
+/// Where a threading cycle's moves stand in an operation's path: the index of its first
+/// move and their count, if the path holds them unchanged after a move to its start.
+fn cycle_span(path: &Toolpath, c: &intuicam_cam::ThreadCycle) -> Option<(usize, usize)> {
+    let cyc = c.path();
+    let n = cyc.moves.len();
+    let same = |a: Zr, b: Zr| a.distance(b) < 1e-9;
+    (0..=path.moves.len().checked_sub(n)?)
+        .find(|&i| {
+            let before = if i == 0 {
+                path.start
+            } else {
+                path.moves[i - 1].to
+            };
+            same(before, cyc.start)
+                && path.moves[i..i + n]
+                    .iter()
+                    .zip(&cyc.moves)
+                    .all(|(a, b)| a.kind == b.kind && same(a.to, b.to))
+        })
+        .map(|i| (i, n))
+}
+
 struct Writer<'a> {
     out: String,
     n: u32,
@@ -270,6 +299,25 @@ impl Writer<'_> {
         self.motion = Some(g);
         self.pos = Some(p);
         self.line(&words.join(" "));
+    }
+
+    /// A LinuxCNC `G76` threading cycle from the current position (the drive line), in
+    /// diameter mode, ending at the programmed `z_end` (LinuxCNC G-code reference, G76).
+    /// The machine ends where the cycle's last pass leaves it; G76 is not modal there,
+    /// so the next move writes its G word.
+    fn g76(&mut self, c: &intuicam_cam::ThreadCycle, z_end: f64) {
+        let d = self.opts.decimals;
+        let words: Vec<String> = c
+            .g76_words()
+            .iter()
+            .map(|&(k, v)| match k {
+                'Z' => format!("Z{}", format_number(z_end, d)),
+                'H' => format!("H{v:.0}"),
+                _ => format!("{k}{}", format_number(v, 4)),
+            })
+            .collect();
+        self.line(&format!("G76 {}", words.join(" ")));
+        self.motion = None;
     }
 
     /// Thread cutting to `p`, synchronised with the spindle at `lead` mm/rev: ISO 6983
@@ -399,13 +447,27 @@ pub fn post(
             w.line("M08");
         }
         w.motion(0, control_point(op, op.path.start, point), None);
-        for m in &op.path.moves {
+        // with G76, the moves the cycle makes are written as one line
+        let cycle = op
+            .thread
+            .filter(|_| dialect == Dialect::LinuxCnc && opts.linuxcnc_g76)
+            .and_then(|c| cycle_span(&op.path, &c).map(|span| (c, span)));
+        let mut k = 0;
+        while k < op.path.moves.len() {
+            if let Some((c, (first, n))) = cycle.filter(|(_, (first, _))| *first == k) {
+                w.g76(&c, control_point(op, Zr::new(c.z_end, c.drive_r), point).z);
+                w.pos = Some(control_point(op, op.path.moves[first + n - 1].to, point));
+                k += n;
+                continue;
+            }
+            let m = &op.path.moves[k];
             let p = control_point(op, m.to, point);
             match m.kind {
                 MoveKind::Rapid => w.motion(0, p, None),
                 MoveKind::Feed { feed } => w.motion(1, p, Some(feed)),
                 MoveKind::Thread { lead } => w.thread(p, lead),
             }
+            k += 1;
         }
         if machine.coolant {
             w.line("M09");
