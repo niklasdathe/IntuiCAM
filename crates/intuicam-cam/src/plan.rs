@@ -15,6 +15,7 @@ use intuicam_analysis::features::Side;
 use intuicam_analysis::{Feature, FeatureKind, StockSpec, TurnProfile};
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::cutting::CuttingRequest;
+use intuicam_tooling::iso::{Hand, HolderSpec};
 use intuicam_tooling::{
     recommend, CuttingData, MachineProfile, Material, OperationClass, Quality, Tool, ToolKind,
     ToolLibrary,
@@ -191,6 +192,9 @@ struct Turning<'a> {
     min_bore: f64,
 }
 
+/// The library's turning (or boring) tools that cut towards the chuck: right-hand and
+/// neutral holders (ISO 5608 position 5). A left-hand holder cuts towards the tailstock,
+/// which no pass here does.
 fn turning_tools(lib: &ToolLibrary, internal: bool) -> Vec<Turning<'_>> {
     lib.tools
         .iter()
@@ -198,32 +202,61 @@ fn turning_tools(lib: &ToolLibrary, internal: bool) -> Vec<Turning<'_>> {
             ToolKind::Turning {
                 internal: i,
                 min_bore_diameter,
+                holder,
                 ..
-            } if *i == internal => Some(Turning {
-                tool: t,
-                geometry: t.geometry().ok()?,
-                min_bore: *min_bore_diameter,
-            }),
+            } if *i == internal
+                && HolderSpec::parse(holder).is_ok_and(|h| h.hand != Hand::Left) =>
+            {
+                Some(Turning {
+                    tool: t,
+                    geometry: t.geometry().ok()?,
+                    min_bore: *min_bore_diameter,
+                })
+            }
             _ => None,
         })
         .collect()
 }
 
-/// Strongest edge for roughing: the largest included angle εr, then the largest nose.
+/// `true` when the tool's leading edge stands at κr ≥ 90° and so cuts up to a square
+/// shoulder.
+fn squares_shoulders(t: &Turning<'_>) -> bool {
+    t.geometry.entering_angle_deg >= 90.0 - 1e-9
+}
+
+/// Strongest edge for roughing: a tool that reaches square shoulders, then the largest
+/// included angle εr, then the largest nose.
 fn pick_rough<'a, 'b>(c: &'b [Turning<'a>]) -> Option<&'b Turning<'a>> {
     c.iter().max_by(|a, b| {
-        (a.geometry.included_angle_deg, a.geometry.nose_radius)
-            .partial_cmp(&(b.geometry.included_angle_deg, b.geometry.nose_radius))
+        (
+            squares_shoulders(a),
+            a.geometry.included_angle_deg,
+            a.geometry.nose_radius,
+        )
+            .partial_cmp(&(
+                squares_shoulders(b),
+                b.geometry.included_angle_deg,
+                b.geometry.nose_radius,
+            ))
             .unwrap_or(std::cmp::Ordering::Equal)
     })
 }
 
-/// Best access for finishing: the smallest included angle εr (reaches into undercuts
-/// and down steep flanks), then the largest nose (better finish at the same feed).
+/// Best access for finishing: a tool that reaches square shoulders, then the smallest
+/// included angle εr (reaches into undercuts and down steep flanks), then the largest nose
+/// (better finish at the same feed).
 fn pick_finish<'a, 'b>(c: &'b [Turning<'a>]) -> Option<&'b Turning<'a>> {
     c.iter().min_by(|a, b| {
-        (a.geometry.included_angle_deg, -a.geometry.nose_radius)
-            .partial_cmp(&(b.geometry.included_angle_deg, -b.geometry.nose_radius))
+        (
+            !squares_shoulders(a),
+            a.geometry.included_angle_deg,
+            -a.geometry.nose_radius,
+        )
+            .partial_cmp(&(
+                !squares_shoulders(b),
+                b.geometry.included_angle_deg,
+                -b.geometry.nose_radius,
+            ))
             .unwrap_or(std::cmp::Ordering::Equal)
     })
 }
@@ -746,7 +779,8 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
         ));
     }
 
-    // 7. grooves
+    // 7. grooves, with grooving blades and, outside, parting blades (a parting tool also
+    // plunges grooves: "ab- und einstechen")
     let blades: Vec<(&Tool, f64, f64, f64, bool)> = req
         .tools
         .tools
@@ -758,6 +792,10 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
                 max_depth,
                 internal,
             } => Some((t, width, corner_radius, max_depth, internal)),
+            ToolKind::Parting { width, max_depth } => {
+                let rc = t.geometry().map_or(0.0, |g| g.nose_radius);
+                Some((t, width, rc, max_depth, false))
+            }
             _ => None,
         })
         .collect();
@@ -780,7 +818,11 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             .filter(|(_, w, _, depth, internal)| {
                 *internal == inside && *w <= width + tol && *depth >= f.depth
             })
-            .max_by(|a, b| a.1.total_cmp(&b.1))
+            // the widest blade; of equal ones a grooving blade before a parting blade
+            .max_by(|a, b| {
+                let grooving = |t: &Tool| matches!(t.kind, ToolKind::Grooving { .. });
+                a.1.total_cmp(&b.1).then(grooving(a.0).cmp(&grooving(b.0)))
+            })
         else {
             warnings.push(format!(
                 "no {}grooving blade fits the {width:.2} mm groove at z {:.2}",

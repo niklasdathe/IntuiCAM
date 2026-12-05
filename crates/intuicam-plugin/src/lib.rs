@@ -13,7 +13,7 @@ use intuicam_geom::DVec3;
 use intuicam_post::Dialect;
 use intuicam_project::{FitRequest, Job, Settings, ThreadRequest};
 use intuicam_tooling::tolerance::GeneralTolerance;
-use intuicam_tooling::{builtin_material, MachineProfile, MetricThread};
+use intuicam_tooling::{builtin_material, MachineProfile, MetricThread, ToolLibrary};
 use serde::Deserialize;
 
 #[cfg(target_arch = "wasm32")]
@@ -39,6 +39,8 @@ pub struct Options {
     pub material: String,
     /// Machine id (`MachineProfile::builtin`).
     pub machine: String,
+    /// Tool library id (`ToolLibrary::builtin`).
+    pub tools: String,
     /// Target roughness Ra in µm (ISO 21920-2).
     pub roughness_ra_um: f64,
     /// ISO 2768-1 general tolerance class: `f`, `m`, `c` or `v`.
@@ -65,6 +67,7 @@ impl Default for Options {
             body: String::new(),
             material: s.material.id,
             machine: s.machine.id,
+            tools: s.tools.id,
             roughness_ra_um: s.quality.roughness_ra_um,
             tolerance_class: "m".into(),
             flip: false,
@@ -110,7 +113,7 @@ pub fn parse_options(json: &str) -> Result<Options, ExportError> {
 ///
 /// # Errors
 ///
-/// [`ExportError::Invalid`] for an unknown material, machine or tolerance class, or a
+/// [`ExportError::Invalid`] for an unknown material, machine, tool library or tolerance class, or a
 /// thread or fit that is not a standard designation.
 pub fn settings(options: &Options, dialect: Dialect) -> Result<Settings, ExportError> {
     let material = builtin_material(&options.material).ok_or_else(|| {
@@ -122,9 +125,13 @@ pub fn settings(options: &Options, dialect: Dialect) -> Result<Settings, ExportE
         .ok_or_else(|| {
             ExportError::Invalid("machine", format!("no machine '{}'", options.machine))
         })?;
+    let tools = ToolLibrary::builtin_by_id(&options.tools).ok_or_else(|| {
+        ExportError::Invalid("tools", format!("no tool library '{}'", options.tools))
+    })?;
     let mut s = Settings {
         material,
         machine,
+        tools,
         dialect: Some(dialect),
         ..Settings::default()
     };

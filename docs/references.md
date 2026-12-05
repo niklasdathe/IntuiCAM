@@ -4,7 +4,7 @@ Each algorithm and data table and the authority its tests are checked against.
 
 | Area | Reference | Status |
 |---|---|---|
-| Insert codes (`iso.rs`) | ISO 1832:2017 designation examples, manufacturer catalogue codes | in tests |
+| Insert codes (`iso.rs`) | DIN ISO 1832:2017-06: Table 1 (shapes, corner angles), Table 2 (clearance), Annex A Table A.1 (size symbols, transcribed and checked against the edge-length formulas of its note; V at 31.75 mm gives 54 where the formula gives 55.35, the table is followed), Table A.2 (metric round), Annex B Table B.1 (thickness), Table 9 (corner radius) | ✔ checked against the standard's text; this fixed size D07 (now 6.35 mm, was read as 5.56) and added shapes A, B, thickness 12 and W size L3 |
 | Holder codes (`iso.rs`) | ISO 5608:2012 style letters and approach angles | in tests |
 | Material groups / `kc1.1`, `mc` | ISO 513:2012; Kienzle law per Sandvik formula sheet | law in tests; **table values unverified**: check against Sandvik CMC, ISCAR "Materials group" table or König–Klocke |
 | Theoretical roughness | `Ra ≈ f²/(32·rε)` (Sandvik formula sheet; Shaw, *Metal Cutting Principles*; Ra per ISO 21920-2) | in tests |
@@ -32,6 +32,7 @@ Each algorithm and data table and the authority its tests are checked against.
 | Material left by every operation | closed form for a radius `r` in an inside corner of angle α: `A = r²·(cot(α/2) − (π−α)/2)` (`tests/operations.rs`, `tests/plan.rs`) | in tests |
 | Drilling depth | drill point length `r / tan(σ/2)` (ISO 5419 point angle) | in tests |
 | Internal grooving (`plan.rs`) | closed form: the blade (rc 0.2) leaves only its two corners in the sleeve's undercut, `2·A(0.2, 90°)`; it enters along the narrowest bore in front | in tests (`plan.rs`) |
+| Paulimot 12 mm set (`library.rs`, first library) | The seller's page and table of technical data for set 2133 (holders, shanks, lengths, uses, inserts; TiN-coated carbide); geometry from the ISO 5608 / ISO 1832 codes | codes in tests; **unverified**: parting width and reach (3 mm, 10 mm), threading pitch range (0.5–1.5 mm) and smallest bores (Ø14) of the seller's own JCL15/CK3 tools, not on the sheet |
 | Internal tools (`library.rs`) | T13 internal 60° threading tool (pitch 0.5–2, min bore Ø12) and T14 internal 3 mm grooving blade | **unverified**: typical catalogue values, to check against a Sandvik / ISCAR catalogue page |
 | Arc fitting (`intuicam-geom::arc_fit`) | closed forms: the circumcentre (Thales: right triangle → hypotenuse midpoint), points sampled from a known circle give that circle back within the sagitta `r (1 − cos(θ/2))`, a circumscribed corner polygon gives an arc on its tangent points' bisector no farther than `ρ − rε`; the deviation bound checked by dense sampling of the arc | in tests |
 | Arcs in the program (`intuicam-post`) | LinuxCNC's interpreter: every `ARC_FEED` ends on a planned point, its centre (from our `I`/`K`) keeps every replaced planned point within the 3 µm tolerance (+ rounding), and its rotation sign matches the way the plan turns (ISO 6983 G02 clockwise seen with Z right, X up); `I` read unscaled in G7 (`read_i` vs `read_x`, `interp_read.cc`) | in tests (`post.rs`); Fanuc `I` as a radius per its manuals, **unverified** (ISO 6983 replay only) |

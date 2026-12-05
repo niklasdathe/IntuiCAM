@@ -38,7 +38,7 @@ enum Command {
     Materials,
     /// List the built-in machines.
     Machines,
-    /// List the default tool library.
+    /// List the built-in tool libraries and their tools.
     Tools,
 }
 
@@ -61,6 +61,9 @@ struct PlanArgs {
     /// Machine (see `intuicam machines`).
     #[arg(long)]
     machine: Option<String>,
+    /// Tool library (see `intuicam tools`).
+    #[arg(long)]
+    tools: Option<String>,
     /// Target roughness Ra in µm (ISO 21920-2).
     #[arg(long)]
     ra: Option<f64>,
@@ -118,8 +121,14 @@ fn main() -> ExitCode {
             Ok(())
         }
         Command::Tools => {
-            for t in ToolLibrary::default_lathe().tools {
-                println!("T{:<3} {:<14} {}", t.number, t.id, t.name);
+            for (i, l) in ToolLibrary::builtin().into_iter().enumerate() {
+                if i > 0 {
+                    println!();
+                }
+                println!("{}  {}", l.id, l.name);
+                for t in l.tools {
+                    println!("  T{:<3} {:<14} {}", t.number, t.id, t.name);
+                }
             }
             Ok(())
         }
@@ -186,6 +195,10 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
             .into_iter()
             .find(|m| &m.id == id)
             .ok_or_else(|| format!("unknown machine '{id}' (see `intuicam machines`)"))?;
+    }
+    if let Some(id) = &a.tools {
+        s.tools = ToolLibrary::builtin_by_id(id)
+            .ok_or_else(|| format!("unknown tool library '{id}' (see `intuicam tools`)"))?;
     }
     if let Some(ra) = a.ra {
         s.quality.roughness_ra_um = ra;

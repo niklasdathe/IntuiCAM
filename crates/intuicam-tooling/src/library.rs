@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 /// A named set of tools, usually what is on (or near) one machine.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ToolLibrary {
+    /// Stable identifier (empty for libraries saved before it existed).
+    #[serde(default)]
+    pub id: String,
     /// Display name.
     pub name: String,
     /// Tools.
@@ -37,6 +40,127 @@ impl ToolLibrary {
         d
     }
 
+    /// The built-in libraries, the first offered first.
+    #[must_use]
+    pub fn builtin() -> Vec<Self> {
+        vec![Self::paulimot_12mm(), Self::default_lathe()]
+    }
+
+    /// The built-in library with this id.
+    #[must_use]
+    pub fn builtin_by_id(id: &str) -> Option<Self> {
+        Self::builtin().into_iter().find(|l| l.id == id)
+    }
+
+    /// Paulimot's nine-piece set of 12 mm toolholders with indexable carbide inserts
+    /// (article 2133, "Drehmeißel-Set mit Wendeplatten, 12 mm, 9-teilig"): the holders,
+    /// shanks, lengths, uses and inserts as the seller's table of technical data lists
+    /// them; inserts TiN-coated carbide. The ISO 5608 holder and ISO 1832 insert codes give
+    /// the cutting geometry; the parting and threading tools carry the seller's own codes,
+    /// so their width, reach and pitch range are typical values for tools of this size,
+    /// **unverified**.
+    #[must_use]
+    pub fn paulimot_12mm() -> Self {
+        let turning = |id: &str, name: &str, number, insert: &str, holder: &str| Tool {
+            id: id.into(),
+            name: name.into(),
+            number,
+            kind: ToolKind::Turning {
+                insert: insert.into(),
+                holder: holder.into(),
+                internal: false,
+                min_bore_diameter: 0.0,
+            },
+        };
+        Self {
+            id: "paulimot-12mm".into(),
+            name: "Paulimot 12 mm set (9 tools)".into(),
+            tools: vec![
+                turning(
+                    "sclcr-1212",
+                    "SCLCR1212-06 right, turning, facing, chamfering",
+                    1,
+                    "CCMT060204",
+                    "SCLCR1212-06",
+                ),
+                turning(
+                    "sdjcr-1212",
+                    "SDJCR1212-07 right, turning",
+                    2,
+                    "DCMT070204",
+                    "SDJCR1212-07",
+                ),
+                turning(
+                    "sdncn-1212",
+                    "SDNCN1212-07 neutral, turning",
+                    3,
+                    "DCMT070204",
+                    "SDNCN1212-07",
+                ),
+                turning(
+                    "ssscr-1215",
+                    "SSSCR1215H09 right, facing and chamfering",
+                    4,
+                    "SCMT09T304",
+                    "SSSCR1215H09",
+                ),
+                turning(
+                    "sclcl-1212",
+                    "SCLCL1212-06 left, turning",
+                    5,
+                    "CCMT060204",
+                    "SCLCL1212-06",
+                ),
+                Tool {
+                    id: "swucr-1012".into(),
+                    name: "SWUCR1012J06 right, boring".into(),
+                    number: 6,
+                    kind: ToolKind::Turning {
+                        insert: "WCMT06T304".into(),
+                        holder: "SWUCR1012J06".into(),
+                        internal: true,
+                        // the 13 × 12 mm shank and a size 06 trigon: unverified
+                        min_bore_diameter: 14.0,
+                    },
+                },
+                Tool {
+                    id: "qa-1212".into(),
+                    name: "QA1212R-03 parting and grooving, CK3".into(),
+                    number: 7,
+                    kind: ToolKind::Parting {
+                        // the "-03" of the code; reach unverified
+                        width: 3.0,
+                        max_depth: 10.0,
+                    },
+                },
+                Tool {
+                    id: "lw-1212".into(),
+                    name: "LW1212R-04 external metric threads, JCL15-120E".into(),
+                    number: 8,
+                    kind: ToolKind::Threading {
+                        profile_angle_deg: 60.0,
+                        min_pitch: 0.5,
+                        max_pitch: 1.5,
+                        internal: false,
+                        min_bore_diameter: 0.0,
+                    },
+                },
+                Tool {
+                    id: "ln-12".into(),
+                    name: "LN12R-04 internal metric threads, JCL15-120E".into(),
+                    number: 9,
+                    kind: ToolKind::Threading {
+                        profile_angle_deg: 60.0,
+                        min_pitch: 0.5,
+                        max_pitch: 1.5,
+                        internal: true,
+                        min_bore_diameter: 14.0,
+                    },
+                },
+            ],
+        }
+    }
+
     /// A practical default library for a two-axis lathe with a 12-station turret.
     #[must_use]
     pub fn default_lathe() -> Self {
@@ -63,7 +187,8 @@ impl ToolLibrary {
             },
         };
         Self {
-            name: "Default lathe tools".into(),
+            id: "generic-25mm".into(),
+            name: "Generic 25 mm turret tools".into(),
             tools: vec![
                 turning(
                     "od-rough",
@@ -196,6 +321,94 @@ mod tests {
             "turret stations must be unique"
         );
         assert_eq!(lib.drills().first().map(|t| t.id.as_str()), Some("drill-5"));
+    }
+
+    // Reference: the seller's table of technical data for set 2133 (holder, shank, length,
+    // use, insert); geometry from ISO 5608 (style L 95°, J 93°, N 63°, S 45°, U 93°) and
+    // ISO 1832:2017 (C 80°, D 55°, S 90°, W 80°; Table A.1 C06, D07 = 6.35 mm, S09, W06 =
+    // 9.525 mm; Table B.1 02 = 2.38 mm, T3 = 3.97 mm; corner 04 = 0.4 mm).
+    #[test]
+    fn paulimot_set_decodes() {
+        use crate::iso::{Hand, HolderSpec, InsertSpec};
+        let lib = ToolLibrary::paulimot_12mm();
+        assert_eq!(lib.tools.len(), 9);
+        let mut numbers: Vec<u32> = lib.tools.iter().map(|t| t.number).collect();
+        numbers.sort_unstable();
+        assert_eq!(numbers, (1..=9).collect::<Vec<_>>());
+        for (holder, insert, kapr, epsr, ic, s, hand) in [
+            (
+                "SCLCR1212-06",
+                "CCMT060204",
+                95.0,
+                80.0,
+                6.35,
+                2.38,
+                Hand::Right,
+            ),
+            (
+                "SCLCL1212-06",
+                "CCMT060204",
+                95.0,
+                80.0,
+                6.35,
+                2.38,
+                Hand::Left,
+            ),
+            (
+                "SDJCR1212-07",
+                "DCMT070204",
+                93.0,
+                55.0,
+                6.35,
+                2.38,
+                Hand::Right,
+            ),
+            (
+                "SDNCN1212-07",
+                "DCMT070204",
+                63.0,
+                55.0,
+                6.35,
+                2.38,
+                Hand::Neutral,
+            ),
+            (
+                "SSSCR1215H09",
+                "SCMT09T304",
+                45.0,
+                90.0,
+                9.525,
+                3.97,
+                Hand::Right,
+            ),
+            (
+                "SWUCR1012J06",
+                "WCMT06T304",
+                93.0,
+                80.0,
+                9.525,
+                3.97,
+                Hand::Right,
+            ),
+        ] {
+            let t = lib
+                .tools
+                .iter()
+                .find(|t| matches!(&t.kind, ToolKind::Turning { holder: h, .. } if h == holder))
+                .unwrap_or_else(|| panic!("{holder}"));
+            let g = t.geometry().unwrap();
+            assert!((g.entering_angle_deg - kapr).abs() < 1e-9, "{holder}");
+            assert!((g.included_angle_deg - epsr).abs() < 1e-9, "{holder}");
+            assert!((g.nose_radius - 0.4).abs() < 1e-9, "{holder}");
+            let i = InsertSpec::parse(insert).unwrap();
+            assert!(
+                (i.ic - ic).abs() < 1e-9 && (i.thickness - s).abs() < 1e-9,
+                "{insert}"
+            );
+            assert_eq!(HolderSpec::parse(holder).unwrap().hand, hand, "{holder}");
+        }
+        assert_eq!(ToolLibrary::builtin()[0].id, "paulimot-12mm");
+        assert!(ToolLibrary::builtin_by_id("generic-25mm").is_some());
     }
 
     #[test]
