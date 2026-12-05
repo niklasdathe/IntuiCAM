@@ -108,9 +108,45 @@ check. Not before phases 1–2 are verified on a real lathe.
 |------|--------|
 | 1 Release gate | done |
 | 2 Program readback | done: `intuicam-nc` reads every program back and simulates it; 6000 mutated programs, none accepted that LinuxCNC refuses, every one both accept moving alike |
-| 3 Tool assemblies with holders | planned; drills with their holders first |
+| 3 Tool assemblies with holders | in progress: holder codes per ISO 5608:2012 Tables 3, 5, 6; holder bodies (ISO 5610 symbols) from the code, or measured (Paulimot set, on the seller's photo); their convex parts swept in the simulation and in the readback against the standing material, and every sweep against the chuck; both critical. Open: measured plan views of all nine Paulimot tools (parting, threading, boring bars included), drills with their holders, adapters and stations |
 | 4 Machine limits | started: tool changer (turret by default; toolpost changed by hand; gang plate), bar size against the machine and chuck, each tool's moves against the slide strokes |
 | 5–8 | planned |
+
+## Backlog (the next session starts here)
+
+In order; each item names its reference, as in the phase tables above.
+
+1. **Paulimot holders matched to the photo** (step 3). The owner marked on the photo
+   that the head-to-shank transitions are steps, not 45° chamfers, and that the heads
+   are relieved behind the insert (SDJCR's curved top right, the SCLCR/SCLCL chamfers,
+   the SDNCN's lower, steeper flanks, the SSSCR's right flank). Plan: measured plan
+   views as rows along the shank (`tests/reference/tooling/paulimot_photo.py`), kept in
+   the library, split into convex parts for the sweep; the generic ISO model steps at
+   `l2`; the QA1212R parting and LW1212R threading holders swept like the turning
+   holders; the boring bars (SWUCR1012J06, LN12R) as plan views only, because a bar's
+   radial projection depends on its height (`min_bore_diameter` covers them). Reference:
+   the photo, calibrated on the DCMT insert's ISO 1832 width; then an overlay of all nine
+   tools over the photo for the owner.
+2. **Threads and chamfers picked in the viewer**: the user selects a cylindrical face
+   for a thread (ISO 261 size suggested from its diameter) and an edge or face for a
+   chamfer. **Deburring by default**: every sharp edge broken per ISO 13715 (edge
+   states, default size stated in the drawing note), unless the user turns it off.
+3. **Drills with their holders** (Paulimot drills in an MK2 chuck, ER collet holder
+   in the tool post): radial projection of a body of revolution about the drill axis
+   on the spindle axis is its half section. Reference: DIN 228 (Morse taper), ISO
+   15488 (ER collets).
+4. **Machines**: the Haas drum turret's geometry from its STEP model (offline, the
+   model is not in the repository); the ModuLathe v2 chuck jaws from its FreeCAD
+   assembly; chucks as STEP models with realistic clamping and the shortest bar per
+   chuck (step 4 of phase 1).
+5. **Threads** checked against ISO 261, ISO 965-1 and ISO 965-2 tolerance tables
+   (task open: values from the owner's licensed copies, not committed).
+6. **Bench**: P1 seed corpus and CI subset; P2 back-simulated G-code with holders and
+   chuck; P3/P4 removal against tolerance, Ra from the simulation, forces; P5/P6
+   real-part corpus and operation order.
+7. **Releases**: a native build offered for download (Windows, macOS, Linux) beside
+   the web build; CI green on every push (`fmt`, `clippy -D warnings`, tests, wasm
+   build).
 
 ## Validation machines
 
