@@ -26,7 +26,7 @@ pub struct OffProfile {
 }
 
 /// How far (mm) a vertex may lie from the section's boundary and still count as on it:
-/// the profile is simplified to `length·2e-6` (at most 2 µm), and an axis fitted to
+/// the profile is simplified to 0.5 µm, and an axis fitted to
 /// 1e-6 rad moves points by `1e-6·size`; 0.01 mm stays well above both and well below
 /// any detail that matters for the plan.
 #[must_use]

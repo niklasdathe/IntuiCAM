@@ -174,6 +174,13 @@ fn inside_material(crossings: &[f64], z: f64) -> bool {
         .any(|c| c.len() == 2 && z > c[0] && z < c[1])
 }
 
+/// How far (mm) a profile point may lie from the line through its neighbours and still
+/// be dropped by the simplification: half the model's accuracy (1 µm). Slices of a
+/// moved mesh cut its facets obliquely, so a cylinder's radius envelope ripples by the
+/// facets' chord height, a fraction of a µm; kept, that ripple splits the cylinder in
+/// two. Half a µm leaves the other half for the tool before a cut counts as a gouge.
+const PROFILE_TOL: f64 = 5e-4;
+
 /// Largest angle (rad) between a triangle's plane and the plane perpendicular to the
 /// axis for the triangle to count as part of a face.
 const FACE_ANGLE_TOL: f64 = 1e-4;
@@ -342,7 +349,7 @@ pub fn extract_profile(mesh: &TriMesh) -> TurnProfile {
     snap(&mut outer);
     snap(&mut inner);
 
-    let tol = (length * 2e-6).clamp(1e-5, 2e-3);
+    let tol = PROFILE_TOL;
     let outer = simplify(&outer, tol);
     let inner = simplify(&inner, tol);
     let max_radius = outer.iter().map(|p| p.r).fold(0.0, f64::max);
