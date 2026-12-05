@@ -14,8 +14,18 @@ use intuicam_tooling::{builtin_materials, MachineProfile};
 use crate::lathe_view::{self, MaterialCache, Scene, View2};
 use crate::view3d::{self, MeshView, Orbit, Overlay};
 
-/// The sample part bundled with the app (`assets/models/collar_shaft.step`).
-const SAMPLE: &[u8] = include_bytes!("../../../assets/models/collar_shaft.step");
+/// The sample parts bundled with the app (`assets/models/`): a shaft with a groove and
+/// a blind bore, and a sleeve with an internal thread's bore and undercut.
+const SAMPLES: [(&str, &[u8]); 2] = [
+    (
+        "collar_shaft.step",
+        include_bytes!("../../../assets/models/collar_shaft.step"),
+    ),
+    (
+        "threaded_sleeve.step",
+        include_bytes!("../../../assets/models/threaded_sleeve.step"),
+    ),
+];
 
 /// A file picked by the user, handed over from the dialog (async on the web).
 type Picked = Arc<Mutex<Option<(String, Vec<u8>)>>>;
@@ -61,7 +71,7 @@ impl IntuiCamApp {
             plan_key: None,
             message: None,
         };
-        app.load("collar_shaft.step", SAMPLE);
+        app.load(SAMPLES[0].0, SAMPLES[0].1);
         app
     }
 
@@ -132,8 +142,10 @@ impl IntuiCamApp {
             if ui.button("Open…").clicked() {
                 self.open_dialog();
             }
-            if ui.button("Sample").clicked() {
-                self.load("collar_shaft.step", SAMPLE);
+            for (i, (name, bytes)) in SAMPLES.into_iter().enumerate() {
+                if ui.button(format!("Sample {}", i + 1)).clicked() {
+                    self.load(name, bytes);
+                }
             }
         });
         ui.separator();
@@ -260,10 +272,15 @@ impl IntuiCamApp {
             .width(200.0)
             .show_ui(ui, |ui| {
                 for (t, p) in open {
+                    let d = 2.0 * p.model_radius;
+                    let place = if t.internal {
+                        format!("in the Ø{d:.1} bore")
+                    } else {
+                        format!("on Ø{d:.1}")
+                    };
                     let label = format!(
-                        "{}  on Ø{:.1}{}",
+                        "{}  {place}{}",
                         t.designation(),
-                        2.0 * p.model_radius,
                         if p.undercut.is_some() {
                             ", into the groove"
                         } else {

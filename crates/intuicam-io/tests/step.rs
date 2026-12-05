@@ -236,3 +236,29 @@ fn chuck_file_reads_watertight_and_matches_the_kernel_volume() {
         assert!((vm - exact).abs() <= bound, "{}: {vm} vs {exact}", b.name);
     }
 }
+
+#[test]
+fn sleeve_file_matches_its_drawing() {
+    // assets/models/threaded_sleeve.step, written by `examples/write_sample.rs` from
+    // `intuicam_cam::samples::threaded_sleeve_section`; a ring with a through bore
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/models/threaded_sleeve.step"
+    );
+    let bytes = std::fs::read(path).unwrap();
+    let s = intuicam_cam::samples::threaded_sleeve_section();
+    // Reference: Pappus (closed form), within the chord bound c·S
+    let v = 2.0 * PI * first_moment(&s);
+    let area = 2.0 * PI * surface_moment(&s);
+    let m = read_model("threaded_sleeve.step", &bytes).unwrap();
+    let chord = StepOptions::default().chord;
+    let vm = m.merged().volume();
+    assert!((vm - v).abs() <= chord * area, "volume {vm} vs {v}");
+    // Euler: χ = 0 for a solid with one handle (a torus's topology: the through bore)
+    let st = read_step(
+        std::str::from_utf8(&bytes).unwrap(),
+        &StepOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(assert_closed(&st.bodies[0].mesh), 0);
+}

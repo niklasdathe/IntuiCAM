@@ -129,3 +129,43 @@ fn threads_are_cut_as_requested() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("--thread: '20x1.5' is not"));
 }
+
+#[test]
+fn internal_threads_are_cut_as_requested() {
+    // the threaded sleeve (`intuicam_cam::samples::threaded_sleeve_section`): an
+    // internal M24×1.5 in its Ø22.376 bore (D1, ISO 724), an undercut behind it
+    let step = root().join("assets/models/threaded_sleeve.step");
+    let nc = out_dir().join("sleeve.ngc");
+    let out = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+        .args(["plan", step.to_str().unwrap(), "--thread", "M24x1.5-6H"])
+        .args(["--dialect", "linuxcnc", "--g76"])
+        .arg("-o")
+        .arg(&nc)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("id-thread-60"), "{stdout}");
+    assert!(stdout.contains("id-groove-3"), "{stdout}");
+    assert!(!stdout.contains("warning"), "{stdout}");
+
+    // the same program as the library posts, checked against LinuxCNC in intuicam-post
+    let bytes = std::fs::read(&step).unwrap();
+    let model = intuicam_io::read_model("threaded_sleeve.step", &bytes).unwrap();
+    let mut job = Job::new(Settings::default());
+    job.set_part("threaded_sleeve", model.merged());
+    job.settings.dialect = Some(Dialect::LinuxCnc);
+    job.settings.post.program_name = "THREADED_SLEEVE".into();
+    job.settings.post.linuxcnc_g76 = true;
+    job.settings.threads.push(intuicam_cam::ThreadRequest {
+        thread: intuicam_tooling::MetricThread::parse("M24x1.5-6H", true).unwrap(),
+        length: None,
+    });
+    let program = job.program().unwrap().text.clone();
+    assert_eq!(std::fs::read_to_string(&nc).unwrap(), program);
+    assert_eq!(program.lines().filter(|l| l.starts_with("G76")).count(), 1);
+}
