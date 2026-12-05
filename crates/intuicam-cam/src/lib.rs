@@ -1,0 +1,13 @@
+//! # intuicam-cam
+//!
+//! Lathe toolpath generation, operation planning and material-removal simulation.
+//!
+//! All geometry lives in the (z, r) half-plane of the setup (ISO 841 axes, work zero on
+//! the front face). Tools are planned in their configuration space ([`config`]), so no
+//! toolpath can gouge the part, whatever the tool's shape.
+
+pub mod config;
+pub mod path;
+pub mod shape;
+
+pub use path::{Move, MoveKind, Spindle, Toolpath};

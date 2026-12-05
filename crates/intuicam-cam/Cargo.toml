@@ -1,0 +1,18 @@
+[package]
+name = "intuicam-cam"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Lathe toolpath generation, operation planning and material-removal simulation for IntuiCAM"
+
+[dependencies]
+intuicam-geom.workspace = true
+intuicam-tooling.workspace = true
+intuicam-analysis.workspace = true
+geo.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
