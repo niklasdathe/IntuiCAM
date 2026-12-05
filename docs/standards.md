@@ -10,7 +10,7 @@ Which standard governs which part of IntuiCAM. ✔ = followed in code, ○ = pla
 | Indexable insert designation | ISO 1832 | `iso.rs` | ✔ |
 | Toolholder designation | ISO 5608 | `iso.rs` | ✔ |
 | Boring bar designation | ISO 6261 | `iso.rs` | ○ |
-| Workpiece material groups | ISO 513 | `material.rs` | ✔ |
+| Workpiece material groups | ISO 513 (main groups), VDI 3323 (groups 1–41) | `material.rs` | ✔ |
 | Material names / numbers | EN 10027-1/-2, EN 573-3 (Al), EN 1982/12164 (Cu) | `material.rs` | ✔ |
 | Bar stock sizes | EN 10060 (hot rolled), EN 10278 (bright) | `stock.rs` | ✔ partly verified |
 | General tolerances | ISO 2768-1:1989 (draft successor ISO/DIS 2768:2025) | `tolerance.rs`, `Quality` | ✔ verified |

@@ -2,20 +2,23 @@
 
 use serde::{Deserialize, Serialize};
 
-/// ISO 513 material group, which drives insert grade and cutting-speed choice.
+/// ISO 513 main application group of the workpiece material (DIN ISO 513:2014-05, Table 5),
+/// which drives insert grade and cutting-speed choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum IsoGroup {
-    /// Steel.
+    /// Steel: all kinds of steel and cast steel except stainless steel with an austenitic
+    /// structure.
     P,
-    /// Stainless steel.
+    /// Stainless steel: austenitic and austenitic-ferritic steel and cast steel.
     M,
-    /// Cast iron.
+    /// Cast iron: grey, nodular (spheroidal graphite) and malleable cast iron.
     K,
-    /// Non-ferrous metals (aluminium, copper alloys) and plastics.
+    /// Non-ferrous metals: aluminium and other non-ferrous metals, non-metallic materials.
     N,
-    /// Heat-resistant super alloys and titanium.
+    /// Special alloys and titanium: heat-resistant alloys based on iron, nickel and cobalt,
+    /// titanium and titanium alloys.
     S,
-    /// Hardened steel.
+    /// Hard materials: hardened steel, hardened cast iron, chilled cast iron.
     H,
 }
 
@@ -28,10 +31,225 @@ impl IsoGroup {
             Self::M => "M – stainless steel",
             Self::K => "K – cast iron",
             Self::N => "N – non-ferrous",
-            Self::S => "S – super alloys / titanium",
-            Self::H => "H – hardened steel",
+            Self::S => "S – special alloys and titanium",
+            Self::H => "H – hard materials",
         }
     }
+
+    /// Identification colour (ISO 513 Table 5): blue, yellow, red, green, brown, grey.
+    #[must_use]
+    pub fn colour(self) -> &'static str {
+        match self {
+            Self::P => "blue",
+            Self::M => "yellow",
+            Self::K => "red",
+            Self::N => "green",
+            Self::S => "brown",
+            Self::H => "grey",
+        }
+    }
+}
+
+/// A workpiece material group of VDI 3323 as cutting-tool makers tabulate it, with its
+/// ISO 513 main group and Kienzle constants.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MaterialGroup {
+    /// Group number, 1 to 41.
+    pub number: u8,
+    /// ISO 513 main application group.
+    pub iso: IsoGroup,
+    /// Material and condition.
+    pub name: &'static str,
+    /// Specific cutting force `kc1.1` for a chip of 1 mm² section and 1 mm thickness
+    /// (N/mm²), where given.
+    pub kc11: Option<f64>,
+    /// Kienzle exponent `mc`, where given.
+    pub mc: Option<f64>,
+}
+
+const fn g(number: u8, iso: IsoGroup, name: &'static str, kc11: f64, mc: f64) -> MaterialGroup {
+    MaterialGroup {
+        number,
+        iso,
+        name,
+        kc11: Some(kc11),
+        mc: Some(mc),
+    }
+}
+
+/// The 41 material groups "according to DIN / ISO 513 and VDI 3323" with `kc1.1` and
+/// `mc`, as ISCAR's catalogue tabulates them ("Materials and grades: material groups",
+/// page 1112). Groups 29 and 30 (plastics, hard rubber) have no values there; for groups
+/// 38 to 41 the page gives no `mc`, and ISCAR's feed recommendation sheets (leaflets
+/// 5088 and 5092, "Cutting recommendations for the complete line") give 0.25, 0.25, 0.27
+/// and 0.27 with the same `kc1.1`. Those leaflets differ from the page in four groups
+/// (2: 1525; 4: 1675; 36: 1160 and 0.24; 37: 1245 and 0.24): the catalogue page is
+/// followed.
+pub const MATERIAL_GROUPS: [MaterialGroup; 41] = {
+    use IsoGroup::{H, K, M, N, P, S};
+    [
+        g(1, P, "non-alloy steel, < 0.25 % C, annealed", 1350.0, 0.21),
+        g(2, P, "non-alloy steel, ≥ 0.25 % C, annealed", 1500.0, 0.22),
+        g(
+            3,
+            P,
+            "non-alloy steel, < 0.55 % C, quenched and tempered",
+            1675.0,
+            0.24,
+        ),
+        g(4, P, "non-alloy steel, ≥ 0.55 % C, annealed", 1700.0, 0.24),
+        g(
+            5,
+            P,
+            "non-alloy steel, ≥ 0.55 % C, quenched and tempered",
+            1900.0,
+            0.24,
+        ),
+        g(6, P, "low alloy steel, annealed", 1775.0, 0.24),
+        g(
+            7,
+            P,
+            "low alloy steel, quenched and tempered, 930 N/mm²",
+            1675.0,
+            0.24,
+        ),
+        g(
+            8,
+            P,
+            "low alloy steel, quenched and tempered, 1000 N/mm²",
+            1725.0,
+            0.24,
+        ),
+        g(
+            9,
+            P,
+            "low alloy steel, quenched and tempered, 1200 N/mm²",
+            1800.0,
+            0.24,
+        ),
+        g(10, P, "high alloyed and tool steel, annealed", 2450.0, 0.23),
+        g(
+            11,
+            P,
+            "high alloyed and tool steel, quenched and tempered",
+            2500.0,
+            0.23,
+        ),
+        g(
+            12,
+            P,
+            "stainless steel, ferritic / martensitic",
+            1875.0,
+            0.21,
+        ),
+        g(13, P, "stainless steel, martensitic", 1875.0, 0.21),
+        g(14, M, "stainless steel, austenitic, duplex", 2150.0, 0.20),
+        g(15, K, "grey cast iron, ferritic / pearlitic", 1150.0, 0.20),
+        g(16, K, "grey cast iron, pearlitic", 1350.0, 0.28),
+        g(17, K, "nodular cast iron, ferritic", 1225.0, 0.25),
+        g(18, K, "nodular cast iron, pearlitic", 1350.0, 0.28),
+        g(19, K, "malleable cast iron, ferritic", 1225.0, 0.25),
+        g(20, K, "malleable cast iron, pearlitic", 1420.0, 0.30),
+        g(
+            21,
+            N,
+            "aluminium wrought alloy, not hardenable",
+            700.0,
+            0.25,
+        ),
+        g(22, N, "aluminium wrought alloy, hardenable", 800.0, 0.25),
+        g(
+            23,
+            N,
+            "aluminium cast alloy, ≤ 12 % Si, not hardenable",
+            700.0,
+            0.25,
+        ),
+        g(
+            24,
+            N,
+            "aluminium cast alloy, ≤ 12 % Si, hardenable",
+            700.0,
+            0.25,
+        ),
+        g(
+            25,
+            N,
+            "aluminium cast alloy, > 12 % Si, high temperature",
+            750.0,
+            0.25,
+        ),
+        g(26, N, "copper alloy, > 1 % Pb, free cutting", 700.0, 0.27),
+        g(27, N, "brass", 700.0, 0.27),
+        g(28, N, "electrolytic copper", 700.0, 0.27),
+        MaterialGroup {
+            number: 29,
+            iso: N,
+            name: "duroplastics, fibre plastics",
+            kc11: None,
+            mc: None,
+        },
+        MaterialGroup {
+            number: 30,
+            iso: N,
+            name: "hard rubber",
+            kc11: None,
+            mc: None,
+        },
+        g(
+            31,
+            S,
+            "heat-resistant alloy, Fe based, annealed",
+            2600.0,
+            0.24,
+        ),
+        g(
+            32,
+            S,
+            "heat-resistant alloy, Fe based, hardened",
+            3100.0,
+            0.24,
+        ),
+        g(
+            33,
+            S,
+            "heat-resistant alloy, Ni or Co based, annealed",
+            3300.0,
+            0.24,
+        ),
+        g(
+            34,
+            S,
+            "heat-resistant alloy, Ni or Co based, hardened",
+            3300.0,
+            0.24,
+        ),
+        g(
+            35,
+            S,
+            "heat-resistant alloy, Ni or Co based, cast",
+            3300.0,
+            0.24,
+        ),
+        g(36, S, "titanium, pure, Rm 400 N/mm²", 1700.0, 0.23),
+        g(
+            37,
+            S,
+            "titanium alloy, alpha + beta, hardened, Rm 1050 N/mm²",
+            2110.0,
+            0.22,
+        ),
+        g(38, H, "hardened steel, 55 HRC", 4600.0, 0.25),
+        g(39, H, "hardened steel, 60 HRC", 4700.0, 0.25),
+        g(40, H, "chilled cast iron, cast", 4600.0, 0.27),
+        g(41, H, "cast iron, hardened, 55 HRC", 4500.0, 0.27),
+    ]
+};
+
+/// The material group with this number.
+#[must_use]
+pub fn material_group(number: u8) -> Option<&'static MaterialGroup> {
+    MATERIAL_GROUPS.iter().find(|g| g.number == number)
 }
 
 /// A workpiece material.
@@ -43,6 +261,9 @@ pub struct Material {
     pub name: String,
     /// ISO 513 group.
     pub group: IsoGroup,
+    /// VDI 3323 material group number (see [`MATERIAL_GROUPS`]), when it has one.
+    #[serde(default)]
+    pub vdi3323: Option<u8>,
     /// Specific cutting force `kc1.1` for a 1 mm x 1 mm chip, N/mm².
     pub kc11: f64,
     /// Kienzle exponent `mc`.
@@ -63,113 +284,64 @@ impl Material {
 
 /// Built-in materials covering every ISO group.
 ///
-/// **Unverified data.** The Kienzle constants `kc1.1` and `mc` are typical textbook
-/// magnitudes and have not yet been checked value by value against a published table
-/// (Sandvik CMC / ISCAR material groups / König–Klocke). See `docs/references.md`;
-/// until then they only steer the power check, never a safety limit.
+/// Each metal is placed in its VDI 3323 group and takes that group's `kc1.1` and `mc` from
+/// [`MATERIAL_GROUPS`] (ISCAR, catalogue page 1112). POM has no group with values; its
+/// constants are a typical magnitude, **unverified**. Densities and speed factors are
+/// typical values, **unverified**.
 #[must_use]
 pub fn builtin_materials() -> Vec<Material> {
-    let m = |id: &str, name: &str, group, kc11, mc, density, speed_factor| Material {
-        id: id.into(),
-        name: name.into(),
-        group,
-        kc11,
-        mc,
-        density,
-        speed_factor,
+    let m = |id: &str, name: &str, vdi: u8, density, speed_factor| {
+        let g = material_group(vdi).expect("a VDI 3323 group");
+        Material {
+            id: id.into(),
+            name: name.into(),
+            group: g.iso,
+            vdi3323: Some(vdi),
+            kc11: g.kc11.expect("kc1.1 of the group"),
+            mc: g.mc.expect("mc of the group"),
+            density,
+            speed_factor,
+        }
     };
     vec![
-        m(
-            "s235",
-            "Structural steel S235JR (1.0038)",
-            IsoGroup::P,
-            1780.0,
-            0.17,
-            7.85,
-            1.1,
-        ),
-        m(
-            "c45",
-            "Carbon steel C45 (1.0503)",
-            IsoGroup::P,
-            1680.0,
-            0.26,
-            7.85,
-            1.0,
-        ),
-        m(
-            "42crmo4",
-            "Alloy steel 42CrMo4 (1.7225), QT",
-            IsoGroup::P,
-            1820.0,
-            0.26,
-            7.85,
-            0.8,
-        ),
+        m("s235", "Structural steel S235JR (1.0038)", 1, 7.85, 1.1),
+        m("c45", "Carbon steel C45 (1.0503), normalized", 2, 7.85, 1.0),
+        m("42crmo4", "Alloy steel 42CrMo4 (1.7225), QT", 8, 7.85, 0.8),
         m(
             "11smnpb30",
             "Free-cutting steel 11SMnPb30 (1.0718)",
-            IsoGroup::P,
-            1400.0,
-            0.18,
+            1,
             7.85,
             1.3,
         ),
         m(
             "x5crni18-10",
             "Stainless steel X5CrNi18-10 (1.4301)",
-            IsoGroup::M,
-            2350.0,
-            0.21,
+            14,
             7.9,
             1.0,
         ),
-        m(
-            "en-gjl-250",
-            "Grey cast iron EN-GJL-250",
-            IsoGroup::K,
-            1150.0,
-            0.20,
-            7.2,
-            1.0,
-        ),
+        m("en-gjl-250", "Grey cast iron EN-GJL-250", 16, 7.2, 1.0),
         m(
             "en-aw-6082",
             "Aluminium EN AW-6082 (AlSi1MgMn)",
-            IsoGroup::N,
-            800.0,
-            0.23,
+            22,
             2.7,
             1.0,
         ),
-        m(
-            "cuzn39pb3",
-            "Brass CuZn39Pb3 (CW614N)",
-            IsoGroup::N,
-            780.0,
-            0.18,
-            8.47,
-            0.7,
-        ),
-        m("pom", "Plastic POM-C", IsoGroup::N, 300.0, 0.20, 1.41, 0.9),
-        m(
-            "ti6al4v",
-            "Titanium Ti6Al4V (3.7165)",
-            IsoGroup::S,
-            1370.0,
-            0.21,
-            4.43,
-            1.0,
-        ),
-        m(
-            "hardened-55hrc",
-            "Hardened steel 55 HRC",
-            IsoGroup::H,
-            2900.0,
-            0.24,
-            7.85,
-            1.0,
-        ),
+        m("cuzn39pb3", "Brass CuZn39Pb3 (CW614N)", 26, 8.47, 0.7),
+        Material {
+            id: "pom".into(),
+            name: "Plastic POM-C".into(),
+            group: IsoGroup::N,
+            vdi3323: None,
+            kc11: 300.0,
+            mc: 0.20,
+            density: 1.41,
+            speed_factor: 0.9,
+        },
+        m("ti6al4v", "Titanium Ti6Al4V (3.7165)", 37, 4.43, 1.0),
+        m("hardened-55hrc", "Hardened steel 55 HRC", 38, 7.85, 1.0),
     ]
 }
 
@@ -192,6 +364,39 @@ mod tests {
         assert!((m.specific_cutting_force(1.0) - m.kc11).abs() < 1e-9);
         let h: f64 = 0.2;
         assert!((m.specific_cutting_force(h) - m.kc11 * h.powf(-m.mc)).abs() < 1e-9);
+    }
+
+    // Reference: ISCAR catalogue, "Materials and grades: material groups", page 1112
+    // (according to DIN / ISO 513 and VDI 3323), spot values; ISO 513:2014 Table 5 for the
+    // main groups (ferritic and martensitic stainless steel are P, austenitic M).
+    #[test]
+    fn groups_follow_the_iscar_table() {
+        assert_eq!(MATERIAL_GROUPS.len(), 41);
+        for (i, g) in MATERIAL_GROUPS.iter().enumerate() {
+            assert_eq!(usize::from(g.number), i + 1);
+        }
+        let v = |n: u8| {
+            let g = material_group(n).unwrap();
+            (g.iso, g.kc11, g.mc)
+        };
+        use IsoGroup::{H, K, M, N, P, S};
+        assert_eq!(v(1), (P, Some(1350.0), Some(0.21)));
+        assert_eq!(v(9), (P, Some(1800.0), Some(0.24)));
+        assert_eq!(v(12), (P, Some(1875.0), Some(0.21)));
+        assert_eq!(v(14), (M, Some(2150.0), Some(0.20)));
+        assert_eq!(v(20), (K, Some(1420.0), Some(0.30)));
+        assert_eq!(v(22), (N, Some(800.0), Some(0.25)));
+        assert_eq!(v(29), (N, None, None));
+        assert_eq!(v(37), (S, Some(2110.0), Some(0.22)));
+        assert_eq!(v(41), (H, Some(4500.0), Some(0.27)));
+        // every built-in metal carries its group's constants
+        for m in builtin_materials() {
+            if let Some(g) = m.vdi3323.and_then(material_group) {
+                assert_eq!((m.group, Some(m.kc11), Some(m.mc)), (g.iso, g.kc11, g.mc));
+            }
+        }
+        assert_eq!(builtin_material("c45").unwrap().kc11, 1500.0);
+        assert_eq!(IsoGroup::S.colour(), "brown");
     }
 
     #[test]
