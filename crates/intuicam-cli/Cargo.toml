@@ -1,0 +1,24 @@
+[package]
+name = "intuicam-cli"
+description = "IntuiCAM on the command line: a part file in, a lathe program out."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "intuicam"
+path = "src/main.rs"
+
+[dependencies]
+intuicam-io.workspace = true
+intuicam-project.workspace = true
+intuicam-tooling.workspace = true
+intuicam-analysis.workspace = true
+intuicam-cam.workspace = true
+intuicam-post.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
