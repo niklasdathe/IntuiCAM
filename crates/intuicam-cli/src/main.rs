@@ -15,7 +15,11 @@ use intuicam_project::{Job, Project, Settings};
 use intuicam_tooling::{builtin_material, builtin_materials, MachineProfile, ToolLibrary};
 
 #[derive(Parser)]
-#[command(name = "intuicam", version, about = "CNC turning CAM: part in, lathe program out")]
+#[command(
+    name = "intuicam",
+    version,
+    about = "CNC turning CAM: part in, lathe program out"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -24,7 +28,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Analyse and plan a part, print the plan and write the program.
-    Plan(PlanArgs),
+    Plan(Box<PlanArgs>),
     /// List the built-in materials.
     Materials,
     /// List the built-in machines.
@@ -127,7 +131,10 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
             eprintln!("warning: {w}");
         }
         let mut job = Job::new(Settings::default());
-        let stem = a.input.file_stem().map_or(name.clone(), |s| s.to_string_lossy().to_string());
+        let stem = a
+            .input
+            .file_stem()
+            .map_or(name.clone(), |s| s.to_string_lossy().to_string());
         job.set_part(stem, model.merged());
         job
     };
@@ -135,7 +142,8 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
     let s = &mut job.settings;
     s.post.program_name = program_name;
     if let Some(id) = &a.material {
-        s.material = builtin_material(id).ok_or_else(|| format!("unknown material '{id}' (see `intuicam materials`)"))?;
+        s.material = builtin_material(id)
+            .ok_or_else(|| format!("unknown material '{id}' (see `intuicam materials`)"))?;
     }
     if let Some(id) = &a.machine {
         s.machine = MachineProfile::builtin()
@@ -163,15 +171,27 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
         "size      Ø{:.3} × {:.3} mm{}",
         2.0 * an.profile.max_radius,
         an.profile.length,
-        if an.profile.through_bore { ", through bore" } else { "" }
+        if an.profile.through_bore {
+            ", through bore"
+        } else {
+            ""
+        }
     );
     println!(
         "stock     Ø{:.1} × {:.1} mm bar{}",
         an.stock.diameter,
         an.stock.length,
-        if an.stock.fits_chuck { String::new() } else { format!(" ({})", an.stock.reason) }
+        if an.stock.fits_chuck {
+            String::new()
+        } else {
+            format!(" ({})", an.stock.reason)
+        }
     );
-    let feats: Vec<String> = an.features.iter().map(|f| format!("{:?}", f.kind)).collect();
+    let feats: Vec<String> = an
+        .features
+        .iter()
+        .map(|f| format!("{:?}", f.kind))
+        .collect();
     println!("features  {}", feats.join(", "));
     for w in &an.warnings {
         println!("warning   {w}");
@@ -201,7 +221,12 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
     let program = job.program().map_err(|e| e.to_string())?.clone();
     if let Some(out) = &a.output {
         write(out, &program.text)?;
-        println!("wrote {} ({:?}, {} lines)", out.display(), program.dialect, program.text.lines().count());
+        println!(
+            "wrote {} ({:?}, {} lines)",
+            out.display(),
+            program.dialect,
+            program.text.lines().count()
+        );
     }
     if let Some(out) = &a.tool_table {
         write(out, &program.linuxcnc_tool_table())?;
@@ -212,7 +237,10 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
         println!("wrote {}", out.display());
     }
     if let Some(out) = &a.json {
-        write(out, &serde_json::to_string_pretty(&p).map_err(|e| e.to_string())?)?;
+        write(
+            out,
+            &serde_json::to_string_pretty(&p).map_err(|e| e.to_string())?,
+        )?;
         println!("wrote {}", out.display());
     }
     Ok(())

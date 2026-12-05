@@ -1,0 +1,243 @@
+//! The lathe half-plane (z along the spindle, r up; ISO 841): the bar as the operations
+//! leave it, the finished section, and the toolpath of the chosen operation with the tool
+//! where the scrubber puts it. Drag to pan, scroll to zoom, double-click to fit.
+
+use std::sync::Arc;
+
+use egui::epaint::Mesh;
+use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
+use geo::{MultiPolygon, TriangulateEarcut};
+use intuicam_cam::simulate::remove;
+use intuicam_cam::{MoveKind, Plan};
+use intuicam_geom::lathe::Zr;
+
+/// Pan and zoom.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct View2 {
+    /// Model point at the centre of the view.
+    pub centre: Zr,
+    /// Pixels per mm.
+    pub scale: f64,
+    /// `false` until fitted to a plan.
+    pub fitted: bool,
+}
+
+impl Default for View2 {
+    fn default() -> Self {
+        Self {
+            centre: Zr::new(0.0, 0.0),
+            scale: 5.0,
+            fitted: false,
+        }
+    }
+}
+
+/// The bar after operations `0..=k`, triangulated for drawing, per `k`.
+#[derive(Default)]
+pub struct MaterialCache {
+    states: Vec<Option<Arc<Vec<[Zr; 3]>>>>,
+}
+
+impl MaterialCache {
+    /// Forgets every state (a new plan).
+    pub fn clear(&mut self) {
+        self.states.clear();
+    }
+
+    /// The material left after operation `k` (`None`: the raw bar).
+    fn after(&mut self, plan: &Plan, k: Option<usize>) -> Arc<Vec<[Zr; 3]>> {
+        let slot = k.map_or(0, |k| k + 1);
+        if self.states.len() <= plan.operations.len() {
+            self.states.resize(plan.operations.len() + 1, None);
+        }
+        if let Some(s) = &self.states[slot] {
+            return s.clone();
+        }
+        let stock = plan.workpiece.stock();
+        let cuts: Vec<_> = plan.operations[..slot]
+            .iter()
+            .map(|o| (o.outline.clone(), o.path.clone()))
+            .collect();
+        let left: MultiPolygon<f64> = if cuts.is_empty() {
+            stock
+        } else {
+            remove(&stock, &cuts)
+        };
+        let tris: Vec<[Zr; 3]> = left
+            .0
+            .iter()
+            .flat_map(|p| p.earcut_triangles())
+            .map(|t| [t.v1(), t.v2(), t.v3()].map(|c| Zr::new(c.x, c.y)))
+            .collect();
+        let tris = Arc::new(tris);
+        self.states[slot] = Some(tris.clone());
+        tris
+    }
+}
+
+/// What to show.
+pub struct Scene<'a> {
+    /// The plan.
+    pub plan: &'a Plan,
+    /// The chosen operation.
+    pub selected: Option<usize>,
+    /// Where along the chosen operation's path the tool is (0..1).
+    pub scrub: f64,
+}
+
+fn fit(view: &mut View2, plan: &Plan, rect: Rect) {
+    let w = &plan.workpiece;
+    let (z0, z1) = (w.chuck_face - 8.0, w.stock_front + 12.0);
+    let (r0, r1) = (-3.0, w.stock_radius + 12.0);
+    view.scale =
+        (f64::from(rect.width()) / (z1 - z0)).min(f64::from(rect.height()) / (r1 - r0)) * 0.95;
+    view.centre = Zr::new((z0 + z1) / 2.0, (r0 + r1) / 2.0);
+    view.fitted = true;
+}
+
+/// Draws the scene.
+pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Scene<'_>) {
+    let size = ui.available_size().max(Vec2::splat(64.0));
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    if !view.fitted || resp.double_clicked() {
+        fit(view, scene.plan, rect);
+    }
+    if resp.dragged() {
+        let d = resp.drag_delta();
+        view.centre.z -= f64::from(d.x) / view.scale;
+        view.centre.r += f64::from(d.y) / view.scale;
+    }
+    if resp.hovered() {
+        let s = ui.input(|i| i.smooth_scroll_delta.y);
+        if s != 0.0 {
+            view.scale = (view.scale * (1.0 + f64::from(s) * 0.002)).clamp(0.2, 500.0);
+        }
+    }
+    let c = rect.center();
+    let v = *view;
+    let to = move |p: Zr| -> Pos2 {
+        Pos2::new(
+            c.x + ((p.z - v.centre.z) * v.scale) as f32,
+            c.y - ((p.r - v.centre.r) * v.scale) as f32,
+        )
+    };
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, Color32::from_rgb(248, 249, 251));
+    let plan = scene.plan;
+    let w = &plan.workpiece;
+
+    // the chuck jaws
+    let jaw = Rect::from_two_pos(
+        to(Zr::new(w.chuck_face - 30.0, w.stock_radius + 8.0)),
+        to(Zr::new(w.chuck_face, w.stock_radius)),
+    );
+    painter.rect_filled(jaw, 0.0, Color32::from_gray(150));
+
+    // material: the raw bar faintly, what is left after the chosen operation solid
+    let shown = scene.selected;
+    let raw = cache.after(plan, None);
+    let left = cache.after(plan, shown);
+    let fill = |tris: &[[Zr; 3]], col: Color32| {
+        let mut m = Mesh::default();
+        for t in tris {
+            let base = m.vertices.len() as u32;
+            for p in t {
+                m.colored_vertex(to(*p), col);
+            }
+            m.add_triangle(base, base + 1, base + 2);
+        }
+        Shape::mesh(m)
+    };
+    painter.add(fill(&raw, Color32::from_rgb(226, 230, 236)));
+    painter.add(fill(&left, Color32::from_rgb(150, 170, 196)));
+
+    // finished section and axis
+    let mut section: Vec<Pos2> = w.section.iter().map(|p| to(*p)).collect();
+    if let Some(f) = section.first().copied() {
+        section.push(f);
+    }
+    painter.add(Shape::line(
+        section,
+        Stroke::new(1.5, Color32::from_rgb(30, 40, 60)),
+    ));
+    painter.add(Shape::dashed_line(
+        &[
+            to(Zr::new(w.chuck_face - 30.0, 0.0)),
+            to(Zr::new(plan.tool_change.z + 5.0, 0.0)),
+        ],
+        Stroke::new(1.0, Color32::from_gray(120)),
+        8.0,
+        4.0,
+    ));
+
+    // the chosen operation's path, the tool on it
+    if let Some(op) = shown.and_then(|k| plan.operations.get(k)) {
+        for (from, m) in op.path.segments() {
+            let (col, width) = match m.kind {
+                MoveKind::Rapid => (Color32::from_rgb(220, 60, 60), 1.0),
+                _ => (Color32::from_rgb(20, 110, 220), 1.4),
+            };
+            painter.line_segment([to(from), to(m.to)], Stroke::new(width, col));
+        }
+        if let Some(p) = point_along(&op.path, scene.scrub) {
+            let mut outline: Vec<Pos2> = op.outline.iter().map(|q| to(*q + p)).collect();
+            if let Some(f) = outline.first().copied() {
+                outline.push(f);
+            }
+            painter.add(Shape::line(
+                outline,
+                Stroke::new(1.5, Color32::from_rgb(230, 140, 20)),
+            ));
+        }
+        painter.text(
+            rect.left_top() + Vec2::new(10.0, 8.0),
+            Align2::LEFT_TOP,
+            format!("{}: {}", op.kind.label(), op.tool_name),
+            FontId::proportional(15.0),
+            Color32::from_gray(40),
+        );
+    }
+    painter.text(
+        rect.left_bottom() + Vec2::new(10.0, -8.0),
+        Align2::LEFT_BOTTOM,
+        "+Z to the right, +X up   (drag: pan, scroll: zoom, double-click: fit)",
+        FontId::proportional(12.0),
+        Color32::from_gray(110),
+    );
+}
+
+/// The tool's reference point a fraction `t` of the way along a path, by length.
+fn point_along(path: &intuicam_cam::Toolpath, t: f64) -> Option<Zr> {
+    let segs: Vec<(Zr, Zr)> = path.segments().map(|(a, m)| (a, m.to)).collect();
+    let total: f64 = segs.iter().map(|(a, b)| (*b - *a).length()).sum();
+    if segs.is_empty() || total <= 0.0 {
+        return Some(path.start);
+    }
+    let mut left = t.clamp(0.0, 1.0) * total;
+    for (a, b) in &segs {
+        let l = (*b - *a).length();
+        if left <= l && l > 0.0 {
+            return Some(*a + (*b - *a) * (left / l));
+        }
+        left -= l;
+    }
+    segs.last().map(|s| s.1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Reference: arc length along a polyline (closed form): an L of legs 6 and 4 is 10
+    // long, so 0.3 of it is 3 along the first leg and 0.8 is 2 along the second.
+    #[test]
+    fn point_along_is_by_length() {
+        let mut p = intuicam_cam::Toolpath::new(Zr::new(0.0, 0.0));
+        p.rapid(Zr::new(-6.0, 0.0));
+        p.feed(Zr::new(-6.0, 4.0), 0.2);
+        let at = |t| point_along(&p, t).unwrap();
+        assert!((at(0.3) - Zr::new(-3.0, 0.0)).length() < 1e-12);
+        assert!((at(0.8) - Zr::new(-6.0, 2.0)).length() < 1e-12);
+        assert!((at(1.0) - Zr::new(-6.0, 4.0)).length() < 1e-12);
+    }
+}

@@ -1,52 +1,76 @@
 # IntuiCAM
 
-[![Build Status](https://img.shields.io/github/actions/workflow/status/your-org/IntuiCAM/ci.yml?branch=main)](https://github.com/your-org/IntuiCAM/actions)  
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
+**CNC turning CAM that is as easy to use as a 3D-printing slicer.** Open a part, pick a
+material and a machine, and get a lathe program: IntuiCAM finds the spindle axis,
+chooses the bar stock, plans facing, drilling, roughing, finishing, grooving and parting
+off, checks every move in a simulation, and posts G-code for Fanuc or LinuxCNC.
 
-**IntuiCAM** is an open-source CAM project in **active development**. The goal is to deliver an intuitive, cross-platform solution for CNC turning. A modular **C++ core library** drives the toolpath algorithms while a Qt-based GUI guides you from STEP import to G-code export. Python bindings allow integration and automation.
-> **Project Status:** Pre-release / development in progress. Expect missing features and rapid changes.
+IntuiCAM is written in Rust. Its geometry engine is
+[solidcore](https://github.com/tangency-labs/solidcore) (STEP, B-rep, tessellation).
+It runs natively on Windows, macOS and Linux and in the browser (WebAssembly).
 
+> **Status:** early development. The pipeline from STEP file to G-code works and is
+> tested. The app is a first version.
 
-![image](https://github.com/user-attachments/assets/34024db4-e501-45cc-af62-eb78560b7549)
+## Use it
 
----
-## Project Goals
-- Provide a modern, free CAM solution focused on CNC turning
-- Offer an intuitive workflow from CAD import to optimized G-code
-- Remain extensible via plugins and Python scripting
-- Explore future automation with AI-assisted features
-- Build toolpath simulation with tool and machine agnostic collision detection
-- Develop high performance tool agnostic C++ toolpath generation core
-  
+```bash
+# the desktop app (opens with a sample part)
+cargo run --release -p intuicam-app
 
-## Key Features
+# the command line
+cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step -o part.nc
+cargo run --release -p intuicam-cli -- plan part.step --machine bench-linuxcnc --ra 0.8 \
+    -o part.ngc --tool-table tool.tbl
 
-- **Modular C++ Core**
-  Development of a high-performance library implementing lathe toolpath algorithms.
-- **Python Bindings**
-  Access core CAM functionality from Python for scripting or integration in other tools (pybind11).
-- **Cross-Platform GUI (Qt)**
-  Qt will allow desktop interface for Windows, macOS and Linux that guides you from model import to G-code output.
-- **STEP Import & B-Rep Accuracy**
-  Uses OpenCASCADE to load precise CAD geometry to preserve precision.
-- **G-Code Generation & Post-Processing**
-  Generating ISO-compliant programs with a flexible post-processing layer for custom machine dialects.
-- **Extensible & Plugin-Friendly**
-  Clean separation of core and GUI allows new operations or backends to be added with minimal changes.
----
+# the web app (needs `cargo install trunk`)
+cd crates/intuicam-app && trunk serve --release
+```
 
-### Current Status
+## How it is built
 
-✅ **Responsive GUI** - Embedded OpenGL 3D Viewer in dynamic Qt6 GUI  
-✅ **Tool Mangagment** - Tool management dialog window to add and edit turning tools and their geometry
-✅ **Material Mangagment** - Material management dialog window to add and edit turning materials and their properties
-✅ **Automatic Workpiece Alignment** - Uploading a workpiece automatically alignes it to the chuck.
-✅ **Automatic Raw Material Calculation** - Raw material automatically gets generated and displayed based on part geometry and user parameters.
-✅ **Lathe/3D Viewing Mode** - Lathe mode locks the viewer to the xz plane.   
+```
+          ┌──────────── front ends (thin) ─────────────┐
+          │ intuicam-app (egui, desktop + web)         │
+          │ intuicam-cli                               │
+          │ SolidCraft plugin (planned)                │
+          └──────────────────┬─────────────────────────┘
+                             │
+intuicam-io ── STEP via solidcore-step/-tess/-ops, STL
+                             │
+intuicam-project ── job pipeline (analyse → plan → post, cached), project files
+   │
+   ├─ intuicam-analysis   axis, setup, (z, r) profile, ISO 14649-12 features, EN 10060 stock
+   ├─ intuicam-tooling    ISO 1832 inserts, ISO 5608 holders, ISO 513 materials,
+   │                      machines, cutting data (Kienzle, Ra = f²/32rε), ISO 2768 / ISO 286
+   ├─ intuicam-cam        configuration-space toolpaths, operation planner, 2D simulation
+   ├─ intuicam-post       ISO 6983 G-code: Fanuc (system A) and LinuxCNC
+   └─ intuicam-geom       lathe-plane geometry and meshes
+```
 
-### Long Term Goals
+The core crates have no threads, clocks or file I/O, so the same code runs on the
+desktop, in the browser and inside a host application.
 
-- Automate as many CAM-steps as possible (Like 3D-Printing slicers)
-- Add functionality streamlining CAM for CNC-mills
-- Integrate milling and turning operations to allow for mill-turning 
-- Add Cloud connectivity features to easily upload g-code to machine
+## Correctness
+
+Each test is anchored to an outside reference: a standard, a closed-form result, a known
+working implementation, or trusted published data. Examples:
+
+- G-code is run through **LinuxCNC's own interpreter**, and every commanded position is
+  compared with the plan.
+- Roughing is compared with **LinuxCNC's G71 cycle** on the same profile.
+- STEP import is checked against **Pappus's theorems** and against **solidcore's exact
+  B-rep volumes**.
+- Material left in corners is checked against the **closed-form area** of a radius in a
+  corner.
+- Surface finish follows the kinematic roughness **Ra = f²/(32·rε)**.
+
+[`docs/references.md`](docs/references.md) lists every reference and its status, and
+says which tables are still **unverified**. [`docs/standards.md`](docs/standards.md)
+maps the standards that IntuiCAM follows: ISO 841 axes, ISO 3002-1 tool angles,
+ISO 13399 symbols, ISO 6983 G-code, ISO 14649 features and others.
+
+## Licence
+
+Not settled yet. The crate manifests declare `MIT OR Apache-2.0`, and the earlier C++
+project was announced as MIT, but the repository has no licence file yet.

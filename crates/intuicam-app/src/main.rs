@@ -1,0 +1,29 @@
+//! IntuiCAM: the desktop app (`cargo run -p intuicam-app`) and the web app (`trunk serve`
+//! in `crates/intuicam-app`).
+
+mod app;
+mod lathe_view;
+mod view3d;
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() -> eframe::Result {
+    env_logger::init();
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("IntuiCAM")
+            .with_inner_size([1400.0, 860.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "IntuiCAM",
+        options,
+        Box::new(|cc| Ok(Box::new(app::IntuiCamApp::new(cc)))),
+    )
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    web::start();
+}

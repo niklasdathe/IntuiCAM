@@ -1,0 +1,460 @@
+//! The window: settings on the left, the part and the plan in the middle, operations on
+//! the right. Every change re-plans what it affects (`intuicam_project::Job`), as a
+//! slicer re-slices.
+
+use std::sync::{Arc, Mutex};
+
+use egui::{Color32, RichText, Ui};
+use intuicam_post::Dialect;
+use intuicam_project::{Job, Project, Settings};
+use intuicam_tooling::tolerance::GeneralTolerance;
+use intuicam_tooling::{builtin_materials, MachineProfile};
+
+use crate::lathe_view::{self, MaterialCache, Scene, View2};
+use crate::view3d::{self, MeshView, Orbit, Overlay};
+
+/// The sample part bundled with the app (`assets/models/collar_shaft.step`).
+const SAMPLE: &[u8] = include_bytes!("../../../assets/models/collar_shaft.step");
+
+/// A file picked by the user, handed over from the dialog (async on the web).
+type Picked = Arc<Mutex<Option<(String, Vec<u8>)>>>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Part,
+    Plan,
+    GCode,
+}
+
+/// The application state.
+pub struct IntuiCamApp {
+    job: Job,
+    picked: Picked,
+    tab: Tab,
+    selected: Option<usize>,
+    scrub: f64,
+    orbit: Orbit,
+    part_view: Option<MeshView>,
+    view2: View2,
+    material: MaterialCache,
+    /// Plan the views were made for (cycle time and operation count as a cheap key).
+    plan_key: Option<(usize, u64)>,
+    message: Option<(String, bool)>,
+}
+
+impl IntuiCamApp {
+    /// A new app with the sample part loaded.
+    #[must_use]
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        cc.egui_ctx.set_visuals(egui::Visuals::light());
+        let mut app = Self {
+            job: Job::new(Settings::default()),
+            picked: Arc::default(),
+            tab: Tab::Plan,
+            selected: None,
+            scrub: 0.5,
+            orbit: Orbit::default(),
+            part_view: None,
+            view2: View2::default(),
+            material: MaterialCache::default(),
+            plan_key: None,
+            message: None,
+        };
+        app.load("collar_shaft.step", SAMPLE);
+        app
+    }
+
+    fn load(&mut self, name: &str, bytes: &[u8]) {
+        let result = if name.to_ascii_lowercase().ends_with(".intuicam") {
+            std::str::from_utf8(bytes)
+                .map_err(|e| e.to_string())
+                .and_then(|t| Project::from_json(t).map_err(|e| e.to_string()))
+                .map(|p| {
+                    self.job = Job::from_project(p);
+                    Vec::new()
+                })
+        } else {
+            intuicam_io::read_model(name, bytes)
+                .map_err(|e| e.to_string())
+                .map(|m| {
+                    let stem = name.rsplit(['/', '\\']).next().unwrap_or(name);
+                    let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s).to_string();
+                    self.job.set_part(stem, m.merged());
+                    m.warnings
+                })
+        };
+        match result {
+            Ok(warnings) => {
+                self.part_view = None;
+                self.selected = None;
+                self.view2.fitted = false;
+                self.plan_key = None;
+                self.message = (!warnings.is_empty()).then(|| (warnings.join("\n"), false));
+            }
+            Err(e) => self.message = Some((format!("{name}: {e}"), true)),
+        }
+    }
+
+    fn open_dialog(&self) {
+        let picked = self.picked.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("Parts and projects", &["step", "stp", "stl", "intuicam"])
+                .pick_file()
+            {
+                match std::fs::read(&path) {
+                    Ok(b) => {
+                        *picked.lock().unwrap() = Some((path.to_string_lossy().to_string(), b))
+                    }
+                    Err(e) => log::error!("{}: {e}", path.display()),
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Some(f) = rfd::AsyncFileDialog::new()
+                .add_filter("Parts and projects", &["step", "stp", "stl", "intuicam"])
+                .pick_file()
+                .await
+            {
+                let bytes = f.read().await;
+                *picked.lock().unwrap() = Some((f.file_name(), bytes));
+            }
+        });
+    }
+
+    fn settings_panel(&mut self, ui: &mut Ui) {
+        ui.heading("Job");
+        ui.label(RichText::new(self.job.part_name()).strong());
+        ui.horizontal(|ui| {
+            if ui.button("Open…").clicked() {
+                self.open_dialog();
+            }
+            if ui.button("Sample").clicked() {
+                self.load("collar_shaft.step", SAMPLE);
+            }
+        });
+        ui.separator();
+
+        let s = &mut self.job.settings;
+        ui.label("Material");
+        egui::ComboBox::from_id_salt("material")
+            .selected_text(s.material.name.clone())
+            .width(200.0)
+            .show_ui(ui, |ui| {
+                for m in builtin_materials() {
+                    let label = format!("{} ({:?})", m.name, m.group);
+                    let chosen = m.id == s.material.id;
+                    if ui.selectable_label(chosen, label).clicked() {
+                        s.material = m;
+                    }
+                }
+            });
+        ui.label("Machine");
+        egui::ComboBox::from_id_salt("machine")
+            .selected_text(s.machine.name.clone())
+            .width(200.0)
+            .show_ui(ui, |ui| {
+                for m in MachineProfile::builtin() {
+                    let chosen = m.id == s.machine.id;
+                    if ui.selectable_label(chosen, m.name.clone()).clicked() {
+                        s.machine = m;
+                    }
+                }
+            });
+        ui.separator();
+        ui.label("Surface roughness Ra (µm, ISO 21920-2)");
+        ui.add(egui::Slider::new(&mut s.quality.roughness_ra_um, 0.4..=12.5).logarithmic(true));
+        ui.label("General tolerance (ISO 2768-1)");
+        egui::ComboBox::from_id_salt("tolerance")
+            .selected_text(format!("{:?}", s.quality.general_tolerance))
+            .show_ui(ui, |ui| {
+                for t in [
+                    GeneralTolerance::Fine,
+                    GeneralTolerance::Medium,
+                    GeneralTolerance::Coarse,
+                    GeneralTolerance::VeryCoarse,
+                ] {
+                    ui.selectable_value(&mut s.quality.general_tolerance, t, format!("{t:?}"));
+                }
+            });
+        ui.separator();
+        ui.label("Setup");
+        ui.checkbox(&mut s.analysis.flip, "Turn the part end for end");
+        let mut fixed = s.analysis.stock.diameter.is_some();
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut fixed, "Bar Ø");
+            let mut d = s.analysis.stock.diameter.unwrap_or(0.0);
+            if fixed {
+                ui.add(
+                    egui::DragValue::new(&mut d)
+                        .range(1.0..=500.0)
+                        .suffix(" mm"),
+                );
+                s.analysis.stock.diameter = Some(if d > 0.0 { d } else { 40.0 });
+            } else {
+                s.analysis.stock.diameter = None;
+                ui.label("next EN 10060 size");
+            }
+        });
+        ui.separator();
+        ui.label("G-code");
+        let current = s.dialect();
+        egui::ComboBox::from_id_salt("dialect")
+            .selected_text(format!("{current:?}"))
+            .show_ui(ui, |ui| {
+                for d in [Dialect::Fanuc, Dialect::LinuxCnc] {
+                    if ui
+                        .selectable_label(current == d, format!("{d:?}"))
+                        .clicked()
+                    {
+                        s.dialect = Some(d);
+                    }
+                }
+            });
+        ui.checkbox(&mut s.post.line_numbers, "Line numbers");
+    }
+
+    fn operations_panel(&mut self, ui: &mut Ui) {
+        ui.heading("Operations");
+        let Ok(plan) = self.job.plan() else {
+            ui.label("No plan.");
+            return;
+        };
+        let plan = plan.clone();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            if ui
+                .selectable_label(self.selected.is_none(), "Bar stock")
+                .clicked()
+            {
+                self.selected = None;
+            }
+            for (i, op) in plan.operations.iter().enumerate() {
+                let text = format!(
+                    "{}. {}\n   T{} {}  ·  {:.0} s",
+                    i + 1,
+                    op.kind.label(),
+                    op.tool_number,
+                    op.tool_name,
+                    op.time_s
+                );
+                let r = ui.selectable_label(self.selected == Some(i), text);
+                if r.clicked() {
+                    self.selected = Some(i);
+                    self.scrub = 0.5;
+                    self.tab = Tab::Plan;
+                }
+                r.on_hover_text(format!(
+                    "{}\nvc {:.0} m/min · f {:.3} mm/rev · ap {:.2} mm\nISO 14649: {}",
+                    op.reason,
+                    op.cutting.cutting_speed,
+                    op.cutting.feed_per_rev,
+                    op.cutting.depth_of_cut,
+                    op.kind.iso_14649_name()
+                ));
+            }
+            ui.separator();
+            ui.label(format!("Cycle time {:.0} s", plan.cycle_time_s));
+            let v = &plan.verification;
+            ui.label(format!(
+                "Simulation: gouge {:.1e} mm², material left {:.3} mm²",
+                v.gouge_area, v.leftover_area
+            ));
+            for w in &plan.warnings {
+                ui.colored_label(Color32::from_rgb(200, 90, 0), w);
+            }
+        });
+    }
+
+    fn export(&mut self) {
+        let name = self.job.part_name().to_string();
+        let Ok(program) = self.job.program() else {
+            return;
+        };
+        let ext = match program.dialect {
+            Dialect::Fanuc => "nc",
+            Dialect::LinuxCnc => "ngc",
+        };
+        let file = format!("{name}.{ext}");
+        save_text(&file, &program.text);
+    }
+
+    fn save_project(&mut self) {
+        let file = format!("{}.intuicam", self.job.part_name());
+        save_text(&file, &self.job.to_project().to_json());
+    }
+
+    fn central(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.tab, Tab::Part, "Part");
+            ui.selectable_value(&mut self.tab, Tab::Plan, "Toolpaths");
+            ui.selectable_value(&mut self.tab, Tab::GCode, "G-code");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Save project").clicked() {
+                    self.save_project();
+                }
+                if ui.button(RichText::new("Export G-code").strong()).clicked() {
+                    self.export();
+                }
+            });
+        });
+        ui.separator();
+        match self.tab {
+            Tab::Part => self.part_tab(ui),
+            Tab::Plan => self.plan_tab(ui),
+            Tab::GCode => {
+                let text = match self.job.program() {
+                    Ok(p) => p.text.clone(),
+                    Err(e) => e.to_string(),
+                };
+                egui::ScrollArea::both().show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new(text).monospace()).selectable(true));
+                });
+            }
+        }
+    }
+
+    fn part_tab(&mut self, ui: &mut Ui) {
+        let analysis = match self.job.analysis() {
+            Ok(a) => a.clone(),
+            Err(e) => {
+                ui.colored_label(Color32::RED, e.to_string());
+                return;
+            }
+        };
+        ui.label(format!(
+            "Ø{:.3} × {:.3} mm · bar Ø{:.1} × {:.1} mm · {}",
+            2.0 * analysis.profile.max_radius,
+            analysis.profile.length,
+            analysis.stock.diameter,
+            analysis.stock.length,
+            analysis.setup.reason
+        ));
+        if self.part_view.is_none() {
+            if let Some(m) = self.job.part() {
+                let local = m.to_local(&analysis.setup.frame);
+                self.part_view = Some(MeshView::new(&local, Color32::from_rgb(160, 185, 220)));
+            }
+        }
+        let st = &analysis.stock;
+        let front = st.front_allowance;
+        let back = front - st.length;
+        let r = st.diameter / 2.0;
+        let grey = Color32::from_rgba_unmultiplied(90, 90, 90, 160);
+        let overlays = [
+            Overlay {
+                points: view3d::ring(front, r),
+                color: grey,
+                width: 1.0,
+            },
+            Overlay {
+                points: view3d::ring(back, r),
+                color: grey,
+                width: 1.0,
+            },
+            Overlay {
+                points: view3d::ring(st.chuck_face_z, r),
+                color: Color32::from_rgb(200, 120, 0),
+                width: 1.5,
+            },
+            Overlay {
+                points: vec![
+                    intuicam_geom::DVec3::new(0.0, 0.0, back - 10.0),
+                    intuicam_geom::DVec3::new(0.0, 0.0, front + 10.0),
+                ],
+                color: Color32::from_rgb(200, 40, 40),
+                width: 1.0,
+            },
+        ];
+        if let Some(v) = &mut self.part_view {
+            view3d::show(ui, v, &mut self.orbit, &overlays);
+        }
+    }
+
+    fn plan_tab(&mut self, ui: &mut Ui) {
+        let plan = match self.job.plan() {
+            Ok(p) => p.clone(),
+            Err(e) => {
+                ui.colored_label(Color32::RED, e.to_string());
+                return;
+            }
+        };
+        let key = (plan.operations.len(), plan.cycle_time_s.to_bits());
+        if self.plan_key != Some(key) {
+            self.material.clear();
+            self.plan_key = Some(key);
+            if self.selected.is_some_and(|k| k >= plan.operations.len()) {
+                self.selected = None;
+            }
+        }
+        if self.selected.is_some() {
+            ui.add(
+                egui::Slider::new(&mut self.scrub, 0.0..=1.0)
+                    .text("tool position")
+                    .show_value(false),
+            );
+        }
+        lathe_view::show(
+            ui,
+            &mut self.view2,
+            &mut self.material,
+            &Scene {
+                plan: &plan,
+                selected: self.selected,
+                scrub: self.scrub,
+            },
+        );
+    }
+}
+
+impl eframe::App for IntuiCamApp {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let picked = self.picked.lock().unwrap().take();
+        if let Some((name, bytes)) = picked {
+            self.load(&name, &bytes);
+        }
+        egui::Panel::top("top").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading(RichText::new("IntuiCAM").strong());
+                ui.label("CNC turning, as simple as slicing");
+            });
+        });
+        if let Some((text, error)) = self.message.clone() {
+            egui::Panel::bottom("message").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let col = if error {
+                        Color32::RED
+                    } else {
+                        Color32::from_rgb(200, 90, 0)
+                    };
+                    ui.colored_label(col, text);
+                    if ui.small_button("Dismiss").clicked() {
+                        self.message = None;
+                    }
+                });
+            });
+        }
+        egui::Panel::left("settings")
+            .default_size(250.0)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| self.settings_panel(ui));
+            });
+        egui::Panel::right("operations")
+            .default_size(270.0)
+            .show(ui, |ui| self.operations_panel(ui));
+        egui::CentralPanel::default().show(ui, |ui| self.central(ui));
+    }
+}
+
+/// Saves text through a save dialog (desktop) or as a download (web).
+fn save_text(file: &str, text: &str) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(path) = rfd::FileDialog::new().set_file_name(file).save_file() {
+        if let Err(e) = std::fs::write(&path, text) {
+            log::error!("{}: {e}", path.display());
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    crate::web::download(file, text);
+}

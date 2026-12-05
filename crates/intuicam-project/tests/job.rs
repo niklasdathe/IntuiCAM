@@ -44,14 +44,35 @@ fn stages_equal_the_crates_called_directly() {
 fn only_affected_stages_rerun() {
     let mut j = job();
     j.program().unwrap();
-    assert_eq!(j.runs(), Runs { analysis: 1, plan: 1, post: 1 });
+    assert_eq!(
+        j.runs(),
+        Runs {
+            analysis: 1,
+            plan: 1,
+            post: 1
+        }
+    );
     j.program().unwrap();
-    assert_eq!(j.runs(), Runs { analysis: 1, plan: 1, post: 1 });
+    assert_eq!(
+        j.runs(),
+        Runs {
+            analysis: 1,
+            plan: 1,
+            post: 1
+        }
+    );
 
     // a dialect is a post setting
     j.settings.dialect = Some(Dialect::LinuxCnc);
     assert!(j.program().unwrap().text.contains("G7 G18"));
-    assert_eq!(j.runs(), Runs { analysis: 1, plan: 1, post: 2 });
+    assert_eq!(
+        j.runs(),
+        Runs {
+            analysis: 1,
+            plan: 1,
+            post: 2
+        }
+    );
 
     // a roughness target is a planning setting
     let finish = |j: &mut Job| {
@@ -67,19 +88,43 @@ fn only_affected_stages_rerun() {
     let f16 = finish(&mut j);
     j.settings.quality.roughness_ra_um = 0.8;
     let f08 = finish(&mut j);
-    assert_eq!(j.runs(), Runs { analysis: 1, plan: 2, post: 2 });
+    assert_eq!(
+        j.runs(),
+        Runs {
+            analysis: 1,
+            plan: 2,
+            post: 2
+        }
+    );
     // Ra ∝ f²: halving Ra lowers the feed by √2 unless a lower limit of the insert binds
-    assert!(f08 < f16 && f08 >= f16 / 2f64.sqrt() - 1e-9, "{f16} → {f08}");
+    assert!(
+        f08 < f16 && f08 >= f16 / 2f64.sqrt() - 1e-9,
+        "{f16} → {f08}"
+    );
 
     // stock choices are analysis settings, and everything after follows
     j.settings.analysis.flip = true;
     let _ = j.program();
-    assert_eq!(j.runs(), Runs { analysis: 2, plan: 3, post: 3 });
+    assert_eq!(
+        j.runs(),
+        Runs {
+            analysis: 2,
+            plan: 3,
+            post: 3
+        }
+    );
 
     // a new part starts over
     j.set_part("again", collar_shaft_mesh());
     j.program().unwrap();
-    assert_eq!(j.runs(), Runs { analysis: 3, plan: 4, post: 4 });
+    assert_eq!(
+        j.runs(),
+        Runs {
+            analysis: 3,
+            plan: 4,
+            post: 4
+        }
+    );
 }
 
 #[test]
