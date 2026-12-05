@@ -82,6 +82,53 @@ impl ToolChanger {
     }
 }
 
+/// Machine-coordinate soft limits along one axis (mm, ISO 841).
+///
+/// Matches LinuxCNC's `[AXIS_X]` / `[AXIS_Z]` `MIN_LIMIT` and `MAX_LIMIT`
+/// (radial for `X`, axial for `Z`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AxisLimits {
+    /// Minimum machine coordinate (mm).
+    pub min: f64,
+    /// Maximum machine coordinate (mm).
+    pub max: f64,
+}
+
+impl AxisLimits {
+    /// Limits `[min, max]`, ordering the two endpoints if reversed.
+    #[must_use]
+    pub fn new(min: f64, max: f64) -> Self {
+        Self {
+            min: min.min(max),
+            max: min.max(max),
+        }
+    }
+
+    /// Total stroke `max - min` (mm).
+    #[must_use]
+    pub fn stroke(self) -> f64 {
+        (self.max - self.min).max(0.0)
+    }
+
+    /// `true` when `value` lies within `[min - tol, max + tol]`.
+    #[must_use]
+    pub fn contains(self, value: f64, tol: f64) -> bool {
+        value >= self.min - tol && value <= self.max + tol
+    }
+
+    /// Distance (mm) `value` lies outside `[min, max]`, or `0.0` when inside.
+    #[must_use]
+    pub fn violation(self, value: f64) -> f64 {
+        if value < self.min {
+            self.min - value
+        } else if value > self.max {
+            value - self.max
+        } else {
+            0.0
+        }
+    }
+}
+
 /// Strokes of the slides (mm): `x` radial, `z` along the spindle (ISO 841).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Travel {
@@ -89,6 +136,36 @@ pub struct Travel {
     pub x: f64,
     /// Carriage stroke (mm, along the spindle).
     pub z: f64,
+    /// Machine-coordinate soft limits on X (radial, mm), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_limits: Option<AxisLimits>,
+    /// Machine-coordinate soft limits on Z (axial, mm), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z_limits: Option<AxisLimits>,
+}
+
+impl Travel {
+    /// Travel from known machine-coordinate soft limits on both axes.
+    #[must_use]
+    pub fn from_limits(x_limits: AxisLimits, z_limits: AxisLimits) -> Self {
+        Self {
+            x: x_limits.stroke(),
+            z: z_limits.stroke(),
+            x_limits: Some(x_limits),
+            z_limits: Some(z_limits),
+        }
+    }
+}
+
+/// Radial projection of the turret or toolpost body relative to the active tool's
+/// mount point, in the lathe half-plane `(z, r)` (ISO 841).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TurretEnvelope {
+    /// Closed polygon `(z, r)` (mm) of the turret or toolpost body.
+    pub body: Vec<Zr>,
+    /// Swept clearance radius (mm) needed around the turret axis when indexing.
+    #[serde(default)]
+    pub index_clearance_radius: f64,
 }
 
 /// Work-holding chuck.
@@ -146,11 +223,22 @@ pub struct MachineProfile {
     /// How tools are held and changed (a turret unless configured otherwise).
     #[serde(default)]
     pub tool_changer: ToolChanger,
-    /// Slide strokes, when known.
+    /// Slide strokes and optional soft limits, when known.
     #[serde(default)]
     pub travel: Option<Travel>,
     /// Chuck.
     pub chuck: Chuck,
+    /// Maximum permissible speed of the mounted chuck (rpm, DIN 6350 / ISO 3442).
+    /// When set and lower than [`Self::max_rpm`], caps the spindle speed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chuck_max_rpm: Option<f64>,
+    /// Safe tool-change position `(z, x_radial)` in machine coordinates (mm),
+    /// e.g. from LinuxCNC `[EMCIO] TOOL_CHANGE_POSITION`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_change_position: Option<Zr>,
+    /// Turret or toolpost clearance envelope, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turret_envelope: Option<TurretEnvelope>,
     /// Identifier of the post-processor that writes this machine's G-code.
     pub post: String,
     /// `true` when the machine has flood coolant.
@@ -185,6 +273,9 @@ impl MachineProfile {
                 body: Vec::new(),
                 jaw: Vec::new(),
             },
+            chuck_max_rpm: None,
+            tool_change_position: None,
+            turret_envelope: None,
             post: "fanuc".into(),
             coolant: true,
         }
@@ -214,6 +305,9 @@ impl MachineProfile {
                 body: Vec::new(),
                 jaw: Vec::new(),
             },
+            chuck_max_rpm: None,
+            tool_change_position: None,
+            turret_envelope: None,
             post: "linuxcnc".into(),
             coolant: false,
         }
@@ -252,7 +346,12 @@ impl MachineProfile {
                 index_axis: IndexAxis::ParallelToZ,
             },
             // 2.70 in × 2.75 in: unverified
-            travel: Some(Travel { x: 68.58, z: 69.85 }),
+            travel: Some(Travel {
+                x: 68.58,
+                z: 69.85,
+                x_limits: None,
+                z_limits: None,
+            }),
             // 2.5 in three-jaw chuck; body Ø66.55 in the model. Grip range: unverified.
             chuck: Chuck {
                 min_grip_diameter: 2.0,
@@ -262,6 +361,9 @@ impl MachineProfile {
                 body: Self::haas_chuck_body(),
                 jaw: Self::haas_chuck_jaw(),
             },
+            chuck_max_rpm: None,
+            tool_change_position: None,
+            turret_envelope: None,
             // Haas controls read Fanuc-style ISO 6983 G-code (system A): unverified
             post: "fanuc".into(),
             coolant: false,
@@ -297,7 +399,12 @@ impl MachineProfile {
             tool_change_time: 60.0,
             tool_changer: ToolChanger::Toolpost { positions: 1 },
             // 136 mm cross slide; Z: unverified
-            travel: Some(Travel { x: 136.0, z: 400.0 }),
+            travel: Some(Travel {
+                x: 136.0,
+                z: 400.0,
+                x_limits: None,
+                z_limits: None,
+            }),
             // Sanou 125 mm three-jaw chuck. Grip range: unverified.
             chuck: Chuck {
                 min_grip_diameter: 3.0,
@@ -307,6 +414,9 @@ impl MachineProfile {
                 body: Vec::new(),
                 jaw: Vec::new(),
             },
+            chuck_max_rpm: None,
+            tool_change_position: None,
+            turret_envelope: None,
             // run from a PC: LinuxCNC
             post: "linuxcnc".into(),
             coolant: false,
@@ -361,12 +471,20 @@ impl MachineProfile {
         ]
     }
 
+    /// Effective top spindle speed (rpm): the lesser of the spindle's [`Self::max_rpm`]
+    /// and the mounted chuck's [`Self::chuck_max_rpm`] (when set).
+    #[must_use]
+    pub fn effective_max_rpm(&self) -> f64 {
+        self.chuck_max_rpm
+            .map_or(self.max_rpm, |c| self.max_rpm.min(c))
+    }
+
     /// Spindle speed (rpm) for cutting speed `vc` (m/min) at `diameter` (mm), limited to
-    /// the machine's top speed.
+    /// the machine's effective top speed (spindle and chuck).
     #[must_use]
     pub fn rpm_for(&self, vc: f64, diameter: f64) -> f64 {
         let d = diameter.max(0.5);
-        (1000.0 * vc / (std::f64::consts::PI * d)).min(self.max_rpm)
+        (1000.0 * vc / (std::f64::consts::PI * d)).min(self.effective_max_rpm())
     }
 }
 
@@ -426,5 +544,34 @@ mod tests {
         let m = MachineProfile::generic_fanuc();
         assert!((m.rpm_for(200.0, 50.0) - 1273.2).abs() < 0.1);
         assert!((m.rpm_for(200.0, 1.0) - m.max_rpm).abs() < 1e-9);
+    }
+
+    // Reference: DIN 6350 / ISO 3442 chuck speed rating caps the spindle speed when
+    // lower than the spindle motor's own limit; closed form for interval containment.
+    #[test]
+    fn chuck_max_rpm_and_axis_limits() {
+        let mut m = MachineProfile::generic_fanuc();
+        assert_eq!(m.effective_max_rpm(), 4000.0);
+        m.chuck_max_rpm = Some(2800.0);
+        assert_eq!(m.effective_max_rpm(), 2800.0);
+        assert!((m.rpm_for(200.0, 1.0) - 2800.0).abs() < 1e-9);
+        // chuck rated higher than the spindle does not raise the spindle's limit
+        m.chuck_max_rpm = Some(6000.0);
+        assert_eq!(m.effective_max_rpm(), 4000.0);
+
+        let lim = AxisLimits::new(-10.0, 50.0);
+        assert_eq!(lim.stroke(), 60.0);
+        assert!(lim.contains(-10.0, 1e-9));
+        assert!(lim.contains(50.0, 1e-9));
+        assert!(!lim.contains(50.01, 1e-6));
+        assert!((lim.violation(52.5) - 2.5).abs() < 1e-12);
+        assert!((lim.violation(-13.0) - 3.0).abs() < 1e-12);
+        assert_eq!(lim.violation(0.0), 0.0);
+
+        let t = Travel::from_limits(AxisLimits::new(-1.0, 10.0), AxisLimits::new(-18.0, 2.0));
+        assert!((t.x - 11.0).abs() < 1e-12);
+        assert!((t.z - 20.0).abs() < 1e-12);
+        assert_eq!(t.x_limits, Some(AxisLimits::new(-1.0, 10.0)));
+        assert_eq!(t.z_limits, Some(AxisLimits::new(-18.0, 2.0)));
     }
 }
