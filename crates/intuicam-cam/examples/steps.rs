@@ -10,7 +10,7 @@ use intuicam_cam::config::{union_all, ConfigSpace};
 use intuicam_cam::render::Scene;
 use intuicam_cam::shape::turning_outline;
 use intuicam_cam::simulate::sweep;
-use intuicam_cam::{plan, MoveKind, PlanRequest, Toolpath};
+use intuicam_cam::{plan, PlanRequest, Toolpath};
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary};
 
@@ -33,9 +33,10 @@ fn run(
     let mut hits = Vec::new();
     for (a, m) in path.segments() {
         let s = MultiPolygon(vec![sweep(outline, a, m.to)]);
-        match m.kind {
-            MoveKind::Rapid => hits.extend(s.intersection(&wp).0),
-            MoveKind::Feed { .. } => wp = wp.difference(&s),
+        if m.kind.cuts() {
+            wp = wp.difference(&s);
+        } else {
+            hits.extend(s.intersection(&wp).0);
         }
     }
     (wp, union_all(hits))

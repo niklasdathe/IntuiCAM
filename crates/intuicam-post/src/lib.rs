@@ -271,6 +271,38 @@ impl Writer<'_> {
         self.pos = Some(p);
         self.line(&words.join(" "));
     }
+
+    /// Thread cutting to `p`, synchronised with the spindle at `lead` mm/rev: ISO 6983
+    /// `G33` with the lead in `K` (LinuxCNC), Fanuc system A `G32` with the lead in `F`.
+    /// The G word and the lead are written on every such line.
+    fn thread(&mut self, p: Zr, lead: f64) {
+        let d = self.opts.decimals;
+        let (g, letter) = match self.dialect {
+            Dialect::Fanuc => (32u8, 'F'),
+            Dialect::LinuxCnc => (33u8, 'K'),
+        };
+        let mut words = vec![format!("G{g}")];
+        let x = format_number(2.0 * p.r, d);
+        let z = format_number(p.z, d);
+        let px = self.pos.map(|q| format_number(2.0 * q.r, d));
+        let pz = self.pos.map(|q| format_number(q.z, d));
+        if px.as_deref() != Some(x.as_str()) {
+            words.push(format!("X{x}"));
+        }
+        if pz.as_deref() != Some(z.as_str()) {
+            words.push(format!("Z{z}"));
+        }
+        if words.len() == 1 {
+            return;
+        }
+        words.push(format!("{letter}{}", format_number(lead, 4)));
+        if letter == 'F' {
+            self.feed = Some(lead);
+        }
+        self.motion = Some(g);
+        self.pos = Some(p);
+        self.line(&words.join(" "));
+    }
 }
 
 /// Writes the program for `plan` on `machine`.
@@ -372,6 +404,7 @@ pub fn post(
             match m.kind {
                 MoveKind::Rapid => w.motion(0, p, None),
                 MoveKind::Feed { feed } => w.motion(1, p, Some(feed)),
+                MoveKind::Thread { lead } => w.thread(p, lead),
             }
         }
         if machine.coolant {

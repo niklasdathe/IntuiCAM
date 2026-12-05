@@ -10,7 +10,7 @@ use intuicam_geom::lathe::Zr;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{coord, union_all};
-use crate::path::{MoveKind, Toolpath};
+use crate::path::Toolpath;
 
 /// The region swept by `outline` (about the reference point) along `from → to`.
 #[must_use]
@@ -29,9 +29,10 @@ pub fn swept(outline: &[Zr], path: &Toolpath) -> (MultiPolygon<f64>, MultiPolygo
     let mut rapids = Vec::new();
     for (a, m) in path.segments() {
         let s = sweep(outline, a, m.to);
-        match m.kind {
-            MoveKind::Feed { .. } => feeds.push(s),
-            MoveKind::Rapid => rapids.push(s),
+        if m.kind.cuts() {
+            feeds.push(s);
+        } else {
+            rapids.push(s);
         }
     }
     (union_all(feeds), union_all(rapids))
@@ -86,12 +87,11 @@ pub fn verify(
         };
         for (a, m) in path.segments() {
             let s = sweep(outline, a, m.to);
-            match m.kind {
-                MoveKind::Feed { .. } => batch.push(s),
-                MoveKind::Rapid => {
-                    flush(&mut wp, &mut batch, &mut gouge);
-                    rapid_hit += MultiPolygon(vec![s]).intersection(&wp).unsigned_area();
-                }
+            if m.kind.cuts() {
+                batch.push(s);
+            } else {
+                flush(&mut wp, &mut batch, &mut gouge);
+                rapid_hit += MultiPolygon(vec![s]).intersection(&wp).unsigned_area();
             }
         }
         flush(&mut wp, &mut batch, &mut gouge);

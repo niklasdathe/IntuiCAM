@@ -1,0 +1,8 @@
+(G76 threading, M24x1.5-6H internal: crest = bore D22.3762, depth 5/8 H 0.8119 mm, diameter mode)
+(drive line 1 mm below the crest; R 1.5 depth degression, Q 29.5, two spring passes)
+G18 G7 G21 G90 G95
+G97 S500 M3
+G0 X20.3762 Z4.5
+G76 P1.5 Z-20 I2 J0.574 K1.6238 R1.5 Q29.5 H2 E0 L0
+M5
+M2

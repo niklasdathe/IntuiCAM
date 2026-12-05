@@ -12,7 +12,7 @@
 
 use intuicam_analysis::{analyze, AnalysisOptions};
 use intuicam_cam::samples::collar_shaft_mesh;
-use intuicam_cam::{plan, MoveKind, Plan, PlanRequest};
+use intuicam_cam::{plan, Plan, PlanRequest};
 use intuicam_geom::lathe::Zr;
 use intuicam_post::{control_point, post, Dialect, PostOptions, ProgrammedPoint};
 use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary};
@@ -58,13 +58,7 @@ fn expected(plan: &Plan, point: ProgrammedPoint) -> Vec<(u8, Zr)> {
         };
         push(0, op.path.start);
         for m in &op.path.moves {
-            push(
-                match m.kind {
-                    MoveKind::Rapid => 0,
-                    MoveKind::Feed { .. } => 1,
-                },
-                m.to,
-            );
+            push(if m.kind.cuts() { 1 } else { 0 }, m.to);
         }
     }
     out
@@ -83,6 +77,8 @@ fn replay(text: &str) -> Vec<(u8, Zr)> {
             let v: f64 = value.parse().unwrap_or(f64::NAN);
             match letter {
                 "G" if v == 0.0 || v == 1.0 => g = v as u8,
+                // thread cutting (Fanuc G32, ISO 6983 / LinuxCNC G33) is a cutting move
+                "G" if v == 32.0 || v == 33.0 => g = 1,
                 "X" => {
                     x = v;
                     moved = true;
