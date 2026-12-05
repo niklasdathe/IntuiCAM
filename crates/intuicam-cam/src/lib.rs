@@ -9,9 +9,11 @@
 pub mod config;
 pub mod ops;
 pub mod path;
+pub mod plan;
 pub mod render;
 pub mod shape;
 pub mod simulate;
 pub mod workpiece;
 
 pub use path::{Move, MoveKind, Spindle, Toolpath};
+pub use plan::{plan, Operation, OperationKind, Plan, PlanError, PlanRequest};

@@ -1,0 +1,755 @@
+//! Operation planning: from an analysed part to an ordered list of operations, each
+//! with its tool, cutting data, spindle law, toolpath, time and the reason for the
+//! choice. The plan checks itself by simulating the material removal.
+//!
+//! Order of operations follows common turning practice (Sandvik Coromant, *Metal
+//! Cutting Technology*, turning chapter): face, drill, rough outside, rough inside,
+//! finish outside, finish inside, grooves, part off.
+//!
+//! Operation names follow ISO 14649-121 (turning operations: `facing_rough`,
+//! `contouring_rough`, `contouring_finish`, `grooving_finish`, `cutting_in`) and
+//! ISO 14649-11 (`drilling`). The entity names are **unverified** against the text of
+//! the standards (see `docs/references.md`).
+
+use intuicam_analysis::features::Side;
+use intuicam_analysis::{Feature, FeatureKind, StockSpec, TurnProfile};
+use intuicam_geom::lathe::Zr;
+use intuicam_tooling::cutting::CuttingRequest;
+use intuicam_tooling::{
+    recommend, CuttingData, MachineProfile, Material, OperationClass, Quality, Tool, ToolKind,
+    ToolLibrary,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::config::ConfigSpace;
+use crate::ops::{self, CLEARANCE};
+use crate::path::{Spindle, Toolpath};
+use crate::shape::{blade_outline, tool_outline, turning_outline};
+use crate::simulate::{verify, Verification};
+use crate::workpiece::{mirror_path, Workpiece};
+
+/// Everything the planner needs.
+#[derive(Debug, Clone, Copy)]
+pub struct PlanRequest<'a> {
+    /// Turning profile of the part (setup coordinates).
+    pub profile: &'a TurnProfile,
+    /// Recognised features.
+    pub features: &'a [Feature],
+    /// Bar stock.
+    pub stock: &'a StockSpec,
+    /// Workpiece material.
+    pub material: &'a Material,
+    /// Machine.
+    pub machine: &'a MachineProfile,
+    /// Available tools.
+    pub tools: &'a ToolLibrary,
+    /// Surface and tolerance targets.
+    pub quality: Quality,
+}
+
+/// Kind of operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum OperationKind {
+    /// Facing the front end.
+    Facing,
+    /// Drilling on the axis.
+    Drilling,
+    /// Roughing the outside.
+    RoughTurning,
+    /// Roughing the bore.
+    RoughBoring,
+    /// Finishing the outside contour.
+    FinishTurning,
+    /// Finishing the bore contour.
+    FinishBoring,
+    /// Plunging grooves.
+    Grooving,
+    /// Cutting the part off the bar.
+    PartingOff,
+}
+
+impl OperationKind {
+    /// Operation entity name of ISO 14649-121 / ISO 14649-11 (unverified, see module
+    /// docs).
+    #[must_use]
+    pub fn iso_14649_name(self) -> &'static str {
+        match self {
+            Self::Facing => "facing_rough",
+            Self::Drilling => "drilling",
+            Self::RoughTurning | Self::RoughBoring => "contouring_rough",
+            Self::FinishTurning | Self::FinishBoring => "contouring_finish",
+            Self::Grooving => "grooving_finish",
+            Self::PartingOff => "cutting_in",
+        }
+    }
+
+    /// Display name.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Facing => "Facing",
+            Self::Drilling => "Drilling",
+            Self::RoughTurning => "Rough turning",
+            Self::RoughBoring => "Rough boring",
+            Self::FinishTurning => "Finish turning",
+            Self::FinishBoring => "Finish boring",
+            Self::Grooving => "Grooving",
+            Self::PartingOff => "Parting off",
+        }
+    }
+
+    /// Cutting-data class.
+    #[must_use]
+    pub fn class(self) -> OperationClass {
+        match self {
+            Self::Facing => OperationClass::Facing,
+            Self::Drilling => OperationClass::Drilling,
+            Self::RoughTurning | Self::RoughBoring => OperationClass::Roughing,
+            Self::FinishTurning | Self::FinishBoring => OperationClass::Finishing,
+            Self::Grooving => OperationClass::Grooving,
+            Self::PartingOff => OperationClass::Parting,
+        }
+    }
+}
+
+/// One planned operation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Operation {
+    /// What it does.
+    pub kind: OperationKind,
+    /// Tool identifier in the library.
+    pub tool_id: String,
+    /// Tool name.
+    pub tool_name: String,
+    /// Turret station / tool number.
+    pub tool_number: u32,
+    /// `true` for tools working inside the bore.
+    pub internal: bool,
+    /// Cutting data.
+    pub cutting: CuttingData,
+    /// Spindle law.
+    pub spindle: Spindle,
+    /// Path of the tool's reference point (nose centre, drill tip), in the real
+    /// half-plane (bores are not mirrored here).
+    pub path: Toolpath,
+    /// Tool outline about the reference point, as it stands on the machine.
+    pub outline: Vec<Zr>,
+    /// Nose (corner) radius about the reference point (mm), 0 for drills.
+    pub nose_radius: f64,
+    /// Why this tool and these numbers.
+    pub reason: String,
+    /// Machining time (s), without the tool change.
+    pub time_s: f64,
+}
+
+/// The result of planning.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Plan {
+    /// Geometry the plan was made against.
+    pub workpiece: Workpiece,
+    /// Operations in machining order.
+    pub operations: Vec<Operation>,
+    /// Simulation of all operations on the bar.
+    pub verification: Verification,
+    /// Total time including tool changes (s).
+    pub cycle_time_s: f64,
+    /// Things the user should look at.
+    pub warnings: Vec<String>,
+}
+
+/// Why planning failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PlanError {
+    /// The library lacks a tool the part needs.
+    #[error("no suitable tool for {0}")]
+    NoTool(&'static str),
+    /// The contour could not be traced (degenerate geometry).
+    #[error("could not trace the {0} contour")]
+    NoContour(&'static str),
+}
+
+struct Turning<'a> {
+    tool: &'a Tool,
+    geometry: intuicam_tooling::CuttingGeometry,
+    min_bore: f64,
+}
+
+fn turning_tools(lib: &ToolLibrary, internal: bool) -> Vec<Turning<'_>> {
+    lib.tools
+        .iter()
+        .filter_map(|t| match &t.kind {
+            ToolKind::Turning {
+                internal: i,
+                min_bore_diameter,
+                ..
+            } if *i == internal => Some(Turning {
+                tool: t,
+                geometry: t.geometry().ok()?,
+                min_bore: *min_bore_diameter,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Strongest edge for roughing: the largest included angle εr, then the largest nose.
+fn pick_rough<'a, 'b>(c: &'b [Turning<'a>]) -> Option<&'b Turning<'a>> {
+    c.iter().max_by(|a, b| {
+        (a.geometry.included_angle_deg, a.geometry.nose_radius)
+            .partial_cmp(&(b.geometry.included_angle_deg, b.geometry.nose_radius))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    })
+}
+
+/// Best access for finishing: the smallest included angle εr (reaches into undercuts
+/// and down steep flanks), then the largest nose (better finish at the same feed).
+fn pick_finish<'a, 'b>(c: &'b [Turning<'a>]) -> Option<&'b Turning<'a>> {
+    c.iter().min_by(|a, b| {
+        (a.geometry.included_angle_deg, -a.geometry.nose_radius)
+            .partial_cmp(&(b.geometry.included_angle_deg, -b.geometry.nose_radius))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    })
+}
+
+/// Mirrors an outline about the axis, keeping it counter-clockwise.
+fn mirror_outline(k: &[Zr]) -> Vec<Zr> {
+    k.iter().rev().map(|q| Zr::new(q.z, -q.r)).collect()
+}
+
+/// Smallest bore radius along the bore, without the point where it closes on the axis.
+fn min_bore_radius(profile: &TurnProfile) -> Option<f64> {
+    profile
+        .inner
+        .iter()
+        .map(|p| p.r)
+        .filter(|r| *r > 1e-6)
+        .reduce(f64::min)
+}
+
+/// `true` when the bore is one plain diameter (a drilled hole needs no boring if the
+/// drill has that diameter).
+fn bore_is_plain(profile: &TurnProfile) -> bool {
+    let walls: Vec<f64> = profile
+        .inner
+        .iter()
+        .map(|p| p.r)
+        .filter(|r| *r > 1e-6)
+        .collect();
+    walls.windows(2).all(|w| (w[0] - w[1]).abs() < 1e-6)
+}
+
+fn constant_speed(c: &CuttingData) -> Spindle {
+    Spindle::ConstantSurfaceSpeed {
+        vc: c.cutting_speed,
+        max_rpm: c.max_rpm,
+    }
+}
+
+/// Plans the turning of a part.
+///
+/// # Errors
+///
+/// [`PlanError`] when no tool in the library can rough or finish the outside.
+#[allow(clippy::too_many_lines)] // one linear recipe reads best in one place
+pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
+    let mut warnings = Vec::new();
+    let data = |class, tool: &Tool, diameter: f64| {
+        recommend(&CuttingRequest {
+            class,
+            material: req.material,
+            tool,
+            machine: req.machine,
+            quality: req.quality,
+            diameter,
+        })
+    };
+
+    // parting tool first: its width sets where the bar is cut
+    let parting = req
+        .tools
+        .tools
+        .iter()
+        .filter_map(|t| match t.kind {
+            ToolKind::Parting { width, max_depth } => Some((t, width, max_depth)),
+            _ => None,
+        })
+        .filter(|(_, _, depth)| *depth >= req.stock.radius())
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    let parting_width = parting.map_or(3.0, |p| p.1);
+    let wp = Workpiece::new(req.profile, req.stock, parting_width);
+    let d_stock = 2.0 * wp.stock_radius;
+    let rapid = req.machine.rapid_rate;
+    let mut operations: Vec<Operation> = Vec::new();
+
+    let external = turning_tools(req.tools, false);
+    let rough = pick_rough(&external).ok_or(PlanError::NoTool("rough turning"))?;
+    let finish = pick_finish(&external).ok_or(PlanError::NoTool("finish turning"))?;
+    let (gr, gf) = (&rough.geometry, &finish.geometry);
+    let (kr, kf) = (turning_outline(gr), turning_outline(gf));
+    let rough_data = data(OperationClass::Roughing, rough.tool, d_stock);
+    let finish_data = data(
+        OperationClass::Finishing,
+        finish.tool,
+        2.0 * req.profile.max_radius,
+    );
+    // the finishing cut's depth is what roughing leaves
+    let allowance = finish_data.depth_of_cut.min(rough_data.depth_of_cut / 2.0);
+    let home = Zr::new(
+        wp.stock_front + gr.nose_radius + CLEARANCE,
+        wp.stock_radius + gr.nose_radius + CLEARANCE,
+    );
+
+    let mut push = |kind: OperationKind,
+                    tool: &Tool,
+                    internal: bool,
+                    cutting: CuttingData,
+                    spindle: Spindle,
+                    path: Toolpath,
+                    outline: Vec<Zr>,
+                    nose_radius: f64,
+                    reason: String| {
+        if path.moves.is_empty() {
+            return;
+        }
+        let time_s = path.time_s(&spindle, rapid);
+        operations.push(Operation {
+            kind,
+            tool_id: tool.id.clone(),
+            tool_name: tool.name.clone(),
+            tool_number: tool.number,
+            internal,
+            cutting,
+            spindle,
+            path,
+            outline,
+            nose_radius,
+            reason,
+            time_s,
+        });
+    };
+
+    // 1. facing
+    if wp.stock_front > 1e-6 {
+        let face_data = data(OperationClass::Facing, rough.tool, d_stock);
+        let ap = face_data.depth_of_cut.min(wp.stock_front);
+        let path = ops::facing(
+            &ops::levels(wp.stock_front, 0.0, ap),
+            crate::shape::front_reach(&kr),
+            wp.stock_radius,
+            face_data.feed_per_rev,
+            -0.1,
+        );
+        push(
+            OperationKind::Facing,
+            rough.tool,
+            false,
+            face_data,
+            constant_speed(&face_data),
+            path,
+            kr.clone(),
+            gr.nose_radius,
+            format!(
+                "{:.2} mm face allowance in passes of ≤ {:.2} mm with the roughing tool",
+                wp.stock_front, ap
+            ),
+        );
+    }
+
+    // 2. drilling, and the boring bars that fit the drilled hole
+    let internal = turning_tools(req.tools, true);
+    let mut bore_from: Option<f64> = None; // drilled radius
+    if let Some(r_bore) = min_bore_radius(req.profile) {
+        let tol = req.quality.tolerance_at(2.0 * r_bore);
+        let plain = bore_is_plain(req.profile);
+        let mut drills: Vec<(&Tool, f64)> = req
+            .tools
+            .tools
+            .iter()
+            .filter_map(|t| match t.kind {
+                ToolKind::Drill { diameter, .. } => Some((t, diameter)),
+                _ => None,
+            })
+            .collect();
+        drills.sort_by(|a, b| b.1.total_cmp(&a.1));
+        // a drill of the bore's own diameter finishes a plain hole; otherwise the
+        // largest drill that leaves at least 0.5 mm a side and admits a boring bar
+        let exact = drills
+            .iter()
+            .find(|(_, d)| plain && (d - 2.0 * r_bore).abs() <= tol);
+        let for_boring = drills.iter().find(|(_, d)| {
+            *d <= 2.0 * r_bore - 1.0 && internal.iter().any(|b| b.min_bore <= *d + 1e-9)
+        });
+        if let Some(&(tool, d)) = exact.or(for_boring) {
+            let ToolKind::Drill {
+                point_angle_deg, ..
+            } = tool.kind
+            else {
+                unreachable!()
+            };
+            let cone = d / 2.0 / (point_angle_deg.to_radians() / 2.0).tan();
+            let target = if req.profile.through_bore {
+                -wp.length - cone - 1.0
+            } else {
+                f64::NEG_INFINITY
+            };
+            let k = tool_outline(tool).expect("drill outline");
+            let cs = ConfigSpace::new(&wp.protected_for_drilling(), &k);
+            let depth_hint = if req.profile.through_bore {
+                wp.length + cone
+            } else {
+                -req.profile.inner.last().map_or(0.0, |p| p.z)
+            };
+            // Rule of thumb (unverified): twist drills clear chips without pecking up
+            // to about 3×D; deeper holes are pecked every 1.5×D.
+            let peck = if depth_hint > 3.0 * d {
+                1.5 * d
+            } else {
+                f64::INFINITY
+            };
+            let c = data(OperationClass::Drilling, tool, d);
+            let rpm = req.machine.rpm_for(c.cutting_speed, d);
+            let path = ops::drill(&cs, 0.0, wp.chuck_face, target, peck, c.feed_per_rev);
+            push(
+                OperationKind::Drilling,
+                tool,
+                false,
+                c,
+                Spindle::Fixed { rpm },
+                path,
+                k,
+                0.0,
+                if exact.is_some() {
+                    format!("Ø{d} drill makes the Ø{:.3} hole directly", 2.0 * r_bore)
+                } else {
+                    format!(
+                        "largest drill leaving ≥ 0.5 mm a side for boring the Ø{:.3} bore",
+                        2.0 * r_bore
+                    )
+                },
+            );
+            if exact.is_none() {
+                bore_from = Some(d / 2.0);
+            }
+        } else {
+            warnings.push(format!(
+                "no drill in the library opens the Ø{:.3} bore; it is not machined",
+                2.0 * r_bore
+            ));
+        }
+    }
+
+    // 3. rough turning: G71-style passes, then a contour pass at the allowance
+    let cs_r = ConfigSpace::new(&wp.protected(allowance), &kr);
+    let mut roughing = ops::rough_turn(
+        &cs_r,
+        wp.stock_radius,
+        0.0,
+        wp.remnant_start(),
+        gr.nose_radius,
+        gr.nose_radius,
+        rough_data.depth_of_cut,
+        rough_data.feed_per_rev,
+    );
+    let r_start =
+        (wp.front_outer_radius - 1.0).max((wp.front_outer_radius + wp.front_bore_radius) / 2.0);
+    let chain = ops::contour_chain(&cs_r, r_start, wp.remnant_start() + 1.0)
+        .ok_or(PlanError::NoContour("roughing"))?;
+    roughing.append(&ops::contour_pass(
+        &cs_r,
+        &chain,
+        rough_data.feed_per_rev,
+        home,
+    ));
+    push(
+        OperationKind::RoughTurning,
+        rough.tool,
+        false,
+        rough_data,
+        constant_speed(&rough_data),
+        roughing,
+        kr.clone(),
+        gr.nose_radius,
+        format!(
+            "strongest edge (εr {:.0}°); passes of ≤ {:.2} mm, {:.2} mm left for finishing",
+            gr.included_angle_deg, rough_data.depth_of_cut, allowance
+        ),
+    );
+
+    // 4. rough boring, planned mirrored like external turning
+    let bars: Vec<&Turning<'_>> = bore_from
+        .map(|r| {
+            internal
+                .iter()
+                .filter(|b| b.min_bore <= 2.0 * r + 1e-9)
+                .collect()
+        })
+        .unwrap_or_default();
+    let bar_pair = bore_from.and_then(|r0| {
+        let owned: Vec<Turning<'_>> = bars
+            .iter()
+            .map(|b| Turning {
+                tool: b.tool,
+                geometry: b.geometry.clone(),
+                min_bore: b.min_bore,
+            })
+            .collect();
+        let br = pick_rough(&owned)?;
+        let bf = pick_finish(&owned)?;
+        Some((
+            r0,
+            (br.tool, br.geometry.clone()),
+            (bf.tool, bf.geometry.clone()),
+        ))
+    });
+    let mut bore_finish = None;
+    if let Some((r0, (br_tool, gbr), (bf_tool, gbf))) = bar_pair {
+        let d_bore = 2.0 * min_bore_radius(req.profile).unwrap_or(r0);
+        let br_data = data(OperationClass::Roughing, br_tool, d_bore);
+        let bf_data = data(OperationClass::Finishing, bf_tool, d_bore);
+        let b_allow = bf_data.depth_of_cut.min(br_data.depth_of_cut / 2.0);
+        let kbr = turning_outline(&gbr);
+        let cs = ConfigSpace::new(&wp.protected_for_boring(b_allow), &kbr);
+        let mut path = ops::rough_turn(
+            &cs,
+            -r0,
+            0.0,
+            wp.remnant_start(),
+            gbr.nose_radius,
+            -1e3,
+            br_data.depth_of_cut,
+            br_data.feed_per_rev,
+        );
+        let bhome = Zr::new(home.z, -r0 + gbr.nose_radius + CLEARANCE);
+        let rb = wp.front_bore_radius;
+        let face = (wp.front_outer_radius - rb).max(0.0);
+        let r_start = -(rb + face.min(2.0) / 2.0);
+        let (z_end, r_stop) = if req.profile.through_bore {
+            (-wp.length - gbr.nose_radius - 0.5, f64::INFINITY)
+        } else {
+            (wp.remnant_start(), -0.3)
+        };
+        if let Some(chain) = ops::contour_chain_until(&cs, r_start, z_end, r_stop) {
+            path.append(&ops::contour_pass(&cs, &chain, br_data.feed_per_rev, bhome));
+        }
+        push(
+            OperationKind::RoughBoring,
+            br_tool,
+            true,
+            br_data,
+            constant_speed(&br_data),
+            mirror_path(&path),
+            mirror_outline(&kbr),
+            gbr.nose_radius,
+            format!(
+                "boring bar for ≥ Ø{:.0}; passes of ≤ {:.2} mm from the Ø{:.1} drilled hole",
+                d_bore.min(2.0 * r0),
+                br_data.depth_of_cut,
+                2.0 * r0
+            ),
+        );
+        bore_finish = Some((bf_tool, gbf, bf_data, r_start, z_end, r_stop, r0));
+    }
+
+    // 5. finish turning
+    let cs_f = ConfigSpace::new(&wp.protected(0.0), &kf);
+    let chain = ops::contour_chain(&cs_f, r_start, wp.remnant_start() + 1.0)
+        .ok_or(PlanError::NoContour("finishing"))?;
+    let fhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
+    let finishing = ops::contour_pass(&cs_f, &chain, finish_data.feed_per_rev, fhome);
+    push(
+        OperationKind::FinishTurning,
+        finish.tool,
+        false,
+        finish_data,
+        constant_speed(&finish_data),
+        finishing,
+        kf.clone(),
+        gf.nose_radius,
+        format!(
+            "best access (εr {:.0}°); feed {:.3} mm/rev for Ra {:.1} µm with rε {:.1} \
+             (Ra = f²/(32 rε))",
+            gf.included_angle_deg,
+            finish_data.feed_per_rev,
+            finish_data.expected_ra_um.unwrap_or(f64::NAN),
+            gf.nose_radius
+        ),
+    );
+
+    // 6. finish boring
+    if let Some((tool, g, c, r_start, z_end, r_stop, r0)) = bore_finish {
+        let k = turning_outline(&g);
+        let cs = ConfigSpace::new(&wp.protected_for_boring(0.0), &k);
+        if let Some(chain) = ops::contour_chain_until(&cs, r_start, z_end, r_stop) {
+            let bhome = Zr::new(home.z, -r0 + g.nose_radius + CLEARANCE);
+            let path = ops::contour_pass(&cs, &chain, c.feed_per_rev, bhome);
+            push(
+                OperationKind::FinishBoring,
+                tool,
+                true,
+                c,
+                constant_speed(&c),
+                mirror_path(&path),
+                mirror_outline(&k),
+                g.nose_radius,
+                format!(
+                    "bore contour; feed {:.3} mm/rev for Ra {:.1} µm",
+                    c.feed_per_rev,
+                    c.expected_ra_um.unwrap_or(f64::NAN)
+                ),
+            );
+        } else {
+            warnings.push("could not trace the bore contour".into());
+        }
+    }
+
+    // 7. grooves
+    let blades: Vec<(&Tool, f64, f64, f64)> = req
+        .tools
+        .tools
+        .iter()
+        .filter_map(|t| match t.kind {
+            ToolKind::Grooving {
+                width,
+                corner_radius,
+                max_depth,
+                internal: false,
+            } => Some((t, width, corner_radius, max_depth)),
+            _ => None,
+        })
+        .collect();
+    // per blade: tool, path, outline, corner radius, cutting data, notes
+    type GrooveJob<'t> = (&'t Tool, Toolpath, Vec<Zr>, f64, CuttingData, Vec<String>);
+    let mut grooving: Vec<GrooveJob<'_>> = Vec::new();
+    for f in req
+        .features
+        .iter()
+        .filter(|f| f.kind == FeatureKind::Groove)
+    {
+        let width = f.z_front - f.z_back;
+        if f.side == Side::Inner {
+            warnings.push(format!(
+                "internal groove at z {:.2} is not machined (no internal grooving yet)",
+                f.z_front
+            ));
+            continue;
+        }
+        // a blade as wide as the groove within the width tolerance makes it in one
+        // plunge; it is planned at the measured width so it fits between the walls
+        let tol = req.quality.tolerance_at(width);
+        let Some(&(tool, w, rc, _)) = blades
+            .iter()
+            .filter(|(_, w, _, depth)| *w <= width + tol && *depth >= f.depth)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+        else {
+            warnings.push(format!(
+                "no grooving blade fits the {width:.2} mm groove at z {:.2}",
+                f.z_front
+            ));
+            continue;
+        };
+        let rim = f.d_front.max(f.d_back) / 2.0;
+        let w = w.min(width - 2.0 * ops::CONTACT_CLEARANCE);
+        let k = blade_outline(w, rc, f.depth + 5.0);
+        let cs = ConfigSpace::new(&wp.protected(0.0), &k);
+        let c = data(OperationClass::Grooving, tool, 2.0 * rim);
+        let pos = ops::groove_positions(f.z_back, f.z_front, w, rc);
+        let path = ops::plunges(&cs, &pos, rim + rc + CLEARANCE, c.feed_per_rev);
+        let note = format!(
+            "{width:.2} × {:.2} mm groove at z {:.2}: {} plunge(s)",
+            f.depth,
+            f.z_front,
+            pos.len()
+        );
+        if let Some(g) = grooving.iter_mut().find(|g| g.0.id == tool.id) {
+            g.1.append(&path);
+            g.5.push(note);
+        } else {
+            grooving.push((tool, path, k, rc, c, vec![note]));
+        }
+    }
+    for (tool, mut path, k, rc, c, notes) in grooving {
+        path.rapid(Zr::new(home.z, path.end().r));
+        push(
+            OperationKind::Grooving,
+            tool,
+            false,
+            c,
+            constant_speed(&c),
+            path,
+            k,
+            rc,
+            format!(
+                "widest blade not wider than the groove; {}",
+                notes.join("; ")
+            ),
+        );
+    }
+
+    // 8. parting off
+    if let Some((tool, w, depth)) = parting {
+        const RC: f64 = 0.1; // corner of the parting blade outline (shape::tool_outline)
+        let r_end = if req.profile.through_bore {
+            wp.back_bore_radius - 0.5
+        } else {
+            -RC - 0.2
+        };
+        let c = data(OperationClass::Parting, tool, d_stock);
+        let path = ops::part_off(
+            -wp.length,
+            w,
+            RC,
+            wp.stock_radius + RC + CLEARANCE,
+            r_end,
+            c.feed_per_rev,
+            2.0,
+        );
+        push(
+            OperationKind::PartingOff,
+            tool,
+            false,
+            c,
+            constant_speed(&c),
+            path,
+            blade_outline(w, RC, depth + 5.0),
+            RC,
+            format!("narrowest blade reaching the centre ({w} mm); half feed over the last 2 mm"),
+        );
+    } else {
+        warnings.push("no parting tool reaches the centre; the part is not cut off".into());
+    }
+
+    // simulation and time
+    let cuts: Vec<(Vec<Zr>, Toolpath)> = operations
+        .iter()
+        .map(|o| (o.outline.clone(), o.path.clone()))
+        .collect();
+    let (verification, _) = verify(&wp.stock(), &wp.part(), &wp.keep_after_turning(), &cuts);
+    if verification.gouge_area > 1e-4 {
+        warnings.push(format!(
+            "simulation: {:.4} mm² cut from the part",
+            verification.gouge_area
+        ));
+    }
+    if verification.rapid_collision_area > 1e-6 {
+        warnings.push(format!(
+            "simulation: a rapid move runs through {:.4} mm² of material",
+            verification.rapid_collision_area
+        ));
+    }
+    let mut cycle = 0.0;
+    let mut last: Option<&str> = None;
+    for o in &operations {
+        if last != Some(o.tool_id.as_str()) {
+            cycle += req.machine.tool_change_time;
+        }
+        last = Some(o.tool_id.as_str());
+        cycle += o.time_s;
+    }
+    Ok(Plan {
+        workpiece: wp,
+        operations,
+        verification,
+        cycle_time_s: cycle,
+        warnings,
+    })
+}

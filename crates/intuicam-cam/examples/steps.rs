@@ -4,19 +4,17 @@
 
 use std::path::PathBuf;
 
-use geo::{BooleanOps, MultiPolygon};
+use geo::{Area, BooleanOps, BoundingRect, MultiPolygon};
 use intuicam_analysis::{analyze, AnalysisOptions};
 use intuicam_cam::config::{union_all, ConfigSpace};
-use intuicam_cam::ops::{contour_chain, contour_pass, facing, levels, rough_turn};
 use intuicam_cam::render::Scene;
 use intuicam_cam::shape::turning_outline;
-use intuicam_cam::simulate::{sweep, verify};
-use intuicam_cam::workpiece::Workpiece;
-use intuicam_cam::{MoveKind, Toolpath};
+use intuicam_cam::simulate::sweep;
+use intuicam_cam::{plan, MoveKind, PlanRequest, Toolpath};
 use intuicam_geom::lathe::Zr;
 use intuicam_geom::mesh::revolve;
 use intuicam_geom::{DVec3, Frame};
-use intuicam_tooling::{MachineProfile, ToolLibrary};
+use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary};
 
 const STOCK: &str = "#c9ced6";
 const PART: &str = "#4a6fa5";
@@ -77,7 +75,7 @@ fn main() {
         println!("wrote {}", out.join(name).display());
     };
 
-    // 0. analysis of a tilted mesh
+    // analysis of a tilted mesh
     let frame = Frame::from_z(
         DVec3::new(40.0, 7.0, -3.0),
         -DVec3::new(1.0, -2.0, 0.5).normalize(),
@@ -86,12 +84,19 @@ fn main() {
     let mesh = revolve(&sample_section(), 160, &frame);
     let machine = MachineProfile::generic_fanuc();
     let a = analyze(&mesh, &machine.chuck, &AnalysisOptions::default()).expect("analysis");
-    let wp = Workpiece::new(&a.profile, &a.stock, 3.0);
+    let material = builtin_material("c45").expect("material");
     let lib = ToolLibrary::default_lathe();
-    let rough = lib.get("od-rough").unwrap();
-    let finish = lib.get("od-finish").unwrap();
-    let (gr, gf) = (rough.geometry().unwrap(), finish.geometry().unwrap());
-    let (kr, kf) = (turning_outline(&gr), turning_outline(&gf));
+    let p = plan(&PlanRequest {
+        profile: &a.profile,
+        features: &a.features,
+        stock: &a.stock,
+        material: &material,
+        machine: &machine,
+        tools: &lib,
+        quality: Quality::default(),
+    })
+    .expect("plan");
+    let wp = &p.workpiece;
     let view = |s: Scene| {
         s.view(
             wp.chuck_face - 4.0,
@@ -102,9 +107,10 @@ fn main() {
     };
 
     // 1. part, stock and what must stay
-    let mut s = view(Scene::new(
-        "1 · Analysis: part section, Ø32 bar (EN 10060), bar kept for the chuck",
-    ));
+    let mut s = view(Scene::new(&format!(
+        "1 · Analysis: part section, Ø{} bar (EN 10060), bar kept for the chuck",
+        2.0 * wp.stock_radius
+    )));
     s.region(&wp.stock(), STOCK, "#888", 0.6, true);
     s.region(
         &wp.protected(0.0).difference(&wp.part()),
@@ -114,31 +120,19 @@ fn main() {
         true,
     );
     s.region(&wp.part(), PART, "#1d3557", 0.9, true);
-    for f in &a.features {
-        let p = f.profile[0];
-        s.dot(
-            Zr::new(
-                p.z,
-                if f.side == intuicam_analysis::features::Side::Inner {
-                    -p.r
-                } else {
-                    p.r
-                },
-            ),
-            "#000",
-            2.0,
-        );
-    }
     s.legend(STOCK, "bar stock")
         .legend(PART, "part")
         .legend(KEEP, "bar in chuck / parting web / jaws");
     save("01-analysis.svg", &s);
 
     // 2. configuration space of the roughing tool
+    let rough = &p.operations[0];
+    let g = lib.get(&rough.tool_id).unwrap().geometry().unwrap();
+    let kr = turning_outline(&g);
     let cs_r = ConfigSpace::new(&wp.protected(0.2), &kr);
     let mut s = view(Scene::new(&format!(
-        "2 · Configuration space of {} ({}): where its nose centre may not go",
-        rough.name, "κr 95°, εr 80°"
+        "2 · Configuration space of {}: where its nose centre may not go",
+        rough.tool_name
     )));
     s.region(&cs_r.obstacle, OBST, "#b5651d", 0.35, false);
     s.region(&wp.protected(0.0), KEEP, "#666", 0.8, false);
@@ -157,164 +151,69 @@ fn main() {
         .legend("#333", "insert at a free position");
     save("02-config-space.svg", &s);
 
-    // 3. facing
-    let face = facing(
-        &levels(wp.stock_front, 0.0, 0.5),
-        gr.nose_radius,
-        wp.stock_radius,
-        0.25,
-        -0.1,
-    );
-    // 4. roughing
-    let mut rough_path = rough_turn(
-        &cs_r,
-        wp.stock_radius,
-        0.0,
-        wp.remnant_start(),
-        gr.nose_radius,
-        gr.nose_radius,
-        2.0,
-        0.3,
-    );
-    // G71's closing pass along the profile + allowance removes the stairs
-    let rough_chain = contour_chain(&cs_r, wp.front_outer_radius - 1.0, wp.remnant_start() + 1.0)
-        .expect("rough contour");
-    let rough_home = Zr::new(wp.stock_front + 5.0, wp.stock_radius + 6.0);
-    rough_path.append(&contour_pass(&cs_r, &rough_chain, 0.25, rough_home));
-    // 5. finishing
-    let cs_f = ConfigSpace::new(&wp.protected(0.0), &kf);
-    let chain = contour_chain(&cs_f, wp.front_outer_radius - 1.0, wp.remnant_start() + 1.0)
-        .expect("contour");
-    let home = Zr::new(wp.stock_front + 5.0, wp.stock_radius + 6.0);
-    let fin = contour_pass(&cs_f, &chain, 0.1, home);
-
-    // 7. grooving: blade as wide as the groove, planned 2 µm narrower so it fits the
-    // configuration space; the groove width then comes from the blade's own tolerance
-    let groove_tool = lib.get("od-groove-3").unwrap();
-    let (gw, grc) = match groove_tool.kind {
-        intuicam_tooling::ToolKind::Grooving {
-            width,
-            corner_radius,
-            ..
-        } => (width, corner_radius),
-        _ => unreachable!(),
-    };
-    let kg = intuicam_cam::shape::blade_outline(gw - 0.002, grc, 11.0);
-    let cs_g = ConfigSpace::new(&wp.protected(0.0), &kg);
-    let mut grooving = Toolpath::new(home);
-    for f in a
-        .features
-        .iter()
-        .filter(|f| f.kind == intuicam_analysis::FeatureKind::Groove)
-    {
-        let rim = f.d_front.max(f.d_back) / 2.0;
-        let pos = intuicam_cam::ops::groove_positions(f.z_back, f.z_front, gw - 0.002, grc);
-        grooving.append(&intuicam_cam::ops::plunges(
-            &cs_g,
-            &pos,
-            rim + grc + 2.0,
-            0.06,
-        ));
-    }
-    grooving.rapid(home);
-
-    // 8. drilling: Ø10 leaves 1 mm a side for the boring bar (min bore Ø10)
-    let drill_tool = lib.get("drill-10").expect("Ø10 drill");
-    let kd = intuicam_cam::shape::tool_outline(drill_tool).unwrap();
-    let cs_d = ConfigSpace::new(&wp.protected_for_drilling(), &kd);
-    let drilling = intuicam_cam::ops::drill(
-        &cs_d,
-        0.0,
-        wp.remnant_start(),
-        f64::NEG_INFINITY,
-        15.0,
-        0.15,
-    );
-
-    // 9. boring, planned mirrored (r → −r) like external turning
-    let bar = lib.get("id-finish").unwrap();
-    let gb = bar.geometry().unwrap();
-    let kb = turning_outline(&gb);
-    let cs_br = ConfigSpace::new(&wp.protected_for_boring(0.1), &kb);
-    let mut boring_m = rough_turn(
-        &cs_br,
-        -5.0,
-        0.0,
-        -wp.length,
-        gb.nose_radius,
-        -1e3,
-        0.5,
-        0.12,
-    );
-    let cs_bf = ConfigSpace::new(&wp.protected_for_boring(0.0), &kb);
-    let bchain = intuicam_cam::ops::contour_chain_until(
-        &cs_bf,
-        -wp.front_bore_radius - 1.0,
-        -wp.length,
-        -0.3,
-    )
-    .expect("bore contour");
-    let bhome = Zr::new(wp.stock_front + 5.0, -2.8);
-    boring_m.append(&contour_pass(&cs_bf, &bchain, 0.08, bhome));
-    let boring = intuicam_cam::workpiece::mirror_path(&boring_m);
-    let kb_real: Vec<Zr> = kb.iter().map(|q| Zr::new(q.z, -q.r)).rev().collect();
-
-    // 10. parting off
-    let kp = intuicam_cam::shape::tool_outline(lib.get("parting-3").unwrap()).unwrap();
-    let parting =
-        intuicam_cam::ops::part_off(-wp.length, 3.0, 0.1, wp.stock_radius + 2.1, -0.3, 0.08, 2.0);
-
-    let steps: [(&str, &str, &[Zr], &Toolpath); 7] = [
-        ("03-facing.svg", "3 · Facing (facing_rough/finish), CNMG 120408", &kr, &face),
-        ("04-roughing.svg", "4 · Roughing, G71 pattern: passes of ap 2 mm, then a contour pass leaving 0.2 mm", &kr, &rough_path),
-        ("05-finishing.svg", "5 · Finishing contour with VBMT 160404 (κr 93°, εr 35°)", &kf, &fin),
-        ("07-grooving.svg", "7 · Grooving: one plunge with the 3 mm blade (groove width = blade width)", &kg, &grooving),
-        ("08-drilling.svg", "8 · Drilling Ø10, 118° point: depth from the drill's configuration space", &kd, &drilling),
-        ("09-boring.svg", "9 · Boring to Ø12 with DCMT 070202: two passes, then the finishing contour into the bottom", &kb_real, &boring),
-        ("10-parting.svg", "10 · Parting off with the 3 mm blade, half feed over the last 2 mm", &kp, &parting),
-    ];
+    // one render per planned operation
     let mut stock = wp.stock();
-    for (name, title, k, p) in steps {
-        let (after, hits) = run(k, p, &stock);
-        let mut s = view(Scene::new(title));
+    for (i, o) in p.operations.iter().enumerate() {
+        let (after, hits) = run(&o.outline, &o.path, &stock);
+        let mut s = view(Scene::new(&format!(
+            "{} · {} ({}) with {}: {}",
+            i + 3,
+            o.kind.label(),
+            o.kind.iso_14649_name(),
+            o.tool_name,
+            o.reason
+        )));
         s.region(&stock, STOCK, "#888", 0.6, true);
         s.region(&after, "#aab4c0", "#666", 0.0, false);
         s.region(&wp.part(), PART, "#1d3557", 0.85, true);
-        s.toolpath(p, FEED, RAPID);
-        if !hits.0.is_empty() {
+        s.toolpath(&o.path, FEED, RAPID);
+        if hits.unsigned_area() > 1e-6 {
             s.region(&hits, "#ff0000", "#ff0000", 0.9, false);
             s.legend("#ff0000", "rapid move through material");
+            println!(
+                "  rapid hits in {}: {:.3e} mm²",
+                o.kind.label(),
+                hits.unsigned_area()
+            );
         }
         s.legend(FEED, "feed (reference point)")
             .legend(RAPID, "rapid");
-        save(name, &s);
+        let name = format!(
+            "{:02}-{}.svg",
+            i + 3,
+            o.kind.label().to_lowercase().replace(' ', "-")
+        );
+        save(&name, &s);
         stock = after;
     }
 
-    // 11. result
-    let cuts = vec![
-        (kr.clone(), face),
-        (kr, rough_path),
-        (kf, fin),
-        (kg, grooving),
-        (kd, drilling),
-        (kb_real, boring),
-        (kp, parting),
-    ];
-    let (v, remaining) = verify(&wp.stock(), &wp.part(), &wp.keep_after_turning(), &cuts);
-    let left = remaining.difference(&wp.keep_after_turning());
+    // result
+    let v = &p.verification;
+    let keep = wp.keep_after_turning();
+    // drop zero-area slivers the polygon booleans leave along surfaces
+    let left = MultiPolygon(
+        stock
+            .difference(&keep)
+            .0
+            .into_iter()
+            .filter(|q| q.unsigned_area() > 1e-6)
+            .collect(),
+    );
     let mut s = view(Scene::new(&format!(
-        "11 · Simulated result: gouge {:.4} mm², rapid collisions {:.4} mm², material left on the part {:.3} mm²",
-        v.gouge_area, v.rapid_collision_area, v.leftover_area
+        "{} · Simulated result: gouge {:.4} mm², rapid collisions {:.4} mm², material left on the part {:.3} mm², cycle {:.0} s",
+        p.operations.len() + 3,
+        v.gouge_area,
+        v.rapid_collision_area,
+        v.leftover_area,
+        p.cycle_time_s
     )));
-    s.region(&remaining, STOCK, "#888", 0.6, true);
+    s.region(&stock, STOCK, "#888", 0.6, true);
     s.region(&wp.part(), PART, "#1d3557", 0.85, true);
     s.region(&left, LEFT, LEFT, 0.95, false);
     s.legend(LEFT, "material left").legend(PART, "part");
-    save("11-result.svg", &s);
+    save(&format!("{:02}-result.svg", p.operations.len() + 3), &s);
     println!("{v:?}");
     for poly in &left.0 {
-        use geo::{Area, BoundingRect};
         if let Some(b) = poly.bounding_rect() {
             println!(
                 "  left {:.5} mm² at z {:.3}..{:.3}, r {:.3}..{:.3}",
@@ -325,5 +224,21 @@ fn main() {
                 b.max().y
             );
         }
+    }
+    for o in &p.operations {
+        println!(
+            "T{:02} {:<15} {:<18} vc {:>4.0} f {:.3} ap {:.2}  {:>6.1} s  {}",
+            o.tool_number,
+            o.kind.label(),
+            o.kind.iso_14649_name(),
+            o.cutting.cutting_speed,
+            o.cutting.feed_per_rev,
+            o.cutting.depth_of_cut,
+            o.time_s,
+            o.reason
+        );
+    }
+    for w in &p.warnings {
+        println!("warning: {w}");
     }
 }

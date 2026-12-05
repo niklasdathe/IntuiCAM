@@ -21,22 +21,16 @@ pub const CONTACT_CLEARANCE: f64 = 1e-5;
 /// Facing passes across the front face.
 ///
 /// `levels` are the target face positions (z, descending, the last normally 0); the
-/// nose centre runs at `level + nose_radius` from above the bar to just past the axis.
+/// reference point runs at `level + reach` from above the bar to just past the axis,
+/// where `reach` is how far the tool extends towards −z from its reference point
+/// ([`crate::shape::front_reach`]; the nose radius for a round nose).
 #[must_use]
-pub fn facing(
-    levels: &[f64],
-    nose_radius: f64,
-    stock_radius: f64,
-    feed: f64,
-    r_end: f64,
-) -> Toolpath {
-    let top = stock_radius + nose_radius + CLEARANCE;
-    // the tool polygons circumscribe the nose by up to ARC_TOLERANCE
-    let nose_radius = nose_radius + crate::shape::ARC_TOLERANCE;
+pub fn facing(levels: &[f64], reach: f64, stock_radius: f64, feed: f64, r_end: f64) -> Toolpath {
+    let top = stock_radius + reach + CLEARANCE;
     let first = levels.first().copied().unwrap_or(0.0);
-    let mut p = Toolpath::new(Zr::new(first + nose_radius + CLEARANCE, top));
+    let mut p = Toolpath::new(Zr::new(first + reach + CLEARANCE, top));
     for &z in levels {
-        let zc = z + nose_radius;
+        let zc = z + reach;
         p.rapid(Zr::new(zc + RETRACT, top));
         p.rapid(Zr::new(zc, top));
         p.feed(Zr::new(zc, r_end), feed);

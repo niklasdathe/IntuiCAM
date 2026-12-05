@@ -67,6 +67,13 @@ pub fn turning_outline(g: &CuttingGeometry) -> Vec<Zr> {
     pts
 }
 
+/// How far `outline` extends towards −z from its reference point (mm): the reference
+/// point of a facing tool runs this far in front of the face it cuts.
+#[must_use]
+pub fn front_reach(outline: &[Zr]) -> f64 {
+    -outline.iter().map(|q| q.z).fold(f64::INFINITY, f64::min)
+}
+
 /// Outline of a grooving or parting blade of `width` with corner radius `rc` about the
 /// centre of its −z corner: the blade extends towards +z and +r.
 #[must_use]
