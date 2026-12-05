@@ -1,6 +1,6 @@
 //! Renders each planning step for a sample part to SVG.
 //!
-//! `cargo run -p intuicam-cam --example steps -- <out-dir>`
+//! `cargo run -p intuicam-cam --example steps -- <out-dir> [thread, e.g. M20x1.5]`
 
 use std::path::PathBuf;
 
@@ -10,9 +10,9 @@ use intuicam_cam::config::{union_all, ConfigSpace};
 use intuicam_cam::render::Scene;
 use intuicam_cam::shape::turning_outline;
 use intuicam_cam::simulate::sweep;
-use intuicam_cam::{plan, PlanRequest, Toolpath};
+use intuicam_cam::{plan, OperationKind, PlanRequest, ThreadRequest, Toolpath};
 use intuicam_geom::lathe::Zr;
-use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary};
+use intuicam_tooling::{builtin_material, MachineProfile, MetricThread, Quality, ToolLibrary};
 
 const STOCK: &str = "#c9ced6";
 const PART: &str = "#4a6fa5";
@@ -44,6 +44,14 @@ fn run(
 
 fn main() {
     let out = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "renders".into()));
+    let threads: Vec<ThreadRequest> = std::env::args()
+        .nth(2)
+        .map(|t| ThreadRequest {
+            thread: MetricThread::parse(&t, false).expect("thread designation"),
+            length: None,
+        })
+        .into_iter()
+        .collect();
     std::fs::create_dir_all(&out).expect("output directory");
     let save = |name: &str, s: &Scene| {
         std::fs::write(out.join(name), s.to_svg(1100.0)).expect("write svg");
@@ -64,8 +72,12 @@ fn main() {
         machine: &machine,
         tools: &lib,
         quality: Quality::default(),
+        threads: &threads,
     })
     .expect("plan");
+    for w in &p.warnings {
+        println!("warning: {w}");
+    }
     let wp = &p.workpiece;
     let view = |s: Scene| {
         s.view(
@@ -154,6 +166,12 @@ fn main() {
             o.kind.label().to_lowercase().replace(' ', "-")
         );
         save(&name, &s);
+        if o.kind == OperationKind::Threading {
+            save(
+                &format!("{:02}-threading-detail.svg", i + 3),
+                &thread_detail(o, &threads[0].thread, &stock, &after, wp),
+            );
+        }
         stock = after;
     }
 
@@ -211,4 +229,61 @@ fn main() {
     for w in &p.warnings {
         println!("warning: {w}");
     }
+}
+
+/// A close-up of a threading operation: its passes and the basic profile they cut
+/// (ISO 68-1), which the axial section shows only as the turned groove.
+fn thread_detail(
+    o: &intuicam_cam::Operation,
+    t: &MetricThread,
+    before: &MultiPolygon<f64>,
+    after: &MultiPolygon<f64>,
+    wp: &intuicam_cam::workpiece::Workpiece,
+) -> Scene {
+    let c = o.thread.expect("threading cycle");
+    let crest = t.cut_diameters().0 / 2.0;
+    let root = c.root_r() - o.nose_radius;
+    let mut s = Scene::new(&format!(
+        "{} · {} with {}: {} passes, {} spring pass, compound {}°, depth h3 {:.3} mm",
+        t,
+        o.kind.label(),
+        o.tool_name,
+        c.depths().len() - c.spring_passes as usize,
+        c.spring_passes,
+        c.compound_deg,
+        c.depth
+    ))
+    .view(c.z_end - 3.0, c.z_start + 10.0, root - 2.5, crest + 4.0);
+    s.region(before, STOCK, "#888", 0.6, true);
+    s.region(after, "#aab4c0", "#666", 0.0, false);
+    s.region(&wp.part(), PART, "#1d3557", 0.85, true);
+    s.toolpath(&o.path, FEED, RAPID);
+    // the thread's flanks: 60° Vs at the pitch from the end of the run-out forward
+    let (p, h) = (c.pitch, crest - root);
+    let half = h * 30f64.to_radians().tan();
+    let mut teeth = Vec::new();
+    let mut z = c.z_end + half;
+    let front = 0.0; // work zero on the finished front face (ISO 841)
+    while z + half < front {
+        teeth.extend([
+            Zr::new(z - half, crest),
+            Zr::new(z, root),
+            Zr::new(z + half, crest),
+        ]);
+        if z + p - half > z + half {
+            teeth.push(Zr::new(z + p - half, crest));
+        }
+        z += p;
+    }
+    s.line(&teeth, "#ffffff", 1.4, false);
+    s.label(
+        Zr::new(c.z_start, c.crest_r + 0.4),
+        "start, 3 P before the part",
+        "#333",
+    );
+    s.label(Zr::new(c.z_end, root - 0.8), "end in the undercut", "#333");
+    s.legend(FEED, "synchronised feed (G32 / G33)")
+        .legend(RAPID, "rapid")
+        .legend("#ffffff", "basic profile, ISO 68-1");
+    s
 }

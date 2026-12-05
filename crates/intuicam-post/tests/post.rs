@@ -32,6 +32,7 @@ fn sample(machine: &MachineProfile) -> Plan {
         machine,
         tools: &ToolLibrary::default_lathe(),
         quality: Quality::default(),
+        threads: &[],
     })
     .expect("plan")
 }

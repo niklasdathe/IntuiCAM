@@ -19,4 +19,4 @@ pub mod workpiece;
 
 pub use path::{Move, MoveKind, Spindle, Toolpath};
 pub use plan::{plan, Operation, OperationKind, Plan, PlanError, PlanRequest};
-pub use thread::ThreadCycle;
+pub use thread::{ThreadCycle, ThreadRequest};
