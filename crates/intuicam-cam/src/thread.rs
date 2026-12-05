@@ -92,15 +92,21 @@ pub fn place(req: &ThreadRequest, features: &[Feature]) -> Result<Placement, Str
     }
     let lo = t.diameter - t.pitch / 4.0 - NEAR;
     let hi = t.diameter + NEAR;
-    let cyl = features
+    let matching: Vec<&Feature> = features
         .iter()
         .filter(|f| f.kind == FeatureKind::Diameter && f.side == Side::Outer)
         .filter(|f| (lo..=hi).contains(&f.d_front))
-        .min_by(|a, b| {
-            ((a.d_front - t.diameter).abs(), -a.z_front)
-                .partial_cmp(&((b.d_front - t.diameter).abs(), -b.z_front))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })
+        .collect();
+    // diameters within NEAR of the closest are equal: rounding must not pick among them
+    let off = |f: &Feature| (f.d_front - t.diameter).abs();
+    let best = matching
+        .iter()
+        .map(|f| off(f))
+        .fold(f64::INFINITY, f64::min);
+    let cyl = matching
+        .into_iter()
+        .filter(|f| off(f) <= best + NEAR)
+        .max_by(|a, b| a.z_front.total_cmp(&b.z_front))
         .ok_or_else(|| format!("{t}: the part has no Ø{:.3} cylinder to thread", t.diameter))?;
     let outer = || features.iter().filter(|f| f.side == Side::Outer);
     let front = outer()
@@ -319,6 +325,40 @@ impl ThreadCycle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cylinder(d: f64, z_front: f64, z_back: f64) -> Feature {
+        Feature {
+            kind: FeatureKind::Diameter,
+            side: Side::Outer,
+            z_front,
+            z_back,
+            d_front: d,
+            d_back: d,
+            depth: 0.0,
+            profile: vec![Zr::new(z_front, d / 2.0), Zr::new(z_back, d / 2.0)],
+        }
+    }
+
+    #[test]
+    fn equal_cylinders_give_the_frontmost_whatever_the_rounding() {
+        // Regression (no outside reference): two Ø20 cylinders a groove apart, whose
+        // diameters differ in the last bits as tessellation leaves them; the thread goes
+        // on the front one, the one a tool can run onto, either way round.
+        let req = ThreadRequest {
+            thread: MetricThread::new(20.0, 1.5, false),
+            length: None,
+        };
+        for e in [1e-12, -1e-12] {
+            let f = [
+                cylinder(20.0 + 2.0 * e, -1.0, -21.0),
+                cylinder(20.0 - e, -24.0, -30.0),
+            ];
+            assert_eq!(place(&req, &f).unwrap().back, -21.0, "{e}");
+        }
+        // a cylinder clearly closer to the nominal diameter still wins
+        let f = [cylinder(19.8, -1.0, -21.0), cylinder(20.0, -24.0, -30.0)];
+        assert_eq!(place(&req, &f).unwrap().back, -30.0);
+    }
 
     // Reference: the constant-area law (R 2) makes pass n end at J·√n; with J = K/√n the
     // n-th constant-area pass reaches the full depth, so the cycle has n passes then the

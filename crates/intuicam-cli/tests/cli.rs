@@ -127,5 +127,5 @@ fn threads_are_cut_as_requested() {
         .output()
         .unwrap();
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("thread '20x1.5'"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--thread: '20x1.5' is not"));
 }

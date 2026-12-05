@@ -1,0 +1,6 @@
+{
+  "entry": "linuxcnc",
+  "description": "An M20x1.5 thread on the shaft's Ø20, running out in its groove.",
+  "design": "collar_shaft.sc",
+  "params": {"threads": "M20x1.5"}
+}

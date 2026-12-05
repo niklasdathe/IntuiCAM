@@ -11,9 +11,9 @@
 use intuicam_geom::mesh::TriMesh;
 use intuicam_geom::DVec3;
 use intuicam_post::Dialect;
-use intuicam_project::{Job, Settings};
+use intuicam_project::{Job, Settings, ThreadRequest};
 use intuicam_tooling::tolerance::GeneralTolerance;
-use intuicam_tooling::{builtin_material, MachineProfile};
+use intuicam_tooling::{builtin_material, MachineProfile, MetricThread};
 use serde::Deserialize;
 
 #[cfg(target_arch = "wasm32")]
@@ -49,6 +49,9 @@ pub struct Options {
     pub stock_diameter: f64,
     /// Chord tolerance of the mesh SolidCraft hands over (mm).
     pub mesh_tolerance: f64,
+    /// External metric threads to cut, as ISO 965-1 designations separated by commas
+    /// (`M20x1.5, M30`); empty: none.
+    pub threads: String,
 }
 
 impl Default for Options {
@@ -63,6 +66,7 @@ impl Default for Options {
             flip: false,
             stock_diameter: 0.0,
             mesh_tolerance: 0.01,
+            threads: String::new(),
         }
     }
 }
@@ -140,6 +144,19 @@ pub fn settings(options: &Options, dialect: Dialect) -> Result<Settings, ExportE
     s.analysis.flip = options.flip;
     if options.stock_diameter > 0.0 {
         s.analysis.stock.diameter = Some(options.stock_diameter);
+    }
+    for t in options
+        .threads
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
+        let thread = MetricThread::parse(t, false)
+            .map_err(|e| ExportError::Invalid("threads", e.to_string()))?;
+        s.threads.push(ThreadRequest {
+            thread,
+            length: None,
+        });
     }
     Ok(s)
 }

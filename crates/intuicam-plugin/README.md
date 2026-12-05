@@ -3,7 +3,7 @@
 IntuiCAM inside [SolidCraft](https://github.com/tangency-labs/solidcraft): an exporter plugin
 that writes a lathe program for a turned body of the open design. **File › Export › Lathe
 program, Fanuc (.nc)** or **LinuxCNC (.ngc)** shows a form (material, machine, roughness Ra,
-ISO 2768-1 class, bar diameter), then saves the program.
+ISO 2768-1 class, bar diameter, metric threads such as `M20x1.5`), then saves the program.
 
 The plugin reads the body with SolidCraft's read-only `model.mesh` command and runs the same
 pipeline as the IntuiCAM app and CLI (`intuicam-project`'s `Job`). It reaches no files: the
@@ -36,8 +36,10 @@ Checked against SolidCraft 0.55 (`solidcraft-cli` built from source):
 
 - `plugin check`: no problems. The limits stay within SolidCraft's default ceilings
   (128 MiB, 30 s guest time), so installing asks for nothing extra.
-- `plugin test --require-cases`: 4 of 4 cases pass (both slots on the sample part, an empty
-  design, a bad option).
+- `plugin test --require-cases`: 6 of 6 cases pass (both slots on the sample part, an
+  M20x1.5 thread, an empty design, a bad option, a bad thread designation).
+- With `threads: "M20x1.5"`, the program SolidCraft exports has the same 7 G33 passes as the
+  native export.
 - The program exported from SolidCraft equals `intuicam plan` on the same STEP file up to
   tessellation: SolidCraft meshes the B-rep itself, so a few coordinates differ by 0.001 mm
   and one collinear point on a straight cut is extra or missing. The program name is the
