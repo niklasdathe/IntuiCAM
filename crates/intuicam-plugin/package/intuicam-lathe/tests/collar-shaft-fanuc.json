@@ -1,0 +1,5 @@
+{
+  "entry": "fanuc",
+  "description": "The sample part (assets/models/collar_shaft.step, imported into SolidCraft) exports as a Fanuc program.",
+  "design": "collar_shaft.sc"
+}

@@ -61,9 +61,9 @@ opt-level = 2
 opt-level = 3
 lto = "thin"
 
-# Size-optimised profile for the WebAssembly build (used by Trunk).
+# Size-optimised profile for the WebAssembly build (used by Trunk). Thin LTO and the default
+# codegen units: fat LTO with one unit needs over 8 GB to compile solidcore-kernel.
 [profile.wasm-release]
 inherits = "release"
 opt-level = "s"
-lto = true
-codegen-units = 1
+lto = "thin"

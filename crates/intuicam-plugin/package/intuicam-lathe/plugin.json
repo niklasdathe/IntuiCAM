@@ -186,8 +186,8 @@
     ],
     "limits": {
       "fuel": 100000000000,
-      "memory_mib": 256,
-      "deadline_ms": 120000
+      "memory_mib": 128,
+      "deadline_ms": 30000
     }
   }
 }

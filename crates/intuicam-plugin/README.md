@@ -31,3 +31,16 @@ SolidCraft's `crates/craft-plugin/wit/plugin.wit`.
   manifest's form matches the options).
 - `tests/` in the package: SolidCraft's own `plugin test` runs the component on real designs
   through `file.export`.
+
+Checked against SolidCraft 0.55 (`solidcraft-cli` built from source):
+
+- `plugin check`: no problems. The limits stay within SolidCraft's default ceilings
+  (128 MiB, 30 s guest time), so installing asks for nothing extra.
+- `plugin test --require-cases`: 4 of 4 cases pass (both slots on the sample part, an empty
+  design, a bad option).
+- The program exported from SolidCraft equals `intuicam plan` on the same STEP file up to
+  tessellation: SolidCraft meshes the B-rep itself, so a few coordinates differ by 0.001 mm
+  and one collinear point on a straight cut is extra or missing. The program name is the
+  body's name (`COLLAR SHAFT`) instead of the file's (`COLLAR_SHAFT`).
+- Its LinuxCNC program runs through LinuxCNC's own interpreter (`rs274`) without error, to
+  `PROGRAM_END`.

@@ -25,7 +25,14 @@ cargo run --release -p intuicam-cli -- plan part.step --machine bench-linuxcnc -
 
 # the web app (needs `cargo install trunk`)
 cd crates/intuicam-app && trunk serve --release
+
+# the SolidCraft plugin (needs `cargo install wasm-tools`)
+crates/intuicam-plugin/build-package.sh
 ```
+
+In [SolidCraft](https://github.com/tangency-labs/solidcraft), the plugin adds **File › Export ›
+Lathe program** (Fanuc `.nc`, LinuxCNC `.ngc`) for a turned body of the open design; see
+[`crates/intuicam-plugin`](crates/intuicam-plugin/README.md).
 
 ## How it is built
 
@@ -33,7 +40,7 @@ cd crates/intuicam-app && trunk serve --release
           ┌──────────── front ends (thin) ─────────────┐
           │ intuicam-app (egui, desktop + web)         │
           │ intuicam-cli                               │
-          │ SolidCraft plugin (planned)                │
+          │ intuicam-plugin (SolidCraft exporter)      │
           └──────────────────┬─────────────────────────┘
                              │
 intuicam-io ── STEP via solidcore-step/-tess/-ops, STL

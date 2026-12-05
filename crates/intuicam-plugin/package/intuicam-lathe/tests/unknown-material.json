@@ -1,0 +1,7 @@
+{
+  "entry": "fanuc",
+  "description": "An option the form would not offer is refused and names its field.",
+  "design": "collar_shaft.sc",
+  "params": {"material": "unobtainium"},
+  "expect": {"error": "invalid_input", "message": "material"}
+}
