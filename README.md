@@ -68,7 +68,8 @@ Each test is anchored to an outside reference: a standard, a closed-form result,
 working implementation, or trusted published data. Examples:
 
 - G-code is run through **LinuxCNC's own interpreter**, and every commanded position is
-  compared with the plan.
+  compared with the plan, arcs (G02/G03) included: their centre and direction as
+  LinuxCNC reads them must follow the planned path within 3 µm.
 - Roughing is compared with **LinuxCNC's G71 cycle** on the same profile, and threading
   passes with its **G76 cycle**, move for move.
 - Threads follow **ISO 68-1, ISO 261, ISO 965-1 and DIN 13-1**: the crest is turned to

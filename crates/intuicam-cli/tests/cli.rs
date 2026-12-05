@@ -169,3 +169,33 @@ fn internal_threads_are_cut_as_requested() {
     assert_eq!(std::fs::read_to_string(&nc).unwrap(), program);
     assert_eq!(program.lines().filter(|l| l.starts_with("G76")).count(), 1);
 }
+
+#[test]
+fn arcs_can_be_turned_off() {
+    // the arcs themselves are checked against LinuxCNC in intuicam-post/tests/post.rs
+    let step = root().join("assets/models/collar_shaft.step");
+    let run = |extra: &[&str], out: &str| {
+        let nc = out_dir().join(out);
+        let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+            .args(["plan", step.to_str().unwrap()])
+            .args(extra)
+            .arg("-o")
+            .arg(&nc)
+            .output()
+            .unwrap();
+        (o, std::fs::read_to_string(&nc).unwrap_or_default())
+    };
+    let arcs = |t: &str| {
+        t.lines()
+            .filter(|l| l.starts_with("G02") || l.starts_with("G03"))
+            .count()
+    };
+    let (o, with) = run(&[], "arcs.nc");
+    assert!(o.status.success() && arcs(&with) > 0);
+    let (o, without) = run(&["--arc-tolerance", "0"], "lines.nc");
+    assert!(o.status.success() && arcs(&without) == 0);
+    assert!(without.lines().count() > with.lines().count());
+    let (o, _) = run(&["--arc-tolerance=-1"], "bad.nc");
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("--arc-tolerance"));
+}

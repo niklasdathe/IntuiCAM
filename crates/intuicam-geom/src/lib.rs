@@ -3,6 +3,7 @@
 //! Kernel-independent geometry shared by every IntuiCAM crate:
 //!
 //! - [`Aabb`]: axis-aligned bounding boxes,
+//! - [`arc_fit`]: circular arcs fitted to polylines (for `G02`/`G03` output),
 //! - [`Frame`]: rigid placements (origin + orthonormal axes),
 //! - [`TriMesh`]: indexed triangle meshes used for display and analysis,
 //! - [`lathe`]: the 2D half-plane (`z`, `r`) world in which turning happens,
@@ -12,6 +13,7 @@
 //! happens only at the GPU boundary.
 
 pub mod aabb;
+pub mod arc_fit;
 pub mod frame;
 pub mod lathe;
 pub mod mesh;

@@ -19,9 +19,17 @@
 //! centre path is already offset from the part, translating it by a constant is exact
 //! on tapers and radii: no `G41`/`G42` is needed.
 //!
+//! Runs of feed moves that lie on a circle within [`PostOptions::arc_tolerance`] are
+//! written as one circular interpolation (ISO 6983-1 `G02` clockwise / `G03`
+//! counter-clockwise in the ZX plane seen from +Y, i.e. with Z to the right and X up),
+//! with the centre as incremental, radius-valued `I` and `K` from the start point
+//! (LinuxCNC reads `I` unscaled in `G7`, `read_i` in its interpreter; Fanuc lathes take
+//! `I` as a radius per their operator's manuals, **unverified**).
+//!
 //! The crate does no I/O: it returns text.
 
 use intuicam_cam::{MoveKind, Operation, OperationKind, Plan, Spindle, Toolpath};
+use intuicam_geom::arc_fit::{fit_arcs, Arc, Piece};
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::MachineProfile;
 use serde::{Deserialize, Serialize};
@@ -79,7 +87,20 @@ pub struct PostOptions {
     /// and is not written.
     #[serde(default)]
     pub linuxcnc_g76: bool,
+    /// Largest distance (mm) between a written arc and the planned feed moves it
+    /// replaces; 0 writes every move as a line. The default, 3 µm, takes in the 2 µm
+    /// chord of meshed STEP surfaces and the 0.5 µm tool polygons of the planner.
+    #[serde(default = "default_arc_tolerance")]
+    pub arc_tolerance: f64,
 }
+
+fn default_arc_tolerance() -> f64 {
+    0.003
+}
+
+/// Shortest chord (mm) of a written arc: far above the 1 µm resolution of the words, so
+/// that rounding never turns an arc into a full circle.
+const MIN_ARC_CHORD: f64 = 0.01;
 
 impl Default for PostOptions {
     fn default() -> Self {
@@ -92,6 +113,7 @@ impl Default for PostOptions {
             decimals: 3,
             programmed_point: ProgrammedPoint::ImaginaryTip,
             linuxcnc_g76: false,
+            arc_tolerance: default_arc_tolerance(),
         }
     }
 }
@@ -342,6 +364,32 @@ impl Writer<'_> {
         self.line(&words.join(" "));
     }
 
+    /// Circular interpolation along `a` (programmed points) at `feed`: `G02`/`G03` with
+    /// both end words and the centre offsets `I` (radius) and `K` from the start as
+    /// written, so that the control's start and end radii agree to the rounding.
+    fn arc(&mut self, a: &Arc, feed: f64) {
+        let d = self.opts.decimals;
+        let g = if a.ccw { 3u8 } else { 2 };
+        let mut words = Vec::new();
+        if self.motion != Some(g) {
+            words.push(format!("G0{g}"));
+        }
+        let q = 10f64.powi(i32::try_from(d).unwrap_or(3));
+        let s = self.pos.unwrap_or(a.start);
+        let (sz, sr) = ((s.z * q).round() / q, (2.0 * s.r * q).round() / q / 2.0);
+        words.push(format!("X{}", format_number(2.0 * a.end.r, d)));
+        words.push(format!("Z{}", format_number(a.end.z, d)));
+        words.push(format!("I{}", format_number(a.centre.r - sr, d)));
+        words.push(format!("K{}", format_number(a.centre.z - sz, d)));
+        if self.feed.is_none_or(|old| (old - feed).abs() > 1e-9) {
+            words.push(format!("F{}", format_number(feed, 4)));
+            self.feed = Some(feed);
+        }
+        self.motion = Some(g);
+        self.pos = Some(a.end);
+        self.line(&words.join(" "));
+    }
+
     /// A LinuxCNC `G76` threading cycle from the current position (the drive line), in
     /// diameter mode, ending at the programmed `z_end` (LinuxCNC G-code reference, G76).
     /// The machine ends where the cycle's last pass leaves it; G76 is not modal there,
@@ -493,21 +541,46 @@ pub fn post(
             .thread
             .filter(|_| dialect == Dialect::LinuxCnc && opts.linuxcnc_g76)
             .and_then(|c| cycle_span(&op.path, &c).map(|span| (c, span)));
+        let moves = &op.path.moves;
+        let cycle_start = cycle.map_or(usize::MAX, |(_, (first, _))| first);
+        let mut from = op.path.start;
         let mut k = 0;
-        while k < op.path.moves.len() {
-            if let Some((c, (first, n))) = cycle.filter(|(_, (first, _))| *first == k) {
+        while k < moves.len() {
+            if let Some((c, (first, n))) = cycle.filter(|_| k == cycle_start) {
                 w.g76(&c, control_point(op, Zr::new(c.z_end, c.drive_r), point).z);
-                w.pos = Some(control_point(op, op.path.moves[first + n - 1].to, point));
+                from = moves[first + n - 1].to;
+                w.pos = Some(control_point(op, from, point));
                 k += n;
                 continue;
             }
-            let m = &op.path.moves[k];
+            let m = &moves[k];
+            if let (MoveKind::Feed { feed }, true) = (m.kind, opts.arc_tolerance > 0.0) {
+                // the run of feed moves at this feed, written as lines and arcs
+                let mut e = k + 1;
+                while e < moves.len() && e != cycle_start && moves[e].kind == m.kind {
+                    e += 1;
+                }
+                let points: Vec<Zr> = std::iter::once(from)
+                    .chain(moves[k..e].iter().map(|m| m.to))
+                    .map(|c| control_point(op, c, point))
+                    .collect();
+                for piece in fit_arcs(&points, opts.arc_tolerance, MIN_ARC_CHORD) {
+                    match piece {
+                        Piece::Line(p) => w.motion(1, p, Some(feed)),
+                        Piece::Arc(a) => w.arc(&a, feed),
+                    }
+                }
+                from = moves[e - 1].to;
+                k = e;
+                continue;
+            }
             let p = control_point(op, m.to, point);
             match m.kind {
                 MoveKind::Rapid => w.motion(0, p, None),
                 MoveKind::Feed { feed } => w.motion(1, p, Some(feed)),
                 MoveKind::Thread { lead } => w.thread(p, lead),
             }
+            from = m.to;
             k += 1;
         }
         if machine.coolant {
