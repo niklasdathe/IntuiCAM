@@ -17,6 +17,8 @@ use intuicam_analysis::{analyze, AnalysisError, AnalysisOptions, PartAnalysis};
 use intuicam_cam::{plan, Finding, Plan, PlanError, PlanRequest};
 pub use intuicam_cam::{FitRequest, ThreadRequest};
 use intuicam_geom::mesh::TriMesh;
+pub use intuicam_nc::CheckReport;
+use intuicam_nc::ToolTableEntry;
 use intuicam_post::{post_with_notes, Dialect, PostOptions, Program};
 use intuicam_tooling::{builtin_material, MachineProfile, Material, Quality, ToolLibrary};
 use serde::{Deserialize, Serialize};
@@ -94,7 +96,8 @@ pub enum JobError {
     /// The part could not be planned.
     #[error(transparent)]
     Plan(#[from] PlanError),
-    /// The program is not released: the simulation found what the findings say.
+    /// The program is not released: the simulation of the plan, or of the program read
+    /// back, found what the findings say.
     #[error("the program is not released, the simulation found: {}", list(.0))]
     NotReleased(Vec<Finding>),
 }
@@ -117,6 +120,65 @@ pub fn release(plan: &Plan, release_unverified: bool) -> Result<(), JobError> {
     } else {
         Err(JobError::NotReleased(critical))
     }
+}
+
+/// Posts `plan`, reads the program back and simulates it, and releases it only when
+/// neither the plan nor the program read back has a critical finding, unless
+/// `release_unverified` says to write it anyway. A program released that way names
+/// every finding in its header and stops with `M00` before its first move.
+///
+/// # Errors
+///
+/// [`JobError::NotReleased`] with the critical findings of the plan or, when the plan
+/// is clean, of the program read back.
+pub fn post_checked(
+    plan: &Plan,
+    machine: &MachineProfile,
+    dialect: Dialect,
+    opts: &PostOptions,
+    notes: &[String],
+    release_unverified: bool,
+) -> Result<(Program, CheckReport), JobError> {
+    release(plan, release_unverified)?;
+    let program = post_with_notes(plan, machine, dialect, opts, notes);
+    let readback = read_back(plan, &program, machine, opts.deviation());
+    if !readback.findings.iter().any(Finding::is_critical) {
+        return Ok((program, readback));
+    }
+    // The program as written is unsafe though the plan was not: refuse it, or post it
+    // again with the findings so that its header names them and it stops first.
+    let mut flagged = plan.clone();
+    flagged.warnings.extend(readback.findings.iter().cloned());
+    release(&flagged, release_unverified)?;
+    let program = post_with_notes(&flagged, machine, dialect, opts, notes);
+    Ok((program, readback))
+}
+
+/// Reads `program` back with the independent reader and simulates what it read
+/// against the plan's stock and part.
+#[must_use]
+/// `deviation` is how far the post may stand off the plan by design
+/// ([`PostOptions::deviation`]).
+pub fn read_back(
+    plan: &Plan,
+    program: &Program,
+    machine: &MachineProfile,
+    deviation: f64,
+) -> CheckReport {
+    let dialect = match program.dialect {
+        Dialect::Fanuc => intuicam_nc::Dialect::Fanuc,
+        Dialect::LinuxCnc => intuicam_nc::Dialect::LinuxCnc,
+    };
+    let table: Vec<ToolTableEntry> = program
+        .tools
+        .iter()
+        .map(|t| ToolTableEntry {
+            number: t.number,
+            nose_radius: t.nose_radius,
+            orientation: t.orientation,
+        })
+        .collect();
+    intuicam_nc::check(plan, &program.text, dialect, machine, &table, deviation)
 }
 
 fn list(findings: &[Finding]) -> String {
@@ -145,6 +207,13 @@ type PlanKey = (
 );
 type PostKey = (Dialect, PostOptions, MachineProfile, bool);
 
+/// A posted program and what reading it back found.
+#[derive(Debug, Clone)]
+struct Posted {
+    program: Program,
+    readback: CheckReport,
+}
+
 /// How many times each stage ran (for front ends that show progress, and for tests).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Runs {
@@ -165,7 +234,7 @@ pub struct Job {
     part: Option<TriMesh>,
     analysis: Option<Cached<AnalysisKey, PartAnalysis>>,
     plan: Option<Cached<PlanKey, Plan>>,
-    program: Option<Cached<PostKey, Program>>,
+    program: Option<Cached<PostKey, Posted>>,
     runs: Runs,
 }
 
@@ -280,13 +349,29 @@ impl Job {
     }
 
     /// The G-code program, re-posted if the plan, the dialect or the post options
-    /// changed.
+    /// changed. Every program is read back by an independent reader and simulated
+    /// before it is returned ([`post_checked`]).
     ///
     /// # Errors
     ///
-    /// Those of [`Job::plan`], and [`JobError::NotReleased`] when the simulation found
-    /// something critical and [`Settings::release_unverified`] is off.
+    /// Those of [`Job::plan`], and [`JobError::NotReleased`] when the simulation of the
+    /// plan or of the program read back found something critical and
+    /// [`Settings::release_unverified`] is off.
     pub fn program(&mut self) -> Result<&Program, JobError> {
+        self.posted().map(|p| &p.program)
+    }
+
+    /// What reading the posted program back and simulating it found: the program as
+    /// written, not the plan it came from (see [`intuicam_nc::check`]).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Job::program`].
+    pub fn readback(&mut self) -> Result<&CheckReport, JobError> {
+        self.posted().map(|p| &p.readback)
+    }
+
+    fn posted(&mut self) -> Result<&Posted, JobError> {
         self.plan()?;
         let key = (
             self.settings.dialect(),
@@ -307,8 +392,8 @@ impl Job {
                 .map(|a| a.warnings.clone())
                 .unwrap_or_default();
             self.runs.post += 1;
-            let value =
-                release(p, key.3).map(|()| post_with_notes(p, &key.2, key.0, &key.1, &notes));
+            let value = post_checked(p, &key.2, key.0, &key.1, &notes, key.3)
+                .map(|(program, readback)| Posted { program, readback });
             self.program = Some(Cached { key, value });
         }
         self.program

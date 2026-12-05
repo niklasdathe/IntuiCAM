@@ -27,7 +27,7 @@ pub mod tool;
 pub use cutting::{recommend, CuttingData, CuttingRequest, OperationClass, Quality};
 pub use fits::ToleranceClass;
 pub use library::ToolLibrary;
-pub use machine::MachineProfile;
+pub use machine::{IndexAxis, MachineProfile, ToolChanger, Travel};
 pub use material::{
     builtin_material, builtin_materials, material_group, IsoGroup, Material, MaterialGroup,
     MATERIAL_GROUPS,

@@ -13,6 +13,7 @@ intuicam-analysis.workspace = true
 intuicam-tooling.workspace = true
 intuicam-cam.workspace = true
 intuicam-post.workspace = true
+intuicam-nc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

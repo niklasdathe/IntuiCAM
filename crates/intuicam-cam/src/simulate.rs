@@ -67,7 +67,7 @@ pub struct Verification {
 /// How deep `region` (inside `part`) reaches: the largest distance of its corners from
 /// the part's boundary. The region is a union of slivers cut by straight sweeps, whose
 /// deepest points are corners.
-fn depth_into(region: &MultiPolygon<f64>, part: &MultiPolygon<f64>) -> f64 {
+pub fn depth_into(region: &MultiPolygon<f64>, part: &MultiPolygon<f64>) -> f64 {
     let rings: Vec<Vec<Zr>> = part
         .0
         .iter()

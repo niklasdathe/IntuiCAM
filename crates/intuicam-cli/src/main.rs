@@ -120,7 +120,13 @@ fn main() -> ExitCode {
         }
         Command::Machines => {
             for m in MachineProfile::builtin() {
-                println!("{:<16} {}  (post: {})", m.id, m.name, m.post);
+                println!(
+                    "{:<20} {}  ({}, post: {})",
+                    m.id,
+                    m.name,
+                    m.tool_changer.label(),
+                    m.post
+                );
             }
             Ok(())
         }
@@ -296,6 +302,16 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
     }
 
     let program = job.program().map_err(|e| e.to_string())?.clone();
+    let readback = job.readback().map_err(|e| e.to_string())?;
+    if readback.findings.is_empty() {
+        println!(
+            "program read back and simulated: {} motions, clean",
+            readback.motions
+        );
+    }
+    for f in &readback.findings {
+        println!("{:<10} {f}", f.severity.label().to_lowercase());
+    }
     if let Some(out) = &a.output {
         write(out, &program.text)?;
         println!(

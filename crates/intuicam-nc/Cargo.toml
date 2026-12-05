@@ -1,0 +1,20 @@
+[package]
+name = "intuicam-nc"
+description = "Reads lathe G-code back (ISO 6983, Fanuc and LinuxCNC dialects) and checks it against the plan it was written from."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+intuicam-geom.workspace = true
+intuicam-cam.workspace = true
+intuicam-tooling.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+geo.workspace = true
+
+[dev-dependencies]
+intuicam-analysis.workspace = true
+intuicam-post.workspace = true

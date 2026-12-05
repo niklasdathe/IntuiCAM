@@ -1,0 +1,20 @@
+//! # intuicam-nc
+//!
+//! Reads a posted lathe program back and checks it against the plan it was written
+//! from, so that what is released is the program, not only the plan.
+//!
+//! * [`read`] is a strict reader of two-axis lathe G-code (ISO 6983-1, LinuxCNC and
+//!   Fanuc dialects), written independently of the post-processor and compared, motion
+//!   for motion, with LinuxCNC's own interpreter in the tests.
+//! * [`check`] simulates the motions it reads against the plan's bar and part and
+//!   reports what blocks release: gouges, rapids through material, cutting with the
+//!   spindle stopped, a speed above the machine's, constant surface speed without a
+//!   clamp, a thread lead that differs from the plan.
+//!
+//! No I/O; the crate builds for `wasm32-unknown-unknown`.
+
+pub mod check;
+pub mod read;
+
+pub use check::{check, CheckReport, ToolTableEntry};
+pub use read::{read, Dialect, Motion, MotionKind, NcProgram, ReadError};

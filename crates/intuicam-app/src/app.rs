@@ -194,6 +194,7 @@ impl IntuiCamApp {
                     }
                 }
             });
+        tool_changer_ui(ui, &mut s.machine.tool_changer);
         ui.label("Tools");
         egui::ComboBox::from_id_salt("tools")
             .selected_text(s.tools.name.clone())
@@ -571,6 +572,26 @@ impl IntuiCamApp {
                     Ok(p) => p.text.clone(),
                     Err(e) => e.to_string(),
                 };
+                if let Ok(r) = self.job.readback() {
+                    if r.findings.is_empty() {
+                        ui.colored_label(
+                            Color32::from_rgb(40, 140, 60),
+                            format!(
+                                "Read back and simulated: {} motions, no problems",
+                                r.motions
+                            ),
+                        );
+                    }
+                    for f in &r.findings {
+                        let colour = if f.is_critical() {
+                            Color32::from_rgb(200, 30, 30)
+                        } else {
+                            Color32::from_rgb(190, 120, 0)
+                        };
+                        ui.colored_label(colour, format!("{}: {f}", f.severity.label()));
+                    }
+                    ui.separator();
+                }
                 egui::ScrollArea::both().show(ui, |ui| {
                     ui.add(egui::Label::new(RichText::new(text).monospace()).selectable(true));
                 });
@@ -720,4 +741,43 @@ fn save_text(file: &str, text: &str) {
     }
     #[cfg(target_arch = "wasm32")]
     crate::web::download(file, text);
+}
+
+/// The tool changer: a turret (the standard), a toolpost changed by hand, or a gang
+/// plate, and how many tools it holds.
+fn tool_changer_ui(ui: &mut Ui, tc: &mut intuicam_tooling::ToolChanger) {
+    use intuicam_tooling::{IndexAxis, ToolChanger};
+    const KINDS: [&str; 3] = ["Turret", "Toolpost (manual change)", "Gang plate"];
+    let mut kind = match tc {
+        ToolChanger::Turret { .. } => 0,
+        ToolChanger::Toolpost { .. } => 1,
+        ToolChanger::Gang { .. } => 2,
+    };
+    let mut n = tc.stations();
+    ui.label("Tool changer");
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt("tool_changer")
+            .selected_text(KINDS[kind])
+            .show_ui(ui, |ui| {
+                for (i, k) in KINDS.iter().enumerate() {
+                    ui.selectable_value(&mut kind, i, *k);
+                }
+            });
+        ui.add(egui::DragValue::new(&mut n).range(1..=24).suffix(" tools"));
+    });
+    let axis = match tc {
+        ToolChanger::Turret { index_axis, .. } => *index_axis,
+        _ => IndexAxis::Perpendicular,
+    };
+    let new = match kind {
+        0 => ToolChanger::Turret {
+            stations: n,
+            index_axis: axis,
+        },
+        1 => ToolChanger::Toolpost { positions: n },
+        _ => ToolChanger::Gang { slots: n },
+    };
+    if new != *tc {
+        *tc = new;
+    }
 }

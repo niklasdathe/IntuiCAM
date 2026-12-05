@@ -334,3 +334,70 @@ fn a_cut_into_the_part_is_critical() {
     let own: Vec<_> = cuts[..cuts.len() - 1].to_vec();
     assert!(simulation_findings(&p.simulate(&own), "test").is_empty());
 }
+
+/// No outside reference: a regression test of the tool-changer findings, counted by
+/// hand from the plan's own operations.
+#[test]
+fn the_tool_changer_limits_the_plan() {
+    use intuicam_cam::plan::tool_changer_findings;
+    use intuicam_cam::Severity;
+    use intuicam_tooling::ToolChanger;
+
+    let p = sample_plan(Quality::default());
+    let mut tools: Vec<u32> = p.operations.iter().map(|o| o.tool_number).collect();
+    tools.sort_unstable();
+    tools.dedup();
+    let n = u32::try_from(tools.len()).unwrap();
+    let max = *tools.last().unwrap();
+    let roomy = ToolChanger::Turret {
+        stations: max.max(n),
+        index_axis: intuicam_tooling::IndexAxis::Perpendicular,
+    };
+    assert!(tool_changer_findings(&p.operations, &roomy).is_empty());
+    let small = ToolChanger::Turret {
+        stations: n - 1,
+        index_axis: intuicam_tooling::IndexAxis::Perpendicular,
+    };
+    let f = tool_changer_findings(&p.operations, &small);
+    assert!(
+        f.iter()
+            .any(|f| f.severity == Severity::Incomplete && f.contains(&format!("uses {n} tools"))),
+        "{f:?}"
+    );
+    let changes = 1 + p
+        .operations
+        .windows(2)
+        .filter(|w| w[0].tool_number != w[1].tool_number)
+        .count();
+    let f = tool_changer_findings(&p.operations, &ToolChanger::Toolpost { positions: 1 });
+    assert!(
+        f.iter()
+            .any(|f| f.severity == Severity::Info && f.contains(&format!("{changes} times"))),
+        "{f:?}"
+    );
+}
+
+/// The Haas chuck placed on a bar: its jaws grip the bar's radius and reach 18 mm above
+/// it between 5 and 13.95 mm behind their face, 10.06 mm over their front 4 mm; its
+/// body reaches Ø66.55 behind that.
+/// Reference: closed form of the placement (z shifted to the jaw face, r shifted to the
+/// bar's radius); the outline itself is the radial projection of Haas's model
+/// (`tests/reference/SOURCE.md`).
+#[test]
+fn the_chuck_grips_the_bar() {
+    use geo::{Contains, Point};
+    use intuicam_tooling::MachineProfile;
+
+    let mut wp = sample_plan(Quality::default()).workpiece;
+    wp.place_chuck(&MachineProfile::haas_desktop_lathe().chuck);
+    let (z0, r0) = (wp.chuck_face, wp.stock_radius);
+    let kept = wp.protected(0.0);
+    let inside = |z: f64, r: f64| kept.contains(&Point::new(z, r));
+    assert!(inside(z0 - 8.0, r0 + 17.9));
+    assert!(!inside(z0 - 8.0, r0 + 18.1));
+    assert!(inside(z0 - 2.0, r0 + 10.0));
+    assert!(!inside(z0 - 2.0, r0 + 10.2));
+    assert!(!inside(z0 + 0.1, r0 + 5.0));
+    assert!(inside(z0 - 20.0, 33.2));
+    assert!(!inside(z0 - 20.0, 33.35));
+}

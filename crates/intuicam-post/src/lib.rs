@@ -102,6 +102,17 @@ fn default_arc_tolerance() -> f64 {
 /// that rounding never turns an arc into a full circle.
 const MIN_ARC_CHORD: f64 = 0.01;
 
+impl PostOptions {
+    /// Largest distance (mm) the written program may stand from the planned moves by
+    /// design: the arc tolerance plus half the last written decimal (rounding). The
+    /// readback judges what the program cuts beyond the plan against this.
+    #[must_use]
+    pub fn deviation(&self) -> f64 {
+        let decimals = i32::try_from(self.decimals.min(9)).unwrap_or(9);
+        self.arc_tolerance + 0.5 * 10f64.powi(-decimals)
+    }
+}
+
 impl Default for PostOptions {
     fn default() -> Self {
         Self {
@@ -537,6 +548,16 @@ pub fn post_with_notes(
                 format_number(op.nose_radius, 3),
                 o
             ));
+            if !machine.tool_changer.automatic() {
+                // a toolpost changed by hand: stop the spindle and the program for the
+                // operator (ISO 6983-1 M05, M00); the next block starts it again
+                w.line("M05");
+                w.comment(&format!(
+                    "LOAD T{} {} BY HAND, THEN CYCLE START",
+                    op.tool_number, op.tool_name
+                ));
+                w.line("M00");
+            }
             match dialect {
                 Dialect::Fanuc => w.line(&format!("T{0:02}{0:02}", op.tool_number)),
                 Dialect::LinuxCnc => w.line(&format!("T{} M06 G43", op.tool_number)),

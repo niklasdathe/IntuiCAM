@@ -1950,16 +1950,32 @@ dependencies = [
 name = "intuicam-io"
 version = "0.1.0"
 dependencies = [
+ "geo",
  "intuicam-analysis",
  "intuicam-cam",
  "intuicam-geom",
  "intuicam-tooling",
  "log",
  "serde",
+ "serde_json",
  "solidcore-ops",
  "solidcore-record",
  "solidcore-step",
  "solidcore-tess",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "intuicam-nc"
+version = "0.1.0"
+dependencies = [
+ "geo",
+ "intuicam-analysis",
+ "intuicam-cam",
+ "intuicam-geom",
+ "intuicam-post",
+ "intuicam-tooling",
+ "serde",
  "thiserror 2.0.21",
 ]
 
@@ -1997,6 +2013,7 @@ dependencies = [
  "intuicam-analysis",
  "intuicam-cam",
  "intuicam-geom",
+ "intuicam-nc",
  "intuicam-post",
  "intuicam-tooling",
  "serde",
