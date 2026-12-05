@@ -862,13 +862,28 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
         } else {
             f.d_front.max(f.d_back) / 2.0
         };
-        let w = w.min(width - 2.0 * ops::CONTACT_CLEARANCE);
+        // The plunges are found for a blade narrower than the groove by the model's
+        // accuracy on each side, keeping that far from each wall: the walls of a meshed
+        // groove lean by up to that much, and a blade of the width measured at the rim
+        // jams before the floor. The real blade is centred on that narrowed one, so a
+        // blade as wide as the groove cuts it to its full width, equally at both walls;
+        // the program and the simulation use the real blade.
+        let w_plan = w.min(width - 2.0 * MODEL_TOL);
+        let shift = (w - w_plan) / 2.0;
         let k = blade_outline(w, rc, f.depth + 5.0);
+        let k_plan: Vec<Zr> = blade_outline(w_plan, rc, f.depth + 5.0)
+            .into_iter()
+            .map(|q| Zr::new(q.z + shift, q.r))
+            .collect();
         let c = data(OperationClass::Grooving, tool, 2.0 * rim);
-        let pos = ops::groove_positions(f.z_back, f.z_front, w, rc);
+        let pos: Vec<f64> =
+            ops::groove_positions(f.z_back + MODEL_TOL, f.z_front - MODEL_TOL, w_plan, rc)
+                .into_iter()
+                .map(|z| z - shift)
+                .collect();
         let path = if inside {
             // mirrored: the bore wall below the axis, the blade entering from the front
-            let cs = ConfigSpace::new(&wp.protected_for_boring(0.0), &k);
+            let cs = ConfigSpace::new(&wp.protected_for_boring(0.0), &k_plan);
             let top = -rim + rc + CLEARANCE;
             let mut path = Toolpath::new(Zr::new(home.z, top));
             let plunges = ops::plunges(&cs, &pos, top, c.feed_per_rev);
@@ -883,7 +898,7 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             path.append(&plunges);
             path
         } else {
-            let cs = ConfigSpace::new(&wp.protected(0.0), &k);
+            let cs = ConfigSpace::new(&wp.protected(0.0), &k_plan);
             ops::plunges(&cs, &pos, rim + rc + CLEARANCE, c.feed_per_rev)
         };
         let note = format!(

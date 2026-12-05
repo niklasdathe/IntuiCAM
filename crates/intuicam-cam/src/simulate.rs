@@ -57,6 +57,11 @@ pub struct Verification {
     /// Area (mm²) of material left after all operations that is neither part nor
     /// material meant to stay (bar in the chuck, parting web).
     pub leftover_area: f64,
+    /// Thickest (mm) the material left reaches out from what is meant to remain: tells
+    /// material really left from a sliver a few nm thick along the whole outline, the
+    /// rounding of the polygon arithmetic.
+    #[serde(default)]
+    pub leftover_depth: f64,
 }
 
 /// How deep `region` (inside `part`) reaches: the largest distance of its corners from
@@ -145,7 +150,13 @@ pub fn verify(
         }
         flush(&mut wp, &mut batch, &mut gouge, &mut depth);
     }
-    let leftover = wp.difference(keep).unsigned_area();
+    let left = wp.difference(keep);
+    let leftover = left.unsigned_area();
+    let leftover_depth = if leftover > 0.0 {
+        depth_into(&left, keep)
+    } else {
+        0.0
+    };
     (
         Verification {
             gouge_area: gouge,
@@ -153,6 +164,7 @@ pub fn verify(
             rapid_collision_area: rapid_hit,
             rapid_collision_depth: rapid_depth,
             leftover_area: leftover,
+            leftover_depth,
         },
         wp,
     )

@@ -103,7 +103,90 @@ pub fn detect_axis(mesh: &TriMesh) -> Result<AxisFit, AnalysisError> {
     if best.evidence < MIN_SYMMETRY {
         return Err(AnalysisError::NoAxis(best.evidence * 100.0));
     }
-    Ok(snap(best))
+    Ok(snap(refine(&f, total, best, centroid)))
+}
+
+/// Refines direction and position together so that the normal lines of the agreeing
+/// facets meet the axis: on a surface of revolution every normal line lies in a plane
+/// through the axis (a meridian plane), so `(p − c)·(n × d) = 0` for each surface point
+/// `p` with normal `n` (end faces, whose normals are parallel to the axis, hold the
+/// direction). Gauss–Newton on that residual, linearised in two tilts of `d` and two
+/// shifts of `c`; the principal axes the candidates come from are only as good as the
+/// mesh is even, and lose 1e-5 rad on squat parts whose moments nearly tie.
+fn refine(f: &[Facet], total: f64, start: AxisFit, centroid: DVec3) -> AxisFit {
+    let mut fit = start;
+    for _ in 0..4 {
+        let (d, c) = (fit.direction, fit.origin);
+        let (u, v) = basis(d);
+        let mut a = [[0.0f64; 4]; 4];
+        let mut b = [0.0f64; 4];
+        for x in f {
+            if tangential(x, d, c) > TANGENTIAL_TOL {
+                continue;
+            }
+            let rel = x.centroid - c;
+            let n = x.normal;
+            let r0 = rel.dot(n.cross(d));
+            // ∂r/∂(α, β, γ, δ) for d + αu + βv, c + γu + δv
+            let j = [
+                rel.dot(n.cross(u)),
+                rel.dot(n.cross(v)),
+                -u.dot(n.cross(d)),
+                -v.dot(n.cross(d)),
+            ];
+            for i in 0..4 {
+                for k in 0..4 {
+                    a[i][k] += x.area * j[i] * j[k];
+                }
+                b[i] -= x.area * j[i] * r0;
+            }
+        }
+        let Some(step) = solve4(a, b) else {
+            break;
+        };
+        if step.iter().any(|s| !s.is_finite()) {
+            break;
+        }
+        let d_new = (d + u * step[0] + v * step[1]).normalize();
+        let c_new = c + u * step[2] + v * step[3];
+        let next = fit_with_center(f, total, d_new, c_new, centroid);
+        // keep a step only when as many facets agree with it
+        if next.evidence + 1e-9 < fit.evidence {
+            break;
+        }
+        let small = step[0].abs() + step[1].abs() < 1e-12;
+        fit = next;
+        if small {
+            break;
+        }
+    }
+    fit
+}
+
+/// Solves the 4 × 4 system `a x = b` (Gaussian elimination with partial pivoting).
+fn solve4(mut a: [[f64; 4]; 4], mut b: [f64; 4]) -> Option<[f64; 4]> {
+    for col in 0..4 {
+        let piv = (col..4).max_by(|&i, &k| a[i][col].abs().total_cmp(&a[k][col].abs()))?;
+        if a[piv][col].abs() < 1e-300 {
+            return None;
+        }
+        a.swap(col, piv);
+        b.swap(col, piv);
+        for row in col + 1..4 {
+            let m = a[row][col] / a[col][col];
+            let pivot_row = a[col];
+            for (x, p) in a[row].iter_mut().zip(pivot_row).skip(col) {
+                *x -= m * p;
+            }
+            b[row] -= m * b[col];
+        }
+    }
+    let mut x = [0.0; 4];
+    for row in (0..4).rev() {
+        let s: f64 = (row + 1..4).map(|k| a[row][k] * x[k]).sum();
+        x[row] = (b[row] - s) / a[row][row];
+    }
+    Some(x)
 }
 
 /// Fits the axis position for a given direction (used when the user forces one).
@@ -170,6 +253,17 @@ fn fit_with(f: &[Facet], total: f64, d: DVec3, centroid: DVec3) -> AxisFit {
         center = u * cx + v * cy + d * along;
         use_all = false;
     }
+    score(f, total, d, center)
+}
+
+/// [`score`] at a given axis point, moved along `d` to the level of `centroid`.
+fn fit_with_center(f: &[Facet], total: f64, d: DVec3, c: DVec3, centroid: DVec3) -> AxisFit {
+    let center = c - d * (c - centroid).dot(d);
+    score(f, total, d, center)
+}
+
+/// The symmetry score of the axis through `center` along `d`.
+fn score(f: &[Facet], total: f64, d: DVec3, center: DVec3) -> AxisFit {
     let mut symmetric = 0.0;
     let mut side = 0.0;
     let mut side_symmetric = 0.0;

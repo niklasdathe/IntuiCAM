@@ -403,13 +403,56 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
         .map(|o| o.nose_radius)
         .fold(0.0, f64::max);
     let bound = leftover_bound(&part.section, nose) + 1e-3;
-    checks.push(CheckResult::measured(
+    // A library without a drill cannot open a bore, and the plan says so: then the bore
+    // is held to that word (it is left whole) and the rest of the part to the bound.
+    let undrilled = plan
+        .warnings
+        .iter()
+        .any(|w| w.starts_with("no drill in the library opens"));
+    let (left_area, left_depth) = if undrilled && !part.inner.is_empty() {
+        let z_min = part.inner.iter().map(|q| q.z).fold(f64::INFINITY, f64::min);
+        let r_max = part.inner.iter().map(|q| q.r).fold(0.0, f64::max);
+        let wp = &plan.workpiece;
+        let keep = intuicam_cam::config::union_all(
+            wp.keep_after_turning()
+                .0
+                .into_iter()
+                .chain([intuicam_cam::config::rect(
+                    z_min - 0.01,
+                    1.0,
+                    0.0,
+                    r_max + 1e-3,
+                )])
+                .collect(),
+        );
+        let cuts: Vec<_> = plan
+            .operations
+            .iter()
+            .map(|o| (o.outline.clone(), o.path.clone()))
+            .collect();
+        let (again, _) = intuicam_cam::simulate::verify(&wp.stock(), &wp.part(), &keep, &cuts);
+        checks.push(CheckResult::skipped(
+            "bore",
+            "the plan's own warning",
+            "no drill in the library: the bore is left whole, as the plan says".into(),
+        ));
+        (again.leftover_area, again.leftover_depth)
+    } else {
+        (v.leftover_area, v.leftover_depth)
+    };
+    let mut left = CheckResult::measured(
         "leftover",
         "closed-form corner area r²(cot(β/2) − (π − β)/2) of the largest nose radius in each concave corner",
-        v.leftover_area,
+        left_area,
         bound,
-        format!("largest nose radius {nose}"),
-    ));
+        format!("largest nose radius {nose}, {left_depth:.4} mm thick at most"),
+    );
+    // as for gouges: material is left only where it stands thicker than the model is
+    // accurate; a sliver of a few nm along the whole outline is rounding
+    if left_depth <= GOUGE_DEPTH {
+        left.status = Status::Pass;
+    }
+    checks.push(left);
 
     // 4. program
     match job.program() {
