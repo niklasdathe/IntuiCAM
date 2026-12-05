@@ -56,28 +56,31 @@ Each algorithm and data table and the authority its tests are checked against.
 | Command line (`intuicam-cli`) | the drawing of the sample part (Ø30 × 60, operations); the program written equals the library's; its LinuxCNC output interprets in `rs274` without error | in tests |
 | App views (`intuicam-app`) | ISO 841 / DIN 66217 axes for the camera at rest, orthonormal right-handed basis; arc length along a polyline | in tests; the UI itself is checked by screenshots only |
 | SolidCraft plugin (`intuicam-plugin`) | SolidCraft's plugin interface (`craft:plugin@0.2.0` WIT) and `model.mesh` reply; its own `solidcraft-cli plugin check` and `plugin test` on the built component; rigid motion of the part leaves the program unchanged; ISO 2768-1 classes; the program equals the job's | in tests |
+| LinuxCNC INI and tool-table reader (`intuicam-tooling::linuxcnc`) | LinuxCNC Configuration documentation ("INI Configuration", `[TRAJ]`, `[AXIS_X]`/`[AXIS_Z]`, `[JOINT_n]`, `[EMCIO]`, `[SPINDLE_0]`), "Lathe Configuration" (radial `X` limits), "Tool Table Format" (`T`, `P`, `X`, `Z`, `D`, `I`, `J`, `Q`), ISO 31-1 / NIST SP 811 (`1 in = 25.4 mm` exact); compared against LinuxCNC's own `bin/inivar` (`sim/linuxcnc/read_ini.py`) on upstream `configs/sim/axis/lathe.ini` and all four `sim/linuxcnc/*.ini` | **in tests** (`linuxcnc.rs`, `intuicam-nc/tests/linuxcnc_sim.rs` with `LINUXCNC_DIR`) |
+| Machine soft limits, arc extrema, feasible `G54` window, chuck max RPM (`intuicam-nc::limits`) | Closed form for circular arc bounding boxes (endpoints + cardinal angles `0, π/2, π, 3π/2`); closed form for feasible `G54` work-zero intersection `⋂_i [MIN − (p_min,i + o_i), MAX − (p_max,i + o_i)]`; DIN 6350 / ISO 3442 chuck speed limit; verified differentially against a live headless LinuxCNC `uspace` controller (`sim/linuxcnc/run_sim.py`) on all four built-in machines (`bench-linuxcnc`, `modulathe-v2`, `haas-desktop-lathe`, `generic-fanuc`) and 5 pass/fail soft-limit oracle cases | **in tests** (`limits.rs`, `tests/limits.rs`, `tests/linuxcnc_sim.rs` with `LINUXCNC_DIR`) |
 
 ## Running the LinuxCNC differential tests
 
-LinuxCNC is not packaged for Ubuntu 24.04, so the interpreter is built from source
-(GPL-2.0; only its *output* is compared, no code is copied):
+LinuxCNC is not packaged for Ubuntu 24.04, so the interpreter and `uspace` sim are built from source
+(GPL-2.0; only their *output* and IPC state are compared, no code is copied):
 
 ```bash
 git clone --depth 1 https://github.com/LinuxCNC/linuxcnc.git && cd linuxcnc/src
 sudo apt-get install autoconf automake intltool asciidoctor libboost-python-dev libtirpc-dev \
   libreadline-dev libedit-dev libfmt-dev libudev-dev libmodbus-dev libgpiod-dev libcap-dev \
-  libxmu-dev libxinerama-dev libglu1-mesa-dev python3-dev python3-pybind11 tcl8.6-dev tk8.6-dev \
-  tclx bwidget yapps2 kmod
+  libxmu-dev libxinerama-dev libglu1-mesa-dev python3-dev python3-pybind11 tclx8.4 \
+  bwidget yapps2 kmod
 ./autogen.sh
 PATH=/usr/sbin:/usr/bin:/sbin:/bin ./configure --with-realtime=uspace --disable-gtk --disable-gui \
   --without-libusb-1.0 --disable-check-runtime-deps --disable-build-documentation
 make -j"$(nproc)"
 ```
 
-Then point the tests at a wrapper that sets the library path:
+Then point the tests at `LINUXCNC_DIR` (the LinuxCNC root) and the `rs274` wrapper:
 
 ```bash
 printf '#!/bin/sh\nLD_LIBRARY_PATH=%s/../lib exec %s/../bin/rs274 "$@"\n' "$PWD" "$PWD" > rs274.sh
 chmod +x rs274.sh
-LINUXCNC_RS274=$PWD/rs274.sh cargo test -p intuicam-post
+LINUXCNC_DIR="$(dirname "$PWD")" LINUXCNC_RS274="$PWD/rs274.sh" \
+  cargo test -p intuicam-tooling -p intuicam-nc -p intuicam-post
 ```
