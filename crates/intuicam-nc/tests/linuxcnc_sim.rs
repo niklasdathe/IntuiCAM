@@ -1,0 +1,633 @@
+//! Live differential verification against LinuxCNC (`bin/inivar` and headless `uspace`
+//! controller simulation via `sim/linuxcnc/`).
+//!
+//! References:
+//! * LinuxCNC Configuration documentation (`inivar`, `[TRAJ]`, `[AXIS_X]`/`[AXIS_Z]`,
+//!   `[JOINT_n]`, `[EMCIO] TOOL_CHANGE_POSITION`, `[SPINDLE_0]`).
+//! * LinuxCNC's own `configs/sim/axis/lathe.ini` and live `uspace` `milltask` + `motmod`.
+//! * ISO 31-1 / NIST SP 811 (`1 inch = 25.4 mm` exact).
+//! * Closed forms for arc cardinal bounding boxes and feasible `G54` work-zero windows.
+//!
+//! Set `LINUXCNC_DIR` to a built LinuxCNC checkout (see `sim/linuxcnc/README.md` and
+//! `docs/references.md`) to run the live controller and `inivar` checks; without it,
+//! the live tests report that they were skipped while the checked-in INI drift test
+//! always runs.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+
+use intuicam_analysis::{analyze, AnalysisOptions};
+use intuicam_cam::samples::{collar_shaft_mesh, threaded_sleeve_mesh};
+use intuicam_cam::{plan, OperationKind, Plan, PlanRequest, ThreadRequest};
+use intuicam_geom::{mesh::revolve, Frame, Zr};
+use intuicam_nc::{check_limits, read, Dialect, MachineSetup, ToolOffset};
+use intuicam_post::{post, Dialect as PostDialect, PostOptions};
+use intuicam_tooling::{
+    builtin_material, generate_sim_ini, LinuxCncIni, MachineProfile, MetricThread, Quality,
+    SimIniOptions, ToolLibrary,
+};
+use serde::Deserialize;
+
+static SIM_LOCK: Mutex<()> = Mutex::new(());
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates dir")
+        .parent()
+        .expect("repo root")
+        .to_path_buf()
+}
+
+fn linuxcnc_dir() -> Option<PathBuf> {
+    let p = std::env::var_os("LINUXCNC_DIR")?;
+    let path = PathBuf::from(p);
+    if path.join("bin/inivar").exists() && path.join("scripts/linuxcnc").exists() {
+        Some(path)
+    } else {
+        panic!("LINUXCNC_DIR={path:?} does not contain a built LinuxCNC tree");
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct IniJson {
+    linear_unit_mm: f64,
+    is_lathe: bool,
+    machine_name: Option<String>,
+    tool_table: Option<String>,
+    x_min_mm: Option<f64>,
+    x_max_mm: Option<f64>,
+    z_min_mm: Option<f64>,
+    z_max_mm: Option<f64>,
+    traj_max_vel_mm_min: Option<f64>,
+    max_rpm: Option<f64>,
+    tool_change_position_zr_mm: Option<[f64; 2]>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SimResult {
+    ok: bool,
+    timed_out: bool,
+    soft_limit_error: bool,
+    errors: Vec<String>,
+    m00_pauses: usize,
+    tools_seen: Vec<u32>,
+    g54_offset_mm: Option<[f64; 2]>,
+    observed_x_min_mm: Option<f64>,
+    observed_x_max_mm: Option<f64>,
+    observed_z_min_mm: Option<f64>,
+    observed_z_max_mm: Option<f64>,
+}
+
+fn read_ini_with_inivar(lcnc: &Path, ini_path: &Path) -> IniJson {
+    let script = repo_root().join("sim/linuxcnc/read_ini.py");
+    let out = Command::new("python3")
+        .arg(&script)
+        .arg("--linuxcnc-dir")
+        .arg(lcnc)
+        .arg("--ini")
+        .arg(ini_path)
+        .output()
+        .expect("run sim/linuxcnc/read_ini.py");
+    assert!(
+        out.status.success(),
+        "read_ini.py failed on {}:\n{}",
+        ini_path.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).expect("parse read_ini.py json")
+}
+
+fn run_virtual_sim(
+    lcnc: &Path,
+    ini_path: &Path,
+    ngc_text: &str,
+    tool_table: Option<&str>,
+    g54: Zr,
+    feed_override: f64,
+) -> SimResult {
+    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("intuicam-lcnc-test-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ngc_path = dir.join("prog.ngc");
+    std::fs::write(&ngc_path, ngc_text).unwrap();
+    let tbl_path = tool_table.map(|txt| {
+        let p = dir.join("tool.tbl");
+        std::fs::write(&p, txt).unwrap();
+        p
+    });
+
+    let script = repo_root().join("sim/linuxcnc/run_sim.py");
+    let mut cmd = Command::new("python3");
+    cmd.arg(&script)
+        .arg("--linuxcnc-dir")
+        .arg(lcnc)
+        .arg("--ini")
+        .arg(ini_path)
+        .arg("--ngc")
+        .arg(&ngc_path)
+        .arg("--g54-x")
+        .arg(format!("{:.6}", g54.r))
+        .arg("--g54-z")
+        .arg(format!("{:.6}", g54.z))
+        .arg("--feed-override")
+        .arg(format!("{feed_override:.2}"))
+        .arg("--timeout")
+        .arg("120");
+    if let Some(ref tbl) = tbl_path {
+        cmd.arg("--tool-table").arg(tbl);
+    }
+    let out = cmd.output().expect("run sim/linuxcnc/run_sim.py");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success(),
+        "run_sim.py failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "bad run_sim.py JSON ({e}):\n{}",
+            String::from_utf8_lossy(&out.stdout)
+        )
+    })
+}
+
+fn pin_mesh() -> intuicam_geom::mesh::TriMesh {
+    let section: Vec<Zr> = [
+        (-25.0, 0.0),
+        (-25.0, 5.5),
+        (-24.5, 6.0),
+        (-8.0, 6.0),
+        (-8.0, 4.0),
+        (-0.5, 4.0),
+        (0.0, 3.5),
+        (0.0, 0.0),
+    ]
+    .iter()
+    .map(|&(z, r)| Zr::new(z, r))
+    .collect();
+    revolve(&section, 128, &Frame::default())
+}
+
+fn plan_part(
+    mesh: &intuicam_geom::mesh::TriMesh,
+    machine: &MachineProfile,
+    material_id: &str,
+    threads: &[&str],
+) -> Plan {
+    let a = analyze(mesh, &machine.chuck, &AnalysisOptions::default()).expect("analysis");
+    let thread_reqs: Vec<ThreadRequest> = threads
+        .iter()
+        .map(|s| ThreadRequest {
+            thread: MetricThread::parse(s, false).unwrap(),
+            length: None,
+        })
+        .collect();
+    plan(&PlanRequest {
+        profile: &a.profile,
+        features: &a.features,
+        stock: &a.stock,
+        material: &builtin_material(material_id).unwrap(),
+        machine,
+        tools: &ToolLibrary::default_lathe(),
+        quality: Quality::default(),
+        threads: &thread_reqs,
+        fits: &[],
+    })
+    .expect("plan")
+}
+
+// Reference: LinuxCNC's own `bin/inivar` on upstream `configs/sim/axis/lathe.ini` and
+// all four virtual example-lathe INI files, plus exact drift check against
+// `generate_sim_ini`.
+#[test]
+fn inivar_agrees_with_rust_ini_reader() {
+    let sim_dir = repo_root().join("sim/linuxcnc");
+    for m in MachineProfile::builtin() {
+        let ini_path = sim_dir.join(format!("{}.ini", m.id));
+        let disk = std::fs::read_to_string(&ini_path)
+            .unwrap_or_else(|e| panic!("missing {}: {e}", ini_path.display()));
+        let generated = generate_sim_ini(&m, &SimIniOptions::default());
+        assert_eq!(
+            disk,
+            generated,
+            "{} drifted from generate_sim_ini",
+            ini_path.display()
+        );
+    }
+
+    let Some(lcnc) = linuxcnc_dir() else {
+        eprintln!("skipped live inivar check: set LINUXCNC_DIR");
+        return;
+    };
+
+    let mut ini_paths: Vec<PathBuf> = MachineProfile::builtin()
+        .into_iter()
+        .map(|m| sim_dir.join(format!("{}.ini", m.id)))
+        .collect();
+    ini_paths.push(lcnc.join("configs/sim/axis/lathe.ini"));
+
+    for path in ini_paths {
+        let text = std::fs::read_to_string(&path).unwrap();
+        let parsed = LinuxCncIni::parse(&text).unwrap();
+        let profile = parsed.to_machine_profile("test", None).unwrap();
+        let ref_json = read_ini_with_inivar(&lcnc, &path);
+
+        assert!(
+            (parsed.linear_unit_mm().unwrap() - ref_json.linear_unit_mm).abs() < 1e-9,
+            "{}",
+            path.display()
+        );
+        assert_eq!(parsed.is_lathe(), ref_json.is_lathe, "{}", path.display());
+        assert_eq!(
+            parsed.machine_name().map(str::to_string),
+            ref_json.machine_name,
+            "{}",
+            path.display()
+        );
+        assert_eq!(
+            parsed.tool_table_path().map(str::to_string),
+            ref_json.tool_table,
+            "{}",
+            path.display()
+        );
+
+        let travel = profile.travel.unwrap();
+        let xl = travel.x_limits.unwrap();
+        let zl = travel.z_limits.unwrap();
+        assert!(
+            (xl.min - ref_json.x_min_mm.unwrap()).abs() < 1e-5,
+            "{}",
+            path.display()
+        );
+        assert!(
+            (xl.max - ref_json.x_max_mm.unwrap()).abs() < 1e-5,
+            "{}",
+            path.display()
+        );
+        assert!(
+            (zl.min - ref_json.z_min_mm.unwrap()).abs() < 1e-5,
+            "{}",
+            path.display()
+        );
+        assert!(
+            (zl.max - ref_json.z_max_mm.unwrap()).abs() < 1e-5,
+            "{}",
+            path.display()
+        );
+
+        if let Some(traj_v) = ref_json.traj_max_vel_mm_min {
+            assert!(
+                (profile.rapid_rate - traj_v).abs() < 1e-2,
+                "{}",
+                path.display()
+            );
+        }
+        if let Some(rpm) = ref_json.max_rpm {
+            assert!(
+                (profile.effective_max_rpm() - rpm).abs() < 1e-2,
+                "{}",
+                path.display()
+            );
+        }
+        let got_tc = parsed.tool_change_position_mm().unwrap();
+        match (got_tc, ref_json.tool_change_position_zr_mm) {
+            (Some(p), Some([zr_z, zr_r])) => {
+                assert!((p.z - zr_z).abs() < 1e-5 && (p.r - zr_r).abs() < 1e-5);
+            }
+            (None, None) => {}
+            other => panic!(
+                "{}: tool_change_position mismatch {other:?}",
+                path.display()
+            ),
+        }
+    }
+}
+
+// Reference: live LinuxCNC (`uspace` controller) running posted programs for every
+// built-in IntuiCAM lathe configuration.
+#[test]
+fn example_lathes_run_clean_in_virtual_linuxcnc() {
+    let Some(lcnc) = linuxcnc_dir() else {
+        eprintln!("skipped live virtual sim test: set LINUXCNC_DIR");
+        return;
+    };
+    let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let sim_dir = repo_root().join("sim/linuxcnc");
+
+    let run_case = |machine_id: &str,
+                    base_machine: MachineProfile,
+                    mesh: &intuicam_geom::mesh::TriMesh,
+                    material_id: &str,
+                    threads: &[&str],
+                    linuxcnc_g76: bool,
+                    expected_m00: Option<usize>| {
+        let ini_path = sim_dir.join(format!("{machine_id}.ini"));
+        let ini_text = std::fs::read_to_string(&ini_path).unwrap();
+        let ini = LinuxCncIni::parse(&ini_text).unwrap();
+        let ini_profile = ini.to_machine_profile(machine_id, None).unwrap();
+
+        // Keep the built-in chuck/tool-changer definition while inheriting exact INI travel limits.
+        let mut machine = base_machine;
+        machine.travel = ini_profile.travel;
+
+        let p = plan_part(mesh, &machine, material_id, threads);
+        assert!(
+            p.warnings.iter().all(|f| !f.is_critical()),
+            "{machine_id}: {:?}",
+            p.warnings
+        );
+        if !threads.is_empty() {
+            assert!(
+                p.operations
+                    .iter()
+                    .any(|o| o.kind == OperationKind::Threading),
+                "{machine_id}: expected Threading op for {threads:?}"
+            );
+        }
+        let opts = PostOptions {
+            linuxcnc_g76,
+            ..PostOptions::default()
+        };
+        let prog = post(&p, &machine, PostDialect::LinuxCnc, &opts);
+        let nc = read(&prog.text, Dialect::LinuxCnc).unwrap();
+        let lim = check_limits(&nc, &machine, None);
+        assert!(lim.findings.is_empty(), "{machine_id}: {:?}", lim.findings);
+
+        let fx = lim.feasible_x_zero.expect("feasible X window");
+        let fz = lim.feasible_z_zero.expect("feasible Z window");
+        let g54 = Zr::new(0.5 * (fz.min + fz.max), 0.5 * (fx.min + fx.max));
+
+        let setup_check = check_limits(
+            &nc,
+            &machine,
+            Some(&MachineSetup {
+                work_zero: g54,
+                tool_offsets: Vec::new(),
+            }),
+        );
+        assert!(
+            setup_check.findings.is_empty(),
+            "{machine_id}: {:?}",
+            setup_check.findings
+        );
+
+        let tbl = prog.linuxcnc_tool_table();
+        let sim = run_virtual_sim(&lcnc, &ini_path, &prog.text, Some(&tbl), g54, 50.0);
+        assert!(
+            sim.ok && !sim.soft_limit_error && !sim.timed_out && sim.errors.is_empty(),
+            "{machine_id} (g76={linuxcnc_g76}) failed in live LinuxCNC: {sim:?}"
+        );
+        assert!(
+            !sim.tools_seen.is_empty(),
+            "{machine_id}: no tools loaded in live sim: {sim:?}"
+        );
+        let [got_g54_x, got_g54_z] = sim.g54_offset_mm.expect("g54_offset_mm");
+        assert!(
+            (got_g54_x - g54.r).abs() < 1e-3 && (got_g54_z - g54.z).abs() < 1e-3,
+            "{machine_id}: G54 mismatch got [{got_g54_x}, {got_g54_z}] vs {g54:?}"
+        );
+        let travel = machine.travel.unwrap();
+        let xl = travel.x_limits.unwrap();
+        let zl = travel.z_limits.unwrap();
+        assert!(
+            sim.observed_x_min_mm.unwrap() >= xl.min - 1e-3
+                && sim.observed_x_max_mm.unwrap() <= xl.max + 1e-3
+                && sim.observed_z_min_mm.unwrap() >= zl.min - 1e-3
+                && sim.observed_z_max_mm.unwrap() <= zl.max + 1e-3,
+            "{machine_id}: observed position exceeded soft limits: {sim:?} vs {travel:?}"
+        );
+        if let Some(want_pauses) = expected_m00 {
+            assert_eq!(
+                sim.m00_pauses, want_pauses,
+                "{machine_id}: expected {want_pauses} manual M00 tool-change pauses, got {sim:?}"
+            );
+        } else {
+            assert_eq!(sim.m00_pauses, 0, "{machine_id}: unexpected pause {sim:?}");
+        }
+    };
+
+    // 1. bench-linuxcnc: external G33 & G76 on pin, plus internal boring/grooving/G76 on sleeve
+    let pin = pin_mesh();
+    run_case(
+        "bench-linuxcnc",
+        MachineProfile::bench_linuxcnc(),
+        &pin,
+        "en-aw-6082",
+        &["M8x1.25"],
+        false,
+        None,
+    );
+    run_case(
+        "bench-linuxcnc",
+        MachineProfile::bench_linuxcnc(),
+        &pin,
+        "en-aw-6082",
+        &["M8x1.25"],
+        true,
+        None,
+    );
+    run_case(
+        "bench-linuxcnc",
+        MachineProfile::bench_linuxcnc(),
+        &threaded_sleeve_mesh(),
+        "en-aw-6082",
+        &["M24x1.5-6H"],
+        true,
+        None,
+    );
+
+    // 2. modulathe-v2: single-tool manual toolpost pauses at every tool change
+    let modulathe = MachineProfile::modulathe_v2();
+    let mod_plan = plan_part(&pin, &modulathe, "en-aw-6082", &[]);
+    let mut tool_changes = 0usize;
+    let mut prev = None;
+    for op in &mod_plan.operations {
+        if prev != Some(op.tool_number) {
+            tool_changes += 1;
+        }
+        prev = Some(op.tool_number);
+    }
+    run_case(
+        "modulathe-v2",
+        modulathe,
+        &pin,
+        "en-aw-6082",
+        &[],
+        false,
+        Some(tool_changes),
+    );
+
+    // 3. haas-desktop-lathe: Ø12x25 pin within 68.58 x 69.85 mm slide travel
+    run_case(
+        "haas-desktop-lathe",
+        MachineProfile::haas_desktop_lathe(),
+        &pin,
+        "en-aw-6082",
+        &[],
+        false,
+        None,
+    );
+
+    // 4. generic-fanuc: full 9-operation steel collar shaft (drill, bore, groove, G33, part)
+    run_case(
+        "generic-fanuc",
+        MachineProfile::generic_fanuc(),
+        &collar_shaft_mesh(),
+        "c45",
+        &["M20x1.5"],
+        false,
+        None,
+    );
+}
+
+// Reference: live LinuxCNC soft-limit enforcement (`MIN_LIMIT`/`MAX_LIMIT` in
+// `configs` / `motmod`) compared differentially against `intuicam_nc::check_limits`.
+#[test]
+fn soft_limit_pass_and_fail_agree_with_live_linuxcnc_sim() {
+    let Some(lcnc) = linuxcnc_dir() else {
+        eprintln!("skipped live soft-limit oracle test: set LINUXCNC_DIR");
+        return;
+    };
+    let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    let ini_path = repo_root().join("sim/linuxcnc/bench-linuxcnc.ini");
+    let ini = LinuxCncIni::parse(&std::fs::read_to_string(&ini_path).unwrap()).unwrap();
+    // bench-linuxcnc.ini has X in [-5, 100], Z in [-300, 30]
+    let machine = ini.to_machine_profile("bench-linuxcnc", None).unwrap();
+
+    struct Case<'a> {
+        name: &'a str,
+        gcode: &'a str,
+        tbl: &'a str,
+        g54: Zr,
+        offsets: Vec<ToolOffset>,
+        expect_pass: bool,
+    }
+
+    let cases = [
+        Case {
+            name: "just inside limits",
+            gcode: "\
+G21 G18 G90 G7 G95
+T1 M6 G43
+G97 S1000 M3
+G0 X20.0 Z0.0
+G1 X100.0 Z-200.0 F0.2
+M5
+M2
+",
+            tbl: "T1 P1 D0.0 Q0\n",
+            // machine X in [59, 99] <= 100; Z in [-171, 29] <= 30
+            g54: Zr::new(29.0, 49.0),
+            offsets: vec![],
+            expect_pass: true,
+        },
+        Case {
+            name: "z min soft-limit violation",
+            gcode: "\
+G21 G18 G90 G7 G95
+T1 M6 G43
+G97 S1000 M3
+G0 X20.0 Z0.0
+G1 Z-100.0 F0.2
+M5
+M2
+",
+            tbl: "T1 P1 D0.0 Q0\n",
+            // machine Z reaches -210 - 100 = -310 < -300
+            g54: Zr::new(-210.0, 0.0),
+            offsets: vec![],
+            expect_pass: false,
+        },
+        Case {
+            name: "x max soft-limit violation",
+            gcode: "\
+G21 G18 G90 G7 G95
+T1 M6 G43
+G97 S1000 M3
+G0 X20.0 Z0.0
+G1 X40.0 F0.2
+M5
+M2
+",
+            tbl: "T1 P1 D0.0 Q0\n",
+            // X40 diam = r20 -> machine X = 85 + 20 = 105 > 100
+            g54: Zr::new(0.0, 85.0),
+            offsets: vec![],
+            expect_pass: false,
+        },
+        Case {
+            name: "g3 arc cardinal bulge past z max",
+            gcode: "\
+G21 G18 G90 G7 G95
+T1 M6 G43
+G97 S1000 M3
+G0 X20.0 Z0.0
+G3 X60.0 Z0.0 I10.0 K0.0 F0.2
+M5
+M2
+",
+            tbl: "T1 P1 D0.0 Q0\n",
+            // endpoints at machine Z = 25 <= 30, arc midpoint bulges to Z = 35 > 30
+            g54: Zr::new(25.0, 0.0),
+            offsets: vec![],
+            expect_pass: false,
+        },
+        Case {
+            name: "tool offset pushes z past min limit",
+            gcode: "\
+G21 G18 G90 G7 G95
+T1 M6 G43
+G97 S1000 M3
+G0 X20.0 Z0.0
+G1 Z-60.0 F0.2
+M5
+M2
+",
+            tbl: "T1 P1 Z-150.0 D0.0 Q0\n",
+            // machine Z = -100 + (-150) + (-60) = -310 < -300
+            g54: Zr::new(-100.0, 0.0),
+            offsets: vec![ToolOffset {
+                tool: 1,
+                x: 0.0,
+                z: -150.0,
+            }],
+            expect_pass: false,
+        },
+    ];
+
+    for case in cases {
+        let nc = read(case.gcode, Dialect::LinuxCnc).unwrap();
+        let setup = MachineSetup {
+            work_zero: case.g54,
+            tool_offsets: case.offsets,
+        };
+        let lim = check_limits(&nc, &machine, Some(&setup));
+        let rust_pass = lim.findings.iter().all(|f| !f.is_critical());
+        let sim = run_virtual_sim(&lcnc, &ini_path, case.gcode, Some(case.tbl), case.g54, 25.0);
+
+        assert_eq!(
+            rust_pass, case.expect_pass,
+            "{}: rust check_limits got {:?}, expected pass={}",
+            case.name, lim.findings, case.expect_pass
+        );
+        assert_eq!(
+            sim.ok && !sim.soft_limit_error,
+            case.expect_pass,
+            "{}: live LinuxCNC sim got {sim:?}, expected pass={}",
+            case.name,
+            case.expect_pass
+        );
+        if !case.expect_pass {
+            assert!(
+                sim.soft_limit_error,
+                "{}: live LinuxCNC failed for non-limit reason? {sim:?}",
+                case.name
+            );
+        }
+    }
+}

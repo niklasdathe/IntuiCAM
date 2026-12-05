@@ -109,7 +109,7 @@ check. Not before phases 1–2 are verified on a real lathe.
 | 1 Release gate | done |
 | 2 Program readback | done: `intuicam-nc` reads every program back and simulates it; 6000 mutated programs, none accepted that LinuxCNC refuses, every one both accept moving alike |
 | 3 Tool assemblies with holders | planned; drills with their holders first |
-| 4 Machine limits | started: tool changer (turret by default; toolpost changed by hand; gang plate), bar size against the machine and chuck, each tool's moves against the slide strokes |
+| 4 Machine limits | done for travel, soft limits, `G54` work-zero window, tool-change position, chuck max RPM (`DIN 6350` / `ISO 3442`), and LinuxCNC `.ini` / `.tbl` import (`intuicam-tooling::linuxcnc`, `intuicam-nc::limits`, CLI `--machine-ini`): verified differentially against LinuxCNC `bin/inivar` (upstream `configs/sim/axis/lathe.ini` and `sim/linuxcnc/*.ini`) and live headless `uspace` virtual lathe simulation across all four built-in machines (`bench-linuxcnc`, `modulathe-v2`, `haas-desktop-lathe`, `generic-fanuc`) plus pass/fail soft-limit oracle cases (3D turret/chuck envelopes remain in step 3 / phase 2) |
 | 5–8 | planned |
 
 ## Validation machines
