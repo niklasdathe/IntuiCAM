@@ -211,6 +211,7 @@ impl Job {
                 machine: &key.1,
                 tools: &key.2,
                 quality: key.3,
+                threads: &[],
             })
             .map_err(JobError::from);
             self.plan = Some(Cached { key, value });

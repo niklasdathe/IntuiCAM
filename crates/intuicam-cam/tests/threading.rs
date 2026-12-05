@@ -162,3 +162,146 @@ fn external_constant_depth_radial_infeed() {
         include_str!("../../../tests/reference/linuxcnc/g76_external_m10_radial.canon"),
     );
 }
+
+mod planned {
+    //! Threads planned on the collar shaft (Ø20 × 20 behind a 1 mm chamfer, then a 3 mm
+    //! groove to Ø17). References: ISO 965-1 (crest at d + es), DIN 13-1 (depth h3),
+    //! the simulation (no gouge outside the thread's own groove) and t = L/(P·n).
+
+    use intuicam_analysis::{analyze, AnalysisOptions};
+    use intuicam_cam::samples::collar_shaft_mesh;
+    use intuicam_cam::{plan, MoveKind, OperationKind, Plan, PlanRequest, ThreadRequest};
+    use intuicam_tooling::{builtin_material, MachineProfile, MetricThread, Quality, ToolLibrary};
+
+    fn planned(threads: &[ThreadRequest]) -> Plan {
+        let machine = MachineProfile::generic_fanuc();
+        let a = analyze(
+            &collar_shaft_mesh(),
+            &machine.chuck,
+            &AnalysisOptions::default(),
+        )
+        .unwrap();
+        plan(&PlanRequest {
+            profile: &a.profile,
+            features: &a.features,
+            stock: &a.stock,
+            material: &builtin_material("c45").unwrap(),
+            machine: &machine,
+            tools: &ToolLibrary::default_lathe(),
+            quality: Quality::default(),
+            threads,
+        })
+        .unwrap()
+    }
+
+    fn thread(s: &str) -> ThreadRequest {
+        ThreadRequest {
+            thread: MetricThread::parse(s, false).unwrap(),
+            length: None,
+        }
+    }
+
+    #[test]
+    fn fine_thread_runs_into_the_groove() {
+        let p = planned(&[thread("M20x1.5-6g")]);
+        let kinds: Vec<_> = p.operations.iter().map(|o| o.kind).collect();
+        let k = kinds
+            .iter()
+            .position(|k| *k == OperationKind::Threading)
+            .unwrap();
+        assert_eq!(kinds[k - 1], OperationKind::Grooving, "{kinds:?}");
+        assert_eq!(kinds[k + 1], OperationKind::PartingOff, "{kinds:?}");
+        assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+        assert!(p.verification.gouge_area < 1e-4, "{:?}", p.verification);
+        assert!(
+            p.verification.rapid_collision_area < 1e-6,
+            "{:?}",
+            p.verification
+        );
+
+        let op = &p.operations[k];
+        let c = op.thread.unwrap();
+        let rn = op.nose_radius;
+        // ISO 965-1: es = −32 µm for P 1.5, so the crest is Ø19.968; DIN 13-1: h3 = 0.9201
+        assert!((2.0 * (c.crest_r - rn) - 19.968).abs() < 1e-9);
+        assert!((c.depth - 17.0 / 24.0 * 3f64.sqrt() / 2.0 * 1.5).abs() < 1e-9);
+        // from 3 pitches in front of the chamfer to the middle of the undercut
+        assert!((c.z_start - 4.5).abs() < 1e-9 && (c.z_end + 22.5).abs() < 1e-9);
+        // the finishing pass turns the crest to Ø19.968, not the modelled Ø20
+        let fin = p
+            .operations
+            .iter()
+            .find(|o| o.kind == OperationKind::FinishTurning)
+            .unwrap();
+        // radius (to the profile) of the long finishing cut that spans [z1, z0]
+        let turned = |z0: f64, z1: f64| {
+            fin.path
+                .segments()
+                .find(|(a, m)| a.z >= z0 && m.to.z <= z1 && (a.r - m.to.r).abs() < 1e-12)
+                .map(|(a, _)| a.r - fin.nose_radius)
+                .unwrap()
+        };
+        let (crest, plain) = (turned(-2.0, -20.0), turned(-24.1, -29.0));
+        // the plain Ø20 behind the groove stays nominal; the thread's crest is es lower
+        // (to the tessellation noise of the revolved mesh, well below 1 µm)
+        assert!((plain - 10.0).abs() < 1e-3, "{plain}");
+        assert!((plain - crest - 0.016).abs() < 1e-6, "{crest} vs {plain}");
+        // time: each synchronised pass of length L takes L/(P·n) minutes
+        let n = match op.spindle {
+            intuicam_cam::Spindle::Fixed { rpm } => rpm,
+            _ => panic!("threading needs a fixed speed"),
+        };
+        let cutting: f64 = op
+            .path
+            .segments()
+            .filter(|(_, m)| matches!(m.kind, MoveKind::Thread { .. }))
+            .map(|(a, m)| a.distance(m.to) / (1.5 * n) * 60.0)
+            .sum();
+        let passes = c.depths().len() as f64;
+        assert!(cutting > passes * (27.0 - 0.6) / (1.5 * n) * 60.0);
+        assert!(op.time_s > cutting);
+    }
+
+    #[test]
+    fn coarse_thread_stops_short_of_the_shoulder() {
+        // M20 coarse (P 2.5): its root Ø16.891 is below the Ø17 groove, so no undercut
+        let p = planned(&[thread("M20")]);
+        let op = p
+            .operations
+            .iter()
+            .find(|o| o.kind == OperationKind::Threading)
+            .unwrap();
+        let c = op.thread.unwrap();
+        let flank = (c.depth + 0.05) * 30f64.to_radians().tan() + 0.05;
+        assert!((c.z_end - (-21.0 + flank + 0.5)).abs() < 1e-9);
+        assert!(
+            p.warnings.iter().any(|w| w.contains("no thread undercut")),
+            "{:?}",
+            p.warnings
+        );
+        assert!(p.verification.gouge_area < 1e-4, "{:?}", p.verification);
+    }
+
+    #[test]
+    fn threads_that_do_not_fit_are_reported() {
+        let p = planned(&[thread("M24")]);
+        assert!(p
+            .operations
+            .iter()
+            .all(|o| o.kind != OperationKind::Threading));
+        assert!(
+            p.warnings.iter().any(|w| w.contains("no Ø24.000 cylinder")),
+            "{:?}",
+            p.warnings
+        );
+        let p = planned(&[ThreadRequest {
+            thread: MetricThread::parse("M12-6H", true).unwrap(),
+            length: None,
+        }]);
+        assert!(
+            p.warnings.iter().any(|w| w.contains("internal threads")),
+            "{:?}",
+            p.warnings
+        );
+    }
+}

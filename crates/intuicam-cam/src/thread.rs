@@ -14,10 +14,167 @@
 //!
 //! `tests/threading.rs` compares the passes with LinuxCNC's own expansion of `G76`.
 
+use intuicam_analysis::features::Side;
+use intuicam_analysis::{Feature, FeatureKind};
 use intuicam_geom::lathe::Zr;
+use intuicam_tooling::MetricThread;
 use serde::{Deserialize, Serialize};
 
 use crate::path::Toolpath;
+
+/// A thread the user asks for. It is cut on the cylinder of the part whose diameter is
+/// the thread's: the major diameter outside, the minor (or major) diameter of a bore
+/// inside, so it stays on its cylinder when the part is turned end for end.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ThreadRequest {
+    /// The thread (ISO 965-1 designation, e.g. `M20x1.5-6g`).
+    pub thread: MetricThread,
+    /// Usable length from the front end of the cylinder (mm); `None`: the whole cylinder.
+    #[serde(default)]
+    pub length: Option<f64>,
+}
+
+/// Compound (infeed) angle for 60° threads: modified flank infeed, the trailing flank
+/// shaved lightly. 29.5° is the value the LinuxCNC G76 documentation uses; Sandvik
+/// Coromant recommends a modified flank infeed a few degrees under the flank angle
+/// (**unverified** against a cited table).
+pub const COMPOUND_DEG: f64 = 29.5;
+
+/// Run-in in front of the thread, in pitches, for the Z axis to reach the synchronised
+/// speed (rule of thumb, **unverified**).
+pub const RUN_IN_PITCHES: f64 = 3.0;
+
+/// Radial depth of the last pass the pass count aims at (mm): constant-area passes get
+/// thinner, and a last pass of about 0.08 mm still cuts instead of rubbing (rule of thumb,
+/// **unverified**; manufacturers tabulate the number of passes per pitch).
+pub const LAST_PASS_DEPTH: f64 = 0.08;
+
+/// Number of constant-area passes (R 2) for a thread `depth` deep (mm): the last pass is
+/// `depth·(1 − √(1 − 1/n)) ≈ depth/(2n)`, so `n = ⌈depth / (2·LAST_PASS_DEPTH)⌉`, at
+/// least 3.
+#[must_use]
+pub fn pass_count(depth: f64) -> u32 {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let n = (depth / (2.0 * LAST_PASS_DEPTH)).ceil() as u32;
+    n.max(3)
+}
+
+/// Where a requested thread goes on the part (setup coordinates).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placement {
+    /// Front end of the threaded length: the cylinder's, or that of a chamfer in front.
+    pub front: f64,
+    /// Back end of the cylinder.
+    pub back: f64,
+    /// Radius of the cylinder as modelled.
+    pub model_radius: f64,
+    /// A groove right behind the cylinder at least as deep as the thread (a thread
+    /// undercut, DIN 76-1): `(z_front, z_back)`.
+    pub undercut: Option<(f64, f64)>,
+}
+
+const NEAR: f64 = 1e-3;
+
+/// Finds the cylinder a thread is cut on: outside, the one whose diameter is the major
+/// diameter (modelled at `d` down to `d − P/4`, as CAD models draw it); the closest
+/// match, the frontmost of equals.
+///
+/// # Errors
+///
+/// A message when the part has no such cylinder, or for internal threads (not planned
+/// yet: the default library has no internal threading tool).
+pub fn place(req: &ThreadRequest, features: &[Feature]) -> Result<Placement, String> {
+    let t = &req.thread;
+    if t.internal {
+        return Err(format!(
+            "{t}: internal threads are not planned yet (no internal threading tool)"
+        ));
+    }
+    let lo = t.diameter - t.pitch / 4.0 - NEAR;
+    let hi = t.diameter + NEAR;
+    let cyl = features
+        .iter()
+        .filter(|f| f.kind == FeatureKind::Diameter && f.side == Side::Outer)
+        .filter(|f| (lo..=hi).contains(&f.d_front))
+        .min_by(|a, b| {
+            ((a.d_front - t.diameter).abs(), -a.z_front)
+                .partial_cmp(&((b.d_front - t.diameter).abs(), -b.z_front))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .ok_or_else(|| format!("{t}: the part has no Ø{:.3} cylinder to thread", t.diameter))?;
+    let outer = || features.iter().filter(|f| f.side == Side::Outer);
+    let front = outer()
+        .find(|f| f.kind == FeatureKind::Chamfer && (f.z_back - cyl.z_front).abs() < NEAR)
+        .map_or(cyl.z_front, |c| c.z_front);
+    let root_r = (t.root_diameter() + t.fundamental_deviation()) / 2.0;
+    let undercut = outer()
+        .find(|f| {
+            f.kind == FeatureKind::Groove
+                && (f.z_front - cyl.z_back).abs() < NEAR
+                && f.d_front.max(f.d_back) / 2.0 - f.depth <= root_r + NEAR
+        })
+        .map(|g| (g.z_front, g.z_back));
+    Ok(Placement {
+        front,
+        back: cyl.z_back,
+        model_radius: cyl.d_front / 2.0,
+        undercut,
+    })
+}
+
+/// Where the full-depth pass of a 60° insert with nose `nose_radius` ends (reference
+/// point), so that no flank touches the part behind the thread, and a note when the thread
+/// has no undercut to run into.
+#[must_use]
+pub fn end_z(p: &Placement, depth: f64, nose_radius: f64) -> (f64, Option<String>) {
+    // half-width of the insert at the crest, about its nose centre
+    let flank = (depth + nose_radius) * 30f64.to_radians().tan() + nose_radius;
+    match p.undercut {
+        Some((zf, zb)) => (((zf + zb) / 2.0).max(zb + flank + 0.1), None),
+        None => {
+            let z = p.back + flank + 0.5;
+            (
+                z,
+                Some(format!(
+                    "no thread undercut: the full thread ends {:.2} mm before the shoulder \
+                     (DIN 76-1 run-out)",
+                    z - p.back
+                )),
+            )
+        }
+    }
+}
+
+/// The cycle that cuts `thread` from `z_start` (run-in included) to `z_end`, for a tool
+/// whose reference point is the centre of a nose of radius `nose_radius`, with the drive
+/// line `clearance` mm outside the crest.
+#[must_use]
+pub fn cycle_for(
+    thread: &MetricThread,
+    z_start: f64,
+    z_end: f64,
+    nose_radius: f64,
+    clearance: f64,
+) -> ThreadCycle {
+    let (crest_d, _) = thread.cut_diameters();
+    let depth = thread.depth();
+    // the nose's lowest point (highest inside) touches the cut radius
+    let s = if thread.internal { 1.0 } else { -1.0 };
+    let crest_r = crest_d / 2.0 - s * nose_radius;
+    let n = pass_count(depth);
+    ThreadCycle {
+        pitch: thread.pitch,
+        z_start,
+        z_end,
+        drive_r: crest_r - s * clearance,
+        crest_r,
+        depth,
+        first_depth: depth / f64::from(n).sqrt(),
+        degression: 2.0,
+        compound_deg: COMPOUND_DEG,
+        spring_passes: 1,
+    }
+}
 
 /// A threading cycle, in radial terms (mm) in the lathe half-plane.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -123,6 +280,33 @@ impl ThreadCycle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Reference: the constant-area law (R 2) makes pass n end at J·√n; with J = K/√n the
+    // n-th constant-area pass reaches the full depth, so the cycle has n passes then the
+    // spring pass, and the last increment is K·(1 − √(1 − 1/n)).
+    #[test]
+    fn a_thread_gets_constant_area_passes_to_its_depth() {
+        let t = MetricThread::parse("M20x2.5-6g", false).unwrap();
+        let c = cycle_for(&t, 7.5, -26.0, 0.05, 1.0);
+        let n = pass_count(t.depth());
+        assert_eq!(n, 10); // h3 = 1.5336 mm
+        let d = c.depths();
+        assert_eq!(d.len() as u32, n + 1, "{d:?}");
+        let last_step = d[d.len() - 2] - d[d.len() - 3];
+        assert!(
+            last_step <= LAST_PASS_DEPTH && last_step > 0.05,
+            "{last_step}"
+        );
+        // the nose touches the crest d + es = 19.958 and the root d3 + es
+        assert!((c.crest_r - 0.05 - 19.958 / 2.0).abs() < 1e-12);
+        assert!((c.root_r() - 0.05 - (t.root_diameter() - 0.042) / 2.0).abs() < 1e-12);
+        assert!((c.drive_r - c.crest_r - 1.0).abs() < 1e-12);
+        // inside: the nose's top touches the bore, the cut goes outwards
+        let nut = MetricThread::parse("M24x1.5-6H", true).unwrap();
+        let ci = cycle_for(&nut, 4.5, -20.0, 0.05, 1.0);
+        assert_eq!(ci.side(), 1.0);
+        assert!((ci.root_r() + 0.05 - 12.0).abs() < 1e-12);
+    }
 
     // Reference: LinuxCNC G-code reference, G76: pass depth J·n^(1/R) while below K,
     // then K, then H spring passes. J 0.2, K 0.767, R 2: n = 1..14 (0.2·√14 = 0.748),

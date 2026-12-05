@@ -35,6 +35,7 @@ fn sample_plan(quality: Quality) -> Plan {
         machine: &machine,
         tools: &tools,
         quality,
+        threads: &[],
     })
     .expect("plan")
 }

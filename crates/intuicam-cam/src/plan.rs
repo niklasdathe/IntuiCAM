@@ -26,7 +26,9 @@ use crate::ops::{self, CLEARANCE};
 use crate::path::{Spindle, Toolpath};
 use crate::shape::{blade_outline, tool_outline, turning_outline};
 use crate::simulate::{verify, Verification};
+use crate::thread::{self as threading, ThreadCycle, ThreadRequest};
 use crate::workpiece::{mirror_path, Workpiece};
+use geo::{BooleanOps, MultiPolygon};
 
 /// Everything the planner needs.
 #[derive(Debug, Clone, Copy)]
@@ -45,6 +47,8 @@ pub struct PlanRequest<'a> {
     pub tools: &'a ToolLibrary,
     /// Surface and tolerance targets.
     pub quality: Quality,
+    /// Threads to cut (the geometry carries none: they are the user's choice).
+    pub threads: &'a [ThreadRequest],
 }
 
 /// Kind of operation.
@@ -64,6 +68,8 @@ pub enum OperationKind {
     FinishBoring,
     /// Plunging grooves.
     Grooving,
+    /// Single-point thread cutting.
+    Threading,
     /// Cutting the part off the bar.
     PartingOff,
 }
@@ -79,6 +85,7 @@ impl OperationKind {
             Self::RoughTurning | Self::RoughBoring => "contouring_rough",
             Self::FinishTurning | Self::FinishBoring => "contouring_finish",
             Self::Grooving => "grooving_finish",
+            Self::Threading => "threading_finish",
             Self::PartingOff => "cutting_in",
         }
     }
@@ -94,6 +101,7 @@ impl OperationKind {
             Self::FinishTurning => "Finish turning",
             Self::FinishBoring => "Finish boring",
             Self::Grooving => "Grooving",
+            Self::Threading => "Threading",
             Self::PartingOff => "Parting off",
         }
     }
@@ -107,6 +115,7 @@ impl OperationKind {
             Self::RoughTurning | Self::RoughBoring => OperationClass::Roughing,
             Self::FinishTurning | Self::FinishBoring => OperationClass::Finishing,
             Self::Grooving => OperationClass::Grooving,
+            Self::Threading => OperationClass::Threading,
             Self::PartingOff => OperationClass::Parting,
         }
     }
@@ -140,6 +149,9 @@ pub struct Operation {
     pub reason: String,
     /// Machining time (s), without the tool change.
     pub time_s: f64,
+    /// For threading: the cycle the path follows (a post may write it as a canned cycle).
+    #[serde(default)]
+    pub thread: Option<ThreadCycle>,
 }
 
 /// The result of planning.
@@ -279,7 +291,26 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
         .filter(|(_, _, depth)| *depth >= req.stock.radius())
         .min_by(|a, b| a.1.total_cmp(&b.1));
     let parting_width = parting.map_or(3.0, |p| p.1);
-    let wp = Workpiece::new(req.profile, req.stock, parting_width);
+    // threads: where they go; their crest is turned to the major diameter's upper limit
+    // d + es (ISO 965-1), not to the modelled diameter
+    let mut placed = Vec::new();
+    for t in req.threads {
+        match threading::place(t, req.features) {
+            Ok(p) => placed.push((*t, p)),
+            Err(e) => warnings.push(e),
+        }
+    }
+    let mut profile = req.profile.clone();
+    for (t, p) in &placed {
+        let crest = (t.thread.diameter + t.thread.fundamental_deviation()) / 2.0;
+        for q in &mut profile.outer {
+            let on_cylinder = q.z <= p.front + 1e-3 && q.z >= p.back - 1e-3;
+            if on_cylinder && (q.r - p.model_radius).abs() < 1e-3 && crest < q.r {
+                q.r = crest;
+            }
+        }
+    }
+    let wp = Workpiece::new(&profile, req.stock, parting_width);
     let d_stock = 2.0 * wp.stock_radius;
     let rapid = req.machine.rapid_rate;
     let mut operations: Vec<Operation> = Vec::new();
@@ -339,6 +370,7 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             nose_radius,
             reason,
             time_s,
+            thread: None,
         });
     };
 
@@ -699,7 +731,106 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
         );
     }
 
-    // 8. parting off
+    // 8. threads, after the undercuts they run into
+    let mut cycles = Vec::new();
+    let mut thread_zones = Vec::new();
+    for (t, p) in &placed {
+        let th = &t.thread;
+        let fits = |tool: &&Tool| match tool.kind {
+            ToolKind::Threading {
+                profile_angle_deg,
+                min_pitch,
+                max_pitch,
+                internal,
+            } => {
+                (profile_angle_deg - 60.0).abs() < 1e-6
+                    && (min_pitch - 1e-9..=max_pitch + 1e-9).contains(&th.pitch)
+                    && internal == th.internal
+            }
+            _ => false,
+        };
+        let Some((tool, g)) = req
+            .tools
+            .tools
+            .iter()
+            .find(fits)
+            .and_then(|t| Some((t, t.geometry().ok()?)))
+        else {
+            warnings.push(format!(
+                "{th}: no 60° threading tool for pitch {}",
+                th.pitch
+            ));
+            continue;
+        };
+        let rn = g.nose_radius;
+        let (mut z_end, note) = threading::end_z(p, th.depth(), rn);
+        if let Some(l) = t.length {
+            z_end = z_end.max(p.front - l);
+        }
+        if z_end > p.front - th.pitch {
+            warnings.push(format!("{th}: the cylinder is too short to thread"));
+            continue;
+        }
+        let root_r = (th.root_diameter() + th.fundamental_deviation()) / 2.0;
+        if profile
+            .outer
+            .iter()
+            .any(|q| q.z > p.front + 1e-3 && q.r > root_r + 1e-3)
+        {
+            warnings.push(format!(
+                "{th}: the part is wider in front of the thread, so the tool cannot run in"
+            ));
+            continue;
+        }
+        let z_start = p.front + threading::RUN_IN_PITCHES * th.pitch;
+        let cycle = threading::cycle_for(th, z_start, z_end, rn, 1.0);
+        let c = data(OperationClass::Threading, tool, th.diameter);
+        // the synchronised feed n·P must stay within the machine's feed rate
+        let rpm = req
+            .machine
+            .rpm_for(c.cutting_speed, th.diameter)
+            .min(req.machine.max_feed_rate / th.pitch);
+        let Some(outline) = tool_outline(tool) else {
+            continue;
+        };
+        let crest_d = 2.0 * (cycle.crest_r - rn);
+        let mut reason = format!(
+            "{th} on the Ø{:.3} cylinder, crest turned to Ø{crest_d:.3} (d + es, ISO 965-1): \
+             {} passes of constant chip area to {:.3} mm (h3, DIN 13-1), {:.1}° flank infeed, \
+             {} spring pass",
+            2.0 * p.model_radius,
+            cycle.depths().len() - cycle.spring_passes as usize,
+            cycle.depth,
+            cycle.compound_deg,
+            cycle.spring_passes
+        );
+        if let Some(n) = note {
+            warnings.push(format!("{th}: {n}"));
+            reason.push_str("; ");
+            reason.push_str(&n);
+        }
+        // the thread's own groove may be cut from the part; nothing else
+        thread_zones.push(crate::config::rect(
+            p.back,
+            p.front + 1.0,
+            root_r - 1e-3,
+            p.model_radius.max(cycle.crest_r) + 1.0,
+        ));
+        push(
+            OperationKind::Threading,
+            tool,
+            false,
+            c,
+            Spindle::Fixed { rpm },
+            cycle.path(),
+            outline,
+            rn,
+            reason,
+        );
+        cycles.push(cycle);
+    }
+
+    // 9. parting off
     if let Some((tool, w, depth)) = parting {
         const RC: f64 = 0.1; // corner of the parting blade outline (shape::tool_outline)
         let r_end = if req.profile.through_bore {
@@ -737,7 +868,15 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
         .iter()
         .map(|o| (o.outline.clone(), o.path.clone()))
         .collect();
-    let (verification, _) = verify(&wp.stock(), &wp.part(), &wp.keep_after_turning(), &cuts);
+    for (op, c) in operations
+        .iter_mut()
+        .filter(|o| o.kind == OperationKind::Threading)
+        .zip(cycles)
+    {
+        op.thread = Some(c);
+    }
+    let part = wp.part().difference(&MultiPolygon(thread_zones));
+    let (verification, _) = verify(&wp.stock(), &part, &wp.keep_after_turning(), &cuts);
     if verification.gouge_area > 1e-4 {
         warnings.push(format!(
             "simulation: {:.4} mm² cut from the part",
