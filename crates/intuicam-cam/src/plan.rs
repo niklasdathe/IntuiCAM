@@ -28,7 +28,7 @@ use crate::shape::{blade_outline, tool_outline, turning_outline};
 use crate::simulate::{verify, Verification};
 use crate::thread::{self as threading, ThreadCycle, ThreadRequest};
 use crate::workpiece::{mirror_path, Workpiece};
-use geo::{BooleanOps, MultiPolygon};
+use geo::{Area, BooleanOps, MultiPolygon};
 
 /// Everything the planner needs.
 #[derive(Debug, Clone, Copy)]
@@ -301,11 +301,22 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
         }
     }
     let mut profile = req.profile.clone();
+    // the cylinder a thread is cut on is turned to its crest (ISO 965-1): outside the
+    // major diameter d + es, below the model's; inside the minor diameter D1 + EI,
+    // which the thread's crests are, however the model draws the bore
     for (t, p) in &placed {
-        let crest = (t.thread.diameter + t.thread.fundamental_deviation()) / 2.0;
-        for q in &mut profile.outer {
+        let crest = t.thread.cut_diameters().0 / 2.0;
+        let side = if t.thread.internal {
+            &mut profile.inner
+        } else {
+            &mut profile.outer
+        };
+        for q in side.iter_mut() {
             let on_cylinder = q.z <= p.front + 1e-3 && q.z >= p.back - 1e-3;
-            if on_cylinder && (q.r - p.model_radius).abs() < 1e-3 && crest < q.r {
+            if on_cylinder
+                && (q.r - p.model_radius).abs() < 1e-3
+                && (t.thread.internal || crest < q.r)
+            {
                 q.r = crest;
             }
         }
@@ -649,7 +660,7 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
     }
 
     // 7. grooves
-    let blades: Vec<(&Tool, f64, f64, f64)> = req
+    let blades: Vec<(&Tool, f64, f64, f64, bool)> = req
         .tools
         .tools
         .iter()
@@ -658,12 +669,13 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
                 width,
                 corner_radius,
                 max_depth,
-                internal: false,
-            } => Some((t, width, corner_radius, max_depth)),
+                internal,
+            } => Some((t, width, corner_radius, max_depth, internal)),
             _ => None,
         })
         .collect();
-    // per blade: tool, path, outline, corner radius, cutting data, notes
+    // per blade: tool, path, outline, corner radius, cutting data, notes; internal
+    // grooves are planned mirrored, like boring, and mirrored back when pushed
     type GrooveJob<'t> = (&'t Tool, Toolpath, Vec<Zr>, f64, CuttingData, Vec<String>);
     let mut grooving: Vec<GrooveJob<'_>> = Vec::new();
     for f in req
@@ -672,34 +684,60 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
         .filter(|f| f.kind == FeatureKind::Groove)
     {
         let width = f.z_front - f.z_back;
-        if f.side == Side::Inner {
-            warnings.push(format!(
-                "internal groove at z {:.2} is not machined (no internal grooving yet)",
-                f.z_front
-            ));
-            continue;
-        }
+        let inside = f.side == Side::Inner;
         // a blade as wide as the groove within the width tolerance makes it in one
         // plunge; it is planned at the measured width so it fits between the walls
         let tol = req.quality.tolerance_at(width);
-        let Some(&(tool, w, rc, _)) = blades
+        let Some(&(tool, w, rc, _, _)) = blades
             .iter()
-            .filter(|(_, w, _, depth)| *w <= width + tol && *depth >= f.depth)
+            .filter(|(_, w, _, depth, internal)| {
+                *internal == inside && *w <= width + tol && *depth >= f.depth
+            })
             .max_by(|a, b| a.1.total_cmp(&b.1))
         else {
             warnings.push(format!(
-                "no grooving blade fits the {width:.2} mm groove at z {:.2}",
+                "no {}grooving blade fits the {width:.2} mm groove at z {:.2}",
+                if inside { "internal " } else { "" },
                 f.z_front
             ));
             continue;
         };
-        let rim = f.d_front.max(f.d_back) / 2.0;
+        // where the blade starts: outside it comes down from above, so above the larger
+        // rim; inside it runs in along the bore, so within the narrowest bore in front
+        let rim = if inside {
+            profile
+                .inner
+                .iter()
+                .filter(|q| q.z >= f.z_front - 1e-6)
+                .map(|q| q.r)
+                .fold(f.d_front / 2.0, f64::min)
+        } else {
+            f.d_front.max(f.d_back) / 2.0
+        };
         let w = w.min(width - 2.0 * ops::CONTACT_CLEARANCE);
         let k = blade_outline(w, rc, f.depth + 5.0);
-        let cs = ConfigSpace::new(&wp.protected(0.0), &k);
         let c = data(OperationClass::Grooving, tool, 2.0 * rim);
         let pos = ops::groove_positions(f.z_back, f.z_front, w, rc);
-        let path = ops::plunges(&cs, &pos, rim + rc + CLEARANCE, c.feed_per_rev);
+        let path = if inside {
+            // mirrored: the bore wall below the axis, the blade entering from the front
+            let cs = ConfigSpace::new(&wp.protected_for_boring(0.0), &k);
+            let top = -rim + rc + CLEARANCE;
+            let mut path = Toolpath::new(Zr::new(home.z, top));
+            let plunges = ops::plunges(&cs, &pos, top, c.feed_per_rev);
+            if plunges.moves.is_empty() {
+                warnings.push(format!(
+                    "the internal grooving blade does not reach the groove at z {:.2}",
+                    f.z_front
+                ));
+                continue;
+            }
+            path.rapid(plunges.start);
+            path.append(&plunges);
+            path
+        } else {
+            let cs = ConfigSpace::new(&wp.protected(0.0), &k);
+            ops::plunges(&cs, &pos, rim + rc + CLEARANCE, c.feed_per_rev)
+        };
         let note = format!(
             "{width:.2} × {:.2} mm groove at z {:.2}: {} plunge(s)",
             f.depth,
@@ -715,14 +753,15 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
     }
     for (tool, mut path, k, rc, c, notes) in grooving {
         path.rapid(Zr::new(home.z, path.end().r));
+        let inside = tool.is_internal();
         push(
             OperationKind::Grooving,
             tool,
-            false,
+            inside,
             c,
             constant_speed(&c),
-            path,
-            k,
+            if inside { mirror_path(&path) } else { path },
+            if inside { mirror_outline(&k) } else { k },
             rc,
             format!(
                 "widest blade not wider than the groove; {}",
@@ -742,10 +781,12 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
                 min_pitch,
                 max_pitch,
                 internal,
+                min_bore_diameter,
             } => {
                 (profile_angle_deg - 60.0).abs() < 1e-6
                     && (min_pitch - 1e-9..=max_pitch + 1e-9).contains(&th.pitch)
                     && internal == th.internal
+                    && (!internal || min_bore_diameter <= th.cut_diameters().0 + 1e-9)
             }
             _ => false,
         };
@@ -756,10 +797,15 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             .find(fits)
             .and_then(|t| Some((t, t.geometry().ok()?)))
         else {
-            warnings.push(format!(
-                "{th}: no 60° threading tool for pitch {}",
-                th.pitch
-            ));
+            warnings.push(if th.internal {
+                format!(
+                    "{th}: no internal 60° threading tool for pitch {} that enters Ø{:.3}",
+                    th.pitch,
+                    th.cut_diameters().0
+                )
+            } else {
+                format!("{th}: no 60° threading tool for pitch {}", th.pitch)
+            });
             continue;
         };
         let rn = g.nose_radius;
@@ -771,19 +817,98 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             warnings.push(format!("{th}: the cylinder is too short to thread"));
             continue;
         }
-        let root_r = (th.root_diameter() + th.fundamental_deviation()) / 2.0;
-        if profile
-            .outer
-            .iter()
-            .any(|q| q.z > p.front + 1e-3 && q.r > root_r + 1e-3)
-        {
+        let (crest_d, root_d) = th.cut_diameters();
+        let (crest_r, root_r) = (crest_d / 2.0, root_d / 2.0);
+        // the tool runs in from the front: nothing there may stand in the thread's way
+        let blocked = if th.internal {
+            profile
+                .inner
+                .iter()
+                .any(|q| q.z > p.front + 1e-3 && q.r < crest_r - 1e-3)
+        } else {
+            profile
+                .outer
+                .iter()
+                .any(|q| q.z > p.front + 1e-3 && q.r > root_r + 1e-3)
+        };
+        if blocked {
             warnings.push(format!(
-                "{th}: the part is wider in front of the thread, so the tool cannot run in"
+                "{th}: the part is {} in front of the thread, so the tool cannot run in",
+                if th.internal { "narrower" } else { "wider" }
             ));
             continue;
         }
+        let Some(outline) = tool_outline(tool) else {
+            continue;
+        };
+        let outline = if th.internal {
+            mirror_outline(&outline)
+        } else {
+            outline
+        };
+        // the thread's own groove may be cut from the part; nothing else
+        let zone = if th.internal {
+            crate::config::rect(
+                p.back,
+                p.front + 1.0,
+                (p.model_radius.min(crest_r) - 1.0).max(0.0),
+                root_r + 1e-3,
+            )
+        } else {
+            crate::config::rect(
+                p.back,
+                p.front + 1.0,
+                root_r - 1e-3,
+                p.model_radius.max(crest_r) + 1.0,
+            )
+        };
+        let keep = wp.part().difference(&MultiPolygon(vec![zone.clone()]));
         let z_start = p.front + threading::RUN_IN_PITCHES * th.pitch;
-        let cycle = threading::cycle_for(th, z_start, z_end, rn, 1.0);
+        let path_of = |c: &ThreadCycle| {
+            // out of a bore along its axis before the retract away from the part
+            let mut path = c.path();
+            if th.internal {
+                path.rapid(Zr::new(c.z_start, path.end().r));
+            }
+            path
+        };
+        // where the run-out may end: the insert, body and all, must stay clear of the
+        // part behind the thread over every pass (the same sweep the verification makes)
+        let touches = |c: &ThreadCycle| {
+            path_of(c).segments().any(|(a, m)| {
+                MultiPolygon(vec![crate::simulate::sweep(&outline, a, m.to)])
+                    .intersection(&keep)
+                    .unsigned_area()
+                    > 1e-6
+            })
+        };
+        let wanted = z_end;
+        let mut cycle = threading::cycle_for(th, z_start, z_end, rn, 1.0);
+        while touches(&cycle) && z_end <= p.front - th.pitch {
+            z_end += 0.1;
+            cycle = threading::cycle_for(th, z_start, z_end, rn, 1.0);
+        }
+        if z_end > p.front - th.pitch {
+            warnings.push(format!("{th}: the insert does not fit the thread's length"));
+            continue;
+        }
+        // a shorter run-out is worth a warning only once the full thread no longer
+        // reaches the end of its cylinder; otherwise it is said in the reason
+        let mut aside = None;
+        let note = if z_end > wanted + 1e-9 {
+            let text = format!(
+                "the insert would touch the part behind the thread, so the run-out ends at \
+                 z {z_end:.2}"
+            );
+            if z_end > p.back + 1e-6 {
+                Some(note.map_or(text.clone(), |n| format!("{n}; {text}")))
+            } else {
+                aside = Some(text);
+                note
+            }
+        } else {
+            note
+        };
         let c = data(OperationClass::Threading, tool, th.diameter);
         // the synchronised feed n·P must stay within the machine's feed rate
         let rpm = req
@@ -798,39 +923,46 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             depth_of_cut: cycle.depths()[0],
             ..c
         };
-        let Some(outline) = tool_outline(tool) else {
-            continue;
+        let mut reason = if th.internal {
+            format!(
+                "{th} in the Ø{:.3} bore, bored to Ø{crest_d:.3} (D1 + EI, ISO 965-1): \
+                 {} passes of constant chip area to {:.3} mm (5/8 H, ISO 68-1), {:.1}° flank \
+                 infeed, {} spring pass",
+                2.0 * p.model_radius,
+                cycle.depths().len() - cycle.spring_passes as usize,
+                cycle.depth,
+                cycle.compound_deg,
+                cycle.spring_passes
+            )
+        } else {
+            format!(
+                "{th} on the Ø{:.3} cylinder, crest turned to Ø{crest_d:.3} (d + es, ISO 965-1): \
+                 {} passes of constant chip area to {:.3} mm (h3, DIN 13-1), {:.1}° flank \
+                 infeed, {} spring pass",
+                2.0 * p.model_radius,
+                cycle.depths().len() - cycle.spring_passes as usize,
+                cycle.depth,
+                cycle.compound_deg,
+                cycle.spring_passes
+            )
         };
-        let crest_d = 2.0 * (cycle.crest_r - rn);
-        let mut reason = format!(
-            "{th} on the Ø{:.3} cylinder, crest turned to Ø{crest_d:.3} (d + es, ISO 965-1): \
-             {} passes of constant chip area to {:.3} mm (h3, DIN 13-1), {:.1}° flank infeed, \
-             {} spring pass",
-            2.0 * p.model_radius,
-            cycle.depths().len() - cycle.spring_passes as usize,
-            cycle.depth,
-            cycle.compound_deg,
-            cycle.spring_passes
-        );
         if let Some(n) = note {
             warnings.push(format!("{th}: {n}"));
             reason.push_str("; ");
             reason.push_str(&n);
         }
-        // the thread's own groove may be cut from the part; nothing else
-        thread_zones.push(crate::config::rect(
-            p.back,
-            p.front + 1.0,
-            root_r - 1e-3,
-            p.model_radius.max(cycle.crest_r) + 1.0,
-        ));
+        if let Some(a) = aside {
+            reason.push_str("; ");
+            reason.push_str(&a);
+        }
+        thread_zones.push(zone);
         push(
             OperationKind::Threading,
             tool,
-            false,
+            th.internal,
             c,
             Spindle::Fixed { rpm },
-            cycle.path(),
+            path_of(&cycle),
             outline,
             rn,
             reason,

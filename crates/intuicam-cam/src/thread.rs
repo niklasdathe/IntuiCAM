@@ -76,48 +76,75 @@ pub struct Placement {
 const NEAR: f64 = 1e-3;
 
 /// Finds the cylinder a thread is cut on: outside, the one whose diameter is the major
-/// diameter (modelled at `d` down to `d − P/4`, as CAD models draw it); the closest
-/// match, the frontmost of equals.
+/// diameter (modelled at `d` down to `d − P/4`, as CAD models draw it); inside, the bore
+/// at the minor diameter (modelled at `D1` up to `D1 + P/4`, which holds the tap drill
+/// `D − P`) or drawn at the major diameter `D` as a cosmetic thread. The closest match
+/// wins, the frontmost of equals.
 ///
 /// # Errors
 ///
-/// A message when the part has no such cylinder, or for internal threads (not planned
-/// yet: the default library has no internal threading tool).
+/// A message when the part has no such cylinder.
 pub fn place(req: &ThreadRequest, features: &[Feature]) -> Result<Placement, String> {
     let t = &req.thread;
-    if t.internal {
-        return Err(format!(
-            "{t}: internal threads are not planned yet (no internal threading tool)"
-        ));
-    }
-    let lo = t.diameter - t.pitch / 4.0 - NEAR;
-    let hi = t.diameter + NEAR;
-    let matching: Vec<&Feature> = features
+    let side = if t.internal { Side::Inner } else { Side::Outer };
+    let p4 = t.pitch / 4.0;
+    // (diameter modelled, how far it is from what the thread asks)
+    let off = |d: f64| -> Option<f64> {
+        if t.internal {
+            let d1 = t.minor_diameter();
+            let minor = (d1 - NEAR..=d1 + p4 + NEAR)
+                .contains(&d)
+                .then(|| (d - d1).abs());
+            let major = ((d - t.diameter).abs() <= NEAR).then(|| (d - t.diameter).abs());
+            minor.into_iter().chain(major).reduce(f64::min)
+        } else {
+            (t.diameter - p4 - NEAR..=t.diameter + NEAR)
+                .contains(&d)
+                .then(|| (d - t.diameter).abs())
+        }
+    };
+    let matching: Vec<(&Feature, f64)> = features
         .iter()
-        .filter(|f| f.kind == FeatureKind::Diameter && f.side == Side::Outer)
-        .filter(|f| (lo..=hi).contains(&f.d_front))
+        .filter(|f| f.kind == FeatureKind::Diameter && f.side == side)
+        .filter_map(|f| off(f.d_front).map(|o| (f, o)))
         .collect();
     // diameters within NEAR of the closest are equal: rounding must not pick among them
-    let off = |f: &Feature| (f.d_front - t.diameter).abs();
     let best = matching
         .iter()
-        .map(|f| off(f))
+        .map(|(_, o)| *o)
         .fold(f64::INFINITY, f64::min);
     let cyl = matching
         .into_iter()
-        .filter(|f| off(f) <= best + NEAR)
+        .filter(|(_, o)| *o <= best + NEAR)
+        .map(|(f, _)| f)
         .max_by(|a, b| a.z_front.total_cmp(&b.z_front))
-        .ok_or_else(|| format!("{t}: the part has no Ø{:.3} cylinder to thread", t.diameter))?;
-    let outer = || features.iter().filter(|f| f.side == Side::Outer);
-    let front = outer()
+        .ok_or_else(|| {
+            if t.internal {
+                format!(
+                    "{t}: the part has no Ø{:.3} bore (minor diameter) to thread",
+                    t.minor_diameter()
+                )
+            } else {
+                format!("{t}: the part has no Ø{:.3} cylinder to thread", t.diameter)
+            }
+        })?;
+    let same_side = || features.iter().filter(|f| f.side == side);
+    let front = same_side()
         .find(|f| f.kind == FeatureKind::Chamfer && (f.z_back - cyl.z_front).abs() < NEAR)
         .map_or(cyl.z_front, |c| c.z_front);
-    let root_r = (t.root_diameter() + t.fundamental_deviation()) / 2.0;
-    let undercut = outer()
+    let root_r = t.cut_diameters().1 / 2.0;
+    let undercut = same_side()
         .find(|f| {
-            f.kind == FeatureKind::Groove
-                && (f.z_front - cyl.z_back).abs() < NEAR
-                && f.d_front.max(f.d_back) / 2.0 - f.depth <= root_r + NEAR
+            f.kind == FeatureKind::Groove && (f.z_front - cyl.z_back).abs() < NEAR && {
+                // a groove's depth is measured from its shallower rim (the analysis'
+                // `groove_at`): inwards from the smaller outside, outwards from the larger
+                // inside
+                if t.internal {
+                    f.d_front.max(f.d_back) / 2.0 + f.depth >= root_r - NEAR
+                } else {
+                    f.d_front.min(f.d_back) / 2.0 - f.depth <= root_r + NEAR
+                }
+            }
         })
         .map(|g| (g.z_front, g.z_back));
     Ok(Placement {
@@ -129,38 +156,46 @@ pub fn place(req: &ThreadRequest, features: &[Feature]) -> Result<Placement, Str
 }
 
 /// The ISO 261 threads (coarse first, then fine by falling pitch) that [`place`] puts on
-/// the part's outer cylinders, frontmost cylinder first, each with where it goes: what a
-/// front end offers the user to pick from.
+/// the part's cylinders, outside then in bores, frontmost cylinder first, each with
+/// where it goes: what a front end offers the user to pick from. Outside threads are 6g,
+/// inside 6H (ISO 965-1's classes for general use).
 #[must_use]
 pub fn suggest(features: &[Feature]) -> Vec<(MetricThread, Placement)> {
     use intuicam_tooling::thread::{COARSE, FINE};
-    let mut cylinders: Vec<&Feature> = features
-        .iter()
-        .filter(|f| f.kind == FeatureKind::Diameter && f.side == Side::Outer)
-        .collect();
-    cylinders.sort_by(|a, b| b.z_front.total_cmp(&a.z_front));
-    let mut out: Vec<(MetricThread, Placement)> = Vec::new();
-    for cyl in cylinders {
-        let fits = |d: f64, p: f64| (d - p / 4.0 - NEAR..=d + NEAR).contains(&cyl.d_front);
-        let coarse = COARSE.iter().map(|&(d, p)| (d, p));
-        let fine = FINE
+    let sizes: Vec<(f64, f64)> = {
+        let mut fine: Vec<(f64, f64)> = FINE
             .iter()
-            .flat_map(|&(d, ps)| ps.iter().map(move |&p| (d, p)));
-        let mut here: Vec<(f64, f64)> = coarse.filter(|&(d, p)| fits(d, p)).collect();
-        let mut fine: Vec<(f64, f64)> = fine.filter(|&(d, p)| fits(d, p)).collect();
+            .flat_map(|&(d, ps)| ps.iter().map(move |&p| (d, p)))
+            .collect();
         fine.sort_by(|a, b| b.1.total_cmp(&a.1));
-        here.extend(fine);
-        for (d, p) in here {
-            let thread = MetricThread::new(d, p, false);
-            if out.iter().any(|(t, _)| *t == thread) {
-                continue;
-            }
-            let req = ThreadRequest {
-                thread,
-                length: None,
-            };
-            if let Ok(placement) = place(&req, features) {
-                out.push((thread, placement));
+        COARSE.iter().copied().chain(fine).collect()
+    };
+    let mut out: Vec<(MetricThread, Placement)> = Vec::new();
+    for internal in [false, true] {
+        let side = if internal { Side::Inner } else { Side::Outer };
+        let mut cylinders: Vec<&Feature> = features
+            .iter()
+            .filter(|f| f.kind == FeatureKind::Diameter && f.side == side)
+            .collect();
+        cylinders.sort_by(|a, b| b.z_front.total_cmp(&a.z_front));
+        for cyl in cylinders {
+            for &(d, p) in &sizes {
+                let thread = MetricThread::new(d, p, internal);
+                if out.iter().any(|(t, _)| *t == thread) {
+                    continue;
+                }
+                let req = ThreadRequest {
+                    thread,
+                    length: None,
+                };
+                // only threads this cylinder carries (place picks among all of them)
+                if let Ok(placement) = place(&req, features) {
+                    if (placement.back - cyl.z_back).abs() < NEAR
+                        && (placement.model_radius - cyl.d_front / 2.0).abs() < NEAR
+                    {
+                        out.push((thread, placement));
+                    }
+                }
             }
         }
     }
@@ -181,8 +216,8 @@ pub fn end_z(p: &Placement, depth: f64, nose_radius: f64) -> (f64, Option<String
             (
                 z,
                 Some(format!(
-                    "no thread undercut: the full thread ends {:.2} mm before the shoulder \
-                     (DIN 76-1 run-out)",
+                    "no thread undercut: the full thread ends {:.2} mm before the end of \
+                     its cylinder (DIN 76-1 run-out)",
                     z - p.back
                 )),
             )

@@ -22,9 +22,12 @@ fn corner_leftover(r: f64, alpha_deg: f64) -> f64 {
 }
 
 fn sample_plan(quality: Quality) -> Plan {
-    let mesh = intuicam_cam::samples::collar_shaft_mesh();
+    plan_of(&intuicam_cam::samples::collar_shaft_mesh(), quality)
+}
+
+fn plan_of(mesh: &intuicam_geom::mesh::TriMesh, quality: Quality) -> Plan {
     let machine = MachineProfile::generic_fanuc();
-    let a = analyze(&mesh, &machine.chuck, &AnalysisOptions::default()).expect("analysis");
+    let a = analyze(mesh, &machine.chuck, &AnalysisOptions::default()).expect("analysis");
     let material = builtin_material("c45").unwrap();
     let tools = ToolLibrary::default_lathe();
     plan(&PlanRequest {
@@ -112,6 +115,48 @@ fn simulation_leaves_only_the_corner_radii() {
     // the circumscribed tool polygons may cut up to ARC_TOLERANCE deeper along each arc
     let slack =
         ARC_TOLERANCE * (0.4 * PI / 2.0 + 2.0 * 0.2 * PI / 2.0 + 0.2 * 59f64.to_radians()) + 1e-4;
+    assert!(
+        (v.leftover_area - expected).abs() <= slack,
+        "{} vs {expected} ± {slack}",
+        v.leftover_area
+    );
+}
+
+#[test]
+fn internal_undercut_is_grooved_from_inside() {
+    // the threaded sleeve: a 3 mm undercut to Ø24.5 behind the Ø22.376 bore, between that
+    // bore and a Ø16 one; the internal blade (rc 0.2) leaves only its two corners
+    let p = plan_of(
+        &intuicam_cam::samples::threaded_sleeve_mesh(),
+        Quality::default(),
+    );
+    let v = &p.verification;
+    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    assert!(v.gouge_area < 1e-4, "{v:?}");
+    assert!(v.rapid_collision_area < 1e-6, "{v:?}");
+    let g = p
+        .operations
+        .iter()
+        .find(|o| o.kind == OperationKind::Grooving)
+        .expect("grooving");
+    assert!(g.internal && g.tool_id == "id-groove-3");
+    // it comes in along the bore, inside Ø22.376, and plunges until its corner (rc 0.2,
+    // reference at the corner's centre) reaches the bottom at r 12.25
+    let plunges: Vec<(f64, f64)> = g
+        .path
+        .segments()
+        .filter(|(_, m)| m.kind.cuts())
+        .map(|(a, m)| (a.r, m.to.r + 0.2))
+        .collect();
+    assert!(!plunges.is_empty(), "no plunge");
+    for (from, bottom) in &plunges {
+        assert!(
+            *from < 22.376 / 2.0 && (bottom - 12.25).abs() < 1e-3,
+            "{plunges:?}"
+        );
+    }
+    let expected = 2.0 * corner_leftover(0.2, 90.0);
+    let slack = ARC_TOLERANCE * 2.0 * 0.2 * PI / 2.0 + 1e-4;
     assert!(
         (v.leftover_area - expected).abs() <= slack,
         "{} vs {expected} ± {slack}",

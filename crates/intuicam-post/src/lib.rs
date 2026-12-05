@@ -242,6 +242,45 @@ struct Writer<'a> {
     feed: Option<f64>,
 }
 
+/// Longest comment text on one line. LinuxCNC refuses any block longer than 255
+/// characters ("Command too long", `LINELEN` in its rs274ngc interpreter), and other
+/// controls display far less, so longer comments go on several comment lines.
+const COMMENT_WIDTH: usize = 72;
+
+/// Splits `text` into lines of at most `width` characters, at spaces where it can.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split(' ').filter(|w| !w.is_empty()) {
+        let mut word = word;
+        loop {
+            let room = if line.is_empty() {
+                width
+            } else {
+                width.saturating_sub(line.len() + 1)
+            };
+            if word.len() <= room {
+                if !line.is_empty() {
+                    line.push(' ');
+                }
+                line.push_str(word);
+                break;
+            }
+            if line.is_empty() {
+                // a word longer than a line is cut (comments are ASCII here)
+                lines.push(word[..width].to_string());
+                word = &word[width..];
+            } else {
+                lines.push(std::mem::take(&mut line));
+            }
+        }
+    }
+    if !line.is_empty() || lines.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
 impl Writer<'_> {
     fn line(&mut self, words: &str) {
         if self.opts.line_numbers {
@@ -260,7 +299,9 @@ impl Writer<'_> {
             } else {
                 c
             };
-            self.out.push_str(&format!("({c})\n"));
+            for part in wrap(&c, COMMENT_WIDTH) {
+                self.out.push_str(&format!("({part})\n"));
+            }
         }
     }
 
@@ -499,6 +540,19 @@ mod tests {
         assert_eq!(format_number(0.0004, 3), "0.");
         assert_eq!(format_number(-0.0004, 3), "0.");
         assert_eq!(format_number(12.3456, 3), "12.346");
+    }
+
+    #[test]
+    fn long_comments_are_wrapped_at_spaces() {
+        // Reference: LinuxCNC's interpreter rejects blocks over 255 characters (LINELEN)
+        let text = "word ".repeat(100);
+        let lines = wrap(text.trim(), COMMENT_WIDTH);
+        assert!(lines
+            .iter()
+            .all(|l| l.len() <= COMMENT_WIDTH && !l.starts_with(' ')));
+        assert_eq!(lines.join(" "), text.trim());
+        assert_eq!(wrap("short", 72), ["short"]);
+        assert_eq!(wrap(&"x".repeat(150), 72).len(), 3);
     }
 
     #[test]

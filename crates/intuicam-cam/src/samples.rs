@@ -41,3 +41,40 @@ pub fn collar_shaft_mesh() -> TriMesh {
     );
     revolve(&collar_shaft_section(), 160, &frame)
 }
+
+/// Section of the "threaded sleeve": Ø36 × 30 with a 1×45° chamfer outside, tapped
+/// M24×1.5 from the front. The tapped bore is drawn at the thread's minor diameter
+/// `D1 = D − (5/4)·H = 22.376` (ISO 68-1) behind a 45° countersink to Ø24, 16 mm deep,
+/// and ends in a 3 mm wide thread undercut to Ø24.5 (`D + 0.5`, DIN 76-1), behind which
+/// a Ø16 bore runs through. Counter-clockwise, front face at `z = 0`.
+#[must_use]
+pub fn threaded_sleeve_section() -> Vec<Zr> {
+    let d1 = 24.0 - 1.25 * 3f64.sqrt() / 2.0 * 1.5;
+    let sink = 12.0 - d1 / 2.0;
+    let pts = [
+        (-30.0, 8.0),
+        (-30.0, 18.0),
+        (-1.0, 18.0),
+        (0.0, 17.0),
+        (0.0, 12.0),
+        (-sink, d1 / 2.0),
+        (-16.0, d1 / 2.0),
+        (-16.0, 12.25),
+        (-19.0, 12.25),
+        (-19.0, 8.0),
+    ];
+    let mut v: Vec<Zr> = pts.iter().map(|(z, r)| Zr::new(*z, *r)).collect();
+    v.reverse();
+    v
+}
+
+/// The threaded sleeve as a mesh, tilted in model space like [`collar_shaft_mesh`].
+#[must_use]
+pub fn threaded_sleeve_mesh() -> TriMesh {
+    let frame = Frame::from_z(
+        DVec3::new(-12.0, 30.0, 5.0),
+        DVec3::new(0.3, 1.0, -0.6).normalize(),
+        DVec3::Z,
+    );
+    revolve(&threaded_sleeve_section(), 160, &frame)
+}

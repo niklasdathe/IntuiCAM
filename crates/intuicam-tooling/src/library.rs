@@ -103,6 +103,7 @@ impl ToolLibrary {
                         min_pitch: 0.5,
                         max_pitch: 3.0,
                         internal: false,
+                        min_bore_diameter: 0.0,
                     },
                 },
                 Tool {
@@ -132,6 +133,33 @@ impl ToolLibrary {
                     true,
                     10.0,
                 ),
+                // a laydown insert of size 11 on a Ø10 bar; the smallest bore and the
+                // pitch range are typical catalogue values, unverified
+                Tool {
+                    id: "id-thread-60".into(),
+                    name: "ID threading 60°".into(),
+                    number: 13,
+                    kind: ToolKind::Threading {
+                        profile_angle_deg: 60.0,
+                        min_pitch: 0.5,
+                        max_pitch: 2.0,
+                        internal: true,
+                        min_bore_diameter: 12.0,
+                    },
+                },
+                // an internal grooving bar; width and reach are typical catalogue values,
+                // unverified
+                Tool {
+                    id: "id-groove-3".into(),
+                    name: "ID grooving 3 mm".into(),
+                    number: 14,
+                    kind: ToolKind::Grooving {
+                        width: 3.0,
+                        corner_radius: 0.2,
+                        max_depth: 3.0,
+                        internal: true,
+                    },
+                },
                 drill(8, 5.0),
                 drill(9, 8.5),
                 drill(10, 10.0),

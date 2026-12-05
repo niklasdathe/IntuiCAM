@@ -70,7 +70,8 @@ working implementation, or trusted published data. Examples:
 - Roughing is compared with **LinuxCNC's G71 cycle** on the same profile, and threading
   passes with its **G76 cycle**, move for move.
 - Threads follow **ISO 68-1, ISO 261, ISO 965-1 and DIN 13-1**: the crest is turned to
-  d + es and the passes go to the depth h3.
+  d + es and the passes go to the depth h3; internal threads are bored to D1 + EI and cut
+  to 5/8·H.
 - STEP import is checked against **Pappus's theorems** and against **solidcore's exact
   B-rep volumes**.
 - Material left in corners is checked against the **closed-form area** of a radius in a
