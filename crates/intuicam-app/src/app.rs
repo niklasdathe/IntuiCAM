@@ -5,6 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use egui::{Color32, RichText, Ui};
+use intuicam_cam::ThreadRequest;
 use intuicam_post::Dialect;
 use intuicam_project::{Job, Project, Settings};
 use intuicam_tooling::tolerance::GeneralTolerance;
@@ -199,6 +200,9 @@ impl IntuiCamApp {
             }
         });
         ui.separator();
+        self.threads_section(ui);
+        let s = &mut self.job.settings;
+        ui.separator();
         ui.label("G-code");
         let current = s.dialect();
         egui::ComboBox::from_id_salt("dialect")
@@ -214,6 +218,63 @@ impl IntuiCamApp {
                 }
             });
         ui.checkbox(&mut s.post.line_numbers, "Line numbers");
+    }
+
+    /// Threads to cut: those chosen, and the ISO 261 threads that fit the part's
+    /// cylinders to add (`intuicam_cam::thread::suggest`).
+    fn threads_section(&mut self, ui: &mut Ui) {
+        ui.label("Threads (ISO 965-1)");
+        let offers = self
+            .job
+            .analysis()
+            .map(|a| intuicam_cam::thread::suggest(&a.features))
+            .unwrap_or_default();
+        let threads = &mut self.job.settings.threads;
+        let mut remove = None;
+        for (i, t) in threads.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(t.thread.designation()).monospace());
+                if ui.small_button("remove").clicked() {
+                    remove = Some(i);
+                }
+            });
+        }
+        if let Some(i) = remove {
+            threads.remove(i);
+        }
+        let open: Vec<_> = offers
+            .into_iter()
+            .filter(|(t, _)| threads.iter().all(|r| r.thread != *t))
+            .collect();
+        if open.is_empty() {
+            if threads.is_empty() {
+                ui.label(RichText::new("no cylinder of a standard size").weak());
+            }
+            return;
+        }
+        egui::ComboBox::from_id_salt("add_thread")
+            .selected_text("Add a thread…")
+            .width(200.0)
+            .show_ui(ui, |ui| {
+                for (t, p) in open {
+                    let label = format!(
+                        "{}  on Ø{:.1}{}",
+                        t.designation(),
+                        2.0 * p.model_radius,
+                        if p.undercut.is_some() {
+                            ", into the groove"
+                        } else {
+                            ""
+                        }
+                    );
+                    if ui.selectable_label(false, label).clicked() {
+                        threads.push(ThreadRequest {
+                            thread: t,
+                            length: None,
+                        });
+                    }
+                }
+            });
     }
 
     fn operations_panel(&mut self, ui: &mut Ui) {

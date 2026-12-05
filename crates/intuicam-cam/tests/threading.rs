@@ -304,4 +304,37 @@ mod planned {
             p.warnings
         );
     }
+
+    #[test]
+    fn suggestions_are_the_iso_261_threads_of_each_cylinder() {
+        // ISO 261: Ø20 coarse 2.5, fine 2 / 1.5 / 1; Ø30 coarse 3.5, fine 3 / 2 / 1.5 / 1
+        let machine = MachineProfile::generic_fanuc();
+        let a = analyze(
+            &collar_shaft_mesh(),
+            &machine.chuck,
+            &AnalysisOptions::default(),
+        )
+        .unwrap();
+        let got: Vec<(String, bool)> = intuicam_cam::thread::suggest(&a.features)
+            .iter()
+            .map(|(t, p)| (t.designation(), p.undercut.is_some()))
+            .collect();
+        // the Ø17 groove is an undercut where the root d3 + es (DIN 13-1, ISO 965-1)
+        // is not below it: M20x2 17.508, M20x1.5 18.128, M20x1 18.746; M20 16.891 is
+        let want: Vec<(String, bool)> = [
+            ("M20", false),
+            ("M20x2", true),
+            ("M20x1.5", true),
+            ("M20x1", true),
+            ("M30", false),
+            ("M30x3", false),
+            ("M30x2", false),
+            ("M30x1.5", false),
+            ("M30x1", false),
+        ]
+        .iter()
+        .map(|(d, u)| (format!("{d}-6g"), *u))
+        .collect();
+        assert_eq!(got, want);
+    }
 }

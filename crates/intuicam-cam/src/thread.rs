@@ -122,6 +122,45 @@ pub fn place(req: &ThreadRequest, features: &[Feature]) -> Result<Placement, Str
     })
 }
 
+/// The ISO 261 threads (coarse first, then fine by falling pitch) that [`place`] puts on
+/// the part's outer cylinders, frontmost cylinder first, each with where it goes: what a
+/// front end offers the user to pick from.
+#[must_use]
+pub fn suggest(features: &[Feature]) -> Vec<(MetricThread, Placement)> {
+    use intuicam_tooling::thread::{COARSE, FINE};
+    let mut cylinders: Vec<&Feature> = features
+        .iter()
+        .filter(|f| f.kind == FeatureKind::Diameter && f.side == Side::Outer)
+        .collect();
+    cylinders.sort_by(|a, b| b.z_front.total_cmp(&a.z_front));
+    let mut out: Vec<(MetricThread, Placement)> = Vec::new();
+    for cyl in cylinders {
+        let fits = |d: f64, p: f64| (d - p / 4.0 - NEAR..=d + NEAR).contains(&cyl.d_front);
+        let coarse = COARSE.iter().map(|&(d, p)| (d, p));
+        let fine = FINE
+            .iter()
+            .flat_map(|&(d, ps)| ps.iter().map(move |&p| (d, p)));
+        let mut here: Vec<(f64, f64)> = coarse.filter(|&(d, p)| fits(d, p)).collect();
+        let mut fine: Vec<(f64, f64)> = fine.filter(|&(d, p)| fits(d, p)).collect();
+        fine.sort_by(|a, b| b.1.total_cmp(&a.1));
+        here.extend(fine);
+        for (d, p) in here {
+            let thread = MetricThread::new(d, p, false);
+            if out.iter().any(|(t, _)| *t == thread) {
+                continue;
+            }
+            let req = ThreadRequest {
+                thread,
+                length: None,
+            };
+            if let Ok(placement) = place(&req, features) {
+                out.push((thread, placement));
+            }
+        }
+    }
+    out
+}
+
 /// Where the full-depth pass of a 60° insert with nose `nose_radius` ends (reference
 /// point), so that no flank touches the part behind the thread, and a note when the thread
 /// has no undercut to run into.
