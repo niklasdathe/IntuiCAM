@@ -247,7 +247,7 @@ impl Scene {
                 Item::Path { path, feed, rapid } => {
                     for (a, m) in path.segments() {
                         let (c, dash, w) = match m.kind {
-                            MoveKind::Feed { .. } => (feed, "", 1.3),
+                            MoveKind::Feed { .. } | MoveKind::Thread { .. } => (feed, "", 1.3),
                             MoveKind::Rapid => (rapid, r#" stroke-dasharray="4 3""#, 0.9),
                         };
                         let _ = write!(

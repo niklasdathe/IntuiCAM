@@ -17,6 +17,30 @@ pub enum MoveKind {
         /// Feed per revolution (mm).
         feed: f64,
     },
+    /// Thread cutting: a linear move synchronised with the spindle, `lead` mm per
+    /// revolution (ISO 6983 G33; Fanuc G32).
+    Thread {
+        /// Lead per revolution (mm).
+        lead: f64,
+    },
+}
+
+impl MoveKind {
+    /// `true` for moves that cut (feed and thread moves).
+    #[must_use]
+    pub fn cuts(self) -> bool {
+        !matches!(self, Self::Rapid)
+    }
+
+    /// Advance per spindle revolution of a cutting move (mm).
+    #[must_use]
+    pub fn per_rev(self) -> Option<f64> {
+        match self {
+            Self::Rapid => None,
+            Self::Feed { feed } => Some(feed),
+            Self::Thread { lead } => Some(lead),
+        }
+    }
 }
 
 /// One move to `to`.
@@ -108,6 +132,16 @@ impl Toolpath {
         }
     }
 
+    /// Appends a thread-cutting move (skipped when it goes nowhere).
+    pub fn thread(&mut self, to: Zr, lead: f64) {
+        if self.end().distance(to) > 1e-9 {
+            self.moves.push(Move {
+                kind: MoveKind::Thread { lead },
+                to,
+            });
+        }
+    }
+
     /// Appends all moves of `other`, joining with a rapid to its start.
     pub fn append(&mut self, other: &Toolpath) {
         self.rapid(other.start);
@@ -124,11 +158,11 @@ impl Toolpath {
         })
     }
 
-    /// Total length of feed moves (mm).
+    /// Total length of cutting (feed and thread) moves (mm).
     #[must_use]
     pub fn cutting_length(&self) -> f64 {
         self.segments()
-            .filter(|(_, m)| matches!(m.kind, MoveKind::Feed { .. }))
+            .filter(|(_, m)| m.kind.cuts())
             .map(|(a, m)| a.distance(m.to))
             .sum()
     }
@@ -142,8 +176,8 @@ impl Toolpath {
             .sum()
     }
 
-    /// Machining time (s): feed moves at `feed · rpm(r)` (G95 with the spindle law),
-    /// integrated along each move, rapids at `rapid_rate` mm/min.
+    /// Machining time (s): feed and thread moves at `feed · rpm(r)` (G95 with the spindle
+    /// law), integrated along each move, rapids at `rapid_rate` mm/min.
     #[must_use]
     pub fn time_s(&self, spindle: &Spindle, rapid_rate: f64) -> f64 {
         let mut t = 0.0;
@@ -151,7 +185,7 @@ impl Toolpath {
             let len = a.distance(m.to);
             match m.kind {
                 MoveKind::Rapid => t += len / rapid_rate.max(1.0) * 60.0,
-                MoveKind::Feed { feed } => {
+                MoveKind::Feed { feed } | MoveKind::Thread { lead: feed } => {
                     // Simpson's rule on 1/v(s), exact enough for G96 over one move.
                     let v = |s: f64| feed * spindle.rpm_at(a.r + (m.to.r - a.r) * s).max(1e-9);
                     let inv = (1.0 / v(0.0) + 4.0 / v(0.5) + 1.0 / v(1.0)) / 6.0;

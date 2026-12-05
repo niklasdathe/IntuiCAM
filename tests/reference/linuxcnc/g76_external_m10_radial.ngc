@@ -1,0 +1,8 @@
+(G76 threading, M10x1.5-6g external: crest D9.968, depth h3 0.9201 mm, diameter mode)
+(constant depth per pass R 1, radial infeed Q 0, no spring pass)
+G18 G7 G21 G90 G95
+G97 S500 M3
+G0 X11.968 Z4.5
+G76 P1.5 Z-15 I-2 J0.3 K1.8402 R1 Q0 H0 E0 L0
+M5
+M2

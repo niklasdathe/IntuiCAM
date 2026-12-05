@@ -14,7 +14,9 @@ pub mod render;
 pub mod samples;
 pub mod shape;
 pub mod simulate;
+pub mod thread;
 pub mod workpiece;
 
 pub use path::{Move, MoveKind, Spindle, Toolpath};
 pub use plan::{plan, Operation, OperationKind, Plan, PlanError, PlanRequest};
+pub use thread::ThreadCycle;

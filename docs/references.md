@@ -16,6 +16,7 @@ Each algorithm and data table and the authority its tests are checked against.
 | Roughness grades | ISO 1302 N1–N12 | in tests |
 | Bar diameters (`stock.rs`) | EN 10060:2003 Table 1 | 10–19 and 110–165 mm checked against an excerpt; **rest unverified** |
 | Metric threads (`thread.rs`) | ISO 68-1 basic profile built from its fundamental triangle (closed form); ISO 724 / DIN 13-1 diameters as widely tabulated; ISO 261 coarse pitches and ISO 965-1 Table 1 g/G deviations compared with FreeCAD's PartDesign hole tables (commit 8c0b399d), deviations also within 3 µm of `15 + 11·P` | in tests; **ISO 261 and ISO 965-1 values unverified** against the standards; tolerance grades not implemented |
+| Threading passes (`intuicam-cam::thread`) | LinuxCNC's G76 cycle: three recorded expansions (`tests/reference/linuxcnc/g76_*`: external and internal, R 1 / 1.5 / 2, Q 0 / 29.5, 0–2 spring passes) equal our passes move for move | in tests |
 | Feature recognition | ISO 14649-12 entity names; analytic construction drawings | in tests |
 | Profile extraction | analytic sections revolved to meshes; later: STEP files from NIST CAx-IF / ISO 10303 test suites | partial |
 | Axis detection | analytic solids of revolution; boxes as negatives | in tests |

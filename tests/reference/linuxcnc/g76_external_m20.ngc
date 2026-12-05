@@ -1,0 +1,8 @@
+(G76 threading, M20x2.5-6g external: crest D19.958, depth h3 1.5336 mm, diameter mode)
+(drive line 1 mm above the crest; 10 passes of constant area, Q 29.5, one spring pass)
+G18 G7 G21 G90 G95
+G97 S500 M3
+G0 X21.958 Z7.5
+G76 P2.5 Z-26 I-2 J0.97 K3.0672 R2 Q29.5 H1 E0 L0
+M5
+M2
