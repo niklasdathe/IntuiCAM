@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use egui::{Color32, RichText, Ui};
 use intuicam_cam::ThreadRequest;
-use intuicam_post::Dialect;
+use intuicam_post::{Dialect, PostOptions};
 use intuicam_project::{Job, Project, Settings};
 use intuicam_tooling::tolerance::GeneralTolerance;
 use intuicam_tooling::{builtin_materials, MachineProfile};
@@ -230,6 +230,18 @@ impl IntuiCamApp {
                 }
             });
         ui.checkbox(&mut s.post.line_numbers, "Line numbers");
+        let mut arcs = s.post.arc_tolerance > 0.0;
+        if ui
+            .checkbox(&mut arcs, "Arcs (G02/G03)")
+            .on_hover_text("Runs of moves along a radius as one arc, within 3 µm")
+            .changed()
+        {
+            s.post.arc_tolerance = if arcs {
+                PostOptions::default().arc_tolerance
+            } else {
+                0.0
+            };
+        }
         if s.dialect() == Dialect::LinuxCnc && !s.threads.is_empty() {
             ui.checkbox(&mut s.post.linuxcnc_g76, "Threads as G76 cycles");
         }

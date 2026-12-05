@@ -69,13 +69,18 @@ struct PlanArgs {
     /// Turn the part end for end in the chuck.
     #[arg(long)]
     flip: bool,
-    /// Cut an external metric thread on the cylinder of its diameter, e.g. `M20`,
-    /// `M20x1.5` or `M20x1.5-6g` (ISO 965-1 designation; repeat for more threads).
+    /// Cut a metric thread on the cylinder of its diameter, e.g. `M20`, `M20x1.5` or
+    /// `M20x1.5-6g` outside, `M24x1.5-6H` in a bore (ISO 965-1 designation: the class's
+    /// letter case gives the side; repeat for more threads).
     #[arg(long = "thread", value_name = "DESIGNATION")]
     threads: Vec<String>,
     /// LinuxCNC: write each thread as one G76 cycle instead of its G33 passes.
     #[arg(long)]
     g76: bool,
+    /// Largest distance in mm between a written arc (G02/G03) and the planned moves it
+    /// replaces; 0 writes lines only.
+    #[arg(long, value_name = "MM")]
+    arc_tolerance: Option<f64>,
     /// Bar stock diameter in mm, instead of the next EN 10060 size.
     #[arg(long)]
     stock_diameter: Option<f64>,
@@ -176,6 +181,12 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
         s.analysis.stock.diameter = Some(d);
     }
     s.post.linuxcnc_g76 |= a.g76;
+    if let Some(t) = a.arc_tolerance {
+        if !(t >= 0.0 && t.is_finite()) {
+            return Err(format!("--arc-tolerance: {t} is not a length of 0 or more"));
+        }
+        s.post.arc_tolerance = t;
+    }
     for t in &a.threads {
         let thread = MetricThread::parse(t, false).map_err(|e| format!("--thread: {e}"))?;
         s.threads.push(ThreadRequest {

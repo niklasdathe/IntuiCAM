@@ -11,6 +11,11 @@
 //!   (Fanuc G32, LinuxCNC G33), which LinuxCNC must run synchronised to the spindle.
 //! * LinuxCNC's lathe tool orientations (`latheorigin_x`/`latheorigin_z` in
 //!   `src/emc/rs274ngc/interp_queue.cc`) for the imaginary tip.
+//! * Arcs: an arc may stand for a run of planned feed moves if it ends on a planned
+//!   point, every planned point it replaces lies within the arc tolerance of the circle
+//!   (as LinuxCNC computes it from the words: its `ARC_FEED` centre), and it turns the
+//!   way they turn (LinuxCNC's rotation sign; ISO 6983 G02 clockwise, G03 counter-
+//!   clockwise, seen with Z to the right and X up).
 
 use intuicam_analysis::{analyze, AnalysisOptions};
 use intuicam_cam::samples::collar_shaft_mesh;
@@ -75,19 +80,28 @@ fn expected(plan: &Plan, point: ProgrammedPoint) -> Vec<(u8, Zr)> {
     out
 }
 
-/// Replays a program with ISO 6983 modal semantics: G00/G01 and X/Z stay in force
-/// until changed. Returns the motion of every line that moves.
-fn replay(text: &str) -> Vec<(u8, Zr)> {
+/// A commanded motion: 0 traverse, 1 feed, 2/3 arc clockwise/counter-clockwise, its
+/// end point and, for arcs, the centre.
+type Step = (u8, Zr, Option<Zr>);
+
+/// Replays a program with ISO 6983 modal semantics: G00/G01/G02/G03 and X/Z stay in
+/// force until changed; I and K are the centre's radius-valued offsets from the start.
+/// Returns the motion of every line that moves.
+fn replay(text: &str) -> Vec<Step> {
     let (mut g, mut x, mut z) = (0u8, f64::NAN, f64::NAN);
     let mut out = Vec::new();
     for line in text.lines() {
         let code = line.split('(').next().unwrap_or("");
         let mut moved = false;
+        let start = Zr::new(z, x / 2.0);
+        let (mut i, mut k) = (0.0, 0.0);
         for word in code.split_whitespace() {
             let (letter, value) = word.split_at(1);
             let v: f64 = value.parse().unwrap_or(f64::NAN);
             match letter {
-                "G" if v == 0.0 || v == 1.0 => g = v as u8,
+                "G" if [0.0, 1.0, 2.0, 3.0].contains(&v) => g = v as u8,
+                "I" => i = v,
+                "K" => k = v,
                 // thread cutting (Fanuc G32, ISO 6983 / LinuxCNC G33) is a cutting move
                 "G" if v == 32.0 || v == 33.0 => g = 1,
                 "X" => {
@@ -102,24 +116,71 @@ fn replay(text: &str) -> Vec<(u8, Zr)> {
             }
         }
         if moved {
-            out.push((g, Zr::new(z, x / 2.0)));
+            let centre = (g >= 2).then(|| start + Zr::new(k, i));
+            out.push((g, Zr::new(z, x / 2.0), centre));
         }
     }
     out
 }
 
-fn assert_same(got: &[(u8, Zr)], want: &[(u8, Zr)]) {
-    for (i, ((g1, p1), (g2, p2))) in got.iter().zip(want).enumerate() {
-        assert_eq!(g1, g2, "move {i}");
-        // X is written to 1 µm on the diameter: 0.5 µm on the radius
-        assert!(
-            (p1.r - p2.r).abs() <= 5e-4 + 1e-9 && (p1.z - p2.z).abs() <= 5e-4 + 1e-9,
-            "move {i}: {p1:?} vs {p2:?}\n got  {:?}\n want {:?}",
+/// X is written to 1 µm on the diameter: 0.5 µm on the radius.
+fn near(a: Zr, b: Zr) -> bool {
+    (a.r - b.r).abs() <= 5e-4 + 1e-9 && (a.z - b.z).abs() <= 5e-4 + 1e-9
+}
+
+/// Checks that the commanded motion follows the plan: lines move to the planned points
+/// one by one; an arc replaces planned feed moves as the module comment says, within
+/// `tol` plus the rounding of its words. Returns the number of arcs.
+fn assert_follows(got: &[Step], want: &[(u8, Zr)], tol: f64) -> usize {
+    let ctx = |i: usize, j: usize| {
+        format!(
+            "\n got  {:?}\n want {:?}",
             &got[i.saturating_sub(3)..(i + 3).min(got.len())],
-            &want[i.saturating_sub(3)..(i + 3).min(want.len())]
-        );
+            &want[j.saturating_sub(3)..(j + 3).min(want.len())]
+        )
+    };
+    let (mut j, mut arcs) = (0, 0);
+    for (i, &(g, p, centre)) in got.iter().enumerate() {
+        assert!(j < want.len(), "move {i} beyond the plan{}", ctx(i, j));
+        if let Some(c) = centre {
+            let start = want[j - 1].1;
+            let end = j + want[j..]
+                .iter()
+                .position(|w| near(w.1, p))
+                .unwrap_or_else(|| panic!("arc {i} ends off the plan{}", ctx(i, j)));
+            let radius = c.distance(p);
+            // the control's start and end radii agree to the rounding of the words
+            assert!(
+                (c.distance(start) - radius).abs() <= 2e-3,
+                "move {i}{}",
+                ctx(i, j)
+            );
+            let mut turned = 0.0;
+            let mut prev = start;
+            for &(wg, q) in &want[j..=end] {
+                assert_eq!(wg, 1, "an arc replaced a rapid at move {i}{}", ctx(i, j));
+                let dev = (c.distance(q) - radius).abs();
+                assert!(dev <= tol + 2e-3, "move {i}: {dev}{}", ctx(i, j));
+                turned += (prev - c).cross(q - c);
+                prev = q;
+            }
+            assert_eq!(
+                turned > 0.0,
+                g == 3,
+                "arc {i} turns the wrong way{}",
+                ctx(i, j)
+            );
+            arcs += 1;
+            j = end + 1;
+        } else {
+            let (wg, q) = want[j];
+            assert_eq!(g, wg, "move {i}{}", ctx(i, j));
+            assert!(near(p, q), "move {i}: {p:?} vs {q:?}{}", ctx(i, j));
+            j += 1;
+        }
     }
-    assert_eq!(got.len(), want.len(), "number of moves");
+    assert_eq!(j, want.len(), "number of moves");
+    arcs
 }
 
 #[test]
@@ -133,7 +194,26 @@ fn programs_replay_to_the_plan() {
                 ..PostOptions::default()
             };
             let prog = post(&p, &machine, dialect, &opts);
-            assert_same(&replay(&prog.text), &expected(&p, point));
+            let arcs = assert_follows(
+                &replay(&prog.text),
+                &expected(&p, point),
+                opts.arc_tolerance,
+            );
+            assert!(arcs > 0, "no arc written");
+            // without arcs, every planned move is written as it is
+            let lines = post(
+                &p,
+                &machine,
+                dialect,
+                &PostOptions {
+                    arc_tolerance: 0.0,
+                    ..opts
+                },
+            );
+            assert_eq!(
+                assert_follows(&replay(&lines.text), &expected(&p, point), 0.0),
+                0
+            );
         }
     }
 }
@@ -171,11 +251,13 @@ fn tool_table_orientations() {
     assert!(table.contains("T10 P10 X0 Z0 D0. Q0 ;"), "{table}"); // drill
 }
 
-/// Canonical motion LinuxCNC's interpreter emits: (0 traverse / 1 feed, radius, z). Moves
-/// that go nowhere are dropped (G76 ends with one), except the first after a tool change,
-/// which the program always writes (as [`expected`] keeps it).
-fn canon_moves(out: &str) -> Vec<(u8, Zr)> {
-    let mut v: Vec<(u8, Zr)> = Vec::new();
+/// Canonical motion LinuxCNC's interpreter emits: traverses, feeds, and arcs
+/// (`ARC_FEED(z_end, r_end, z_centre, r_centre, rotation, …)` in the ZX plane, rotation
+/// +1 counter-clockwise). Moves that go nowhere are dropped (G76 ends with one), except
+/// the first after a tool change, which the program always writes (as [`expected`]
+/// keeps it).
+fn canon_moves(out: &str) -> Vec<Step> {
+    let mut v: Vec<Step> = Vec::new();
     let mut tool_changed = false;
     for line in out.lines() {
         if line.contains("CHANGE_TOOL(") {
@@ -185,6 +267,8 @@ fn canon_moves(out: &str) -> Vec<(u8, Zr)> {
             (0u8, r)
         } else if let Some(r) = line.split("STRAIGHT_FEED(").nth(1) {
             (1u8, r)
+        } else if let Some(r) = line.split("ARC_FEED(").nth(1) {
+            (2u8, r)
         } else {
             continue;
         };
@@ -193,10 +277,19 @@ fn canon_moves(out: &str) -> Vec<(u8, Zr)> {
             .split(',')
             .map(|s| s.trim().parse().unwrap())
             .collect();
-        let p = Zr::new(nums[2], nums[0]);
-        let still = v.last().is_some_and(|(_, q)| q.distance(p) < 1e-9);
+        let step = if g == 2 {
+            let g = if nums[4] > 0.0 { 3 } else { 2 };
+            (
+                g,
+                Zr::new(nums[0], nums[1]),
+                Some(Zr::new(nums[2], nums[3])),
+            )
+        } else {
+            (g, Zr::new(nums[2], nums[0]), None)
+        };
+        let still = v.last().is_some_and(|q| q.1.distance(step.1) < 1e-9);
         if !still || tool_changed {
-            v.push((g, p));
+            v.push(step);
         }
         tool_changed = false;
     }
@@ -265,7 +358,8 @@ fn run_in_linuxcnc(name: &str, p: &Plan, machine: &MachineProfile) {
             text.contains(&format!("SET_SPINDLE_MODE(0 {:.4})", machine.max_rpm)),
             "{text}"
         );
-        assert_same(&canon_moves(&text), &expected(p, point));
+        let arcs = assert_follows(&canon_moves(&text), &expected(p, point), opts.arc_tolerance);
+        assert!(arcs > 0, "no arc in LinuxCNC's motion");
         // the thread's passes, and only those, run synchronised at the pitch
         let synced: Vec<&str> = text
             .lines()
