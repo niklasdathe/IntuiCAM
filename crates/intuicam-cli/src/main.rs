@@ -73,6 +73,9 @@ struct PlanArgs {
     /// `M20x1.5` or `M20x1.5-6g` (ISO 965-1 designation; repeat for more threads).
     #[arg(long = "thread", value_name = "DESIGNATION")]
     threads: Vec<String>,
+    /// LinuxCNC: write each thread as one G76 cycle instead of its G33 passes.
+    #[arg(long)]
+    g76: bool,
     /// Bar stock diameter in mm, instead of the next EN 10060 size.
     #[arg(long)]
     stock_diameter: Option<f64>,
@@ -172,6 +175,7 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
     if let Some(d) = a.stock_diameter {
         s.analysis.stock.diameter = Some(d);
     }
+    s.post.linuxcnc_g76 |= a.g76;
     for t in &a.threads {
         let thread = MetricThread::parse(t, false).map_err(|e| format!("--thread: {e}"))?;
         s.threads.push(ThreadRequest {

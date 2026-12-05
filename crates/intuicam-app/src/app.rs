@@ -218,6 +218,9 @@ impl IntuiCamApp {
                 }
             });
         ui.checkbox(&mut s.post.line_numbers, "Line numbers");
+        if s.dialect() == Dialect::LinuxCnc && !s.threads.is_empty() {
+            ui.checkbox(&mut s.post.linuxcnc_g76, "Threads as G76 cycles");
+        }
     }
 
     /// Threads to cut: those chosen, and the ISO 261 threads that fit the part's

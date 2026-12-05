@@ -171,10 +171,16 @@ fn tool_table_orientations() {
     assert!(table.contains("T10 P10 X0 Z0 D0. Q0 ;"), "{table}"); // drill
 }
 
-/// Canonical motion LinuxCNC's interpreter emits: (0 traverse / 1 feed, radius, z).
+/// Canonical motion LinuxCNC's interpreter emits: (0 traverse / 1 feed, radius, z). Moves
+/// that go nowhere are dropped (G76 ends with one), except the first after a tool change,
+/// which the program always writes (as [`expected`] keeps it).
 fn canon_moves(out: &str) -> Vec<(u8, Zr)> {
-    let mut v = Vec::new();
+    let mut v: Vec<(u8, Zr)> = Vec::new();
+    let mut tool_changed = false;
     for line in out.lines() {
+        if line.contains("CHANGE_TOOL(") {
+            tool_changed = true;
+        }
         let (g, rest) = if let Some(r) = line.split("STRAIGHT_TRAVERSE(").nth(1) {
             (0u8, r)
         } else if let Some(r) = line.split("STRAIGHT_FEED(").nth(1) {
@@ -187,7 +193,12 @@ fn canon_moves(out: &str) -> Vec<(u8, Zr)> {
             .split(',')
             .map(|s| s.trim().parse().unwrap())
             .collect();
-        v.push((g, Zr::new(nums[2], nums[0])));
+        let p = Zr::new(nums[2], nums[0]);
+        let still = v.last().is_some_and(|(_, q)| q.distance(p) < 1e-9);
+        if !still || tool_changed {
+            v.push((g, p));
+        }
+        tool_changed = false;
     }
     v
 }
@@ -202,12 +213,20 @@ fn linuxcnc_interprets_the_program_as_planned() {
     let p = sample(&machine);
     let dir = std::env::temp_dir().join(format!("intuicam-post-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    for point in [ProgrammedPoint::ImaginaryTip, ProgrammedPoint::NoseCentre] {
+    let cases = [ProgrammedPoint::ImaginaryTip, ProgrammedPoint::NoseCentre]
+        .into_iter()
+        .flat_map(|point| [(point, false), (point, true)]);
+    for (point, g76) in cases {
         let opts = PostOptions {
             programmed_point: point,
+            linuxcnc_g76: g76,
             ..PostOptions::default()
         };
         let prog = post(&p, &machine, Dialect::LinuxCnc, &opts);
+        // with G76 the thread is one cycle line, which LinuxCNC expands to the passes
+        let cycles = prog.text.lines().filter(|l| l.starts_with("G76")).count();
+        let passes = prog.text.lines().filter(|l| l.starts_with("G33")).count();
+        assert_eq!((cycles > 0, passes > 0), (g76, !g76), "{}", prog.text);
         let ngc = dir.join("part.ngc");
         let tbl = dir.join("tool.tbl");
         std::fs::write(&ngc, &prog.text).unwrap();
