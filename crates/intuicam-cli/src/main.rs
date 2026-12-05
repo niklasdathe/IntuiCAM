@@ -1,0 +1,219 @@
+//! `intuicam`: plan a turned part from a STEP or STL file and write its lathe program.
+//!
+//! ```text
+//! intuicam plan part.step -o part.nc
+//! intuicam plan part.step --machine bench-linuxcnc --ra 0.8 -o part.ngc --tool-table tool.tbl
+//! intuicam materials | machines | tools
+//! ```
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand, ValueEnum};
+use intuicam_post::Dialect;
+use intuicam_project::{Job, Project, Settings};
+use intuicam_tooling::{builtin_material, builtin_materials, MachineProfile, ToolLibrary};
+
+#[derive(Parser)]
+#[command(name = "intuicam", version, about = "CNC turning CAM: part in, lathe program out")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Analyse and plan a part, print the plan and write the program.
+    Plan(PlanArgs),
+    /// List the built-in materials.
+    Materials,
+    /// List the built-in machines.
+    Machines,
+    /// List the default tool library.
+    Tools,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum DialectArg {
+    Fanuc,
+    Linuxcnc,
+}
+
+#[derive(clap::Args)]
+struct PlanArgs {
+    /// The part: STEP (.stp, .step), STL (.stl) or an IntuiCAM project (.intuicam).
+    input: PathBuf,
+    /// Write the G-code program here.
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+    /// Workpiece material (see `intuicam materials`).
+    #[arg(long)]
+    material: Option<String>,
+    /// Machine (see `intuicam machines`).
+    #[arg(long)]
+    machine: Option<String>,
+    /// Target roughness Ra in µm (ISO 21920-2).
+    #[arg(long)]
+    ra: Option<f64>,
+    /// G-code dialect; by default the machine's.
+    #[arg(long, value_enum)]
+    dialect: Option<DialectArg>,
+    /// Turn the part end for end in the chuck.
+    #[arg(long)]
+    flip: bool,
+    /// Bar stock diameter in mm, instead of the next EN 10060 size.
+    #[arg(long)]
+    stock_diameter: Option<f64>,
+    /// Write a LinuxCNC tool table for the program's tools here.
+    #[arg(long)]
+    tool_table: Option<PathBuf>,
+    /// Save the job as an IntuiCAM project here.
+    #[arg(long)]
+    project: Option<PathBuf>,
+    /// Write the plan as JSON here.
+    #[arg(long)]
+    json: Option<PathBuf>,
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let result = match cli.command {
+        Command::Plan(a) => plan(&a),
+        Command::Materials => {
+            for m in builtin_materials() {
+                println!("{:<12} {:?}  {}", m.id, m.group, m.name);
+            }
+            Ok(())
+        }
+        Command::Machines => {
+            for m in MachineProfile::builtin() {
+                println!("{:<16} {}  (post: {})", m.id, m.name, m.post);
+            }
+            Ok(())
+        }
+        Command::Tools => {
+            for t in ToolLibrary::default_lathe().tools {
+                println!("T{:<3} {:<14} {}", t.number, t.id, t.name);
+            }
+            Ok(())
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn read(path: &PathBuf) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn write(path: &PathBuf, text: &str) -> Result<(), String> {
+    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn plan(a: &PlanArgs) -> Result<(), String> {
+    let name = a.input.to_string_lossy().to_string();
+    let bytes = read(&a.input)?;
+    let mut job = if name.to_ascii_lowercase().ends_with(".intuicam") {
+        let text = String::from_utf8(bytes).map_err(|_| "the project is not UTF-8".to_string())?;
+        Job::from_project(Project::from_json(&text).map_err(|e| e.to_string())?)
+    } else {
+        let model = intuicam_io::read_model(&name, &bytes).map_err(|e| e.to_string())?;
+        for w in &model.warnings {
+            eprintln!("warning: {w}");
+        }
+        let mut job = Job::new(Settings::default());
+        let stem = a.input.file_stem().map_or(name.clone(), |s| s.to_string_lossy().to_string());
+        job.set_part(stem, model.merged());
+        job
+    };
+    let program_name = job.part_name().to_ascii_uppercase();
+    let s = &mut job.settings;
+    s.post.program_name = program_name;
+    if let Some(id) = &a.material {
+        s.material = builtin_material(id).ok_or_else(|| format!("unknown material '{id}' (see `intuicam materials`)"))?;
+    }
+    if let Some(id) = &a.machine {
+        s.machine = MachineProfile::builtin()
+            .into_iter()
+            .find(|m| &m.id == id)
+            .ok_or_else(|| format!("unknown machine '{id}' (see `intuicam machines`)"))?;
+    }
+    if let Some(ra) = a.ra {
+        s.quality.roughness_ra_um = ra;
+    }
+    if let Some(d) = a.dialect {
+        s.dialect = Some(match d {
+            DialectArg::Fanuc => Dialect::Fanuc,
+            DialectArg::Linuxcnc => Dialect::LinuxCnc,
+        });
+    }
+    s.analysis.flip ^= a.flip;
+    if let Some(d) = a.stock_diameter {
+        s.analysis.stock.diameter = Some(d);
+    }
+
+    let an = job.analysis().map_err(|e| e.to_string())?.clone();
+    println!("part      {}", job.part_name());
+    println!(
+        "size      Ø{:.3} × {:.3} mm{}",
+        2.0 * an.profile.max_radius,
+        an.profile.length,
+        if an.profile.through_bore { ", through bore" } else { "" }
+    );
+    println!(
+        "stock     Ø{:.1} × {:.1} mm bar{}",
+        an.stock.diameter,
+        an.stock.length,
+        if an.stock.fits_chuck { String::new() } else { format!(" ({})", an.stock.reason) }
+    );
+    let feats: Vec<String> = an.features.iter().map(|f| format!("{:?}", f.kind)).collect();
+    println!("features  {}", feats.join(", "));
+    for w in &an.warnings {
+        println!("warning   {w}");
+    }
+
+    let p = job.plan().map_err(|e| e.to_string())?.clone();
+    println!();
+    println!("  #  operation          tool               vc m/min  f mm/rev  ap mm   time s");
+    for (i, o) in p.operations.iter().enumerate() {
+        println!(
+            "{:>3}  {:<18} T{:<2} {:<14} {:>8.0} {:>9.3} {:>6.2} {:>8.1}",
+            i + 1,
+            o.kind.label(),
+            o.tool_number,
+            o.tool_id,
+            o.cutting.cutting_speed,
+            o.cutting.feed_per_rev,
+            o.cutting.depth_of_cut,
+            o.time_s
+        );
+    }
+    println!("cycle time {:.0} s", p.cycle_time_s);
+    for w in &p.warnings {
+        println!("warning   {w}");
+    }
+
+    let program = job.program().map_err(|e| e.to_string())?.clone();
+    if let Some(out) = &a.output {
+        write(out, &program.text)?;
+        println!("wrote {} ({:?}, {} lines)", out.display(), program.dialect, program.text.lines().count());
+    }
+    if let Some(out) = &a.tool_table {
+        write(out, &program.linuxcnc_tool_table())?;
+        println!("wrote {}", out.display());
+    }
+    if let Some(out) = &a.project {
+        write(out, &job.to_project().to_json())?;
+        println!("wrote {}", out.display());
+    }
+    if let Some(out) = &a.json {
+        write(out, &serde_json::to_string_pretty(&p).map_err(|e| e.to_string())?)?;
+        println!("wrote {}", out.display());
+    }
+    Ok(())
+}
