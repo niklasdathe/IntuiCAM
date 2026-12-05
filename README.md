@@ -5,7 +5,9 @@ material and a machine, and get a lathe program: IntuiCAM finds the spindle axis
 chooses the bar stock, plans facing, drilling, roughing, finishing, grooving, metric
 threads and parting off, finishes toleranced diameters (ISO 286 fits such as Ø20 h6,
 given in the app or read from the STEP file's PMI) to the middle of their zone, checks
-every move in a simulation, and posts G-code for Fanuc or LinuxCNC.
+every move in a simulation, and posts G-code for Fanuc or LinuxCNC. Tools come from a
+library: the first is Paulimot's nine-piece 12 mm set of ISO toolholders with
+indexable inserts, the second a generic 25 mm turret with drills and boring bars.
 
 IntuiCAM is written in Rust. Its geometry engine is
 [solidcore](https://github.com/tangency-labs/solidcore) (STEP, B-rep, tessellation).
@@ -29,6 +31,9 @@ cargo run --release -p intuicam-cli -- plan assets/models/threaded_sleeve.step \
     --thread M24x1.5-6H -o sleeve.nc
 cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step \
     --fit "Ø20 h6" --fit "Ø12 H7" -o part.nc
+cargo run --release -p intuicam-cli -- tools     # the tool libraries
+cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step \
+    --tools generic-25mm -o part.nc               # drills and boring bars for the bore
 
 # the web app (needs `cargo install trunk`)
 cd crates/intuicam-app && trunk serve --release

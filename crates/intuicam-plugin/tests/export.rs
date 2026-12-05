@@ -115,9 +115,15 @@ fn options_read_like_the_form() {
 fn fits_are_finished_as_listed() {
     // Reference: DIN EN ISO 286-2:2019-09 Tables 22 and 6: the middles of Ø20 h6 and
     // Ø12 H7 are Ø19.9935 and Ø12.009 (the passes are checked in intuicam-cam/tests/plan.rs)
-    let got = export("fanuc", r#"{"fits":"Ø20 h6, 12H7"}"#, DMat4::IDENTITY).unwrap();
+    let got = export(
+        "fanuc",
+        r#"{"fits":"Ø20 h6, 12H7","tools":"generic-25mm"}"#,
+        DMat4::IDENTITY,
+    )
+    .unwrap();
     let mut job = Job::new(Settings {
         dialect: Some(Dialect::Fanuc),
+        tools: intuicam_tooling::ToolLibrary::default_lathe(),
         ..Settings::default()
     });
     job.settings.post.program_name = "SHAFT".into();
@@ -138,6 +144,7 @@ fn bad_options_name_their_field() {
     };
     assert_eq!(field(r#"{"material":"unobtainium"}"#), "material");
     assert_eq!(field(r#"{"machine":"none"}"#), "machine");
+    assert_eq!(field(r#"{"tools":"none"}"#), "tools");
     assert_eq!(field(r#"{"roughness_ra_um":0}"#), "roughness_ra_um");
     // ISO 2768-1 has the classes f, m, c and v only
     assert_eq!(field(r#"{"tolerance_class":"x"}"#), "tolerance_class");
@@ -242,6 +249,11 @@ fn the_manifest_form_matches_the_options() {
             .map(|m| m.id)
             .collect();
         assert_eq!(props["machine"]["enum"], serde_json::json!(machines));
+        let libraries: Vec<String> = intuicam_tooling::ToolLibrary::builtin()
+            .into_iter()
+            .map(|l| l.id)
+            .collect();
+        assert_eq!(props["tools"]["enum"], serde_json::json!(libraries));
     }
     assert_eq!(
         manifest["runtime"]["commands"],

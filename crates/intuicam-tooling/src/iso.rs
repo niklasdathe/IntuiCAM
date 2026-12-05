@@ -1,5 +1,9 @@
 //! ISO 1832 insert and ISO 5608 external toolholder designations.
 //!
+//! Insert symbols follow DIN ISO 1832:2017-06: shape and corner angle (Table 1), normal
+//! clearance (Table 2), size (5.5 and Annex A, Table A.1), thickness (5.6 and Annex B,
+//! Table B.1) and corner radius (5.7, Table 9 a) 1)), checked against the standard's text.
+//!
 //! `CNMG 120408-PM` and `PCLNR 2525M12` decode into the numbers planning needs: the
 //! insert's included angle, inscribed circle, edge length and nose radius, and the
 //! holder's approach angle and hand.
@@ -57,6 +61,10 @@ pub enum InsertShape {
     P,
     /// `L`: rectangular.
     L,
+    /// `A`: 85° parallelogram.
+    A,
+    /// `B`: 82° parallelogram.
+    B,
 }
 
 impl InsertShape {
@@ -76,14 +84,19 @@ impl InsertShape {
             'O' => Self::O,
             'P' => Self::P,
             'L' => Self::L,
+            'A' => Self::A,
+            'B' => Self::B,
             _ => return None,
         })
     }
 
-    /// Included corner angle in degrees (360 for round inserts).
+    /// Corner angle εr in degrees, the smaller one where corners differ (ISO 1832 Table 1;
+    /// 360 for round inserts).
     #[must_use]
     pub fn included_angle_deg(self) -> f64 {
         match self {
+            Self::A => 85.0,
+            Self::B => 82.0,
             Self::C | Self::W => 80.0,
             Self::D | Self::K => 55.0,
             Self::E => 75.0,
@@ -98,26 +111,133 @@ impl InsertShape {
         }
     }
 
-    /// Cutting edge length per millimetre of inscribed circle.
+    /// Cutting edge length per millimetre of inscribed circle (ISO 1832, note to Table
+    /// A.1): `tan(180°/n)` for an n-sided equal-angled insert, `(cot(εr1/2) + cot(εr2/2))/2`
+    /// for the rhombic shapes and the trigon W, with εr1 and εr2 its acute and obtuse
+    /// corner angles; 1 for round inserts. Parallelograms and rectangles are sized by
+    /// their longer edge and taken here as their rhombus.
     fn edge_per_ic(self) -> f64 {
+        let cot_half = |e: f64| 1.0 / (e / 2.0).to_radians().tan();
+        let regular = |n: f64| (180.0 / n).to_radians().tan();
         match self {
-            Self::C | Self::D | Self::E | Self::M | Self::V | Self::K => {
-                1.0 / self.included_angle_deg().to_radians().sin()
-            }
-            Self::S | Self::L => 1.0,
-            Self::T => 3f64.sqrt(),
-            Self::W => 0.685,
+            Self::H => regular(6.0),
+            Self::O => regular(8.0),
+            Self::P => regular(5.0),
+            Self::S | Self::L => regular(4.0),
+            Self::T => regular(3.0),
+            Self::W => (cot_half(80.0) + cot_half(160.0)) / 2.0,
             Self::R => 1.0,
-            Self::H => 1.0 / 3f64.sqrt(),
-            Self::O => 0.414,
-            Self::P => 0.727,
+            _ => {
+                let e = self.included_angle_deg();
+                (cot_half(e) + cot_half(180.0 - e)) / 2.0
+            }
         }
+    }
+
+    /// Column of the shape in ISO 1832 Table A.1.
+    fn size_column(self) -> Option<usize> {
+        Some(match self {
+            Self::H => 0,
+            Self::O => 1,
+            Self::P => 2,
+            Self::S => 3,
+            Self::T => 4,
+            Self::C => 5,
+            Self::D => 6,
+            Self::E => 7,
+            Self::M => 8,
+            Self::V => 9,
+            Self::W => 10,
+            Self::R => 11,
+            Self::L | Self::A | Self::B | Self::K => return None,
+        })
     }
 }
 
-/// Standard inscribed circle diameters (mm).
-const IC_SIZES: [f64; 9] = [3.97, 4.76, 5.56, 6.35, 7.94, 9.525, 12.7, 15.875, 19.05];
-const IC_LARGE: [f64; 4] = [20.0, 25.0, 25.4, 31.75];
+/// ISO 1832:2017 Annex A, Table A.1: the size symbol (reference 5) of equal-sided and round
+/// inserts for each standard inscribed circle `d` (mm), in the columns H, O, P, S, T, C, D,
+/// E, M, V, W, R; `""` where the table has none.
+pub const SIZE_SYMBOLS: [(f64, [&str; 12]); 11] = [
+    (
+        3.97,
+        ["", "", "", "03", "06", "", "04", "", "", "06", "02", ""],
+    ),
+    (
+        4.76,
+        [
+            "", "", "", "04", "08", "04", "05", "04", "04", "08", "L3", "",
+        ],
+    ),
+    (
+        5.56,
+        [
+            "", "", "", "05", "09", "05", "06", "05", "05", "09", "03", "",
+        ],
+    ),
+    (
+        6.35,
+        [
+            "03", "02", "04", "06", "11", "06", "07", "06", "06", "11", "04", "06",
+        ],
+    ),
+    (
+        7.94,
+        [
+            "04", "03", "05", "07", "13", "08", "09", "08", "07", "13", "05", "07",
+        ],
+    ),
+    (
+        9.525,
+        [
+            "05", "04", "07", "09", "16", "09", "11", "09", "09", "16", "06", "09",
+        ],
+    ),
+    (
+        12.7,
+        [
+            "07", "05", "09", "12", "22", "12", "15", "13", "12", "22", "08", "12",
+        ],
+    ),
+    (
+        15.875,
+        [
+            "09", "06", "11", "15", "27", "16", "19", "16", "15", "27", "10", "15",
+        ],
+    ),
+    (
+        19.05,
+        [
+            "11", "07", "13", "19", "33", "19", "23", "19", "19", "33", "13", "19",
+        ],
+    ),
+    (
+        25.4,
+        [
+            "14", "10", "18", "25", "44", "25", "31", "26", "25", "44", "17", "25",
+        ],
+    ),
+    (
+        31.75,
+        [
+            "18", "13", "23", "31", "54", "32", "38", "32", "31", "54", "21", "31",
+        ],
+    ),
+];
+
+/// ISO 1832:2017 Annex B, Table B.1: metric thickness symbols and thicknesses (mm).
+pub const THICKNESS_SYMBOLS: [(&str, f64); 11] = [
+    ("01", 1.59),
+    ("T1", 1.98),
+    ("02", 2.38),
+    ("03", 3.18),
+    ("T3", 3.97),
+    ("04", 4.76),
+    ("05", 5.56),
+    ("06", 6.35),
+    ("07", 7.94),
+    ("09", 9.52),
+    ("12", 12.7),
+];
 
 /// A decoded ISO 1832 indexable insert.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -181,35 +301,28 @@ impl InsertSpec {
         let size = digits(4)?;
         let thick = digits(6)?;
         let radius = digits(8)?;
-        let size_n: f64 = size
-            .parse()
-            .map_err(|_| invalid(code, "size is not a number"))?;
         let edge_per_ic = shape.edge_per_ic();
-        let ic = if shape == InsertShape::R {
-            size_n
-        } else {
-            IC_SIZES
+        // Table A.1 first; otherwise the symbol is the edge length with its decimals
+        // dropped (5.5), and for metric round inserts (corner symbol M0) the diameter
+        // (Table A.2)
+        let tabled = shape.size_column().and_then(|col| {
+            SIZE_SYMBOLS
                 .iter()
-                .chain(IC_LARGE.iter())
-                .copied()
-                .find(|ic| {
-                    (ic * edge_per_ic).floor() == size_n || (ic * edge_per_ic).round() == size_n
-                })
-                .unwrap_or(size_n / edge_per_ic)
+                .find(|(_, row)| row[col] == size)
+                .map(|(d, _)| *d)
+        });
+        let ic = match tabled {
+            Some(d) if !(shape == InsertShape::R && radius == "M0") => d,
+            _ => {
+                let size_n: f64 = size
+                    .parse()
+                    .map_err(|_| invalid(code, "size is not a number"))?;
+                size_n / edge_per_ic
+            }
         };
-        let thickness = match thick.as_str() {
-            "01" => 1.59,
-            "T1" => 1.98,
-            "02" => 2.38,
-            "T2" => 2.78,
-            "03" => 3.18,
-            "T3" => 3.97,
-            "04" => 4.76,
-            "05" => 5.56,
-            "06" => 6.35,
-            "07" => 7.94,
-            "09" => 9.52,
-            other => other
+        let thickness = match THICKNESS_SYMBOLS.iter().find(|(s, _)| *s == thick) {
+            Some((_, t)) => *t,
+            None => thick
                 .parse::<f64>()
                 .map_err(|_| invalid(code, "unknown thickness"))?,
         };
@@ -360,6 +473,76 @@ mod tests {
                 .unwrap()
                 .entering_angle_deg
                 > 92.0
+        );
+    }
+
+    // Reference: DIN ISO 1832:2017-06, Annex A: Table A.1 (transcribed in SIZE_SYMBOLS)
+    // against the edge-length formulas of its note and the rule of 5.5 (the edge length
+    // with its decimals dropped). The table rounds where the inch-based d falls a hair
+    // short (T at 6.35 mm: 10.998 → 11) and names W at 4.76 mm "L3"; for V at 31.75 mm
+    // it gives 54, where the formula gives 55.35: the table is followed.
+    #[test]
+    fn size_symbols_follow_the_edge_length() {
+        let shapes = [
+            InsertShape::H,
+            InsertShape::O,
+            InsertShape::P,
+            InsertShape::S,
+            InsertShape::T,
+            InsertShape::C,
+            InsertShape::D,
+            InsertShape::E,
+            InsertShape::M,
+            InsertShape::V,
+            InsertShape::W,
+            InsertShape::R,
+        ];
+        let mut checked = 0;
+        for (d, row) in SIZE_SYMBOLS {
+            for (shape, sym) in shapes.iter().zip(row) {
+                assert_eq!(shape.size_column().map(|c| row[c]), Some(sym));
+                if sym.is_empty() || sym == "L3" || (d == 31.75 && *shape == InsertShape::V) {
+                    continue;
+                }
+                let l = d * shape.edge_per_ic();
+                let n: f64 = sym.parse().unwrap();
+                assert!(
+                    n == l.floor() || n == l.round(),
+                    "{shape:?} d {d}: {sym} vs l = {l:.3}"
+                );
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 115);
+        // and the decoder reads it: W at 4.76 mm, a round inch insert, a metric one
+        let w = InsertSpec::parse("WNMG L30404").unwrap();
+        assert!((w.ic - 4.76).abs() < 1e-9);
+        let r = InsertSpec::parse("RCMT 0602M0").unwrap();
+        assert!((r.ic - 6.0).abs() < 1e-9, "Table A.2: metric 06 is 6 mm");
+        let r = InsertSpec::parse("RCMX 120400").unwrap();
+        assert!((r.ic - 12.7).abs() < 1e-9, "Table A.1: inch 12 is 12.7 mm");
+    }
+
+    // Reference: DIN ISO 1832:2017-06, Table 1 (A 85°, B 82°, K 55°, W 80°), Annex B
+    // Table B.1 (12 = 12.7 mm) and Table 9 a) 1) (corner radius in 0.1 mm, 00 sharp).
+    #[test]
+    fn shapes_thicknesses_and_corners() {
+        for (code, e) in [
+            ("A", 85.0),
+            ("B", 82.0),
+            ("K", 55.0),
+            ("W", 80.0),
+            ("O", 135.0),
+        ] {
+            let s = InsertShape::from_char(code.chars().next().unwrap()).unwrap();
+            assert!((s.included_angle_deg() - e).abs() < 1e-9, "{code}");
+        }
+        let s = InsertSpec::parse("SNMA 251200").unwrap();
+        assert!((s.ic - 25.4).abs() < 1e-9 && (s.thickness - 12.7).abs() < 1e-9);
+        assert_eq!(s.nose_radius, 0.0);
+        assert!(
+            InsertSpec::parse("CNMG 12T208").is_err(),
+            "T2 is no ISO thickness"
         );
     }
 

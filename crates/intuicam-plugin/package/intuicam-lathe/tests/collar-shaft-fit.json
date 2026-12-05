@@ -2,5 +2,5 @@
   "entry": "fanuc",
   "description": "Ø20 h6 and Ø12 H7: the finishing passes aim at the middle of each zone (ISO 286-2: Ø19.9935, Ø12.009).",
   "design": "collar_shaft.sc",
-  "params": {"fits": "Ø20 h6, Ø12 H7"}
+  "params": {"fits": "Ø20 h6, Ø12 H7", "tools": "generic-25mm"}
 }

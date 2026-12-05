@@ -14,7 +14,7 @@ use intuicam_tooling::fits::{
     ToleranceClass, FIRST_CHOICE_HOLES, FIRST_CHOICE_SHAFTS, GENERAL_HOLES, GENERAL_SHAFTS,
 };
 use intuicam_tooling::tolerance::GeneralTolerance;
-use intuicam_tooling::{builtin_materials, MachineProfile};
+use intuicam_tooling::{builtin_materials, MachineProfile, ToolLibrary};
 
 use crate::lathe_view::{self, MaterialCache, Scene, View2};
 use crate::view3d::{self, MeshView, Orbit, Overlay};
@@ -191,6 +191,18 @@ impl IntuiCamApp {
                     let chosen = m.id == s.machine.id;
                     if ui.selectable_label(chosen, m.name.clone()).clicked() {
                         s.machine = m;
+                    }
+                }
+            });
+        ui.label("Tools");
+        egui::ComboBox::from_id_salt("tools")
+            .selected_text(s.tools.name.clone())
+            .width(200.0)
+            .show_ui(ui, |ui| {
+                for l in ToolLibrary::builtin() {
+                    let chosen = l.id == s.tools.id;
+                    if ui.selectable_label(chosen, l.name.clone()).clicked() {
+                        s.tools = l;
                     }
                 }
             });

@@ -21,6 +21,30 @@ fn out_dir() -> PathBuf {
     d
 }
 
+// Reference: the seller's table of set 2133 lists no drill and a parting tool for small
+// bars, so by default the Ø12 bore is not opened and the Ø32 bar is not cut off.
+#[test]
+fn the_first_tool_library_is_the_default() {
+    let step = root().join("assets/models/collar_shaft.step");
+    let out = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+        .args(["plan", step.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(stdout.contains("T1  sclcr-1212"), "{stdout}");
+    assert!(
+        stdout.contains("T7  qa-1212"),
+        "groove with the parting blade:\n{stdout}"
+    );
+    assert!(stdout.contains("no drill in the library"), "{stdout}");
+    let bad = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+        .args(["plan", step.to_str().unwrap(), "--tools", "nope"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("unknown tool library 'nope'"));
+}
+
 #[test]
 fn plans_the_sample_step_part() {
     let step = root().join("assets/models/collar_shaft.step");
@@ -34,6 +58,8 @@ fn plans_the_sample_step_part() {
         .args([
             "plan",
             step.to_str().unwrap(),
+            "--tools",
+            "generic-25mm",
             "--dialect",
             "linuxcnc",
             "--ra",
@@ -63,7 +89,10 @@ fn plans_the_sample_step_part() {
     // the same program as the library posts
     let bytes = std::fs::read(&step).unwrap();
     let model = intuicam_io::read_model("collar_shaft.step", &bytes).unwrap();
-    let mut job = Job::new(Settings::default());
+    let mut job = Job::new(Settings {
+        tools: intuicam_tooling::ToolLibrary::default_lathe(),
+        ..Settings::default()
+    });
     job.set_part("collar_shaft", model.merged());
     job.settings.dialect = Some(Dialect::LinuxCnc);
     job.settings.post.program_name = "COLLAR_SHAFT".into();
@@ -97,6 +126,7 @@ fn threads_are_cut_as_requested() {
     let nc = out_dir().join("t.nc");
     let out = Command::new(env!("CARGO_BIN_EXE_intuicam"))
         .args(["plan", step.to_str().unwrap(), "--thread", "M20x1.5"])
+        .args(["--tools", "generic-25mm"])
         .arg("-o")
         .arg(&nc)
         .output()
@@ -109,7 +139,10 @@ fn threads_are_cut_as_requested() {
     // the program the library posts with the thread in the settings
     let bytes = std::fs::read(&step).unwrap();
     let model = intuicam_io::read_model("collar_shaft.step", &bytes).unwrap();
-    let mut job = Job::new(Settings::default());
+    let mut job = Job::new(Settings {
+        tools: intuicam_tooling::ToolLibrary::default_lathe(),
+        ..Settings::default()
+    });
     job.set_part("collar_shaft", model.merged());
     job.settings.post.program_name = "COLLAR_SHAFT".into();
     job.settings.threads.push(intuicam_cam::ThreadRequest {
@@ -138,6 +171,7 @@ fn internal_threads_are_cut_as_requested() {
     let nc = out_dir().join("sleeve.ngc");
     let out = Command::new(env!("CARGO_BIN_EXE_intuicam"))
         .args(["plan", step.to_str().unwrap(), "--thread", "M24x1.5-6H"])
+        .args(["--tools", "generic-25mm"])
         .args(["--dialect", "linuxcnc", "--g76"])
         .arg("-o")
         .arg(&nc)
@@ -156,7 +190,10 @@ fn internal_threads_are_cut_as_requested() {
     // the same program as the library posts, checked against LinuxCNC in intuicam-post
     let bytes = std::fs::read(&step).unwrap();
     let model = intuicam_io::read_model("threaded_sleeve.step", &bytes).unwrap();
-    let mut job = Job::new(Settings::default());
+    let mut job = Job::new(Settings {
+        tools: intuicam_tooling::ToolLibrary::default_lathe(),
+        ..Settings::default()
+    });
     job.set_part("threaded_sleeve", model.merged());
     job.settings.dialect = Some(Dialect::LinuxCnc);
     job.settings.post.program_name = "THREADED_SLEEVE".into();
@@ -177,7 +214,7 @@ fn arcs_can_be_turned_off() {
     let run = |extra: &[&str], out: &str| {
         let nc = out_dir().join(out);
         let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
-            .args(["plan", step.to_str().unwrap()])
+            .args(["plan", step.to_str().unwrap(), "--tools", "generic-25mm"])
             .args(extra)
             .arg("-o")
             .arg(&nc)
@@ -209,7 +246,7 @@ fn toleranced_diameters_are_finished_to_the_middle_of_their_zone() {
     let run = |extra: &[&str], out: &str| {
         let nc = out_dir().join(out);
         let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
-            .args(["plan", step.to_str().unwrap()])
+            .args(["plan", step.to_str().unwrap(), "--tools", "generic-25mm"])
             .args(extra)
             .arg("-o")
             .arg(&nc)
@@ -241,7 +278,7 @@ fn tolerance_classes_in_the_file_are_used() {
     let run = |extra: &[&str], out: &str| {
         let nc = out_dir().join(out);
         let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
-            .args(["plan", step.to_str().unwrap()])
+            .args(["plan", step.to_str().unwrap(), "--tools", "generic-25mm"])
             .args(extra)
             .arg("-o")
             .arg(&nc)

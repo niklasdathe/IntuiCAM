@@ -49,13 +49,13 @@ pub struct Settings {
 }
 
 impl Default for Settings {
-    /// C45 steel on the generic Fanuc lathe with the default tool library, Ra 1.6 µm and
-    /// ISO 2768-m.
+    /// C45 steel on the generic Fanuc lathe with the first built-in tool library (the
+    /// Paulimot 12 mm set), Ra 1.6 µm and ISO 2768-m.
     fn default() -> Self {
         Self {
             material: builtin_material("c45").expect("built-in material"),
             machine: MachineProfile::generic_fanuc(),
-            tools: ToolLibrary::default_lathe(),
+            tools: ToolLibrary::builtin().remove(0),
             quality: Quality::default(),
             analysis: AnalysisOptions::default(),
             dialect: None,
