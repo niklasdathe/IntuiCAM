@@ -1,0 +1,255 @@
+//! Toolpath generators for the turning operations of ISO 14649-12: facing, contouring
+//! (rough, by longitudinal passes, and finish), grooving, drilling and parting off.
+//!
+//! Every generator works in a [`ConfigSpace`]: positions are those of the tool's
+//! reference point and every cutting move stays outside the obstacle.
+
+use intuicam_geom::lathe::Zr;
+
+use crate::config::ConfigSpace;
+use crate::path::Toolpath;
+
+/// Distance kept from stock and part during approach and retract moves (mm).
+pub const CLEARANCE: f64 = 2.0;
+/// Lift-off after each roughing pass (mm, at 45°), as G71 does.
+pub const RETRACT: f64 = 0.5;
+
+/// Facing passes across the front face.
+///
+/// `levels` are the target face positions (z, descending, the last normally 0); the
+/// nose centre runs at `level + nose_radius` from above the bar to just past the axis.
+#[must_use]
+pub fn facing(
+    levels: &[f64],
+    nose_radius: f64,
+    stock_radius: f64,
+    feed: f64,
+    r_end: f64,
+) -> Toolpath {
+    let top = stock_radius + nose_radius + CLEARANCE;
+    // the tool polygons circumscribe the nose by up to ARC_TOLERANCE
+    let nose_radius = nose_radius + crate::shape::ARC_TOLERANCE;
+    let first = levels.first().copied().unwrap_or(0.0);
+    let mut p = Toolpath::new(Zr::new(first + nose_radius + CLEARANCE, top));
+    for &z in levels {
+        let zc = z + nose_radius;
+        p.rapid(Zr::new(zc + RETRACT, top));
+        p.rapid(Zr::new(zc, top));
+        p.feed(Zr::new(zc, r_end), feed);
+        p.feed(Zr::new(zc + RETRACT, r_end + RETRACT), feed);
+        p.rapid(Zr::new(zc + RETRACT, top));
+    }
+    p
+}
+
+/// Evenly spaced levels from `from` (exclusive) down to `to` (inclusive), no step
+/// larger than `step`.
+#[must_use]
+pub fn levels(from: f64, to: f64, step: f64) -> Vec<f64> {
+    let depth = from - to;
+    if depth <= 1e-9 || step <= 0.0 {
+        return Vec::new();
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let n = (depth / step - 1e-9).ceil().max(1.0) as usize;
+    #[allow(clippy::cast_precision_loss)]
+    (1..=n)
+        .map(|k| from - depth * k as f64 / n as f64)
+        .collect()
+}
+
+/// Longitudinal roughing (the pattern of a G71 type I cycle): passes along −z at
+/// decreasing radius, each from in front of the bar to the obstacle, lifted off at 45°.
+///
+/// `cs` is the configuration space of the tool among the part grown by the finishing
+/// allowance; `stock_radius` the radius of the material still standing; `z_front` the
+/// z of the material's front face; `z_limit` the deepest z any pass may reach. The
+/// nose centre runs at `level + nose_radius`.
+#[must_use]
+pub fn rough_turn(
+    cs: &ConfigSpace,
+    stock_radius: f64,
+    z_front: f64,
+    z_limit: f64,
+    nose_radius: f64,
+    ap: f64,
+    feed: f64,
+) -> Toolpath {
+    let z_start = z_front + nose_radius + CLEARANCE;
+    let top = stock_radius + nose_radius + CLEARANCE;
+    let mut p = Toolpath::new(Zr::new(z_start, top));
+    // The deepest level is where the obstacle stands just behind the front face: as in
+    // a G71 cycle, passes step down to the profile's start, and each stops where the
+    // profile rises. The stairs left behind (< ap) go with the cleanup contour.
+    // The window covers the profile's first element (a chamfer or rounded corner) so
+    // that its rounding does not pull the floor below the first diameter.
+    let window = 2.0 * nose_radius + 1.0;
+    let mut floor = f64::NEG_INFINITY;
+    for k in 0..=20 {
+        let z = z_front - 1e-6 - window * f64::from(k) / 20.0;
+        if let Some(&(lo, _)) = cs.free_intervals_at_z(z, 0.0, top).first() {
+            floor = floor.max(lo);
+        }
+    }
+    if !floor.is_finite() {
+        return p;
+    }
+    let floor = floor.max(nose_radius) + 1e-6;
+    for level in levels(stock_radius, floor - nose_radius, ap) {
+        let rc = level + nose_radius;
+        let Some(&(lo, hi)) = cs.free_intervals_at_r(rc, z_limit, z_start).first() else {
+            break;
+        };
+        if hi < z_start - 1e-9 {
+            break; // blocked in front
+        }
+        let z_end = lo.max(z_limit);
+        if z_end >= z_front + nose_radius - 1e-6 {
+            continue; // nothing to cut at this level
+        }
+        p.rapid(Zr::new(z_start, rc));
+        p.feed(Zr::new(z_end, rc), feed);
+        let off = Zr::new(z_end + RETRACT, rc + RETRACT);
+        if cs.segment_is_free(Zr::new(z_end, rc), off) {
+            p.feed(off, feed);
+        } else {
+            p.feed(Zr::new(z_end, rc + RETRACT), feed);
+        }
+        p.rapid(Zr::new(z_start, p.end().r));
+    }
+    p.rapid(Zr::new(z_start, top));
+    p
+}
+
+/// The contour a tool follows along the obstacle boundary, from where it crosses the
+/// horizontal line `r_start` on its front side, over the top towards −z, to where it
+/// reaches `z_end`.
+#[must_use]
+pub fn contour_chain(cs: &ConfigSpace, r_start: f64, z_end: f64) -> Option<Vec<Zr>> {
+    // the ring and edge where an upward edge crosses r_start furthest towards +z
+    let rings = cs.rings();
+    let mut best: Option<(usize, usize, f64)> = None;
+    for (ri, ring) in rings.iter().enumerate() {
+        let n = ring.len();
+        for i in 0..n {
+            let (a, b) = (ring[i], ring[(i + 1) % n]);
+            if a.r < r_start && b.r >= r_start {
+                let z = a.z + (b.z - a.z) * (r_start - a.r) / (b.r - a.r);
+                if best.is_none_or(|(_, _, bz)| z > bz) {
+                    best = Some((ri, i, z));
+                }
+            }
+        }
+    }
+    let (ri, i0, z0) = best?;
+    let ring = &rings[ri];
+    let n = ring.len();
+    let mut chain = vec![Zr::new(z0, r_start)];
+    for k in 1..=n {
+        let a = ring[(i0 + k) % n];
+        let b = ring[(i0 + k + 1) % n];
+        chain.push(a);
+        if a.z > z_end && b.z <= z_end {
+            let t = (a.z - z_end) / (a.z - b.z);
+            chain.push(a.lerp(b, t));
+            return Some(chain);
+        }
+    }
+    None
+}
+
+/// Follows `chain` at `feed`: approach from in front at `chain[0].r`, retract upwards at
+/// the end, then back to `home`.
+#[must_use]
+pub fn contour_pass(cs: &ConfigSpace, chain: &[Zr], feed: f64, home: Zr) -> Toolpath {
+    let mut p = Toolpath::new(home);
+    let Some(&first) = chain.first() else {
+        return p;
+    };
+    let approach = Zr::new(first.z + CLEARANCE, first.r);
+    p.rapid(Zr::new(approach.z, home.r));
+    p.rapid(approach);
+    p.feed(first, feed);
+    for q in &chain[1..] {
+        p.feed(*q, feed);
+    }
+    let last = p.end();
+    let up = Zr::new(last.z, home.r);
+    if cs.segment_is_free(last, Zr::new(last.z, last.r + CLEARANCE)) {
+        p.feed(Zr::new(last.z, last.r + CLEARANCE), feed);
+        p.rapid(up);
+    } else {
+        p.feed(Zr::new(last.z + RETRACT, last.r + RETRACT), feed);
+        p.rapid(Zr::new(p.end().z, home.r));
+    }
+    p.rapid(home);
+    p
+}
+
+/// Plunges a blade (grooving) at each z in `positions`, from `r_top` down to the
+/// obstacle, retracting fully between plunges.
+#[must_use]
+pub fn plunges(cs: &ConfigSpace, positions: &[f64], r_top: f64, feed: f64) -> Toolpath {
+    let mut p = Toolpath::new(Zr::new(positions.first().copied().unwrap_or(0.0), r_top));
+    for &z in positions {
+        let Some(&(lo, hi)) = cs.free_intervals_at_z(z, r_top - 1000.0, r_top).first() else {
+            continue;
+        };
+        if hi < r_top - 1e-9 {
+            continue; // blocked above
+        }
+        p.rapid(Zr::new(z, r_top));
+        p.feed(Zr::new(z, lo), feed);
+        p.rapid(Zr::new(z, r_top));
+    }
+    p
+}
+
+/// Drilling along the axis from in front of the face to the deepest free point,
+/// pecking every `peck` mm with full retracts (the pattern of a G83 cycle) when the
+/// hole is deeper than `peck`.
+#[must_use]
+pub fn drill(
+    cs: &ConfigSpace,
+    z_front: f64,
+    z_limit: f64,
+    target: f64,
+    peck: f64,
+    feed: f64,
+) -> Toolpath {
+    let z_safe = z_front + CLEARANCE;
+    let mut p = Toolpath::new(Zr::new(z_safe, 0.0));
+    let deepest = cs
+        .free_intervals_at_r(0.0, z_limit, z_safe)
+        .first()
+        .filter(|(_, hi)| *hi >= z_safe - 1e-9)
+        .map_or(z_safe, |(lo, _)| *lo);
+    let bottom = target.max(deepest);
+    if bottom >= z_front {
+        return p;
+    }
+    let mut z = z_front;
+    while z > bottom + 1e-9 {
+        let next = (z - peck).max(bottom);
+        p.rapid(Zr::new(z + RETRACT.min(z_safe - z), 0.0));
+        p.feed(Zr::new(next, 0.0), feed);
+        p.rapid(Zr::new(z_safe, 0.0));
+        z = next;
+    }
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Reference: G71 semantics (LinuxCNC G71 documentation; Fanuc G71 type I): equal
+    // depth steps no larger than D from the stock to the profile plus allowance.
+    #[test]
+    fn levels_are_even() {
+        let l = levels(15.0, 10.2, 2.0);
+        assert_eq!(l.len(), 3);
+        assert!((l[2] - 10.2).abs() < 1e-12);
+        assert!((l[0] - 13.4).abs() < 1e-12);
+    }
+}
