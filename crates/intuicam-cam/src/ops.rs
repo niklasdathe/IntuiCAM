@@ -13,6 +13,10 @@ use crate::path::Toolpath;
 pub const CLEARANCE: f64 = 2.0;
 /// Lift-off after each roughing pass (mm, at 45°), as G71 does.
 pub const RETRACT: f64 = 0.5;
+/// Gap (mm) kept where a tool face runs exactly along a wall, so that the tool's
+/// position lies strictly inside free space instead of on its boundary. Two orders of
+/// magnitude below the 1 µm resolution of a CNC axis.
+pub const CONTACT_CLEARANCE: f64 = 1e-5;
 
 /// Facing passes across the front face.
 ///
@@ -63,15 +67,19 @@ pub fn levels(from: f64, to: f64, step: f64) -> Vec<f64> {
 ///
 /// `cs` is the configuration space of the tool among the part grown by the finishing
 /// allowance; `stock_radius` the radius of the material still standing; `z_front` the
-/// z of the material's front face; `z_limit` the deepest z any pass may reach. The
+/// z of the material's front face; `z_limit` the deepest z any pass may reach; `r_min`
+/// the lowest reference-point r allowed (the axis plus the nose radius outside; a large
+/// negative value for bores, which are planned mirrored, see [`crate::workpiece`]). The
 /// nose centre runs at `level + nose_radius`.
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn rough_turn(
     cs: &ConfigSpace,
     stock_radius: f64,
     z_front: f64,
     z_limit: f64,
     nose_radius: f64,
+    r_min: f64,
     ap: f64,
     feed: f64,
 ) -> Toolpath {
@@ -87,14 +95,14 @@ pub fn rough_turn(
     let mut floor = f64::NEG_INFINITY;
     for k in 0..=20 {
         let z = z_front - 1e-6 - window * f64::from(k) / 20.0;
-        if let Some(&(lo, _)) = cs.free_intervals_at_z(z, 0.0, top).first() {
+        if let Some(&(lo, _)) = cs.free_intervals_at_z(z, r_min, top).first() {
             floor = floor.max(lo);
         }
     }
     if !floor.is_finite() {
         return p;
     }
-    let floor = floor.max(nose_radius) + 1e-6;
+    let floor = floor.max(r_min) + 1e-6;
     for level in levels(stock_radius, floor - nose_radius, ap) {
         let rc = level + nose_radius;
         let Some(&(lo, hi)) = cs.free_intervals_at_r(rc, z_limit, z_start).first() else {
@@ -126,6 +134,18 @@ pub fn rough_turn(
 /// reaches `z_end`.
 #[must_use]
 pub fn contour_chain(cs: &ConfigSpace, r_start: f64, z_end: f64) -> Option<Vec<Zr>> {
+    contour_chain_until(cs, r_start, z_end, f64::INFINITY)
+}
+
+/// Like [`contour_chain`], but also ends where the contour rises to `r_stop` (for blind
+/// bores, planned mirrored: the contour climbs the hole bottom towards the axis).
+#[must_use]
+pub fn contour_chain_until(
+    cs: &ConfigSpace,
+    r_start: f64,
+    z_end: f64,
+    r_stop: f64,
+) -> Option<Vec<Zr>> {
     // the ring and edge where an upward edge crosses r_start furthest towards +z
     let rings = cs.rings();
     let mut best: Option<(usize, usize, f64)> = None;
@@ -151,6 +171,11 @@ pub fn contour_chain(cs: &ConfigSpace, r_start: f64, z_end: f64) -> Option<Vec<Z
         chain.push(a);
         if a.z > z_end && b.z <= z_end {
             let t = (a.z - z_end) / (a.z - b.z);
+            chain.push(a.lerp(b, t));
+            return Some(chain);
+        }
+        if a.r < r_stop && b.r >= r_stop {
+            let t = (r_stop - a.r) / (b.r - a.r);
             chain.push(a.lerp(b, t));
             return Some(chain);
         }
@@ -202,6 +227,45 @@ pub fn plunges(cs: &ConfigSpace, positions: &[f64], r_top: f64, feed: f64) -> To
         p.feed(Zr::new(z, lo), feed);
         p.rapid(Zr::new(z, r_top));
     }
+    p
+}
+
+/// Plunge positions (blade reference z) covering a recess from `z_back` to `z_front`
+/// with a blade of `width` and corner radius `rc`, overlapping by 20 %.
+#[must_use]
+pub fn groove_positions(z_back: f64, z_front: f64, width: f64, rc: f64) -> Vec<f64> {
+    let first = z_front - width + rc - CONTACT_CLEARANCE; // +z face on the front wall
+    let last = z_back + rc + CONTACT_CLEARANCE; // −z face on the back wall
+    if first <= last + 1e-9 {
+        return vec![(first + last) / 2.0];
+    }
+    let span = first - last;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let n = (span / (0.8 * width)).ceil().max(1.0) as usize;
+    #[allow(clippy::cast_precision_loss)]
+    (0..=n)
+        .map(|k| first - span * k as f64 / n as f64)
+        .collect()
+}
+
+/// Parting off: the blade (reference at the centre of its −z corner, corner radius `rc`)
+/// with its +z face on the part's back face `z_back`, plunging from `r_top` to `r_end`,
+/// at half feed over the last `slow` mm.
+#[must_use]
+pub fn part_off(
+    z_back: f64,
+    width: f64,
+    rc: f64,
+    r_top: f64,
+    r_end: f64,
+    feed: f64,
+    slow: f64,
+) -> Toolpath {
+    let z = z_back - width + rc - CONTACT_CLEARANCE;
+    let mut p = Toolpath::new(Zr::new(z, r_top));
+    p.feed(Zr::new(z, (r_end + slow).min(r_top)), feed);
+    p.feed(Zr::new(z, r_end), feed * 0.5);
+    p.rapid(Zr::new(z, r_top));
     p
 }
 

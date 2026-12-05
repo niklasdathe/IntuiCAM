@@ -127,6 +127,16 @@ impl Workpiece {
         ])
     }
 
+    /// Material a boring tool must not touch, *mirrored* (`r → −r`) so that boring is
+    /// planned like external turning: the near bore wall lies below the tool, the far
+    /// wall (unmirrored) above it. `allowance` grows the part.
+    #[must_use]
+    pub fn protected_for_boring(&self, allowance: f64) -> MultiPolygon<f64> {
+        let near = mirror(&self.protected(allowance));
+        let far = self.protected(allowance);
+        union_all(near.0.into_iter().chain(far.0).collect())
+    }
+
     /// Material drills must not touch: the part and the jaws (drills may run into the
     /// bar behind the part).
     #[must_use]
@@ -156,5 +166,29 @@ impl Workpiece {
             0.0,
             self.stock_radius + 30.0,
         )
+    }
+}
+
+/// Mirrors a region about the axis (`r → −r`).
+#[must_use]
+pub fn mirror(mp: &MultiPolygon<f64>) -> MultiPolygon<f64> {
+    use geo::MapCoords;
+    mp.map_coords(|c| geo::Coord { x: c.x, y: -c.y })
+}
+
+/// Mirrors a toolpath about the axis (`r → −r`).
+#[must_use]
+pub fn mirror_path(p: &crate::path::Toolpath) -> crate::path::Toolpath {
+    let f = |q: Zr| Zr::new(q.z, -q.r);
+    crate::path::Toolpath {
+        start: f(p.start),
+        moves: p
+            .moves
+            .iter()
+            .map(|m| crate::path::Move {
+                kind: m.kind,
+                to: f(m.to),
+            })
+            .collect(),
     }
 }
