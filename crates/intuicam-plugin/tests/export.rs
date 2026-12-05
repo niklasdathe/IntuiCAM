@@ -16,8 +16,9 @@ use intuicam_plugin::{
     choose_body, parse_options, program, settings, slot_dialect, ExportError, MeshReply, Options,
 };
 use intuicam_post::Dialect;
-use intuicam_project::{Job, Settings};
+use intuicam_project::{Job, Settings, ThreadRequest};
 use intuicam_tooling::tolerance::GeneralTolerance;
+use intuicam_tooling::MetricThread;
 use serde_json::json;
 
 /// The collar shaft as SolidCraft's `model.mesh` would hand it over.
@@ -54,6 +55,26 @@ fn program_equals_the_jobs() {
         job.set_part("Shaft", collar_shaft_mesh());
         assert_eq!(got, job.program().unwrap().text, "{slot}");
     }
+}
+
+#[test]
+fn threads_are_cut_as_listed() {
+    let got = export("linuxcnc", r#"{"threads":" M20x1.5 , "}"#, DMat4::IDENTITY).unwrap();
+    let mut job = Job::new(Settings {
+        dialect: Some(Dialect::LinuxCnc),
+        ..Settings::default()
+    });
+    job.settings.post.program_name = "SHAFT".into();
+    job.settings.threads.push(ThreadRequest {
+        thread: MetricThread::parse("M20x1.5", false).unwrap(),
+        length: None,
+    });
+    job.set_part("Shaft", collar_shaft_mesh());
+    assert_eq!(got, job.program().unwrap().text);
+    // LinuxCNC's G33 with the pitch as K (LinuxCNC G-code reference, G33)
+    assert!(got
+        .lines()
+        .any(|l| l.starts_with("G33") && l.ends_with("K1.5")));
 }
 
 #[test]
@@ -102,6 +123,8 @@ fn bad_options_name_their_field() {
     // ISO 2768-1 has the classes f, m, c and v only
     assert_eq!(field(r#"{"tolerance_class":"x"}"#), "tolerance_class");
     assert_eq!(field(r#"{"feed":1}"#), "options");
+    // ISO 965-1 designations start with M
+    assert_eq!(field(r#"{"threads":"M20x1.5, 20x1.5"}"#), "threads");
     assert_eq!(slot_dialect("heidenhain"), None);
 }
 

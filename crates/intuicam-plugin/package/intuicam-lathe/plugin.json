@@ -2,7 +2,7 @@
   "id": "intuicam-lathe",
   "name": "IntuiCAM Lathe",
   "version": "0.1.0",
-  "description": "Writes a CNC lathe program (ISO 6983 G-code) for a turned body: facing, drilling, roughing, finishing, grooving and parting off.",
+  "description": "Writes a CNC lathe program (ISO 6983 G-code) for a turned body: facing, drilling, roughing, finishing, grooving, metric threads and parting off.",
   "capabilities": [
     "formats@0.2"
   ],
@@ -94,6 +94,12 @@
               "minimum": 0.001,
               "maximum": 0.1,
               "unit": "mm"
+            },
+            "threads": {
+              "type": "string",
+              "title": "Threads (ISO 965-1)",
+              "default": "",
+              "description": "External metric threads to cut, e.g. M20x1.5, M30; empty: none"
             }
           }
         }
@@ -179,6 +185,12 @@
               "minimum": 0.001,
               "maximum": 0.1,
               "unit": "mm"
+            },
+            "threads": {
+              "type": "string",
+              "title": "Threads (ISO 965-1)",
+              "default": "",
+              "description": "External metric threads to cut, e.g. M20x1.5, M30; empty: none"
             }
           }
         }

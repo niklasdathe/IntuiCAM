@@ -173,7 +173,7 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
         s.analysis.stock.diameter = Some(d);
     }
     for t in &a.threads {
-        let thread = MetricThread::parse(t, false).map_err(|e| format!("thread '{t}': {e}"))?;
+        let thread = MetricThread::parse(t, false).map_err(|e| format!("--thread: {e}"))?;
         s.threads.push(ThreadRequest {
             thread,
             length: None,

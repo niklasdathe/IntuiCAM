@@ -1,0 +1,7 @@
+{
+  "entry": "fanuc",
+  "description": "A thread that is not an ISO 965-1 designation is refused and names its field.",
+  "design": "collar_shaft.sc",
+  "params": {"threads": "20x1.5"},
+  "expect": {"error": "invalid_input", "message": "is not an ISO metric thread designation"}
+}

@@ -14,7 +14,8 @@
 //! here; front ends read and write the bytes.
 
 use intuicam_analysis::{analyze, AnalysisError, AnalysisOptions, PartAnalysis};
-use intuicam_cam::{plan, Plan, PlanError, PlanRequest, ThreadRequest};
+pub use intuicam_cam::ThreadRequest;
+use intuicam_cam::{plan, Plan, PlanError, PlanRequest};
 use intuicam_geom::mesh::TriMesh;
 use intuicam_post::{post, Dialect, PostOptions, Program};
 use intuicam_tooling::{builtin_material, MachineProfile, Material, Quality, ToolLibrary};
