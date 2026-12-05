@@ -1,0 +1,306 @@
+//! Detecting the axis of rotational symmetry.
+//!
+//! Every normal of a surface of revolution lies in a plane through the axis (planar end
+//! faces are parallel to it). So for a candidate axis the tangential component of each
+//! triangle normal measures how well that triangle fits; and the normal lines of the
+//! non-planar triangles all pass through the axis, which pins down its position by
+//! linear least squares.
+
+use crate::math::symmetric_eigen;
+use crate::AnalysisError;
+use intuicam_geom::{DMat3, DVec2, DVec3, TriMesh};
+use serde::{Deserialize, Serialize};
+
+/// A fitted spindle axis.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AxisFit {
+    /// A point on the axis (world coordinates).
+    pub origin: DVec3,
+    /// Unit direction (world coordinates); its sign is fixed later by the setup.
+    pub direction: DVec3,
+    /// Area fraction of the surface consistent with rotation about this axis (0..1).
+    pub symmetry: f64,
+    /// Area fraction of the faces *not* perpendicular to the axis that are consistent
+    /// with it: the evidence used to choose between candidate axes (planar faces
+    /// perpendicular to any axis fit it trivially).
+    pub evidence: f64,
+}
+
+/// Normals whose tangential component (sine) stays below this count as symmetric.
+const TANGENTIAL_TOL: f64 = 0.02;
+/// Minimum symmetric area fraction for a part to count as turnable.
+pub const MIN_SYMMETRY: f64 = 0.6;
+
+struct Facet {
+    centroid: DVec3,
+    normal: DVec3,
+    area: f64,
+}
+
+fn facets(mesh: &TriMesh) -> Vec<Facet> {
+    mesh.triangle_points()
+        .filter_map(|[a, b, c]| {
+            let n = (b - a).cross(c - a);
+            let l = n.length();
+            (l > 1e-14).then(|| Facet {
+                centroid: (a + b + c) / 3.0,
+                normal: n / l,
+                area: l * 0.5,
+            })
+        })
+        .collect()
+}
+
+/// Detects the axis of rotational symmetry of a mesh.
+///
+/// # Errors
+///
+/// [`AnalysisError::Empty`] for a mesh without area, [`AnalysisError::NoAxis`] when no
+/// candidate reaches [`MIN_SYMMETRY`].
+pub fn detect_axis(mesh: &TriMesh) -> Result<AxisFit, AnalysisError> {
+    let f = facets(mesh);
+    let total: f64 = f.iter().map(|x| x.area).sum();
+    if total <= 0.0 {
+        return Err(AnalysisError::Empty);
+    }
+    // Candidate directions: principal axes of the surface's second moment and of the
+    // normal distribution, plus the world axes (CAD parts are usually modelled aligned).
+    let centroid = f.iter().map(|x| x.centroid * x.area).sum::<DVec3>() / total;
+    let mut moment = DMat3::ZERO;
+    let mut normals = DMat3::ZERO;
+    for x in &f {
+        let d = x.centroid - centroid;
+        moment += outer(d, d) * x.area;
+        normals += outer(x.normal, x.normal) * x.area;
+    }
+    let mut candidates: Vec<DVec3> = Vec::new();
+    for (_, v) in symmetric_eigen(moment)
+        .into_iter()
+        .chain(symmetric_eigen(normals))
+    {
+        candidates.push(v);
+    }
+    candidates.extend([DVec3::X, DVec3::Y, DVec3::Z]);
+    let mut best: Option<AxisFit> = None;
+    for d in candidates {
+        if d.length_squared() < 0.5 {
+            continue;
+        }
+        let fit = fit_with(&f, total, d.normalize(), centroid);
+        if best.is_none_or(|b| fit.evidence > b.evidence + 1e-9) {
+            best = Some(fit);
+        }
+    }
+    let best = best.ok_or(AnalysisError::Empty)?;
+    if best.evidence < MIN_SYMMETRY {
+        return Err(AnalysisError::NoAxis(best.evidence * 100.0));
+    }
+    Ok(snap(best))
+}
+
+/// Fits the axis position for a given direction (used when the user forces one).
+#[must_use]
+pub fn fit_axis_with_direction(mesh: &TriMesh, direction: DVec3) -> AxisFit {
+    let f = facets(mesh);
+    let total: f64 = f.iter().map(|x| x.area).sum::<f64>().max(1e-300);
+    let centroid = f.iter().map(|x| x.centroid * x.area).sum::<DVec3>() / total;
+    snap(fit_with(
+        &f,
+        total,
+        direction.normalize_or(DVec3::Z),
+        centroid,
+    ))
+}
+
+fn outer(a: DVec3, b: DVec3) -> DMat3 {
+    DMat3::from_cols(a * b.x, a * b.y, a * b.z)
+}
+
+/// Least-squares axis position for direction `d`, refined twice with the triangles that
+/// agree, and its symmetry score.
+fn fit_with(f: &[Facet], total: f64, d: DVec3, centroid: DVec3) -> AxisFit {
+    let (u, v) = basis(d);
+    let mut center = centroid - d * centroid.dot(d);
+    let mut use_all = true;
+    for _ in 0..3 {
+        // Normal lines in the plane perpendicular to d must pass through the axis point.
+        let mut a = [[0.0; 2]; 2];
+        let mut b = [0.0; 2];
+        let mut any = false;
+        for x in f {
+            let n2 = DVec2::new(x.normal.dot(u), x.normal.dot(v));
+            let len = n2.length();
+            if len < 0.2 {
+                continue; // nearly parallel to the axis: says nothing about its position
+            }
+            if !use_all && tangential(x, d, center) > TANGENTIAL_TOL {
+                continue;
+            }
+            let n2 = n2 / len;
+            let p = DVec2::new(x.centroid.dot(u), x.centroid.dot(v));
+            // projector onto the line's normal space: I - n nᵀ
+            let w = x.area * len;
+            let m = [
+                [1.0 - n2.x * n2.x, -n2.x * n2.y],
+                [-n2.x * n2.y, 1.0 - n2.y * n2.y],
+            ];
+            for i in 0..2 {
+                for j in 0..2 {
+                    a[i][j] += w * m[i][j];
+                }
+                b[i] += w * (m[i][0] * p.x + m[i][1] * p.y);
+            }
+            any = true;
+        }
+        let det = a[0][0] * a[1][1] - a[0][1] * a[1][0];
+        if !any || det.abs() < 1e-18 {
+            break;
+        }
+        let cx = (b[0] * a[1][1] - b[1] * a[0][1]) / det;
+        let cy = (a[0][0] * b[1] - a[1][0] * b[0]) / det;
+        let along = centroid.dot(d);
+        center = u * cx + v * cy + d * along;
+        use_all = false;
+    }
+    let mut symmetric = 0.0;
+    let mut side = 0.0;
+    let mut side_symmetric = 0.0;
+    for x in f {
+        let ok = tangential(x, d, center) <= TANGENTIAL_TOL;
+        let axial = x.normal.dot(d).abs() > 0.999;
+        if ok {
+            symmetric += x.area;
+        }
+        if !axial {
+            side += x.area;
+            if ok {
+                side_symmetric += x.area;
+            }
+        }
+    }
+    // With almost no side surface there is no evidence for this axis.
+    let evidence = if side > 0.01 * total {
+        side_symmetric / side
+    } else {
+        0.0
+    };
+    AxisFit {
+        origin: center,
+        direction: d,
+        symmetry: symmetric / total,
+        evidence,
+    }
+}
+
+/// Sine of the angle between a facet normal and the plane through the axis and the
+/// facet: zero for surfaces of revolution.
+fn tangential(x: &Facet, d: DVec3, center: DVec3) -> f64 {
+    let rel = x.centroid - center;
+    let radial = rel - d * rel.dot(d);
+    let r = radial.length();
+    if r < 1e-9 {
+        return 0.0;
+    }
+    let t = d.cross(radial / r);
+    x.normal.dot(t).abs()
+}
+
+fn basis(d: DVec3) -> (DVec3, DVec3) {
+    let u = d.any_orthonormal_vector();
+    (u, d.cross(u))
+}
+
+/// Snaps nearly world-aligned directions and tiny coordinates to exact values.
+fn snap(mut a: AxisFit) -> AxisFit {
+    for w in [DVec3::X, DVec3::Y, DVec3::Z] {
+        if a.direction.dot(w).abs() > 1.0 - 1e-9 {
+            a.direction = w * a.direction.dot(w).signum();
+        }
+    }
+    let scale = a.origin.length().max(1.0);
+    a.origin =
+        DVec3::from_array(
+            a.origin
+                .to_array()
+                .map(|c| if c.abs() < 1e-9 * scale { 0.0 } else { c }),
+        );
+    // keep the origin at the foot of the perpendicular from the world origin
+    a.origin -= a.direction * a.origin.dot(a.direction);
+    a
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use intuicam_geom::mesh::revolve;
+    use intuicam_geom::{DQuat, Frame, Zr};
+
+    fn shaft() -> Vec<Zr> {
+        vec![
+            Zr::new(0.0, 0.0),
+            Zr::new(0.0, 10.0),
+            Zr::new(-20.0, 10.0),
+            Zr::new(-22.0, 14.0),
+            Zr::new(-40.0, 14.0),
+            Zr::new(-40.0, 0.0),
+        ]
+    }
+
+    #[test]
+    fn finds_tilted_axis() {
+        let q = DQuat::from_euler(glam::EulerRot::XYZ, 0.3, -0.7, 1.1);
+        let dir = q * DVec3::Z;
+        let origin = DVec3::new(5.0, -3.0, 12.0);
+        let frame = Frame::from_z(origin, dir, q * DVec3::X);
+        // revolve() orients a clockwise polygon inward; reverse for an outward mesh
+        let mut p = shaft();
+        p.reverse();
+        let mesh = revolve(&p, 96, &frame);
+        let fit = detect_axis(&mesh).unwrap();
+        assert!(
+            fit.direction.dot(dir).abs() > 1.0 - 1e-9,
+            "{:?}",
+            fit.direction
+        );
+        let rel = fit.origin - origin;
+        let off_axis = (rel - dir * rel.dot(dir)).length();
+        assert!(off_axis < 1e-6, "axis offset {off_axis}");
+        assert!(fit.symmetry > 0.999);
+    }
+
+    #[test]
+    fn rejects_a_box() {
+        let mut m = TriMesh::new();
+        // a long box: no axis of revolution
+        let c = [
+            DVec3::new(0.0, 0.0, 0.0),
+            DVec3::new(30.0, 0.0, 0.0),
+            DVec3::new(30.0, 10.0, 0.0),
+            DVec3::new(0.0, 10.0, 0.0),
+            DVec3::new(0.0, 0.0, 5.0),
+            DVec3::new(30.0, 0.0, 5.0),
+            DVec3::new(30.0, 10.0, 5.0),
+            DVec3::new(0.0, 10.0, 5.0),
+        ];
+        for p in c {
+            m.push_vertex(p);
+        }
+        for t in [
+            [0, 2, 1],
+            [0, 3, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [1, 2, 6],
+            [1, 6, 5],
+            [2, 3, 7],
+            [2, 7, 6],
+            [3, 0, 4],
+            [3, 4, 7],
+        ] {
+            m.push_triangle(t[0], t[1], t[2]);
+        }
+        assert!(matches!(detect_axis(&m), Err(AnalysisError::NoAxis(_))));
+    }
+}

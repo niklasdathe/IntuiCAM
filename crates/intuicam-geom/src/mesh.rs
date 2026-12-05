@@ -41,8 +41,12 @@ impl TriMesh {
     pub fn append(&mut self, other: &TriMesh) {
         let base = u32::try_from(self.positions.len()).expect("mesh too large");
         self.positions.extend_from_slice(&other.positions);
-        self.triangles
-            .extend(other.triangles.iter().map(|t| [t[0] + base, t[1] + base, t[2] + base]));
+        self.triangles.extend(
+            other
+                .triangles
+                .iter()
+                .map(|t| [t[0] + base, t[1] + base, t[2] + base]),
+        );
     }
 
     /// Bounding box of all vertices.
@@ -89,13 +93,17 @@ impl TriMesh {
     /// Total surface area.
     #[must_use]
     pub fn area(&self) -> f64 {
-        self.triangle_points().map(|[a, b, c]| (b - a).cross(c - a).length() * 0.5).sum()
+        self.triangle_points()
+            .map(|[a, b, c]| (b - a).cross(c - a).length() * 0.5)
+            .sum()
     }
 
     /// Enclosed volume (divergence theorem); meaningful for closed, outward meshes.
     #[must_use]
     pub fn volume(&self) -> f64 {
-        self.triangle_points().map(|[a, b, c]| a.dot(b.cross(c)) / 6.0).sum()
+        self.triangle_points()
+            .map(|[a, b, c]| a.dot(b.cross(c)) / 6.0)
+            .sum()
     }
 
     /// Per-vertex normals: area-weighted average of the incident face normals.
@@ -137,7 +145,11 @@ impl TriMesh {
         let mut out = Self::new();
         for p in &self.positions {
             #[allow(clippy::cast_possible_truncation)]
-            let key = ((p.x * inv).round() as i64, (p.y * inv).round() as i64, (p.z * inv).round() as i64);
+            let key = (
+                (p.x * inv).round() as i64,
+                (p.y * inv).round() as i64,
+                (p.z * inv).round() as i64,
+            );
             let idx = *map.entry(key).or_insert_with(|| out.push_vertex(*p));
             remap.push(idx);
         }
@@ -214,7 +226,12 @@ mod tests {
 
     #[test]
     fn revolved_cylinder_volume() {
-        let p = [Zr::new(0.0, 0.0), Zr::new(10.0, 0.0), Zr::new(10.0, 5.0), Zr::new(0.0, 5.0)];
+        let p = [
+            Zr::new(0.0, 0.0),
+            Zr::new(10.0, 0.0),
+            Zr::new(10.0, 5.0),
+            Zr::new(0.0, 5.0),
+        ];
         let m = revolve(&p, 256, &Frame::WORLD);
         let exact = std::f64::consts::PI * 25.0 * 10.0;
         let v = m.volume();
@@ -224,7 +241,12 @@ mod tests {
 
     #[test]
     fn weld_removes_duplicates() {
-        let p = [Zr::new(0.0, 0.0), Zr::new(10.0, 0.0), Zr::new(10.0, 5.0), Zr::new(0.0, 5.0)];
+        let p = [
+            Zr::new(0.0, 0.0),
+            Zr::new(10.0, 0.0),
+            Zr::new(10.0, 5.0),
+            Zr::new(0.0, 5.0),
+        ];
         let m = revolve(&p, 16, &Frame::WORLD);
         let w = m.welded(1e-9);
         assert!(w.positions.len() < m.positions.len());

@@ -17,7 +17,11 @@ pub enum StlError {
 ///
 /// [`StlError::Invalid`] when the data cannot be read as STL.
 pub fn read(data: &[u8]) -> Result<TriMesh, StlError> {
-    let mesh = if is_binary(data) { read_binary(data)? } else { read_ascii(data)? };
+    let mesh = if is_binary(data) {
+        read_binary(data)?
+    } else {
+        read_ascii(data)?
+    };
     if mesh.is_empty() {
         return Err(StlError::Invalid("no triangles".into()));
     }
@@ -40,7 +44,14 @@ fn read_binary(data: &[u8]) -> Result<TriMesh, StlError> {
         return Err(StlError::Invalid("truncated binary STL".into()));
     }
     let mut mesh = TriMesh::new();
-    let f = |o: usize| f64::from(f32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]));
+    let f = |o: usize| {
+        f64::from(f32::from_le_bytes([
+            data[o],
+            data[o + 1],
+            data[o + 2],
+            data[o + 3],
+        ]))
+    };
     for t in 0..n {
         let base = 84 + t * 50 + 12; // skip the facet normal
         let mut idx = [0u32; 3];
@@ -87,7 +98,11 @@ pub fn write_binary(mesh: &TriMesh, header: &str) -> Vec<u8> {
         *d = s;
     }
     out.extend_from_slice(&h);
-    out.extend_from_slice(&u32::try_from(mesh.triangles.len()).unwrap_or(u32::MAX).to_le_bytes());
+    out.extend_from_slice(
+        &u32::try_from(mesh.triangles.len())
+            .unwrap_or(u32::MAX)
+            .to_le_bytes(),
+    );
     #[allow(clippy::cast_possible_truncation)]
     let put = |out: &mut Vec<u8>, v: DVec3| {
         for c in v.to_array() {
@@ -111,7 +126,12 @@ mod tests {
 
     #[test]
     fn binary_round_trip() {
-        let p = [Zr::new(0.0, 0.0), Zr::new(10.0, 0.0), Zr::new(10.0, 5.0), Zr::new(0.0, 5.0)];
+        let p = [
+            Zr::new(0.0, 0.0),
+            Zr::new(10.0, 0.0),
+            Zr::new(10.0, 5.0),
+            Zr::new(0.0, 5.0),
+        ];
         let m = revolve(&p, 32, &Frame::WORLD);
         let bytes = write_binary(&m, "test");
         let back = read(&bytes).unwrap();
