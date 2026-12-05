@@ -13,8 +13,8 @@ Which standard governs which part of IntuiCAM. ✔ = followed in code, ○ = pla
 | Workpiece material groups | ISO 513 | `material.rs` | ✔ |
 | Material names / numbers | EN 10027-1/-2, EN 573-3 (Al), EN 1982/12164 (Cu) | `material.rs` | ✔ |
 | Bar stock sizes | EN 10060 (hot rolled), EN 10278 (bright) | `stock.rs` | ✔ partly verified |
-| General tolerances | ISO 2768-1 | `tolerance.rs`, `Quality` | ✔ |
-| Limits and fits, IT grades | ISO 286-1/-2 | `tolerance.rs` | ✔ IT5–IT11 |
+| General tolerances | ISO 2768-1:1989 (draft successor ISO/DIS 2768:2025) | `tolerance.rs`, `Quality` | ✔ verified |
+| Limits and fits, IT grades | ISO 286-1/-2 | `tolerance.rs` | ✔ IT1–IT18 verified; h/H/js only; ○ other fundamental deviations (Tables 2–4) |
 | Surface texture | ISO 21920-1/-2 (Ra), ISO 1302 N-grades | `tolerance.rs`, `Quality` | ✔ |
 | Turning features, workingsteps | ISO 14649-12 (STEP-NC) | `intuicam-analysis::features`, planner | ✔ names; ○ workingsteps |
 | Turning tools in STEP-NC | ISO 14649-121 | tool library export | ○ |

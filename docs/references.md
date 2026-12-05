@@ -11,8 +11,8 @@ Each algorithm and data table and the authority its tests are checked against.
 | Cutting power, chip thickness, spindle speed | Sandvik turning formulas: `Pc = vc·ap·fn·kc/60000`, `hm = fn·sin κr`, `n = 1000·vc/(π·D)` | in tests |
 | Revolved meshes, volumes | Pappus–Guldinus theorem, closed form | in tests |
 | Tool angles (`tool.rs`) | ISO 3002-1 κr, εr, κr' with ISO 5608 / ISO 1832 letter values | in tests |
-| General tolerances | ISO 2768-1 Tables 1–2 | in tests |
-| IT grades | ISO 286-1 Table 1, cross-checked against its tolerance-factor formula | in tests |
+| General tolerances | DIN ISO 2768-1:1991-06 Tables 1–3 (checked against the standard); ISO/DIS 2768:2025 Tables 1–2 (same values, no chamfer table) | **verified** |
+| IT grades | DIN EN ISO 286-1:2019-09 Table 1, IT01–IT18 up to 3150 mm, generated from the standard's text; checked with its Note 2 (×10 every fifth grade) | **verified** |
 | Roughness grades | ISO 1302 N1–N12 | in tests |
 | Bar diameters (`stock.rs`) | EN 10060:2003 Table 1 | 10–19 and 110–165 mm checked against an excerpt; **rest unverified** |
 | Feature recognition | ISO 14649-12 entity names; analytic construction drawings | in tests |
