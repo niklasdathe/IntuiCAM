@@ -1,0 +1,193 @@
+{
+  "id": "intuicam-lathe",
+  "name": "IntuiCAM Lathe",
+  "version": "0.1.0",
+  "description": "Writes a CNC lathe program (ISO 6983 G-code) for a turned body: facing, drilling, roughing, finishing, grooving and parting off.",
+  "capabilities": [
+    "formats@0.2"
+  ],
+  "runtime": {
+    "module": "intuicam-lathe.wasm",
+    "commands": [
+      "document.inspect",
+      "model.mesh"
+    ],
+    "entries": [
+      {
+        "name": "fanuc",
+        "kind": "exporter",
+        "extensions": [
+          "nc"
+        ],
+        "label": "Lathe program, Fanuc",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "body": {
+              "type": "string",
+              "title": "Body",
+              "default": "",
+              "description": "The body to turn; empty: the first body"
+            },
+            "material": {
+              "type": "string",
+              "title": "Material",
+              "enum": [
+                "s235",
+                "c45",
+                "42crmo4",
+                "11smnpb30",
+                "x5crni18-10",
+                "en-gjl-250",
+                "en-aw-6082",
+                "cuzn39pb3",
+                "pom",
+                "ti6al4v",
+                "hardened-55hrc"
+              ],
+              "default": "c45"
+            },
+            "machine": {
+              "type": "string",
+              "title": "Machine",
+              "enum": [
+                "generic-fanuc",
+                "bench-linuxcnc"
+              ],
+              "default": "generic-fanuc"
+            },
+            "roughness_ra_um": {
+              "type": "number",
+              "title": "Roughness Ra",
+              "default": 1.6,
+              "minimum": 0.1,
+              "maximum": 25,
+              "unit": "µm"
+            },
+            "tolerance_class": {
+              "type": "string",
+              "title": "General tolerance (ISO 2768-1)",
+              "enum": [
+                "f",
+                "m",
+                "c",
+                "v"
+              ],
+              "default": "m"
+            },
+            "flip": {
+              "type": "boolean",
+              "title": "Turn end for end",
+              "default": false
+            },
+            "stock_diameter": {
+              "type": "number",
+              "title": "Bar diameter (0: next EN 10060 size)",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm"
+            },
+            "mesh_tolerance": {
+              "type": "number",
+              "title": "Mesh tolerance",
+              "default": 0.01,
+              "minimum": 0.001,
+              "maximum": 0.1,
+              "unit": "mm"
+            }
+          }
+        }
+      },
+      {
+        "name": "linuxcnc",
+        "kind": "exporter",
+        "extensions": [
+          "ngc"
+        ],
+        "label": "Lathe program, LinuxCNC",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "body": {
+              "type": "string",
+              "title": "Body",
+              "default": "",
+              "description": "The body to turn; empty: the first body"
+            },
+            "material": {
+              "type": "string",
+              "title": "Material",
+              "enum": [
+                "s235",
+                "c45",
+                "42crmo4",
+                "11smnpb30",
+                "x5crni18-10",
+                "en-gjl-250",
+                "en-aw-6082",
+                "cuzn39pb3",
+                "pom",
+                "ti6al4v",
+                "hardened-55hrc"
+              ],
+              "default": "c45"
+            },
+            "machine": {
+              "type": "string",
+              "title": "Machine",
+              "enum": [
+                "generic-fanuc",
+                "bench-linuxcnc"
+              ],
+              "default": "generic-fanuc"
+            },
+            "roughness_ra_um": {
+              "type": "number",
+              "title": "Roughness Ra",
+              "default": 1.6,
+              "minimum": 0.1,
+              "maximum": 25,
+              "unit": "µm"
+            },
+            "tolerance_class": {
+              "type": "string",
+              "title": "General tolerance (ISO 2768-1)",
+              "enum": [
+                "f",
+                "m",
+                "c",
+                "v"
+              ],
+              "default": "m"
+            },
+            "flip": {
+              "type": "boolean",
+              "title": "Turn end for end",
+              "default": false
+            },
+            "stock_diameter": {
+              "type": "number",
+              "title": "Bar diameter (0: next EN 10060 size)",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm"
+            },
+            "mesh_tolerance": {
+              "type": "number",
+              "title": "Mesh tolerance",
+              "default": 0.01,
+              "minimum": 0.001,
+              "maximum": 0.1,
+              "unit": "mm"
+            }
+          }
+        }
+      }
+    ],
+    "limits": {
+      "fuel": 100000000000,
+      "memory_mib": 256,
+      "deadline_ms": 120000
+    }
+  }
+}
