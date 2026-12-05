@@ -17,7 +17,7 @@ use intuicam_analysis::{analyze, AnalysisError, AnalysisOptions, PartAnalysis};
 use intuicam_cam::{plan, Plan, PlanError, PlanRequest};
 pub use intuicam_cam::{FitRequest, ThreadRequest};
 use intuicam_geom::mesh::TriMesh;
-use intuicam_post::{post, Dialect, PostOptions, Program};
+use intuicam_post::{post_with_notes, Dialect, PostOptions, Program};
 use intuicam_tooling::{builtin_material, MachineProfile, Material, Quality, ToolLibrary};
 use serde::{Deserialize, Serialize};
 
@@ -261,8 +261,14 @@ impl Job {
                 .as_ref()
                 .and_then(|c| c.value.as_ref().ok())
                 .expect("planned above");
+            let notes = self
+                .analysis
+                .as_ref()
+                .and_then(|c| c.value.as_ref().ok())
+                .map(|a| a.warnings.clone())
+                .unwrap_or_default();
             self.runs.post += 1;
-            let value = Ok(post(p, &key.2, key.0, &key.1));
+            let value = Ok(post_with_notes(p, &key.2, key.0, &key.1, &notes));
             self.program = Some(Cached { key, value });
         }
         self.program

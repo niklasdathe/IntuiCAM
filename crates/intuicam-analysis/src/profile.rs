@@ -11,7 +11,7 @@
 //! of the chord's (a facet's midpoint lies inside the true surface).
 
 use intuicam_geom::lathe::simplify;
-use intuicam_geom::{TriMesh, Zr};
+use intuicam_geom::{DVec3, TriMesh, Zr};
 use serde::{Deserialize, Serialize};
 
 /// The turning profiles of a part in setup coordinates (`z ≤ 0`, front face at 0).
@@ -136,11 +136,36 @@ pub(crate) fn axis_crossings(mesh: &TriMesh) -> Vec<f64> {
         let tol = 1e-9;
         if l0 >= -tol && l1 >= -tol && l2 >= -tol {
             hits.push(a.z * l0 + b.z * l1 + c.z * l2);
+        } else if let Some(z) = near_axis(a, b, c, eps) {
+            // the axis passes within `eps` of the triangle: through a pinhole no tool
+            // could enter (a pole built from sin π ≈ 1e-16 rather than 0), not a bore
+            hits.push(z);
         }
     }
     hits.sort_by(f64::total_cmp);
     hits.dedup_by(|x, y| (*x - *y).abs() < eps.max(1e-7));
     hits
+}
+
+/// `z` of the point of the triangle's edges nearest the axis, when that point lies
+/// within `eps` of it.
+fn near_axis(a: DVec3, b: DVec3, c: DVec3, eps: f64) -> Option<f64> {
+    let mut best: Option<(f64, f64)> = None;
+    for (p, q) in [(a, b), (b, c), (c, a)] {
+        let d = q - p;
+        let l2 = d.x * d.x + d.y * d.y;
+        let t = if l2 > 0.0 {
+            (-(p.x * d.x + p.y * d.y) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let x = p + d * t;
+        let r = x.x.hypot(x.y);
+        if r <= eps && best.is_none_or(|(br, _)| r < br) {
+            best = Some((r, x.z));
+        }
+    }
+    best.map(|(_, z)| z)
 }
 
 fn inside_material(crossings: &[f64], z: f64) -> bool {
@@ -236,7 +261,12 @@ pub fn extract_profile(mesh: &TriMesh) -> TurnProfile {
     let mut warnings = Vec::new();
     // Outer profile, front (z_hi) to back (z_lo), shifted so the front face is z = 0.
     let mut outer: Vec<Zr> = Vec::with_capacity(samples.len() + 2);
-    let front_bore = !inside_material(&crossings, z_hi - eps * 10.0);
+    // An end is open (a bore starts there) when the axis is still outside material
+    // `open_tol` in from it. Less than that is the sag of the facets of a curved end
+    // (a dome, a sphere about any of its axes) that the axis misses the pole of.
+    let size = length.max(bounds.size().x.abs().max(bounds.size().y.abs()));
+    let open_tol = (1e-3 * size).max(eps * 10.0);
+    let front_bore = !inside_material(&crossings, z_hi - open_tol);
     // A face a few µm out of square (a moved mesh, an axis fitted to it) leaves stations
     // in front of the bore's rim that meet only the outside: no bore there yet.
     let rimless = |s: &(f64, f64, f64)| s.0 > z_hi - FACE_Z_TOL && s.1 - s.2 < FACE_Z_TOL;
@@ -245,7 +275,7 @@ pub fn extract_profile(mesh: &TriMesh) -> TurnProfile {
     } else {
         0
     };
-    let back_open = !inside_material(&crossings, z_lo + eps * 10.0);
+    let back_open = !inside_material(&crossings, z_lo + open_tol);
     // likewise behind the rim of a bore that opens at the back
     let rimless_back = |s: &(f64, f64, f64)| s.0 < z_lo + FACE_Z_TOL && s.1 - s.2 < FACE_Z_TOL;
     let tail = if back_open {

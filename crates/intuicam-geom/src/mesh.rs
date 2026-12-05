@@ -135,6 +135,23 @@ impl TriMesh {
         out
     }
 
+    /// Edges that border exactly one triangle once vertices closer than `tol` are merged:
+    /// none for a closed (watertight) surface, whose every edge borders two triangles
+    /// (the 2-manifold condition of a solid's boundary).
+    #[must_use]
+    pub fn open_edges(&self, tol: f64) -> usize {
+        use std::collections::HashMap;
+        let w = self.welded(tol);
+        let mut edges: HashMap<(u32, u32), u32> = HashMap::new();
+        for t in &w.triangles {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                *edges.entry((a.min(b), a.max(b))).or_default() += 1;
+            }
+        }
+        edges.values().filter(|&&c| c == 1).count()
+    }
+
     /// Merges vertices closer than `tol` (grid hashing), dropping degenerate triangles.
     #[must_use]
     pub fn welded(&self, tol: f64) -> Self {
@@ -223,6 +240,34 @@ fn revolve_edge(mesh: &mut TriMesh, a: Zr, b: Zr, segments: usize, frame: &Frame
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Reference: topology — a closed polyhedral surface has every edge shared by two
+    // faces; removing one face of a box opens the four edges around it.
+    #[test]
+    fn open_edges_of_a_box_with_a_face_removed() {
+        let mut m = revolve(
+            &[
+                Zr::new(0.0, 0.0),
+                Zr::new(0.0, 1.0),
+                Zr::new(-1.0, 1.0),
+                Zr::new(-1.0, 0.0),
+            ],
+            4,
+            &Frame::default(),
+        );
+        assert_eq!(m.open_edges(1e-9), 0);
+        let front: Vec<usize> = (0..m.triangles.len())
+            .filter(|&i| {
+                m.triangles[i]
+                    .iter()
+                    .all(|&v| m.positions[v as usize].z.abs() < 1e-12)
+            })
+            .collect();
+        for i in front.into_iter().rev() {
+            m.triangles.remove(i);
+        }
+        assert_eq!(m.open_edges(1e-9), 4);
+    }
 
     #[test]
     fn revolved_cylinder_volume() {

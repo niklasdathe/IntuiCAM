@@ -450,6 +450,19 @@ pub fn post(
     dialect: Dialect,
     opts: &PostOptions,
 ) -> Program {
+    post_with_notes(plan, machine, dialect, opts, &[])
+}
+
+/// [`post`], writing `notes` (the part analysis's warnings) and the plan's warnings as
+/// header comments, so that a program read on its own still says what it leaves out.
+#[must_use]
+pub fn post_with_notes(
+    plan: &Plan,
+    machine: &MachineProfile,
+    dialect: Dialect,
+    opts: &PostOptions,
+    notes: &[String],
+) -> Program {
     let mut w = Writer {
         out: String::new(),
         n: 0,
@@ -479,6 +492,9 @@ pub fn post(
         plan.cycle_time_s
     ));
     w.comment("Work zero on the finished front face, X diameter");
+    for note in notes.iter().chain(&plan.warnings) {
+        w.comment(&format!("WARNING: {note}"));
+    }
     match dialect {
         // mm, XZ plane, no nose radius compensation, rpm mode, feed per revolution
         Dialect::Fanuc => w.line("G21 G18 G40 G97 G99"),

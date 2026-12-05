@@ -47,6 +47,25 @@ enum Command {
         #[arg(long, default_value_t = 20)]
         failures: usize,
     },
+    /// Feeds the workflow broken files, broken meshes and parts that are not turned
+    /// parts; each must end in a clear error or a clean program.
+    Robust {
+        /// Mutated STEP files to add to the fixed cases.
+        #[arg(long, default_value_t = 200)]
+        mutants: usize,
+        /// Seed of the mutations.
+        #[arg(long, default_value_t = 184)]
+        seed: u64,
+        /// Seconds each case may take.
+        #[arg(long, default_value_t = 60)]
+        limit: u64,
+        /// Tool library id.
+        #[arg(long, default_value = "generic-25mm")]
+        tools: String,
+        /// Print every case, not only those with problems.
+        #[arg(long)]
+        verbose: bool,
+    },
     /// Writes one case's part (STEP) and drawing (SVG).
     Part {
         /// The seed.
@@ -88,6 +107,48 @@ fn main() -> ExitCode {
                 }
             }
             if report.passed() == report.cases.len() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Command::Robust {
+            mutants,
+            seed,
+            limit,
+            tools,
+            verbose,
+        } => {
+            use intuicam_bench::robust::{mutated_cases, robust_cases, run_robust, Outcome};
+            let mut cases = robust_cases();
+            cases.extend(mutated_cases(seed, mutants));
+            let (mut bad, mut refused, mut planned) = (0, 0, 0);
+            for c in cases {
+                let r = run_robust(c, &tools, std::time::Duration::from_secs(limit));
+                match &r.outcome {
+                    Outcome::Refused(_) => refused += 1,
+                    Outcome::Planned(_) => planned += 1,
+                    _ => {}
+                }
+                if !r.problems.is_empty() {
+                    bad += 1;
+                }
+                if verbose || !r.problems.is_empty() {
+                    let what = match &r.outcome {
+                        Outcome::Refused(m) => format!("refused: {m}"),
+                        Outcome::Planned(w) => format!("planned, {} warnings {:?}", w.len(), w),
+                        Outcome::Panicked(m) => format!("PANIC: {m}"),
+                        Outcome::Hung => "HUNG".into(),
+                    };
+                    let what: String = what.chars().take(300).collect();
+                    println!("{:<45} {:>6.2}s  {what}", r.name, r.seconds);
+                    for p in &r.problems {
+                        println!("    problem: {p}");
+                    }
+                }
+            }
+            println!("\n{refused} refused, {planned} planned, {bad} with problems");
+            if bad == 0 {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE

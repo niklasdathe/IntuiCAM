@@ -13,6 +13,7 @@
 //! [`analyze`] runs the whole chain.
 
 pub mod axis;
+pub mod detail;
 pub mod features;
 mod math;
 pub mod profile;
@@ -37,10 +38,30 @@ pub enum AnalysisError {
     /// No axis of rotational symmetry was found.
     #[error("no turning axis found: the part does not look rotationally symmetric (best score {0:.0} %)")]
     NoAxis(f64),
+    /// The mesh holds coordinates that are not finite numbers.
+    #[error(
+        "the part's geometry is broken: {0} of its points are not finite numbers (NaN or infinite)"
+    )]
+    NotFinite(usize),
+    /// The surface has holes where the axis passes through it.
+    #[error("the part's surface is not closed ({0} mesh edges border only one triangle) and its axis passes through a gap, so inside and outside cannot be told apart: export the part as a closed solid")]
+    Open(usize),
+    /// The part is larger than any lathe.
+    #[error("the part is {0:.3e} mm across, larger than any lathe: check the model's units")]
+    TooLarge(f64),
     /// The part does not fit the machine.
     #[error("{0}")]
     DoesNotFit(String),
 }
+
+/// Largest part (mm) the analysis takes: 100 m, beyond the largest lathes built, and
+/// far below where the planner's fixed-point polygon arithmetic runs out of range.
+const MAX_EXTENT: f64 = 1e5;
+
+/// Length over diameter beyond which a part held only in the chuck needs support.
+/// A shop rule quoted in machining handbooks (about 3:1 without the tailstock), not a
+/// standard: **unverified**, listed in `docs/references.md`.
+const MAX_UNSUPPORTED_SLENDERNESS: f64 = 3.0;
 
 /// User choices that override the automatic analysis.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -84,6 +105,14 @@ pub fn analyze(
     if mesh.is_empty() {
         return Err(AnalysisError::Empty);
     }
+    let not_finite = mesh.positions.iter().filter(|p| !p.is_finite()).count();
+    if not_finite > 0 {
+        return Err(AnalysisError::NotFinite(not_finite));
+    }
+    let extent = mesh.bounds().size().max_element();
+    if extent > MAX_EXTENT {
+        return Err(AnalysisError::TooLarge(extent));
+    }
     let axis = match options.axis_direction {
         Some(d) => axis::fit_axis_with_direction(mesh, d),
         None => detect_axis(mesh)?,
@@ -111,11 +140,55 @@ pub fn analyze(
     let features = recognize_features(&profile);
     let stock = size_stock(&profile, chuck, &options.stock);
     let mut warnings = profile.warnings.clone();
-    if axis.symmetry < 0.97 {
+    let local = mesh.to_local(&setup.frame);
+    if let Some(off) = detail::off_profile(&local, &profile) {
+        warnings.push(format!(
+            "surface between z {:.2} and z {:.2} lies up to {:.2} mm inside the turned outline, \
+             where a lathe cannot reach it: a flat, cross hole, keyway, eccentric form or closed \
+             cavity. It is left out of the turning plan ({:.0} % of the surface fits no axis)",
+            off.z_max,
+            off.z_min,
+            off.depth,
+            (1.0 - axis.symmetry) * 100.0
+        ));
+    } else if axis.symmetry < 0.97 {
         warnings.push(format!(
             "{:.0} % of the surface is not rotationally symmetric (flats, cross holes, keyways): \
              those details need milling and are left out of the turning plan",
             (1.0 - axis.symmetry) * 100.0
+        ));
+    }
+    let size = profile.length.max(2.0 * profile.max_radius);
+    let open = mesh.open_edges((size * 1e-7).max(1e-9));
+    // a closed surface is crossed an even number of times by any line; an odd count
+    // leaves inside and outside undefined along the axis, so no profile can be trusted
+    if open > 0 && profile::axis_crossings(&local).len() % 2 == 1 {
+        return Err(AnalysisError::Open(open));
+    }
+    if open > 0 {
+        warnings.push(format!(
+            "the surface is not closed: {open} mesh edges border only one triangle (a gap or a \
+             missing face), so the profile may be incomplete; export the part as a solid"
+        ));
+    }
+    if size < 1.0 {
+        warnings.push(format!(
+            "the part is only {size:.3} mm across: if the model was drawn in metres or inches, \
+             scale it to millimetres before planning"
+        ));
+    }
+    let slenderness = profile.length / (2.0 * profile.max_radius).max(1e-9);
+    if slenderness > MAX_UNSUPPORTED_SLENDERNESS {
+        warnings.push(format!(
+            "the part is {slenderness:.1} times as long as its diameter: beyond about \
+             {MAX_UNSUPPORTED_SLENDERNESS:.0} times it bends away from the tool unless the \
+             tailstock (or a steady rest) supports it, which this plan does not model"
+        ));
+    }
+    if !stock.fits_chuck {
+        warnings.push(format!(
+            "the Ø{:.1} bar is outside the chuck's gripping range Ø{:.0}–Ø{:.0}",
+            stock.diameter, chuck.min_grip_diameter, chuck.max_grip_diameter
         ));
     }
     Ok(PartAnalysis {

@@ -28,11 +28,18 @@ pub struct AxisFit {
 
 /// Normals whose tangential component (sine) stays below this count as symmetric.
 const TANGENTIAL_TOL: f64 = 0.02;
+/// The same at a facet's corners: a facet of a surface of revolution spans an angle
+/// Δθ about the axis, and its normal leans by up to Δθ/2 from the radial plane at its
+/// corners. 0.5 (30°) admits tessellations of six or more facets around; the corners
+/// of a box's faces lean far more about any axis, so a box with few facets, whose
+/// centroids happen to fit an axis (a cube's diagonal), is not taken for a turned part.
+const CORNER_TANGENTIAL_TOL: f64 = 0.5;
 /// Minimum symmetric area fraction for a part to count as turnable.
 pub const MIN_SYMMETRY: f64 = 0.6;
 
 struct Facet {
     centroid: DVec3,
+    corners: [DVec3; 3],
     normal: DVec3,
     area: f64,
 }
@@ -42,8 +49,9 @@ fn facets(mesh: &TriMesh) -> Vec<Facet> {
         .filter_map(|[a, b, c]| {
             let n = (b - a).cross(c - a);
             let l = n.length();
-            (l > 1e-14).then(|| Facet {
+            (l > 1e-14 && l.is_finite()).then(|| Facet {
                 centroid: (a + b + c) / 3.0,
+                corners: [a, b, c],
                 normal: n / l,
                 area: l * 0.5,
             })
@@ -166,7 +174,10 @@ fn fit_with(f: &[Facet], total: f64, d: DVec3, centroid: DVec3) -> AxisFit {
     let mut side = 0.0;
     let mut side_symmetric = 0.0;
     for x in f {
-        let ok = tangential(x, d, center) <= TANGENTIAL_TOL;
+        let ok = tangential(x, d, center) <= TANGENTIAL_TOL
+            && x.corners
+                .iter()
+                .all(|&p| tangential_at(x.normal, p, d, center) <= CORNER_TANGENTIAL_TOL);
         let axial = x.normal.dot(d).abs() > 0.999;
         if ok {
             symmetric += x.area;
@@ -195,14 +206,19 @@ fn fit_with(f: &[Facet], total: f64, d: DVec3, centroid: DVec3) -> AxisFit {
 /// Sine of the angle between a facet normal and the plane through the axis and the
 /// facet: zero for surfaces of revolution.
 fn tangential(x: &Facet, d: DVec3, center: DVec3) -> f64 {
-    let rel = x.centroid - center;
+    tangential_at(x.normal, x.centroid, d, center)
+}
+
+/// [`tangential`] for a facet of normal `normal` at its point `p`.
+fn tangential_at(normal: DVec3, p: DVec3, d: DVec3, center: DVec3) -> f64 {
+    let rel = p - center;
     let radial = rel - d * rel.dot(d);
     let r = radial.length();
     if r < 1e-9 {
         return 0.0;
     }
     let t = d.cross(radial / r);
-    x.normal.dot(t).abs()
+    normal.dot(t).abs()
 }
 
 fn basis(d: DVec3) -> (DVec3, DVec3) {
@@ -300,6 +316,35 @@ mod tests {
             [3, 4, 7],
         ] {
             m.push_triangle(t[0], t[1], t[2]);
+        }
+        assert!(matches!(detect_axis(&m), Err(AnalysisError::NoAxis(_))));
+    }
+
+    // Reference: a cube has 3-, 4- and 2-fold axes of rotational symmetry (the
+    // octahedral group) but no axis of continuous symmetry; its body diagonal is the
+    // 3-fold one, about which every face centroid lies in a radial plane, so a test of
+    // face centroids alone takes it for a turned part.
+    #[test]
+    fn rejects_a_cube_on_its_body_diagonal() {
+        let mut m = TriMesh::new();
+        for i in 0..8u32 {
+            m.push_vertex(DVec3::new(
+                f64::from(i & 1) * 40.0,
+                f64::from((i >> 1) & 1) * 40.0,
+                f64::from((i >> 2) & 1) * 40.0,
+            ));
+        }
+        // two triangles per face, outward
+        for [a, b, c, d] in [
+            [0, 2, 3, 1],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 6, 7, 3],
+            [0, 4, 6, 2],
+            [1, 3, 7, 5],
+        ] {
+            m.push_triangle(a, b, c);
+            m.push_triangle(a, c, d);
         }
         assert!(matches!(detect_axis(&m), Err(AnalysisError::NoAxis(_))));
     }
