@@ -1869,6 +1869,7 @@ dependencies = [
  "intuicam-post",
  "intuicam-project",
  "intuicam-tooling",
+ "js-sys",
  "log",
  "rfd",
  "serde_json",

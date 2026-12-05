@@ -1,0 +1,37 @@
+[package]
+name = "intuicam-app"
+description = "IntuiCAM desktop and web app: open a part, pick a material, get a lathe program."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "intuicam-app"
+path = "src/main.rs"
+
+[dependencies]
+intuicam-geom.workspace = true
+intuicam-io.workspace = true
+intuicam-analysis.workspace = true
+intuicam-tooling.workspace = true
+intuicam-cam.workspace = true
+intuicam-post.workspace = true
+intuicam-project.workspace = true
+eframe.workspace = true
+egui.workspace = true
+geo = { workspace = true, features = ["earcut"] }
+log.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rfd.workspace = true
+env_logger.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rfd.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = ["Window", "Document", "HtmlCanvasElement", "HtmlAnchorElement", "Blob", "BlobPropertyBag", "Url", "Element"] }
+wasm-bindgen.workspace = true
+js-sys = "0.3"

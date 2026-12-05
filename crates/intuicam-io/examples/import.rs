@@ -85,12 +85,21 @@ fn shaded_svg(mesh: &TriMesh, caption: &str, size: f64) -> String {
     );
     for (_, t, shade) in tris {
         let g = (shade * 255.0) as u8;
-        let col = format!("rgb({},{},{})", (g as f64 * 0.75) as u8, (g as f64 * 0.85) as u8, g);
+        let col = format!(
+            "rgb({},{},{})",
+            (g as f64 * 0.75) as u8,
+            (g as f64 * 0.85) as u8,
+            g
+        );
         let pts: Vec<String> = t
             .iter()
             .map(|p| {
                 let (x, y) = proj(*p);
-                format!("{:.2},{:.2}", (x - x0) * scale + 20.0, (y - y0) * scale + 20.0)
+                format!(
+                    "{:.2},{:.2}",
+                    (x - x0) * scale + 20.0,
+                    (y - y0) * scale + 20.0
+                )
             })
             .collect();
         let _ = write!(

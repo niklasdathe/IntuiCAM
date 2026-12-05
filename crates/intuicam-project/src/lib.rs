@@ -17,7 +17,7 @@ use intuicam_analysis::{analyze, AnalysisError, AnalysisOptions, PartAnalysis};
 use intuicam_cam::{plan, Plan, PlanError, PlanRequest};
 use intuicam_geom::mesh::TriMesh;
 use intuicam_post::{post, Dialect, PostOptions, Program};
-use intuicam_tooling::{builtin_material, Material, MachineProfile, Quality, ToolLibrary};
+use intuicam_tooling::{builtin_material, MachineProfile, Material, Quality, ToolLibrary};
 use serde::{Deserialize, Serialize};
 
 /// Version of the project file format written by this build.

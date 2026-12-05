@@ -60,8 +60,14 @@ fn surface_moment(s: &[Zr]) -> f64 {
 }
 
 fn shaft_step() -> String {
-    let body = revolve(&section_curves(), [0.0; 3], [0.0, 0.0, 1.0], 2.0 * PI, false)
-        .expect("revolve");
+    let body = revolve(
+        &section_curves(),
+        [0.0; 3],
+        [0.0, 0.0, 1.0],
+        2.0 * PI,
+        false,
+    )
+    .expect("revolve");
     let (record, _) = body.to_record().expect("record");
     bodies(
         vec![ExportBody {
@@ -90,7 +96,11 @@ fn round_trip_volume_and_area_match_pappus() {
         let m = read_step(&text, &StepOptions { chord }).expect("read");
         assert_eq!(m.bodies.len(), 1, "{:?}", m.failures);
         let b = &m.bodies[0];
-        assert!(b.solid && b.left_out_faces.is_empty(), "{:?}", b.left_out_faces);
+        assert!(
+            b.solid && b.left_out_faces.is_empty(),
+            "{:?}",
+            b.left_out_faces
+        );
         let vm = b.mesh.volume();
         eprintln!(
             "chord {chord}: {} triangles, volume {vm:.4} (Pappus {v:.4}, bound ±{:.4}), area {:.4} (Pappus {area:.4})",
@@ -138,8 +148,16 @@ fn analysis_of_the_step_part_reads_the_drawing() {
     let machine = MachineProfile::generic_fanuc();
     let a = analyze(&m.merged(), &machine.chuck, &AnalysisOptions::default()).unwrap();
     // axis: the world z axis, either way round
-    assert!(a.axis.direction.cross(DVec3::Z).length() < 1e-6, "{:?}", a.axis);
-    assert!((a.profile.length - 60.0).abs() < 1e-3, "{}", a.profile.length);
+    assert!(
+        a.axis.direction.cross(DVec3::Z).length() < 1e-6,
+        "{:?}",
+        a.axis
+    );
+    assert!(
+        (a.profile.length - 60.0).abs() < 1e-3,
+        "{}",
+        a.profile.length
+    );
     assert!((a.profile.max_radius - 15.0).abs() < 1e-3);
     let groove = a
         .features
@@ -199,13 +217,21 @@ fn chuck_file_reads_watertight_and_matches_the_kernel_volume() {
     let ex = solidcore_step::p21::parse(text).unwrap();
     let read = solidcore_step::topology::read_solids_with(&ex, &intuicam_io::step::KernelTrims);
     for (b, s) in m.bodies.iter().zip(&read.solids) {
-        assert!(b.solid && b.left_out_faces.is_empty(), "{}: {:?}", b.name, b.left_out_faces);
+        assert!(
+            b.solid && b.left_out_faces.is_empty(),
+            "{}: {:?}",
+            b.name,
+            b.left_out_faces
+        );
         assert_closed(&b.mesh);
         let (body, _) = solidcore_ops::body::Body::from_record(&s.brep, false).unwrap();
         let exact = body.volume(1e-9).unwrap();
         let vm = b.mesh.volume();
         let bound = options.chord * b.mesh.area() * 1.01;
-        eprintln!("{}: mesh {vm:.3}, kernel {exact:.3} mm³, bound ±{bound:.3}", b.name);
+        eprintln!(
+            "{}: mesh {vm:.3}, kernel {exact:.3} mm³, bound ±{bound:.3}",
+            b.name
+        );
         assert!((vm - exact).abs() <= bound, "{}: {vm} vs {exact}", b.name);
     }
 }

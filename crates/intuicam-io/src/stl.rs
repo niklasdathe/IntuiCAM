@@ -65,7 +65,14 @@ impl Builder {
 
 fn binary(bytes: &[u8], n: usize) -> TriMesh {
     let mut b = Builder::new();
-    let f = |o: usize| f64::from(f32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]));
+    let f = |o: usize| {
+        f64::from(f32::from_le_bytes([
+            bytes[o],
+            bytes[o + 1],
+            bytes[o + 2],
+            bytes[o + 3],
+        ]))
+    };
     for t in 0..n {
         let o = 84 + 50 * t + 12; // skip the normal
         let v = [0, 1, 2].map(|k| {
@@ -88,10 +95,9 @@ fn ascii(text: &str) -> Result<TriMesh, ImportError> {
             Some("vertex") => {
                 let mut p = [0.0; 3];
                 for c in &mut p {
-                    *c = words
-                        .next()
-                        .and_then(|w| w.parse().ok())
-                        .ok_or_else(|| ImportError::Parse(format!("STL line {}: bad vertex", no + 1)))?;
+                    *c = words.next().and_then(|w| w.parse().ok()).ok_or_else(|| {
+                        ImportError::Parse(format!("STL line {}: bad vertex", no + 1))
+                    })?;
                 }
                 corners.push(p);
             }

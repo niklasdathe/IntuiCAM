@@ -89,7 +89,8 @@ impl Trims for KernelTrims {
         // the exact ones where there are, fitted ones for the rest
         let exact = exact_pcurves(surface, &loops, face.tolerance, Some(face.domain))
             .map_err(|e| format!("{whole}; exact pcurves: {e}"))?;
-        let eval = SurfaceEvaluator::new(surface).ok_or_else(|| format!("{whole}; surface not evaluable"))?;
+        let eval = SurfaceEvaluator::new(surface)
+            .ok_or_else(|| format!("{whole}; surface not evaluable"))?;
         let mut out = Vec::with_capacity(loops.len());
         for (l, ex) in loops.iter().zip(exact) {
             let mut pcs = Vec::with_capacity(l.len());
@@ -148,8 +149,13 @@ pub fn fit_pcurve(
     let periods = periods(eval, tolerance);
     let mut n = 16;
     while n <= MAX_SPANS {
-        let ts: Vec<f64> = (0..=n).map(|i| t0 + (t1 - t0) * i as f64 / n as f64).collect();
-        let mut uvs = ts.iter().map(|&t| at(t).map(|x| x.1)).collect::<Result<Vec<_>, _>>()?;
+        let ts: Vec<f64> = (0..=n)
+            .map(|i| t0 + (t1 - t0) * i as f64 / n as f64)
+            .collect();
+        let mut uvs = ts
+            .iter()
+            .map(|&t| at(t).map(|x| x.1))
+            .collect::<Result<Vec<_>, _>>()?;
         unwrap(&mut uvs, &periods, domain);
         let fits = (0..n).all(|i| {
             let tm = 0.5 * (ts[i] + ts[i + 1]);
@@ -190,7 +196,9 @@ fn periods(eval: &SurfaceEvaluator, tolerance: f64) -> [Option<f64>; 2] {
         return [None, None];
     };
     let close = |a: Option<[f64; 3]>, b: Option<[f64; 3]>| match (a, b) {
-        (Some(a), Some(b)) => (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt() <= tolerance,
+        (Some(a), Some(b)) => {
+            (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt() <= tolerance
+        }
         _ => false,
     };
     let lift = |u: f64, v: f64| eval.derivs(u, v).map(|(p, _, _)| p);

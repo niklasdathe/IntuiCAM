@@ -25,9 +25,20 @@ fn out_dir() -> PathBuf {
 fn plans_the_sample_step_part() {
     let step = root().join("assets/models/collar_shaft.step");
     let dir = out_dir();
-    let (ngc, tbl, proj) = (dir.join("a.ngc"), dir.join("tool.tbl"), dir.join("a.intuicam"));
+    let (ngc, tbl, proj) = (
+        dir.join("a.ngc"),
+        dir.join("tool.tbl"),
+        dir.join("a.intuicam"),
+    );
     let out = Command::new(env!("CARGO_BIN_EXE_intuicam"))
-        .args(["plan", step.to_str().unwrap(), "--dialect", "linuxcnc", "--ra", "1.6"])
+        .args([
+            "plan",
+            step.to_str().unwrap(),
+            "--dialect",
+            "linuxcnc",
+            "--ra",
+            "1.6",
+        ])
         .arg("-o")
         .arg(&ngc)
         .arg("--tool-table")
@@ -37,7 +48,11 @@ fn plans_the_sample_step_part() {
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     print!("{stdout}");
     assert!(stdout.contains("Ø30.000 × 60.000 mm"), "{stdout}");
     for op in ["Facing", "Drilling", "Grooving", "Parting off"] {
@@ -54,7 +69,10 @@ fn plans_the_sample_step_part() {
     job.settings.post.program_name = "COLLAR_SHAFT".into();
     let program = job.program().unwrap();
     assert_eq!(std::fs::read_to_string(&ngc).unwrap(), program.text);
-    assert_eq!(std::fs::read_to_string(&tbl).unwrap(), program.linuxcnc_tool_table());
+    assert_eq!(
+        std::fs::read_to_string(&tbl).unwrap(),
+        program.linuxcnc_tool_table()
+    );
 
     // the saved project plans to the same program
     let p = Project::from_json(&std::fs::read_to_string(&proj).unwrap()).unwrap();

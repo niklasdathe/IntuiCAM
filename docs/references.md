@@ -35,6 +35,8 @@ Each algorithm and data table and the authority its tests are checked against.
 | STEP import, real file | `assets/models/three_jaw_chuck.step` (Autodesk Translation Framework / ST-Developer, AP214): each solid's mesh volume against solidcore's exact B-rep volume (agree to 1.4·10⁻⁵), meshes watertight; 7 faces need fitted pcurves (NURBS edge on a periodic spline surface) | in tests; later: NIST CAx-IF / ISO 10303 test files |
 | STL import | 3D Systems *StereoLithography Interface Specification* (1989) record layout; unit tetrahedron volume 1/6 | in tests |
 | Job pipeline, project file (`intuicam-project`) | no outside reference: stages equal the crates called directly; a stage reruns exactly when an input changes; finishing feed follows `Ra = f²/(32·rε)` when the target changes; JSON round trip exact (`serde_json` `float_roundtrip`) | regression tests |
+| Command line (`intuicam-cli`) | the drawing of the sample part (Ø30 × 60, operations); the program written equals the library's; its LinuxCNC output interprets in `rs274` without error | in tests |
+| App views (`intuicam-app`) | ISO 841 / DIN 66217 axes for the camera at rest, orthonormal right-handed basis; arc length along a polyline | in tests; the UI itself is checked by screenshots only |
 
 ## Running the LinuxCNC differential tests
 
