@@ -19,7 +19,7 @@ Each algorithm and data table and the authority its tests are checked against.
 | Profile extraction | analytic sections revolved to meshes; later: STEP files from NIST CAx-IF / ISO 10303 test suites | partial |
 | Axis detection | analytic solids of revolution; boxes as negatives | in tests |
 | Configuration space | Minkowski sum of rectangles; Steiner formula for the area of `M ⊕ disc` | in tests |
-| Roughing levels | G71 semantics (LinuxCNC G71, Fanuc G71 type I): equal steps ≤ D | in tests |
+| Roughing levels | closed form `n = ⌈Δ/ap⌉` equal steps: our design choice, *not* G71's (LinuxCNC's G71 steps by exactly I from the start and leaves the rest to its contour pass) | in tests |
 | Finishing contour | offset of a cylinder by rε is exact | in tests |
 | Material left by every operation | closed form for a radius `r` in an inside corner of angle α: `A = r²·(cot(α/2) − (π−α)/2)` (`tests/operations.rs`, `tests/plan.rs`) | in tests |
 | Drilling depth | drill point length `r / tan(σ/2)` (ISO 5419 point angle) | in tests |
@@ -27,7 +27,7 @@ Each algorithm and data table and the authority its tests are checked against.
 | Operation order | common turning practice (Sandvik Coromant, *Metal Cutting Technology*) | in tests |
 | Operation names | ISO 14649-121 / -11 entity names (`contouring_rough`, `cutting_in`, ...) | **unverified**: names as best known, check against the standard's text |
 | Peck drilling | "no pecking up to 3×D, then every 1.5×D" | **rule of thumb, unverified**: find a manufacturer recommendation |
-| Roughing / finishing toolpaths | LinuxCNC G71/G70 output on the same profile (differential) | to do |
+| Roughing | LinuxCNC 2.10 G71 on a stepped shaft (`tests/reference/linuxcnc/`): passes end on the same D-offset profile; material left agrees to 2·10⁻⁴ mm² of 466 mm² once the nose fillet `rε²(1 − π/4)` is added (`intuicam-cam/tests/g71_linuxcnc.rs`) | **in tests** |
 | G-code, LinuxCNC dialect | LinuxCNC's own interpreter `rs274` (LinuxCNC 2.10.0~pre2, commit `f6d2c4e`): the posted program is interpreted and every commanded position compared with the plan (`intuicam-post/tests/post.rs`) | **in tests** (with `LINUXCNC_RS274`) |
 | Imaginary tool tip | LinuxCNC `latheorigin_x`/`latheorigin_z` (`src/emc/rs274ngc/interp_queue.cc`): orientation 2 → `(−rε, −rε)`, 3 → `(−rε, +rε)` | in tests |
 | G-code, Fanuc dialect | Fanuc 0i-TF operator's manual (system A: `G99`, `G50 S`, `T0101`) | replayed with ISO 6983 modal semantics only; **unverified** against a Fanuc control or simulator |

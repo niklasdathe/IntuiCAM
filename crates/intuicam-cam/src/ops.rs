@@ -301,8 +301,10 @@ pub fn drill(
 mod tests {
     use super::*;
 
-    // Reference: G71 semantics (LinuxCNC G71 documentation; Fanuc G71 type I): equal
-    // depth steps no larger than D from the stock to the profile plus allowance.
+    // Reference: closed form n = ⌈Δ/ap⌉ passes of Δ/n each. This is a design choice,
+    // not G71's: LinuxCNC's G71 steps by exactly I from the start and leaves the
+    // remainder to its contour pass (tests/g71_linuxcnc.rs). Even steps avoid a thin
+    // last pass.
     #[test]
     fn levels_are_even() {
         let l = levels(15.0, 10.2, 2.0);

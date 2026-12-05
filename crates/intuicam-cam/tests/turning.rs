@@ -66,7 +66,7 @@ fn face_rough_finish_a_cylinder() {
         0.3,
     );
 
-    // Reference: G71 depth steps (LinuxCNC/Fanuc G71): (16 − 10.2) / 2 → 3 equal passes.
+    // Reference: closed form ⌈(16 − 10.2) / 2⌉ = 3 equal passes, the last at 10.2.
     let pass_radii: Vec<f64> = roughing
         .segments()
         .filter(|(a, m)| {
