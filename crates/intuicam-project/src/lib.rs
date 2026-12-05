@@ -178,7 +178,22 @@ pub fn read_back(
             orientation: t.orientation,
         })
         .collect();
-    intuicam_nc::check(plan, &program.text, dialect, machine, &table, deviation)
+    let mut report = intuicam_nc::check(plan, &program.text, dialect, machine, &table, deviation);
+    if let Ok(nc) = intuicam_nc::read(&program.text, dialect) {
+        let limits = intuicam_nc::check_limits(&nc, machine, None);
+        for f in limits.findings {
+            // Avoid duplicating a stroke finding already emitted by `intuicam_nc::check`.
+            let dup_stroke = f.message.contains("the slide strokes")
+                && report
+                    .findings
+                    .iter()
+                    .any(|g| g.message.contains("the slide strokes"));
+            if !dup_stroke && !report.findings.contains(&f) {
+                report.findings.push(f);
+            }
+        }
+    }
+    report
 }
 
 fn list(findings: &[Finding]) -> String {

@@ -14,7 +14,11 @@
 //! No I/O; the crate builds for `wasm32-unknown-unknown`.
 
 pub mod check;
+pub mod limits;
 pub mod read;
 
 pub use check::{check, CheckReport, ToolTableEntry};
+pub use limits::{
+    arc_bounds, check_limits, tool_envelopes, LimitsReport, MachineSetup, ToolEnvelope, ToolOffset,
+};
 pub use read::{read, Dialect, Motion, MotionKind, NcProgram, ReadError};
