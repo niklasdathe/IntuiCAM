@@ -283,7 +283,8 @@ fn parting_separates_the_part() {
     assert!((removed - 30.0).abs() < 1e-9, "{removed}");
 }
 
-// Reference: G71 semantics again — equal depth steps no larger than the depth of cut.
+// Reference: closed form — n = ⌈Δ/ap⌉ equal steps never exceed ap (our design choice;
+// LinuxCNC's G71 steps by exactly I instead, see tests/g71_linuxcnc.rs).
 #[test]
 fn levels_never_exceed_the_depth_of_cut() {
     for (from, to, ap) in [(16.0, 10.2, 2.0), (16.0, 15.9, 2.0), (30.0, 0.0, 1.5)] {

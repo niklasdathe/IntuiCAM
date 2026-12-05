@@ -1,0 +1,13 @@
+(G71 roughing of a stepped shaft: D20 x 20, D26 x 20 from a D32 bar, radius mode)
+(D 0.2 finishing allowance, I 2 depth of cut, R 0.5 retract)
+o100 sub
+G0 X10 Z2
+G1 Z-20
+G1 X13
+G1 Z-40
+G1 X16
+o100 endsub
+G18 G21 G90 G94 G40 F400
+G0 X16 Z2
+G71 Q100 X16 Z2 D0.2 I2 R0.5
+M2
