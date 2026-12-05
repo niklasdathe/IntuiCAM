@@ -167,18 +167,20 @@ pub fn fit_pcurve(
     };
     // a span fits when the pcurve lies within the tolerance of the edge's projection at its
     // quarter points and middle (a middle alone passes an S-shaped miss)
-    let at = |a: f64, i: usize, ts: &[f64], uvs: &[[f64; 2]]| -> Result<(f64, [f64; 2], bool), String> {
-        let t = ts[i] + a * (ts[i + 1] - ts[i]);
-        let lin = [
-            uvs[i][0] + a * (uvs[i + 1][0] - uvs[i][0]),
-            uvs[i][1] + a * (uvs[i + 1][1] - uvs[i][1]),
-        ];
-        let uv = on(t, lin).ok_or_else(|| {
-            format!("the edge at {t} lies more than {MAX_EDGE_GAP} mm off the face")
-        })?;
-        let fits = matches!((lift(lin), lift(uv)), (Some(m), Some(q)) if dist3(m, q) <= tolerance);
-        Ok((t, uv, fits))
-    };
+    let at =
+        |a: f64, i: usize, ts: &[f64], uvs: &[[f64; 2]]| -> Result<(f64, [f64; 2], bool), String> {
+            let t = ts[i] + a * (ts[i + 1] - ts[i]);
+            let lin = [
+                uvs[i][0] + a * (uvs[i + 1][0] - uvs[i][0]),
+                uvs[i][1] + a * (uvs[i + 1][1] - uvs[i][1]),
+            ];
+            let uv = on(t, lin).ok_or_else(|| {
+                format!("the edge at {t} lies more than {MAX_EDGE_GAP} mm off the face")
+            })?;
+            let fits =
+                matches!((lift(lin), lift(uv)), (Some(m), Some(q)) if dist3(m, q) <= tolerance);
+            Ok((t, uv, fits))
+        };
     let mut i = 0;
     while i + 1 < ts.len() {
         let (tm, uv, mid_fits) = at(0.5, i, &ts, &uvs)?;
@@ -205,7 +207,9 @@ pub fn fit_pcurve(
 /// own turns.
 fn seeds(curve: &solidcore_record::brep::Curve, [t0, t1]: [f64; 2]) -> Vec<f64> {
     use solidcore_record::brep::Curve;
-    let mut ts: Vec<f64> = (0..=16).map(|i| t0 + (t1 - t0) * f64::from(i) / 16.0).collect();
+    let mut ts: Vec<f64> = (0..=16)
+        .map(|i| t0 + (t1 - t0) * f64::from(i) / 16.0)
+        .collect();
     if let Curve::Spline { knots, .. } | Curve::RationalSpline { knots, .. } = curve {
         for w in knots.windows(2) {
             let (a, b) = (w[0].max(t0), w[1].min(t1));
@@ -236,7 +240,9 @@ pub const MAX_EDGE_GAP: f64 = 0.01;
 ///
 /// A point that does not project within [`MAX_EDGE_GAP`].
 fn edge_gap(eval: &SurfaceEvaluator, c: &ExactCurve, [t0, t1]: [f64; 2]) -> Result<f64, String> {
-    let ts: Vec<f64> = (0..=64).map(|i| t0 + (t1 - t0) * f64::from(i) / 64.0).collect();
+    let ts: Vec<f64> = (0..=64)
+        .map(|i| t0 + (t1 - t0) * f64::from(i) / 64.0)
+        .collect();
     let uvs = follow(eval, c, &ts, MAX_EDGE_GAP)?;
     let mut gap: f64 = 0.0;
     for (&t, uv) in ts.iter().zip(uvs) {
@@ -257,14 +263,23 @@ fn edge_gap(eval: &SurfaceEvaluator, c: &ExactCurve, [t0, t1]: [f64; 2]) -> Resu
 /// # Errors
 ///
 /// A point that does not project within `accept`.
-fn follow(eval: &SurfaceEvaluator, c: &ExactCurve, ts: &[f64], accept: f64) -> Result<Vec<[f64; 2]>, String> {
+fn follow(
+    eval: &SurfaceEvaluator,
+    c: &ExactCurve,
+    ts: &[f64],
+    accept: f64,
+) -> Result<Vec<[f64; 2]>, String> {
     let range = knot_range(eval);
     let mut out: Vec<[f64; 2]> = Vec::with_capacity(ts.len());
     for &t in ts {
         let p = c.point(t).ok_or("no point on the edge")?;
-        let near = out.last().and_then(|&h| newton(eval, p, h, range)).filter(|uv| {
-            eval.derivs(uv[0], uv[1]).is_some_and(|(q, _, _)| dist3(p, q) <= accept)
-        });
+        let near = out
+            .last()
+            .and_then(|&h| newton(eval, p, h, range))
+            .filter(|uv| {
+                eval.derivs(uv[0], uv[1])
+                    .is_some_and(|(q, _, _)| dist3(p, q) <= accept)
+            });
         let uv = match near {
             Some(uv) => uv,
             None => {
@@ -273,7 +288,10 @@ fn follow(eval: &SurfaceEvaluator, c: &ExactCurve, ts: &[f64], accept: f64) -> R
                     .ok_or_else(|| format!("{p:?} does not lie within {accept} mm of the face"))?;
                 // the kernel accepts the first parameters within `accept`; take the nearest
                 newton(eval, p, rough, range)
-                    .filter(|uv| eval.derivs(uv[0], uv[1]).is_some_and(|(q, _, _)| dist3(p, q) <= accept))
+                    .filter(|uv| {
+                        eval.derivs(uv[0], uv[1])
+                            .is_some_and(|(q, _, _)| dist3(p, q) <= accept)
+                    })
                     .unwrap_or(rough)
             }
         };
@@ -287,14 +305,22 @@ fn knot_range(eval: &SurfaceEvaluator) -> Option<[[f64; 2]; 2]> {
     let n = eval.net()?;
     let r = |d: usize| -> Option<[f64; 2]> {
         let k = &n.knots[d];
-        Some([*k.get(n.degree[d])?, *k.get(k.len().checked_sub(n.degree[d] + 1)?)?])
+        Some([
+            *k.get(n.degree[d])?,
+            *k.get(k.len().checked_sub(n.degree[d] + 1)?)?,
+        ])
     };
     Some([r(0)?, r(1)?])
 }
 
 /// The parameters of the surface point nearest `p`, by Gauss–Newton from `start`, kept in
 /// the spline's knot `range` when it has one.
-fn newton(eval: &SurfaceEvaluator, p: [f64; 3], start: [f64; 2], range: Option<[[f64; 2]; 2]>) -> Option<[f64; 2]> {
+fn newton(
+    eval: &SurfaceEvaluator,
+    p: [f64; 3],
+    start: [f64; 2],
+    range: Option<[[f64; 2]; 2]>,
+) -> Option<[f64; 2]> {
     let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let mut uv = start;
     for _ in 0..24 {
@@ -466,9 +492,13 @@ type Matrix4 = [[f64; 4]; 4];
 /// (ISO 10303-44 `NEXT_ASSEMBLY_USAGE_OCCURRENCE` with its
 /// `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`, ISO 10303-43 `MAPPED_ITEM`). An item the
 /// structure does not reach is left where the file has it.
-fn placements(ex: &p21::Exchange, failures: &mut Vec<String>) -> std::collections::HashMap<u64, Vec<Matrix4>> {
+fn placements(
+    ex: &p21::Exchange,
+    failures: &mut Vec<String>,
+) -> std::collections::HashMap<u64, Vec<Matrix4>> {
     let mut out: std::collections::HashMap<u64, Vec<Matrix4>> = std::collections::HashMap::new();
-    let placed = solidcore_record::step::product::read(ex).and_then(|ps| solidcore_ops::placed_bodies(&ps));
+    let placed =
+        solidcore_record::step::product::read(ex).and_then(|ps| solidcore_ops::placed_bodies(&ps));
     match placed {
         Ok(list) => {
             for b in list {
