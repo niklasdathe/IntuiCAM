@@ -88,9 +88,26 @@ pub fn analyze(
         Some(d) => axis::fit_axis_with_direction(mesh, d),
         None => detect_axis(mesh)?,
     };
-    let setup = setup::orient(mesh, &axis, options.flip);
-    let local = mesh.to_local(&setup.frame);
-    let profile = extract_profile(&local);
+    let (mut setup, basis) = setup::orient_with_basis(mesh, &axis, options.flip);
+    let mut profile = extract_profile(&mesh.to_local(&setup.frame));
+    if basis == setup::Basis::Shape {
+        // shoulders must face the tailstock, where a tool cutting towards the chuck
+        // reaches them: turn the part round when that hides less of it
+        let here = setup::undercut_area(&profile.outer, profile.length);
+        let back = setup::reversed_profile(&profile.outer, profile.length);
+        let there = setup::undercut_area(&back, profile.length);
+        // the areas are sampled: below 1 % apart the ends are alike, and the size rule stands
+        let margin = 0.01 * here.max(there) + 1e-6;
+        let reason =
+            "the diameters grow towards the chuck this way round, so every shoulder faces the \
+                      tailstock, where a tool cutting towards the chuck reaches it";
+        if there < here - margin {
+            setup = setup.reversed(reason.into());
+            profile = extract_profile(&mesh.to_local(&setup.frame));
+        } else if here < there - margin {
+            setup.reason = reason.into();
+        }
+    }
     let features = recognize_features(&profile);
     let stock = size_stock(&profile, chuck, &options.stock);
     let mut warnings = profile.warnings.clone();

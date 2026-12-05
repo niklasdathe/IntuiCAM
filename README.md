@@ -93,6 +93,17 @@ working implementation, or trusted published data. Examples:
   corner.
 - Surface finish follows the kinematic roughness **Ra = f²/(32·rε)**.
 
+- The **bench** (`intuicam-bench`) runs the whole workflow on hundreds of generated
+  turned parts, each built with its ground truth: the section read back from STEP is
+  compared with the constructed one, its volume with **Pappus's theorem**, the features
+  with the constructed **ISO 14649-12** features, and the simulated cuts with the
+  finished section, material hit by rapids and the closed-form corner areas.
+
+  ```bash
+  cargo run --release -p intuicam-bench -- run --count 300 --out report.json
+  cargo run --release -p intuicam-bench -- part 42     # bench-42.step and bench-42.svg
+  ```
+
 [`docs/references.md`](docs/references.md) lists every reference and its status, and
 says which tables are still **unverified**. [`docs/standards.md`](docs/standards.md)
 maps the standards that IntuiCAM follows: ISO 841 axes, ISO 3002-1 tool angles,

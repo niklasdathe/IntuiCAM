@@ -1,0 +1,504 @@
+//! Turned parts generated from a seed, each with its ground truth.
+//!
+//! A part is built the way a drawing of a turned part is: a few cylinders that grow
+//! towards the chuck, joined by shoulders, chamfers, tapers or fillets, with grooves cut
+//! into the cylinders and an optional bore from the front. Every feature is recorded as
+//! it is constructed, in the vocabulary of ISO 14649-12 that the feature recogniser uses,
+//! so what the analysis finds can be compared with what was built. The section is a
+//! closed (z, r) polygon in setup coordinates (ISO 841: `z` along the spindle, front face
+//! at `z = 0`, the part in `z ∈ [-L, 0]`), so Pappus's theorem gives its exact volume.
+//!
+//! The largest diameter is at the back: shoulders face the tailstock, where a turning
+//! tool cutting towards the chuck (κr ≤ 95°, ISO 3002-1) reaches them.
+
+use intuicam_analysis::features::Side;
+use intuicam_analysis::FeatureKind;
+use intuicam_geom::lathe::{polygon_area, revolved_volume, Zr};
+use serde::{Deserialize, Serialize};
+
+use crate::rng::Rng;
+
+/// Half the point angle of a twist drill: 118° (ISO 5419 standard point).
+const DRILL_HALF_POINT_DEG: f64 = 59.0;
+/// Thinnest wall left between a bore and the outside, groove bottoms included (mm).
+const MIN_WALL: f64 = 2.5;
+/// Shortest cylinder between two transitions (mm).
+const MIN_LAND: f64 = 5.0;
+/// Segments a fillet is sampled with.
+const FILLET_SEGMENTS: usize = 8;
+
+/// What the generator may build.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GeneratorOptions {
+    /// Smallest and largest outer diameter (mm).
+    pub diameter: (f64, f64),
+    /// Most cylinders.
+    pub max_steps: usize,
+    /// Bores from the front (blind with a 118° drill point, or through).
+    pub bores: bool,
+    /// Grooves in the cylinders.
+    pub grooves: bool,
+    /// Tapers between cylinders.
+    pub tapers: bool,
+    /// Fillets in the corners between cylinders and shoulders.
+    pub fillets: bool,
+    /// Drill diameters a blind hole may have (mm): a blind hole is drilled to size.
+    pub drills: Vec<f64>,
+}
+
+impl Default for GeneratorOptions {
+    /// Ø12 to Ø60, up to four cylinders, every kind of feature, blind holes of the
+    /// generic library's drills that admit a boring bar or finish the hole.
+    fn default() -> Self {
+        Self {
+            diameter: (12.0, 60.0),
+            max_steps: 4,
+            bores: true,
+            grooves: true,
+            tapers: true,
+            fillets: true,
+            drills: vec![10.0, 14.0, 20.0],
+        }
+    }
+}
+
+/// A feature as it was constructed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrueFeature {
+    /// What it is.
+    pub kind: FeatureKind,
+    /// Outer or inner surface.
+    pub side: Side,
+    /// Front end (largest z).
+    pub z_front: f64,
+    /// Back end (smallest z).
+    pub z_back: f64,
+    /// Smaller diameter at its ends (mm).
+    pub d_min: f64,
+    /// Larger diameter at its ends (mm).
+    pub d_max: f64,
+    /// Groove depth or fillet radius (mm), 0 otherwise.
+    pub size: f64,
+}
+
+/// A generated part with its ground truth.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GeneratedPart {
+    /// The seed it was made from.
+    pub seed: u64,
+    /// Outer profile from the front face to the back face, as in
+    /// [`intuicam_analysis::TurnProfile::outer`].
+    pub outer: Vec<Zr>,
+    /// Bore from the front, empty when there is none.
+    pub inner: Vec<Zr>,
+    /// `true` when the bore runs through.
+    pub through_bore: bool,
+    /// Length (mm).
+    pub length: f64,
+    /// Largest diameter (mm).
+    pub max_diameter: f64,
+    /// The closed section, counter-clockwise.
+    pub section: Vec<Zr>,
+    /// Volume by Pappus's theorem (mm³).
+    pub volume: f64,
+    /// Every feature, outer first, each front to back.
+    pub features: Vec<TrueFeature>,
+}
+
+impl GeneratedPart {
+    /// The part turned end for end, when it can be (no blind hole): what was the back
+    /// face is the front face.
+    #[must_use]
+    pub fn reversed(&self) -> Option<Self> {
+        if !self.inner.is_empty() && !self.through_bore {
+            return None;
+        }
+        let l = self.length;
+        let flip =
+            |p: &[Zr]| -> Vec<Zr> { p.iter().rev().map(|q| Zr::new(-l - q.z, q.r)).collect() };
+        let mut features = Vec::new();
+        for side in [Side::Outer, Side::Inner] {
+            features.extend(
+                self.features
+                    .iter()
+                    .rev()
+                    .filter(|f| f.side == side)
+                    .map(|f| TrueFeature {
+                        kind: match f.kind {
+                            FeatureKind::FrontFace => FeatureKind::BackFace,
+                            FeatureKind::BackFace => FeatureKind::FrontFace,
+                            k => k,
+                        },
+                        z_front: -l - f.z_back,
+                        z_back: -l - f.z_front,
+                        ..f.clone()
+                    }),
+            );
+        }
+        let mut section: Vec<Zr> = self
+            .section
+            .iter()
+            .map(|q| Zr::new(-l - q.z, q.r))
+            .collect();
+        section.reverse();
+        Some(Self {
+            outer: flip(&self.outer),
+            inner: flip(&self.inner),
+            section,
+            features,
+            ..self.clone()
+        })
+    }
+}
+
+/// Rounds to a multiple of `step`, as dimensions on a drawing are.
+fn snap(x: f64, step: f64) -> f64 {
+    (x / step).round() * step
+}
+
+/// How two cylinders are joined.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Transition {
+    Shoulder,
+    /// A shoulder whose outer edge is broken by a 45° chamfer of this leg.
+    ChamferedShoulder(f64),
+    /// A cone of this axial length.
+    Taper(f64),
+    /// A shoulder with a fillet of this radius in its inner corner.
+    Fillet(f64),
+}
+
+struct Builder {
+    side: Side,
+    points: Vec<Zr>,
+    features: Vec<TrueFeature>,
+}
+
+impl Builder {
+    fn new(side: Side, start: Zr) -> Self {
+        Self {
+            side,
+            points: vec![start],
+            features: Vec::new(),
+        }
+    }
+
+    fn last(&self) -> Zr {
+        self.points[self.points.len() - 1]
+    }
+
+    /// Adds points and records them as one feature.
+    fn add(&mut self, kind: FeatureKind, pts: &[Zr], size: f64) {
+        let a = self.last();
+        let b = pts[pts.len() - 1];
+        self.points.extend_from_slice(pts);
+        self.features.push(TrueFeature {
+            kind,
+            side: self.side,
+            z_front: a.z.max(b.z),
+            z_back: a.z.min(b.z),
+            d_min: 2.0 * a.r.min(b.r),
+            d_max: 2.0 * a.r.max(b.r),
+            size,
+        });
+    }
+
+    fn to(&mut self, kind: FeatureKind, z: f64, r: f64) {
+        self.add(kind, &[Zr::new(z, r)], 0.0);
+    }
+}
+
+/// The part made from `seed`.
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn generate(seed: u64, opts: &GeneratorOptions) -> GeneratedPart {
+    let mut rng = Rng::new(seed);
+    let big_r = snap(rng.range(opts.diameter.0, opts.diameter.1), 0.5) / 2.0;
+
+    // the bore
+    let half_point = DRILL_HALF_POINT_DEG.to_radians();
+    let bore = if opts.bores && rng.chance(0.4) {
+        let through = rng.chance(0.4);
+        let room = big_r - MIN_WALL - 1.0;
+        if through {
+            let rb = snap(rng.range(5.0, (0.55 * big_r).max(5.0)), 0.5);
+            (rb <= room).then_some((rb, true))
+        } else {
+            let fitting: Vec<f64> = opts
+                .drills
+                .iter()
+                .map(|d| d / 2.0)
+                .filter(|r| *r <= room.min(0.55 * big_r))
+                .collect();
+            (!fitting.is_empty()).then(|| (rng.pick(&fitting), false))
+        }
+    } else {
+        None
+    };
+    let rb = bore.map_or(0.0, |b| b.0);
+    let r_floor = (rb + MIN_WALL).max(3.0);
+
+    // the cylinders, smallest at the front
+    let steps = 1 + (rng.next_u64() % opts.max_steps.max(1) as u64) as usize;
+    let mut radii = vec![big_r];
+    for _ in 1..steps {
+        let next = snap(radii[radii.len() - 1] - rng.range(1.0, 6.0), 0.25);
+        if next < r_floor + 1.0 {
+            break;
+        }
+        radii.push(next);
+    }
+    radii.reverse();
+    let n = radii.len();
+
+    // transitions between cylinder i and i + 1
+    let transitions: Vec<Transition> = (0..n - 1)
+        .map(|i| {
+            let dr = radii[i + 1] - radii[i];
+            let mut choices = vec![Transition::Shoulder];
+            if dr >= 1.0 {
+                let c = snap(rng.range(0.3, (dr - 0.5).min(2.0)), 0.1);
+                choices.push(Transition::ChamferedShoulder(c));
+            }
+            if opts.tapers {
+                choices.push(Transition::Taper(snap(rng.range(5.0, 20.0), 0.5)));
+            }
+            if opts.fillets && dr >= 1.5 {
+                let rho = snap(rng.range(1.0, (dr - 0.5).min(3.0)), 0.1);
+                choices.push(Transition::Fillet(rho));
+            }
+            rng.pick(&choices)
+        })
+        .collect();
+
+    // the lengths of the cylinders
+    let target = snap(rng.range(0.8, 3.0) * 2.0 * big_r, 0.5).clamp(15.0, 150.0);
+    let weights: Vec<f64> = (0..n).map(|_| rng.range(0.5, 1.5)).collect();
+    let total_w: f64 = weights.iter().sum();
+    let lands: Vec<f64> = weights
+        .iter()
+        .map(|w| snap((target * w / total_w).max(MIN_LAND), 0.5))
+        .collect();
+
+    // the front chamfer
+    let r0 = radii[0];
+    let c0 = (rng.chance(0.6) && r0 - rb >= MIN_WALL + 1.5).then(|| snap(rng.range(0.5, 1.5), 0.1));
+
+    // outer profile, front to back
+    let mut o = Builder::new(Side::Outer, Zr::new(0.0, rb));
+    match c0 {
+        Some(c) => {
+            o.to(FeatureKind::FrontFace, 0.0, r0 - c);
+            o.to(FeatureKind::Chamfer, -c, r0);
+        }
+        None => o.to(FeatureKind::FrontFace, 0.0, r0),
+    }
+    for i in 0..n {
+        let r = radii[i];
+        let z_start = o.last().z;
+        let fillet = match transitions.get(i) {
+            Some(Transition::Fillet(rho)) => *rho,
+            _ => 0.0,
+        };
+        let land = lands[i] + fillet;
+        let z_end = z_start - land;
+        // a groove when the cylinder is long enough and deep enough
+        let groove_bottom_min = r_floor.max(0.6 * r);
+        let usable = land - fillet;
+        if opts.grooves && usable >= 12.0 && r - groove_bottom_min >= 0.5 && rng.chance(0.5) {
+            let w = snap(rng.range(3.0, 6.0_f64.min(usable - 6.0)), 0.1);
+            let depth = snap(rng.range(0.5, (r - groove_bottom_min).min(2.0)), 0.1);
+            let a = snap(rng.range(3.0, usable - w - 3.0), 0.5);
+            let zg = z_start - a;
+            o.to(FeatureKind::Diameter, zg, r);
+            o.add(
+                FeatureKind::Groove,
+                &[
+                    Zr::new(zg, r - depth),
+                    Zr::new(zg - w, r - depth),
+                    Zr::new(zg - w, r),
+                ],
+                depth,
+            );
+        }
+        if i + 1 == n {
+            o.to(FeatureKind::Diameter, z_end, r);
+            break;
+        }
+        let r_next = radii[i + 1];
+        match transitions[i] {
+            Transition::Shoulder => {
+                o.to(FeatureKind::Diameter, z_end, r);
+                o.to(FeatureKind::Shoulder, z_end, r_next);
+            }
+            Transition::ChamferedShoulder(c) => {
+                o.to(FeatureKind::Diameter, z_end, r);
+                o.to(FeatureKind::Shoulder, z_end, r_next - c);
+                o.to(FeatureKind::Chamfer, z_end - c, r_next);
+            }
+            Transition::Taper(t) => {
+                o.to(FeatureKind::Diameter, z_end, r);
+                o.to(FeatureKind::Taper, z_end - t, r_next);
+            }
+            Transition::Fillet(rho) => {
+                // centre (z_end + ρ, r + ρ); from (z_end + ρ, r) to (z_end, r + ρ)
+                o.to(FeatureKind::Diameter, z_end + rho, r);
+                // θ from -90° to -180° about the centre: φ = θ + 90° runs 0 → 90°
+                let arc: Vec<Zr> = (1..=FILLET_SEGMENTS)
+                    .map(|k| {
+                        #[allow(clippy::cast_precision_loss)]
+                        let phi = std::f64::consts::FRAC_PI_2 * k as f64 / FILLET_SEGMENTS as f64;
+                        Zr::new(z_end + rho - rho * phi.sin(), r + rho - rho * phi.cos())
+                    })
+                    .collect();
+                o.add(FeatureKind::Round, &arc, rho);
+                o.to(FeatureKind::Shoulder, z_end, r_next);
+            }
+        }
+    }
+    let length = -o.last().z;
+    let (through, depth_limit) = match bore {
+        Some((_, true)) => (true, 0.0),
+        Some((r, false)) => (false, (5.0 * 2.0 * r).min(0.7 * length)),
+        None => (false, 0.0),
+    };
+    o.to(
+        FeatureKind::BackFace,
+        -length,
+        if through { rb } else { 0.0 },
+    );
+
+    // the bore, front to back
+    let mut b = Builder::new(Side::Inner, Zr::new(0.0, rb));
+    if let Some((r, through)) = bore {
+        if through {
+            b.to(FeatureKind::Diameter, -length, r);
+        } else {
+            let h = snap(rng.range(0.5, 1.0) * depth_limit, 0.5)
+                .max(2.0 * r)
+                .min(snap(0.7 * length, 0.5));
+            let cone = r / half_point.tan();
+            b.to(FeatureKind::Diameter, -h, r);
+            b.to(FeatureKind::HoleBottom, -h - cone, 0.0);
+        }
+    }
+    let inner = if bore.is_some() { b.points } else { Vec::new() };
+
+    // the section: outer front→back, then back along the axis and up the bore
+    let mut section = o.points.clone();
+    if bore.is_some() {
+        section.extend(inner.iter().rev().copied());
+    }
+    section.dedup_by(|a, b| a.distance(*b) < 1e-9);
+    if section.len() > 1 && section[0].distance(section[section.len() - 1]) < 1e-9 {
+        section.pop();
+    }
+    if polygon_area(&section) < 0.0 {
+        section.reverse();
+    }
+    let volume = revolved_volume(&section);
+    let mut features = o.features;
+    features.extend(b.features);
+    GeneratedPart {
+        seed,
+        outer: o.points,
+        inner,
+        through_bore: through,
+        length,
+        max_diameter: 2.0 * big_r,
+        section,
+        volume,
+        features,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Reference: Pappus's second theorem against the closed form of a cylinder,
+    // V = π r² L, for a part with one cylinder and no features.
+    #[test]
+    fn a_plain_cylinder_has_the_closed_form_volume() {
+        let opts = GeneratorOptions {
+            max_steps: 1,
+            bores: false,
+            grooves: false,
+            ..GeneratorOptions::default()
+        };
+        for seed in 0..200 {
+            let p = generate(seed, &opts);
+            if p.features.iter().any(|f| f.kind == FeatureKind::Chamfer) {
+                continue;
+            }
+            let r = p.max_diameter / 2.0;
+            let v = std::f64::consts::PI * r * r * p.length;
+            assert!((p.volume - v).abs() <= 1e-9 * v, "seed {seed}");
+        }
+    }
+
+    // Reference: the construction itself (ISO 841 setup coordinates): the section is
+    // closed, counter-clockwise, in z ∈ [-L, 0], r ≥ 0; features follow each other
+    // without gaps, and walls are at least MIN_WALL thick.
+    #[test]
+    fn sections_are_well_formed() {
+        let opts = GeneratorOptions::default();
+        for seed in 0..2000 {
+            let p = generate(seed, &opts);
+            assert!(polygon_area(&p.section) > 0.0, "seed {seed}");
+            assert!(p.section.iter().all(|q| q.r >= 0.0 && q.z <= 1e-12));
+            assert!(p.section.iter().any(|q| (q.z + p.length).abs() < 1e-9));
+            for side in [Side::Outer, Side::Inner] {
+                let f: Vec<_> = p.features.iter().filter(|f| f.side == side).collect();
+                assert!(f.iter().all(|f| f.z_front >= f.z_back));
+                for w in f.windows(2) {
+                    assert!(
+                        (w[0].z_back - w[1].z_front).abs() < 1e-9
+                            || w[0].z_back >= w[1].z_front - 1e-9
+                    );
+                }
+            }
+            if let Some(rb) = p.inner.first().map(|q| q.r) {
+                let thinnest = p
+                    .outer
+                    .iter()
+                    .filter(|q| q.r > rb + 1e-9)
+                    .map(|q| q.r)
+                    .fold(f64::INFINITY, f64::min);
+                assert!(
+                    thinnest - rb >= MIN_WALL - 1e-9,
+                    "seed {seed}: wall {}",
+                    thinnest - rb
+                );
+            }
+        }
+    }
+
+    // Reference: mirroring is an involution, and Pappus's volume does not change.
+    #[test]
+    fn reversing_twice_is_the_identity() {
+        let o = GeneratorOptions::default();
+        for seed in 0..300 {
+            let p = generate(seed, &o);
+            if let Some(r) = p.reversed() {
+                assert!((r.volume - revolved_volume(&r.section)).abs() < 1e-6 * r.volume);
+                assert!(polygon_area(&r.section) > 0.0);
+                let back = r.reversed().unwrap();
+                assert_eq!(back.features.len(), p.features.len());
+                for (a, b) in back.section.iter().zip(&p.section) {
+                    assert!(a.distance(*b) < 1e-9);
+                }
+            }
+        }
+    }
+
+    // Reference: the same seed must give the same part (the generator is the
+    // deterministic SplitMix64 sequence).
+    #[test]
+    fn seeds_are_reproducible() {
+        let o = GeneratorOptions::default();
+        assert_eq!(generate(42, &o), generate(42, &o));
+        assert_ne!(generate(42, &o), generate(43, &o));
+    }
+}

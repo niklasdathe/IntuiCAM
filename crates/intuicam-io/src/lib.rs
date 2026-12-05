@@ -3,7 +3,8 @@
 //! - STEP (ISO 10303-21 exchange structure, ISO 10303-42 B-rep) through the
 //!   solidcore kernel ([`step`]),
 //! - STL, ASCII and binary ([`stl`]),
-//! - ISO 286 classes on sizes from a STEP file's semantic PMI ([`pmi`]).
+//! - ISO 286 classes on sizes from a STEP file's semantic PMI ([`pmi`]),
+//! - turned parts written as STEP from their section ([`write`]).
 //!
 //! Everything here works on bytes in memory, so the crate builds for the browser too;
 //! reading files is the front end's job.
@@ -11,12 +12,14 @@
 pub mod pmi;
 pub mod step;
 pub mod stl;
+pub mod write;
 
 use intuicam_geom::mesh::TriMesh;
 
 pub use pmi::{tolerance_callouts, ToleranceCallout};
 pub use step::{read_step, Body, StepModel, StepOptions};
 pub use stl::read_stl;
+pub use write::{revolved_section_step, WriteError};
 
 /// Why a model could not be imported.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

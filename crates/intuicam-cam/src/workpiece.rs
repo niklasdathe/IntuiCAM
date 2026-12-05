@@ -33,25 +33,37 @@ pub struct Workpiece {
     pub front_outer_radius: f64,
 }
 
+/// How far (mm) a profile point may lie from an end face and still count as on it.
+const END_FACE_TOL: f64 = 1e-3;
+
 impl Workpiece {
     /// Builds the workpiece from the analysis results.
     #[must_use]
     pub fn new(profile: &TurnProfile, stock: &StockSpec, parting_width: f64) -> Self {
-        let back_radius = profile
-            .outer_radius_at(-profile.length + 1e-6)
-            .unwrap_or(profile.max_radius);
+        // where the end faces meet the outer profile: the largest radius among the
+        // profile's points on each end face (within END_FACE_TOL of it, so that a face
+        // a few µm out of square, as from a mesh, still counts)
+        let end_radius = |near: &dyn Fn(f64) -> bool| {
+            profile
+                .outer
+                .iter()
+                .filter(|p| near(p.z))
+                .map(|p| p.r)
+                .fold(0.0, f64::max)
+        };
+        let back_radius = end_radius(&|z| z <= -profile.length + END_FACE_TOL);
+        let back_radius = if back_radius > 0.0 {
+            back_radius
+        } else {
+            profile.max_radius
+        };
         let back_bore_radius = if profile.through_bore {
             profile.inner.last().map_or(0.0, |p| p.r)
         } else {
             0.0
         };
         let front_bore_radius = profile.inner.first().map_or(0.0, |p| p.r);
-        let front_outer_radius = profile
-            .outer
-            .iter()
-            .take_while(|p| p.z.abs() < 1e-6)
-            .map(|p| p.r)
-            .fold(0.0, f64::max);
+        let front_outer_radius = end_radius(&|z| z >= -END_FACE_TOL);
         Self {
             section: profile.section(),
             length: profile.length,

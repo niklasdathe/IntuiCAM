@@ -22,6 +22,8 @@ const MIN_GROOVE_DEPTH: f64 = 0.2;
 const MAX_ARC_TURN_DEG: f64 = 25.0;
 /// Longest segment of a sampled arc (mm).
 const MAX_ARC_SEGMENT: f64 = 2.0;
+/// Most the chords of one sampled arc may differ in length (ratio).
+const ARC_CHORD_RATIO: f64 = 1.5;
 
 /// Which surface of the part a feature lies on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,28 +292,31 @@ fn groove_at(poly: &[Zr], i: usize, side: Side) -> Option<(usize, f64)> {
     None
 }
 
-/// Arc of at least three short segments starting at segment `i`.
+/// Arc of at least three short segments starting at segment `i`: chords of about the
+/// same length turning the same way by about the same angle, as a sampled circle has.
+/// A straight line tangent to the arc turns by only half a chord's angle and is
+/// usually of another length, so it is not taken in.
 fn arc_at(poly: &[Zr], i: usize) -> Option<(usize, f64)> {
-    let short = |k: usize| poly[k].distance(poly[k + 1]) <= MAX_ARC_SEGMENT;
-    if i + 3 >= poly.len() || !short(i) {
+    if i + 3 >= poly.len() {
+        return None;
+    }
+    let chord = poly[i].distance(poly[i + 1]);
+    if chord > MAX_ARC_SEGMENT {
         return None;
     }
     let first = turn_deg(poly[i], poly[i + 1], poly[i + 2]);
     if first.abs() < 1.0 || first.abs() > MAX_ARC_TURN_DEG {
         return None;
     }
+    let similar = |k: usize| {
+        let l = poly[k].distance(poly[k + 1]);
+        l <= MAX_ARC_SEGMENT && l <= ARC_CHORD_RATIO * chord && l * ARC_CHORD_RATIO >= chord
+    };
+    // j: the next segment to take in, from point j to j + 1
     let mut j = i + 1;
-    while j + 1 < poly.len() && short(j) {
-        if j + 2 >= poly.len() {
-            j += 1;
-            break;
-        }
-        let t = turn_deg(poly[j], poly[j + 1], poly[j + 2]);
-        if t.signum() != first.signum()
-            || t.abs() > MAX_ARC_TURN_DEG
-            || (t - first).abs() > 0.5 * first.abs() + 1.0
-        {
-            j += 1;
+    while j + 1 < poly.len() && similar(j) {
+        let t = turn_deg(poly[j - 1], poly[j], poly[j + 1]);
+        if t.signum() != first.signum() || (t - first).abs() > 0.25 * first.abs() + 1.0 {
             break;
         }
         j += 1;
