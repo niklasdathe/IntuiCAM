@@ -456,11 +456,23 @@ impl IntuiCamApp {
 
     fn operations_panel(&mut self, ui: &mut Ui) {
         ui.heading("Operations");
-        let Ok(plan) = self.job.plan() else {
-            ui.label("No plan.");
-            return;
+        // what the analysis found about the part: details left out, units, an open surface
+        let part_warnings: Vec<String> = self
+            .job
+            .analysis()
+            .map(|a| a.warnings.clone())
+            .unwrap_or_default();
+        let warn = Color32::from_rgb(200, 90, 0);
+        let plan = match self.job.plan() {
+            Ok(p) => p.clone(),
+            Err(e) => {
+                ui.colored_label(Color32::from_rgb(200, 40, 40), format!("No plan: {e}"));
+                for w in &part_warnings {
+                    ui.colored_label(warn, w);
+                }
+                return;
+            }
         };
-        let plan = plan.clone();
         egui::ScrollArea::vertical().show(ui, |ui| {
             if ui
                 .selectable_label(self.selected.is_none(), "Bar stock")
@@ -499,8 +511,8 @@ impl IntuiCamApp {
                 "Simulation: gouge {:.1e} mm², material left {:.3} mm²",
                 v.gouge_area, v.leftover_area
             ));
-            for w in &plan.warnings {
-                ui.colored_label(Color32::from_rgb(200, 90, 0), w);
+            for w in part_warnings.iter().chain(&plan.warnings) {
+                ui.colored_label(warn, w);
             }
         });
     }

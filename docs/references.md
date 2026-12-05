@@ -25,7 +25,11 @@ Each algorithm and data table and the authority its tests are checked against.
 | Thread output (`intuicam-post`) | LinuxCNC's interpreter (`rs274`) runs the threaded collar shaft and the internally threaded sleeve programs, as `G33` passes or as one `G76` cycle (I > 0 inside), and commands the planned positions with every pass synchronised at the pitch | in tests (`post.rs`, needs `LINUXCNC_RS274`); Fanuc `G32` checked by the ISO 6983 replay only; Fanuc `G76` not written (no reference to check its pass rule against) |
 | Feature recognition | ISO 14649-12 entity names; analytic construction drawings | in tests |
 | Profile extraction | analytic sections revolved to meshes; later: STEP files from NIST CAx-IF / ISO 10303 test suites | partial |
-| Axis detection | analytic solids of revolution; boxes as negatives | in tests |
+| Axis detection | analytic solids of revolution; boxes as negatives, a cube on its 3-fold body diagonal (octahedral group: no axis of continuous symmetry) | in tests |
+| Details off the axis (`detail.rs`) | definition of a surface of revolution: every point lies on the boundary of the axial section; a flat at x = 8 on Ø20 lies 2 mm inside | in tests |
+| Closed surface (`TriMesh::open_edges`) | 2-manifold boundary of a solid: every edge borders two faces; a box less one face has four open edges | in tests |
+| Robustness (`intuicam-bench robust`) | no standard: broken ISO 10303-21 syntax, missing and cyclic references, out-of-range numbers, open, inverted, degenerate and non-finite meshes, solids that are not of revolution; each must end in a clear error or a clean program, and the doubtful ones must be refused or flagged | regression run |
+| Unsupported slenderness (`lib.rs`) | about 3 × D out of the chuck without the tailstock | **shop rule, unverified**: find a manufacturer recommendation |
 | Configuration space | Minkowski sum of rectangles; Steiner formula for the area of `M ⊕ disc` | in tests |
 | Roughing levels | closed form `n = ⌈Δ/ap⌉` equal steps: our design choice, *not* G71's (LinuxCNC's G71 steps by exactly I from the start and leaves the rest to its contour pass) | in tests |
 | Finishing contour | offset of a cylinder by rε is exact | in tests |

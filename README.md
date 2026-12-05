@@ -99,9 +99,18 @@ working implementation, or trusted published data. Examples:
   with the constructed **ISO 14649-12** features, and the simulated cuts with the
   finished section, material hit by rapids and the closed-form corner areas.
 
+  Its robustness run feeds the workflow broken STEP and STL files (truncated, random
+  bytes, missing or cyclic references, NaN and huge numbers, plus mutated copies of
+  generated parts), broken meshes (open, inverted, degenerate, non-finite) and solids
+  that are not turned parts (a cube, eccentric steps, crossed shafts, a flat, a closed
+  cavity). Each must end in a clear error or in a program whose simulation is clean,
+  and the doubtful ones must be refused or carry a warning. Analysis warnings are shown
+  in the app and the CLI, and written into the program's header.
+
   ```bash
   cargo run --release -p intuicam-bench -- run --count 300 --out report.json
   cargo run --release -p intuicam-bench -- part 42     # bench-42.step and bench-42.svg
+  cargo run --release -p intuicam-bench -- robust --mutants 1000
   ```
 
 [`docs/references.md`](docs/references.md) lists every reference and its status, and

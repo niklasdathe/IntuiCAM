@@ -192,14 +192,27 @@ pub fn contour_pass(cs: &ConfigSpace, chain: &[Zr], feed: f64, home: Zr) -> Tool
     for q in &chain[1..] {
         p.feed(*q, feed);
     }
+    // Leave upwards where the way to the home radius is free. Where it is not (the
+    // contour ends under an overhang: the back of a ball, an undercut), back out along
+    // the contour just cut, which is free by construction, to the first point from
+    // which it is; the start, reached from in front, always is.
+    let rise = |q: Zr| {
+        let off = Zr::new(q.z, q.r + CLEARANCE);
+        cs.segment_is_free(q, off) && cs.segment_is_free(off, Zr::new(q.z, home.r))
+    };
+    let mut at = chain.len() - 1;
+    while at > 0 && !rise(chain[at]) {
+        at -= 1;
+        p.feed(chain[at], feed);
+    }
     let last = p.end();
-    let up = Zr::new(last.z, home.r);
-    if cs.segment_is_free(last, Zr::new(last.z, last.r + CLEARANCE)) {
-        p.feed(Zr::new(last.z, last.r + CLEARANCE), feed);
-        p.rapid(up);
+    if at == 0 && !rise(last) {
+        // back out the way the tool came in
+        p.feed(approach, feed);
+        p.rapid(Zr::new(approach.z, home.r));
     } else {
-        p.feed(Zr::new(last.z + RETRACT, last.r + RETRACT), feed);
-        p.rapid(Zr::new(p.end().z, home.r));
+        p.feed(Zr::new(last.z, last.r + CLEARANCE), feed);
+        p.rapid(Zr::new(last.z, home.r));
     }
     p.rapid(home);
     p

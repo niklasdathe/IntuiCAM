@@ -12,6 +12,7 @@ pub mod check;
 pub mod generate;
 pub mod report;
 pub mod rng;
+pub mod robust;
 pub mod svg;
 
 pub use case::{run_case, CaseOptions, CaseReport, CaseRun};
