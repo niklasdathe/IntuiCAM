@@ -348,15 +348,46 @@ impl InsertSpec {
     }
 }
 
-/// Hand of a toolholder.
+/// Hand of a toolholder (ISO 5608:2012 position 5, Table 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Hand {
-    /// Right hand: cuts towards the chuck on a conventional lathe.
+    /// `R`, right hand: cuts towards the chuck on a conventional lathe.
     Right,
-    /// Left hand.
+    /// `L`, left hand.
     Left,
-    /// Neutral.
+    /// `N`, either hand.
     Neutral,
+}
+
+/// Tool length `l1` (mm) for the letter in ISO 5608:2012 position 8 (Table 6); `None`
+/// for `X` (special length, specified separately) and unknown letters.
+#[must_use]
+pub fn tool_length(letter: char) -> Option<f64> {
+    Some(match letter {
+        'A' => 32.0,
+        'B' => 40.0,
+        'C' => 50.0,
+        'D' => 60.0,
+        'E' => 70.0,
+        'F' => 80.0,
+        'G' => 90.0,
+        'H' => 100.0,
+        'J' => 110.0,
+        'K' => 125.0,
+        'L' => 140.0,
+        'M' => 150.0,
+        'N' => 160.0,
+        'P' => 170.0,
+        'Q' => 180.0,
+        'R' => 200.0,
+        'S' => 250.0,
+        'T' => 300.0,
+        'U' => 350.0,
+        'V' => 400.0,
+        'W' => 450.0,
+        'Y' => 500.0,
+        _ => return None,
+    })
 }
 
 /// A decoded ISO 5608 external toolholder.
@@ -367,12 +398,25 @@ pub struct HolderSpec {
     /// Insert shape the holder takes.
     pub insert_shape: InsertShape,
     /// Tool cutting edge angle κr (ISO 3002-1; `KAPR` in ISO 13399), degrees, set by
-    /// the holder style letter (ISO 5608).
+    /// the holder style letter (ISO 5608:2012 Table 3). For an end-cutting style it is
+    /// measured from a feed along the shank.
     pub entering_angle_deg: f64,
+    /// The style is "for end cutting" (ISO 5608:2012 Table 3: C, F, K, U, W, Y): its
+    /// cutting edge angle is taken from a feed along the shank, not across it.
+    #[serde(default)]
+    pub end_cutting: bool,
+    /// The style has a straight shank (ISO 5608:2012 Table 3: A, B, C, D, E, M, N, V);
+    /// the others have an offset shank.
+    #[serde(default)]
+    pub straight_shank: bool,
     /// Hand.
     pub hand: Hand,
-    /// Shank height x width (mm), when given.
+    /// Shank height h × width b (mm), positions 6 and 7, when given.
     pub shank: Option<(f64, f64)>,
+    /// Tool length `l1` (mm) from the letter in position 8 (Table 6); `None` for a dash
+    /// (the dimensional standard gives one length only), `X` or a missing position.
+    #[serde(default)]
+    pub length: Option<f64>,
 }
 
 impl HolderSpec {
@@ -389,6 +433,8 @@ impl HolderSpec {
         }
         let insert_shape =
             InsertShape::from_char(c[1]).ok_or_else(|| invalid(code, "unknown insert shape"))?;
+        // ISO 5608:2012 Table 3. `Q` is not an ISO 5608 style; boring bars use it
+        // (ISO 5609-6, 107.5°, unverified).
         let entering_angle_deg = match c[2] {
             'A' | 'C' | 'F' | 'G' => 90.0,
             'B' | 'K' | 'R' => 75.0,
@@ -416,12 +462,16 @@ impl HolderSpec {
             let w: f64 = digits[2..].parse().unwrap_or(0.0);
             (h, w)
         });
+        let length = shank.and(c.get(9)).and_then(|&l| tool_length(l));
         Ok(Self {
             code: norm,
             insert_shape,
             entering_angle_deg,
+            end_cutting: matches!(c[2], 'C' | 'F' | 'K' | 'U' | 'W' | 'Y'),
+            straight_shank: matches!(c[2], 'A' | 'B' | 'C' | 'D' | 'E' | 'M' | 'N' | 'V'),
             hand,
             shank,
+            length,
         })
     }
 }
@@ -473,6 +523,92 @@ mod tests {
                 .unwrap()
                 .entering_angle_deg
                 > 92.0
+        );
+        assert_eq!(h.length, Some(150.0));
+        assert!(!h.end_cutting && !h.straight_shank);
+    }
+
+    // Reference: ISO 5608:2012 §2.2.2, the designation example C T G N R 32 25 M 16 Q:
+    // top clamping, triangular insert, style G (90°, offset shank, side cutting), 0°
+    // clearance, right hand, h = 32, b = 25, length M = 150 mm, size 16, qualified Q.
+    #[test]
+    fn iso_5608_example() {
+        let h = HolderSpec::parse("CTGNR 3225M16Q").unwrap();
+        assert_eq!(h.insert_shape, InsertShape::T);
+        assert!((h.entering_angle_deg - 90.0).abs() < 1e-12);
+        assert!(!h.end_cutting && !h.straight_shank);
+        assert_eq!(h.hand, Hand::Right);
+        assert_eq!(h.shank, Some((32.0, 25.0)));
+        assert_eq!(h.length, Some(150.0));
+    }
+
+    // Reference: ISO 5608:2012 Table 3 (cutting edge angle per style letter, straight
+    // or offset shank, side or end cutting) and Table 6 (tool length per letter); §3.8:
+    // a dash in position 8 where only one length is standardized.
+    #[test]
+    fn iso_5608_tables() {
+        let styles = [
+            ('A', 90.0, true, false),
+            ('B', 75.0, true, false),
+            ('C', 90.0, true, true),
+            ('D', 45.0, true, false),
+            ('E', 60.0, true, false),
+            ('F', 90.0, false, true),
+            ('G', 90.0, false, false),
+            ('H', 107.5, false, false),
+            ('J', 93.0, false, false),
+            ('K', 75.0, false, true),
+            ('L', 95.0, false, false),
+            ('M', 50.0, true, false),
+            ('N', 63.0, true, false),
+            ('P', 117.5, false, false),
+            ('R', 75.0, false, false),
+            ('S', 45.0, false, false),
+            ('T', 60.0, false, false),
+            ('U', 93.0, false, true),
+            ('V', 72.5, true, false),
+            ('W', 60.0, false, true),
+            ('Y', 85.0, false, true),
+        ];
+        for (letter, kr, straight, end) in styles {
+            let h = HolderSpec::parse(&format!("SC{letter}NR 2020K12")).unwrap();
+            assert!((h.entering_angle_deg - kr).abs() < 1e-12, "{letter}");
+            assert_eq!(h.straight_shank, straight, "{letter}");
+            assert_eq!(h.end_cutting, end, "{letter}");
+        }
+        let lengths = [
+            ('A', 32.0),
+            ('B', 40.0),
+            ('C', 50.0),
+            ('D', 60.0),
+            ('E', 70.0),
+            ('F', 80.0),
+            ('G', 90.0),
+            ('H', 100.0),
+            ('J', 110.0),
+            ('K', 125.0),
+            ('L', 140.0),
+            ('M', 150.0),
+            ('N', 160.0),
+            ('P', 170.0),
+            ('Q', 180.0),
+            ('R', 200.0),
+            ('S', 250.0),
+            ('T', 300.0),
+            ('U', 350.0),
+            ('V', 400.0),
+            ('W', 450.0),
+            ('Y', 500.0),
+        ];
+        for (letter, l1) in lengths {
+            let h = HolderSpec::parse(&format!("PCLNR 2525{letter}12")).unwrap();
+            assert_eq!(h.length, Some(l1), "{letter}");
+        }
+        assert_eq!(HolderSpec::parse("PCLNR 2525X12").unwrap().length, None);
+        assert_eq!(HolderSpec::parse("SCLCR1212-06").unwrap().length, None);
+        assert_eq!(
+            HolderSpec::parse("SCLCR1212-06").unwrap().shank,
+            Some((12.0, 12.0))
         );
     }
 

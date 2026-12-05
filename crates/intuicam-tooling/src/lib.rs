@@ -16,6 +16,7 @@
 
 pub mod cutting;
 pub mod fits;
+pub mod holder;
 pub mod iso;
 pub mod library;
 pub mod machine;
@@ -26,6 +27,7 @@ pub mod tool;
 
 pub use cutting::{recommend, CuttingData, CuttingRequest, OperationClass, Quality};
 pub use fits::ToleranceClass;
+pub use holder::HolderBody;
 pub use library::ToolLibrary;
 pub use machine::{IndexAxis, MachineProfile, ToolChanger, Travel};
 pub use material::{

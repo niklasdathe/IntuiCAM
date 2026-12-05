@@ -16,7 +16,7 @@
 
 use geo::{Area, BooleanOps};
 use intuicam_cam::plan::{simulation_findings, COLLISION_DEPTH};
-use intuicam_cam::simulate::{depth_into, Verification};
+use intuicam_cam::simulate::{depth_into, Cut, Verification};
 use intuicam_cam::{Finding, OperationKind, Plan, ThreadCycle, Toolpath};
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::{MachineProfile, Travel};
@@ -92,6 +92,7 @@ pub fn check(
     // the plan's tools, their outlines and what they were planned to do
     struct Planned<'a> {
         outline: &'a [Zr],
+        holder: &'a [Vec<Zr>],
         max_feed: f64,
         leads: Vec<f64>,
     }
@@ -114,6 +115,7 @@ pub fn check(
             .collect();
         Some(Planned {
             outline: &first.outline,
+            holder: &first.holder,
             max_feed,
             leads,
         })
@@ -126,13 +128,17 @@ pub fn check(
             )));
         }
     }
-    let mut cuts: Vec<(Vec<Zr>, Toolpath)> = Vec::new();
+    let mut cuts: Vec<Cut> = Vec::new();
     let mut current: Option<(u32, Toolpath)> = None;
     let flush = |current: &mut Option<(u32, Toolpath)>, cuts: &mut Vec<_>| {
         if let Some((n, path)) = current.take() {
             if let Some(p) = planned(n) {
                 if !path.moves.is_empty() {
-                    cuts.push((p.outline.to_vec(), path));
+                    cuts.push(Cut {
+                        outline: p.outline.to_vec(),
+                        holder: p.holder.to_vec(),
+                        path,
+                    });
                 }
             }
         }

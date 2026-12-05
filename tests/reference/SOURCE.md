@@ -104,3 +104,17 @@ records where it came from and its licence.
   841 `+Z` is the assembly's `-z`); the spindle bore opens at Ø44.40, the MT5
   large-end diameter of DIN 228-1 (44.399 mm), and narrows to Ø38.5, the README's
   38 mm through hole; the tool block is a 60 mm cube holding one tool.
+
+## `tooling/paulimot_holders_photo.json`, `tooling/paulimot_photo.py`
+
+Plan-view silhouettes of the five indexable turning holders of the Paulimot set 2133
+(SCLCR1212-06, SCLCL1212-06, SDJCR1212-07, SDNCN1212-07, SSSCR1215H09), measured by
+`paulimot_photo.py` on the seller's product photo of the set (first gallery image of the
+product page on paulimot.de, retrieved 2026). The photo itself is the seller's and is not
+in this repository; only the measured numbers are. Scale: 6.75 px/mm across, from the
+12 mm shanks; along, the photo's lengths scaled so that SSSCR1215H09 measures
+l1 = 100 mm (ISO 5608:2012 Table 6, letter H). The product page's technical data agrees:
+shank cross-sections 12 × 12, 12 × 15 and 13 × 12 mm, overall lengths 100, 102 and
+110 mm (SWUCR1012J06: J = 110 in Table 6). Accuracy about ±0.5 mm, calibrated on the
+DCMT 070204 insert, whose width is known from ISO 1832 in closed form: the photo shows it
+up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_photo.rs`.

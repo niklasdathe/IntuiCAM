@@ -27,7 +27,7 @@ use crate::finding::Finding;
 use crate::ops::{self, CLEARANCE};
 use crate::path::{Spindle, Toolpath};
 use crate::shape::{blade_outline, tool_outline, turning_outline};
-use crate::simulate::{verify, Verification};
+use crate::simulate::{verify_with, Cut, Verification};
 use crate::thread::{self as threading, ThreadCycle, ThreadRequest};
 use crate::workpiece::{mirror_path, Workpiece};
 use geo::{Area, BooleanOps, MultiPolygon};
@@ -147,6 +147,11 @@ pub struct Operation {
     pub path: Toolpath,
     /// Tool outline about the reference point, as it stands on the machine.
     pub outline: Vec<Zr>,
+    /// The tool's holder about the same point, in convex parts (ISO 5608 / ISO 5610
+    /// body, see [`intuicam_tooling::HolderBody`]); empty where none is modelled
+    /// (boring bars, blades, drills).
+    #[serde(default)]
+    pub holder: Vec<Vec<Zr>>,
     /// Nose (corner) radius about the reference point (mm), 0 for drills.
     pub nose_radius: f64,
     /// Why this tool and these numbers.
@@ -498,6 +503,11 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             spindle,
             path,
             outline,
+            holder: if internal {
+                Vec::new()
+            } else {
+                tool.holder_parts()
+            },
             nose_radius,
             reason,
             time_s,
@@ -1192,10 +1202,7 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
     }
 
     // simulation and time
-    let cuts: Vec<(Vec<Zr>, Toolpath)> = operations
-        .iter()
-        .map(|o| (o.outline.clone(), o.path.clone()))
-        .collect();
+    let cuts: Vec<Cut> = operations.iter().map(Operation::cut).collect();
     for (op, c) in operations
         .iter_mut()
         .filter(|o| o.kind == OperationKind::Threading)
@@ -1203,10 +1210,11 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
     {
         op.thread = Some(c);
     }
-    let (verification, _) = verify(
+    let (verification, _) = verify_with(
         &wp.stock(),
         &protected_part(&wp, &thread_zones),
         &wp.keep_after_turning(),
+        &wp.fixture(),
         &cuts,
     );
     warnings.extend(simulation_findings(&verification, "simulation"));
@@ -1323,41 +1331,64 @@ pub fn simulation_findings(v: &Verification, source: &str) -> Vec<Finding> {
             v.rapid_collision_area, v.rapid_collision_depth
         )));
     }
+    if v.holder_collision_area > 1e-6 && v.holder_collision_depth > COLLISION_DEPTH {
+        out.push(Finding::critical(format!(
+            "{source}: a tool holder runs through {:.4} mm² of material, up to {:.3} mm deep",
+            v.holder_collision_area, v.holder_collision_depth
+        )));
+    }
+    if v.fixture_collision_area > 1e-6 && v.fixture_collision_depth > COLLISION_DEPTH {
+        out.push(Finding::critical(format!(
+            "{source}: a tool or its holder runs {:.3} mm into the chuck ({:.4} mm²)",
+            v.fixture_collision_depth, v.fixture_collision_area
+        )));
+    }
     out
 }
 
-impl Plan {
-    /// Simulates `cuts` (outline about the reference point, path) on this plan's bar,
-    /// as the plan's own operations were: the same stock, part and material to keep.
-    /// Used to check toolpaths that come from elsewhere, such as the posted program
-    /// read back.
+impl Operation {
+    /// The operation as the simulation runs it: outline, holder and path.
     #[must_use]
-    pub fn simulate(&self, cuts: &[(Vec<Zr>, Toolpath)]) -> Verification {
+    pub fn cut(&self) -> Cut {
+        Cut {
+            outline: self.outline.clone(),
+            holder: self.holder.clone(),
+            path: self.path.clone(),
+        }
+    }
+}
+
+impl Plan {
+    /// Simulates `cuts` (outline and holder about the reference point, path) on this
+    /// plan's bar, as the plan's own operations were: the same stock, part, material to
+    /// keep and chuck. Used to check toolpaths that come from elsewhere, such as the
+    /// posted program read back.
+    #[must_use]
+    pub fn simulate(&self, cuts: &[Cut]) -> Verification {
         self.simulate_material(cuts).0
     }
 
     /// [`Plan::simulate`], with the material left standing after the cuts.
     #[must_use]
-    pub fn simulate_material(
-        &self,
-        cuts: &[(Vec<Zr>, Toolpath)],
-    ) -> (Verification, MultiPolygon<f64>) {
-        verify(
+    pub fn simulate_material(&self, cuts: &[Cut]) -> (Verification, MultiPolygon<f64>) {
+        verify_with(
             &self.workpiece.stock(),
             &protected_part(&self.workpiece, &self.thread_zones),
             &self.workpiece.keep_after_turning(),
+            &self.workpiece.fixture(),
             cuts,
         )
+    }
+
+    /// The plan's own operations as the simulation runs them.
+    #[must_use]
+    pub fn cuts(&self) -> Vec<Cut> {
+        self.operations.iter().map(Operation::cut).collect()
     }
 
     /// The material the plan's own operations leave standing.
     #[must_use]
     pub fn remaining_material(&self) -> MultiPolygon<f64> {
-        let cuts: Vec<(Vec<Zr>, Toolpath)> = self
-            .operations
-            .iter()
-            .map(|o| (o.outline.clone(), o.path.clone()))
-            .collect();
-        self.simulate_material(&cuts).1
+        self.simulate_material(&self.cuts()).1
     }
 }
