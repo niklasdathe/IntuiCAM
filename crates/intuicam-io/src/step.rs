@@ -35,8 +35,13 @@ impl Default for StepOptions {
 pub struct Body {
     /// The body's or its product's name.
     pub name: String,
-    /// Triangle mesh in the file's coordinates, in millimetres (placements of
-    /// assemblies are not applied).
+    /// The STEP entity id of the solid item it was read from (`MANIFOLD_SOLID_BREP`, ...);
+    /// the bodies placed from one item share it. 0 for a body not read from STEP.
+    #[serde(default)]
+    pub item: u64,
+    /// Triangle mesh in the file's world frame, in millimetres: the placements of the
+    /// product structure (ISO 10303-44 assembly occurrences, ISO 10303-43 mapped items)
+    /// are applied, and a body used `n` times is `n` bodies.
     pub mesh: TriMesh,
     /// `false` for a sheet (open shells only).
     pub solid: bool,
@@ -116,9 +121,11 @@ impl Trims for KernelTrims {
 
 /// A pcurve of `curve` on `interval` (in the curve's own parameter and direction) on the
 /// surface `eval`: the piecewise-linear (u, v) curve through the projections of points of
-/// the edge, halving its spans until each span's midpoint, lifted onto the surface, lies
-/// within `tolerance` of the edge's point there. The lifted curve then follows the edge to
-/// the tolerance at every sample and every span midpoint.
+/// the edge. A span is halved, on its own, until its midpoint, lifted onto the surface, lies
+/// within `tolerance` of the projection of the edge's point there, so that the lifted
+/// curve follows the edge's projection at every sample and span midpoint with the edge's
+/// own parameter (ISO 10303-42 `pcurve`; Open CASCADE's "same parameter"). The edge's gap
+/// to the face, its tolerance there, is held to [`MAX_EDGE_GAP`].
 ///
 /// On a closed (periodic) surface the projections are unwrapped across the seam by the
 /// surface's period (its knot range, confirmed by lifting both parameters to the same
@@ -126,7 +133,8 @@ impl Trims for KernelTrims {
 ///
 /// # Errors
 ///
-/// A point that does not project within the tolerance, or no fit within 4096 spans.
+/// A point that does not project within [`MAX_EDGE_GAP`], or more than
+/// [`MAX_SPANS`] spans needed.
 pub fn fit_pcurve(
     eval: &SurfaceEvaluator,
     curve: &solidcore_record::brep::Curve,
@@ -134,53 +142,191 @@ pub fn fit_pcurve(
     tolerance: f64,
     domain: [[f64; 2]; 2],
 ) -> Result<Curve2, String> {
-    const MAX_SPANS: usize = 4096;
     let c = ExactCurve::new(curve).map_err(|e| e.to_string())?;
     let [t0, t1] = interval;
-    let at = |t: f64| -> Result<([f64; 3], [f64; 2]), String> {
-        let p = c.point(t).ok_or("no point on the edge")?;
-        let uv = eval
-            .project(p, tolerance)
-            .ok_or_else(|| format!("{p:?} does not lie on the face"))?;
-        Ok((p, uv))
-    };
-    let lift = |uv: [f64; 2]| eval.derivs(uv[0], uv[1]).map(|(p, _, _)| p);
-    let dist = |a: [f64; 3], b: [f64; 3]| {
-        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
-    };
+    let tolerance = tolerance.max(1.5 * edge_gap(eval, &c, interval)?);
     let periods = periods(eval, tolerance);
-    let mut n = 16;
-    while n <= MAX_SPANS {
-        let ts: Vec<f64> = (0..=n)
-            .map(|i| t0 + (t1 - t0) * i as f64 / n as f64)
-            .collect();
-        let mut uvs = ts
-            .iter()
-            .map(|&t| at(t).map(|x| x.1))
-            .collect::<Result<Vec<_>, _>>()?;
-        unwrap(&mut uvs, &periods, domain);
-        let fits = (0..n).all(|i| {
-            let tm = 0.5 * (ts[i] + ts[i + 1]);
-            let mid = [
-                0.5 * (uvs[i][0] + uvs[i + 1][0]),
-                0.5 * (uvs[i][1] + uvs[i + 1][1]),
-            ];
-            match (c.point(tm), lift(mid)) {
-                (Some(p), Some(q)) => dist(p, q) <= tolerance,
-                _ => false,
+    // Gauss-Newton stays inside a spline's range only along a direction that does not close
+    let range = knot_range(eval).map(|mut r| {
+        for d in 0..2 {
+            if periods[d].is_some() {
+                r[d] = [f64::NEG_INFINITY, f64::INFINITY];
             }
-        });
-        if fits {
-            // degree 1: each knot once inside, twice at the ends
-            let mut knots = Vec::with_capacity(n + 3);
-            knots.push(t0);
-            knots.extend_from_slice(&ts);
-            knots.push(t1);
-            return Ok(Curve2::Spline { knots, points: uvs });
         }
-        n *= 2;
+        r
+    });
+    let lift = |uv: [f64; 2]| eval.derivs(uv[0], uv[1]).map(|(p, _, _)| p);
+    let mut ts = seeds(curve, interval);
+    let mut uvs = follow(eval, &c, &ts, tolerance)?;
+    unwrap(&mut uvs, &periods, domain);
+    // the edge's point at `t`, projected from `from`: its parameters, if within the gap
+    let on = |t: f64, from: [f64; 2]| -> Option<[f64; 2]> {
+        let p = c.point(t)?;
+        let uv = newton(eval, p, from, range)?;
+        (dist3(p, lift(uv)?) <= MAX_EDGE_GAP).then_some(uv)
+    };
+    // a span fits when the pcurve lies within the tolerance of the edge's projection at its
+    // quarter points and middle (a middle alone passes an S-shaped miss)
+    let at = |a: f64, i: usize, ts: &[f64], uvs: &[[f64; 2]]| -> Result<(f64, [f64; 2], bool), String> {
+        let t = ts[i] + a * (ts[i + 1] - ts[i]);
+        let lin = [
+            uvs[i][0] + a * (uvs[i + 1][0] - uvs[i][0]),
+            uvs[i][1] + a * (uvs[i + 1][1] - uvs[i][1]),
+        ];
+        let uv = on(t, lin).ok_or_else(|| {
+            format!("the edge at {t} lies more than {MAX_EDGE_GAP} mm off the face")
+        })?;
+        let fits = matches!((lift(lin), lift(uv)), (Some(m), Some(q)) if dist3(m, q) <= tolerance);
+        Ok((t, uv, fits))
+    };
+    let mut i = 0;
+    while i + 1 < ts.len() {
+        let (tm, uv, mid_fits) = at(0.5, i, &ts, &uvs)?;
+        if mid_fits && at(0.25, i, &ts, &uvs)?.2 && at(0.75, i, &ts, &uvs)?.2 {
+            i += 1;
+            continue;
+        }
+        if ts.len() > MAX_SPANS || !(tm > ts[i] && tm < ts[i + 1]) {
+            return Err(format!("no fit within {MAX_SPANS} spans"));
+        }
+        ts.insert(i + 1, tm);
+        uvs.insert(i + 1, uv);
     }
-    Err(format!("no fit within {MAX_SPANS} spans"))
+    // degree 1: each knot once inside, twice at the ends
+    let mut knots = Vec::with_capacity(ts.len() + 2);
+    knots.push(t0);
+    knots.extend_from_slice(&ts);
+    knots.push(t1);
+    Ok(Curve2::Spline { knots, points: uvs })
+}
+
+/// The parameters a fit starts from: 16 spans, and for a spline edge four in each of its
+/// knot spans, so that a curve that winds (a helix of a thread) is not sampled below its
+/// own turns.
+fn seeds(curve: &solidcore_record::brep::Curve, [t0, t1]: [f64; 2]) -> Vec<f64> {
+    use solidcore_record::brep::Curve;
+    let mut ts: Vec<f64> = (0..=16).map(|i| t0 + (t1 - t0) * f64::from(i) / 16.0).collect();
+    if let Curve::Spline { knots, .. } | Curve::RationalSpline { knots, .. } = curve {
+        for w in knots.windows(2) {
+            let (a, b) = (w[0].max(t0), w[1].min(t1));
+            if b > a {
+                ts.extend((0..4).map(|k| a + (b - a) * f64::from(k) / 4.0));
+            }
+        }
+    }
+    ts.retain(|t| *t >= t0 && *t <= t1);
+    ts.sort_by(f64::total_cmp);
+    ts.dedup_by(|a, b| (*a - *b).abs() <= 1e-12 * (t1 - t0));
+    ts
+}
+
+/// Most spans of a fitted pcurve.
+pub const MAX_SPANS: usize = 1 << 16;
+
+/// Largest gap an edge use may leave to its face (mm), measured as Open CASCADE's
+/// `ShapeFix_Edge` measures it, by projection, before the edge's tolerance is raised to it.
+/// Writers approximate a B-spline edge on a spline face separately from the face, so the
+/// two drift apart by more than the tolerance the file states; 10 µm is a tenth of the
+/// finest tolerance grade a turned machine part is drawn to (ISO 2768-1 f, ±0.05 mm).
+pub const MAX_EDGE_GAP: f64 = 0.01;
+
+/// Largest distance (mm) of 65 points of the edge from the face, by projection.
+///
+/// # Errors
+///
+/// A point that does not project within [`MAX_EDGE_GAP`].
+fn edge_gap(eval: &SurfaceEvaluator, c: &ExactCurve, [t0, t1]: [f64; 2]) -> Result<f64, String> {
+    let ts: Vec<f64> = (0..=64).map(|i| t0 + (t1 - t0) * f64::from(i) / 64.0).collect();
+    let uvs = follow(eval, c, &ts, MAX_EDGE_GAP)?;
+    let mut gap: f64 = 0.0;
+    for (&t, uv) in ts.iter().zip(uvs) {
+        if let (Some(p), Some((q, _, _))) = (c.point(t), eval.derivs(uv[0], uv[1])) {
+            gap = gap.max(dist3(p, q));
+        }
+    }
+    Ok(gap)
+}
+
+/// The face parameters of the edge's points at `ts`, each within `accept` (mm) of its
+/// point. The edge is followed: each point is projected from the parameters of the one
+/// before it (Gauss–Newton on the squared distance), and only where that does not reach the
+/// face from the kernel's search over the whole surface. A surface that winds back on itself
+/// (a helical scroll, a thread) has a nearer-looking start on the wrong turn; following the
+/// edge stays on its own.
+///
+/// # Errors
+///
+/// A point that does not project within `accept`.
+fn follow(eval: &SurfaceEvaluator, c: &ExactCurve, ts: &[f64], accept: f64) -> Result<Vec<[f64; 2]>, String> {
+    let range = knot_range(eval);
+    let mut out: Vec<[f64; 2]> = Vec::with_capacity(ts.len());
+    for &t in ts {
+        let p = c.point(t).ok_or("no point on the edge")?;
+        let near = out.last().and_then(|&h| newton(eval, p, h, range)).filter(|uv| {
+            eval.derivs(uv[0], uv[1]).is_some_and(|(q, _, _)| dist3(p, q) <= accept)
+        });
+        let uv = match near {
+            Some(uv) => uv,
+            None => {
+                let rough = eval
+                    .project(p, accept)
+                    .ok_or_else(|| format!("{p:?} does not lie within {accept} mm of the face"))?;
+                // the kernel accepts the first parameters within `accept`; take the nearest
+                newton(eval, p, rough, range)
+                    .filter(|uv| eval.derivs(uv[0], uv[1]).is_some_and(|(q, _, _)| dist3(p, q) <= accept))
+                    .unwrap_or(rough)
+            }
+        };
+        out.push(uv);
+    }
+    Ok(out)
+}
+
+/// A spline surface's parameter range along u and v (inside its end knots), else `None`.
+fn knot_range(eval: &SurfaceEvaluator) -> Option<[[f64; 2]; 2]> {
+    let n = eval.net()?;
+    let r = |d: usize| -> Option<[f64; 2]> {
+        let k = &n.knots[d];
+        Some([*k.get(n.degree[d])?, *k.get(k.len().checked_sub(n.degree[d] + 1)?)?])
+    };
+    Some([r(0)?, r(1)?])
+}
+
+/// The parameters of the surface point nearest `p`, by Gauss–Newton from `start`, kept in
+/// the spline's knot `range` when it has one.
+fn newton(eval: &SurfaceEvaluator, p: [f64; 3], start: [f64; 2], range: Option<[[f64; 2]; 2]>) -> Option<[f64; 2]> {
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let mut uv = start;
+    for _ in 0..24 {
+        let (q, su, sv) = eval.derivs(uv[0], uv[1])?;
+        let r = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+        let (a, b, d) = (dot(su, su), dot(su, sv), dot(sv, sv));
+        let det = a * d - b * b;
+        if det.is_nan() || det.abs() <= 1e-300 {
+            return None;
+        }
+        let (gu, gv) = (dot(r, su), dot(r, sv));
+        let du = -(d * gu - b * gv) / det;
+        let dv = -(a * gv - b * gu) / det;
+        uv = [uv[0] + du, uv[1] + dv];
+        if let Some(rg) = range {
+            for k in 0..2 {
+                uv[k] = uv[k].clamp(rg[k][0], rg[k][1]);
+            }
+        }
+        if !(uv[0].is_finite() && uv[1].is_finite()) {
+            return None;
+        }
+        // a step below a nanometre along the surface
+        if (du * du * a + dv * dv * d + 2.0 * du * dv * b).abs() < 1e-18 {
+            break;
+        }
+    }
+    Some(uv)
+}
+
+fn dist3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
 /// The surface's periods along u and v: its knot range where lifting a parameter and the
@@ -260,14 +406,23 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
         .iter()
         .map(|f| format!("#{}: {}", f.item, f.message))
         .collect();
+    let placements = placements(&ex, &mut failures);
     let mut bodies = Vec::new();
     for s in read.solids {
         let size = body_size(&s.brep);
         let mesh = solidcore_tess::plan(&s.brep, &MeshTolerance::chord(options.chord), size)
             .map_err(|e| e.to_string())
-            .and_then(|(plan, _)| plan.welded().map_err(|e| e.to_string()));
+            .and_then(|(plan, stats)| {
+                plan.welded()
+                    .map(|(w, refused)| (w, refused, stats))
+                    .map_err(|e| e.to_string())
+            });
         match mesh {
-            Ok((welded, refused)) => {
+            Ok((welded, mut refused, stats)) => {
+                // faces the planner left out whole (no triangles) or only filled leniently
+                // are holes or defects in the body, as much as those the evaluation refused
+                refused.extend(stats.unmeshed);
+                refused.extend(stats.lenient);
                 let mut m = TriMesh::new();
                 m.positions = welded
                     .positions
@@ -275,8 +430,9 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
                     .map(|p| DVec3::new(p.x, p.y, p.z))
                     .collect();
                 m.triangles = welded.triangles;
-                bodies.push(Body {
+                let body = Body {
                     name: s.name,
+                    item: s.item,
                     mesh: m,
                     solid: !s.sheet,
                     left_out_faces: refused
@@ -284,7 +440,11 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
                         .map(|r| format!("face {}: {}", r.face, r.reason))
                         .collect(),
                     notes: s.notes,
-                });
+                };
+                match placements.get(&s.item) {
+                    Some(list) => bodies.extend(list.iter().map(|t| placed(&body, t))),
+                    None => bodies.push(body),
+                }
             }
             Err(e) => failures.push(format!("#{} {}: not meshed: {e}", s.item, s.name)),
         }
@@ -297,6 +457,44 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
         failures,
         callouts: crate::pmi::tolerance_callouts(&ex),
     })
+}
+
+/// A 4×4 affine matrix in the row-vector convention (`p' = p·A + t`, row 3 the translation).
+type Matrix4 = [[f64; 4]; 4];
+
+/// Every body item's placements in the file's world frame, from the product structure
+/// (ISO 10303-44 `NEXT_ASSEMBLY_USAGE_OCCURRENCE` with its
+/// `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`, ISO 10303-43 `MAPPED_ITEM`). An item the
+/// structure does not reach is left where the file has it.
+fn placements(ex: &p21::Exchange, failures: &mut Vec<String>) -> std::collections::HashMap<u64, Vec<Matrix4>> {
+    let mut out: std::collections::HashMap<u64, Vec<Matrix4>> = std::collections::HashMap::new();
+    let placed = solidcore_record::step::product::read(ex).and_then(|ps| solidcore_ops::placed_bodies(&ps));
+    match placed {
+        Ok(list) => {
+            for b in list {
+                out.entry(b.entity).or_default().push(b.transform);
+            }
+        }
+        Err(e) => failures.push(format!("product structure not applied: {e}")),
+    }
+    out
+}
+
+/// `body` moved by `t`; a mirroring placement turns its triangles so they still face out.
+fn placed(body: &Body, t: &Matrix4) -> Body {
+    let mut b = body.clone();
+    for p in &mut b.mesh.positions {
+        let q = [p.x, p.y, p.z];
+        let c = |k: usize| q[0] * t[0][k] + q[1] * t[1][k] + q[2] * t[2][k] + t[3][k];
+        *p = DVec3::new(c(0), c(1), c(2));
+    }
+    let r = |i: usize| DVec3::new(t[i][0], t[i][1], t[i][2]);
+    if r(0).cross(r(1)).dot(r(2)) < 0.0 {
+        for tri in &mut b.mesh.triangles {
+            tri.swap(1, 2);
+        }
+    }
+    b
 }
 
 /// Box diagonal of a record's vertices (mm), the size the mesher scales its limits by.

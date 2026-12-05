@@ -118,8 +118,11 @@ Two real machines anchor the machine model until the user's own lathe is describ
 
 - **Haas Desktop Lathe**: six-station drum turret indexing about an axis parallel to
   `Z`, 2.5 in chuck, about 70 × 70 mm of travel. Haas's own STEP model (not in the
-  repository) is read by IntuiCAM's reader and by Open CASCADE, solid by solid.
-  Published figures could not be read from here and are marked unverified.
+  repository) is read by IntuiCAM's reader and by Open CASCADE, solid by solid: all
+  21 solids, placed by the assembly's product structure, agree in volume and area to
+  0.5 %, centroid to 0.05 mm and box to 6 µm. The chuck body and stepped jaws in the
+  machine profile hold the model's radial projection. Published figures could not be
+  read from here and are marked unverified.
 - **ModuLathe v2** (MIT): 125 mm chuck, MT5 spindle, 136 mm cross slide, a tool block
   holding one tool, changed by hand. Its README figures are checked against its own
   FreeCAD assembly (MT5 bore Ø44.40 against DIN 228-1's 44.399; 38 mm through hole).

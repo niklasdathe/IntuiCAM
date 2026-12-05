@@ -377,9 +377,9 @@ fn the_tool_changer_limits_the_plan() {
     );
 }
 
-/// The Haas chuck placed on a bar: its jaws grip the bar's radius and reach 18 mm above
-/// it between 5 and 13.95 mm behind their face, 10.06 mm over their front 4 mm; its
-/// body reaches Ø66.55 behind that.
+/// The Haas chuck placed on a bar: its jaws grip the bar's radius and reach 10.06 mm
+/// above it over their front 4.8 mm, 18 mm to 9.8 mm back, and 25.01 mm (their base) to
+/// 25.56 mm back; its body reaches Ø66.55 from 14 to 37 mm back.
 /// Reference: closed form of the placement (z shifted to the jaw face, r shifted to the
 /// bar's radius); the outline itself is the radial projection of Haas's model
 /// (`tests/reference/SOURCE.md`).
@@ -398,6 +398,10 @@ fn the_chuck_grips_the_bar() {
     assert!(inside(z0 - 2.0, r0 + 10.0));
     assert!(!inside(z0 - 2.0, r0 + 10.2));
     assert!(!inside(z0 + 0.1, r0 + 5.0));
-    assert!(inside(z0 - 20.0, 33.2));
-    assert!(!inside(z0 - 20.0, 33.35));
+    // the jaw's base, ahead of the body's face (14 mm behind the jaw tips)
+    assert!(inside(z0 - 12.0, r0 + 24.9));
+    assert!(!inside(z0 - 12.0, r0 + 25.1));
+    // the body, behind the jaws (which end 25.56 mm back)
+    assert!(inside(z0 - 30.0, 33.2));
+    assert!(!inside(z0 - 30.0, 33.35));
 }
