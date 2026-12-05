@@ -2,8 +2,9 @@
 
 **CNC turning CAM that is as easy to use as a 3D-printing slicer.** Open a part, pick a
 material and a machine, and get a lathe program: IntuiCAM finds the spindle axis,
-chooses the bar stock, plans facing, drilling, roughing, finishing, grooving and parting
-off, checks every move in a simulation, and posts G-code for Fanuc or LinuxCNC.
+chooses the bar stock, plans facing, drilling, roughing, finishing, grooving, metric
+threads and parting off, checks every move in a simulation, and posts G-code for Fanuc
+or LinuxCNC.
 
 IntuiCAM is written in Rust. Its geometry engine is
 [solidcore](https://github.com/tangency-labs/solidcore) (STEP, B-rep, tessellation).
@@ -22,6 +23,7 @@ cargo run --release -p intuicam-app
 cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step -o part.nc
 cargo run --release -p intuicam-cli -- plan part.step --machine bench-linuxcnc --ra 0.8 \
     -o part.ngc --tool-table tool.tbl
+cargo run --release -p intuicam-cli -- plan part.step --thread M20x1.5 -o part.nc
 
 # the web app (needs `cargo install trunk`)
 cd crates/intuicam-app && trunk serve --release
@@ -65,7 +67,10 @@ working implementation, or trusted published data. Examples:
 
 - G-code is run through **LinuxCNC's own interpreter**, and every commanded position is
   compared with the plan.
-- Roughing is compared with **LinuxCNC's G71 cycle** on the same profile.
+- Roughing is compared with **LinuxCNC's G71 cycle** on the same profile, and threading
+  passes with its **G76 cycle**, move for move.
+- Threads follow **ISO 68-1, ISO 261, ISO 965-1 and DIN 13-1**: the crest is turned to
+  d + es and the passes go to the depth h3.
 - STEP import is checked against **Pappus's theorems** and against **solidcore's exact
   B-rep volumes**.
 - Material left in corners is checked against the **closed-form area** of a radius in a
