@@ -11,7 +11,7 @@
 use intuicam_geom::mesh::TriMesh;
 use intuicam_geom::DVec3;
 use intuicam_post::Dialect;
-use intuicam_project::{Job, Settings, ThreadRequest};
+use intuicam_project::{FitRequest, Job, Settings, ThreadRequest};
 use intuicam_tooling::tolerance::GeneralTolerance;
 use intuicam_tooling::{builtin_material, MachineProfile, MetricThread};
 use serde::Deserialize;
@@ -52,6 +52,10 @@ pub struct Options {
     /// External metric threads to cut, as ISO 965-1 designations separated by commas
     /// (`M20x1.5, M30`); empty: none.
     pub threads: String,
+    /// ISO 286 tolerance classes on the part's cylinders, separated by commas
+    /// (`Ø20 h6, Ø12 H7`): those cylinders are finished to the middle of their zone;
+    /// empty: none.
+    pub fits: String,
 }
 
 impl Default for Options {
@@ -67,6 +71,7 @@ impl Default for Options {
             stock_diameter: 0.0,
             mesh_tolerance: 0.01,
             threads: String::new(),
+            fits: String::new(),
         }
     }
 }
@@ -105,7 +110,8 @@ pub fn parse_options(json: &str) -> Result<Options, ExportError> {
 ///
 /// # Errors
 ///
-/// [`ExportError::Invalid`] for an unknown material, machine or tolerance class.
+/// [`ExportError::Invalid`] for an unknown material, machine or tolerance class, or a
+/// thread or fit that is not a standard designation.
 pub fn settings(options: &Options, dialect: Dialect) -> Result<Settings, ExportError> {
     let material = builtin_material(&options.material).ok_or_else(|| {
         ExportError::Invalid("material", format!("no material '{}'", options.material))
@@ -157,6 +163,19 @@ pub fn settings(options: &Options, dialect: Dialect) -> Result<Settings, ExportE
             thread,
             length: None,
         });
+    }
+    for f in options
+        .fits
+        .split(',')
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+    {
+        s.fits.push(FitRequest::parse(f).ok_or_else(|| {
+            ExportError::Invalid(
+                "fits",
+                format!("'{f}' is not a diameter and ISO 286 class such as Ø20 h6"),
+            )
+        })?);
     }
     Ok(s)
 }

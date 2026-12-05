@@ -1,0 +1,7 @@
+{
+  "entry": "fanuc",
+  "description": "A fit that is not a diameter and ISO 286 class is refused and names its field.",
+  "design": "collar_shaft.sc",
+  "params": {"fits": "Ø20 q6"},
+  "expect": {"error": "invalid_input", "message": "is not a diameter and ISO 286 class"}
+}
