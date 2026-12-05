@@ -182,3 +182,49 @@ fn project_round_trips_through_json() {
     let bare = Project::from_json(r#"{"format":1}"#).unwrap();
     assert_eq!(bare.settings, Settings::default());
 }
+
+// Reference: ISO 12100 (risk reduction comes before use) for the rule, ISO 6983-1 for
+// M00 (program stop: the operator must restart). No outside implementation to compare
+// with: a regression test of the release rule. A plan with a critical finding is not
+// posted; released on purpose it stops with M00 before its first move.
+#[test]
+fn a_critical_finding_blocks_release() {
+    use intuicam_cam::Finding;
+    use intuicam_project::release;
+    use intuicam_tooling::MachineProfile;
+
+    let mut j = job();
+    let mut p = j.plan().unwrap().clone();
+    assert_eq!(release(&p, false), Ok(()));
+    p.warnings
+        .push(Finding::critical("simulation: 1 mm² cut from the part"));
+    p.warnings
+        .push(Finding::incomplete("no drill opens the bore"));
+    match release(&p, false) {
+        Err(JobError::NotReleased(f)) => {
+            assert_eq!(f.len(), 1);
+            assert!(f[0].contains("cut from the part"));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(release(&p, true), Ok(()));
+    let machine = MachineProfile::bench_linuxcnc();
+    let text = post(&p, &machine, Dialect::LinuxCnc, &Default::default()).text;
+    let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with('(')).collect();
+    let stop = lines.iter().position(|l| *l == "M00").expect("M00");
+    let first_move = lines
+        .iter()
+        .position(|l| l.starts_with("G0") || l.starts_with("G1") || l.starts_with('X'))
+        .expect("a move");
+    assert!(stop < first_move, "{text}");
+    assert!(text.contains("(CRITICAL: simulation: 1 mm"));
+    assert!(text.contains("(INCOMPLETE: no drill opens the bore)"));
+    // the clean plan has no stop
+    let clean = post(
+        j.plan().unwrap(),
+        &machine,
+        Dialect::LinuxCnc,
+        &Default::default(),
+    );
+    assert!(!clean.text.lines().any(|l| l == "M00"));
+}

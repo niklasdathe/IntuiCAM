@@ -147,7 +147,7 @@ fn workflow(input: Input, tools: &str) -> (Outcome, Vec<String>) {
         }
         Err(e) => return (Outcome::Refused(e.to_string()), problems),
     }
-    warnings.extend(plan.warnings);
+    warnings.extend(plan.warnings.iter().map(ToString::to_string));
     (Outcome::Planned(warnings), problems)
 }
 

@@ -511,16 +511,29 @@ impl IntuiCamApp {
                 "Simulation: gouge {:.1e} mm², material left {:.3} mm²",
                 v.gouge_area, v.leftover_area
             ));
-            for w in part_warnings.iter().chain(&plan.warnings) {
+            for w in &part_warnings {
                 ui.colored_label(warn, w);
+            }
+            for f in &plan.warnings {
+                let colour = if f.is_critical() {
+                    egui::Color32::from_rgb(200, 30, 30)
+                } else {
+                    warn
+                };
+                ui.colored_label(colour, format!("{}: {f}", f.severity.label()));
             }
         });
     }
 
     fn export(&mut self) {
         let name = self.job.part_name().to_string();
-        let Ok(program) = self.job.program() else {
-            return;
+        let program = match self.job.program() {
+            Ok(p) => p,
+            Err(e) => {
+                // a program the simulation found unsafe is not written
+                self.message = Some((format!("Not exported: {e}"), true));
+                return;
+            }
         };
         let ext = match program.dialect {
             Dialect::Fanuc => "nc",

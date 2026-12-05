@@ -102,6 +102,10 @@ struct PlanArgs {
     /// Write the plan as JSON here.
     #[arg(long)]
     json: Option<PathBuf>,
+    /// Write the program even when the simulation finds a gouge or a collision. It
+    /// then names the problems in its header and stops with M00 before its first move.
+    #[arg(long)]
+    release_unverified: bool,
 }
 
 fn main() -> ExitCode {
@@ -214,6 +218,7 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
         s.analysis.stock.diameter = Some(d);
     }
     s.post.linuxcnc_g76 |= a.g76;
+    s.release_unverified = a.release_unverified;
     if let Some(t) = a.arc_tolerance {
         if !(t >= 0.0 && t.is_finite()) {
             return Err(format!("--arc-tolerance: {t} is not a length of 0 or more"));
@@ -287,7 +292,7 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
     }
     println!("cycle time {:.0} s", p.cycle_time_s);
     for w in &p.warnings {
-        println!("warning   {w}");
+        println!("{:<10} {w}", w.severity.label().to_lowercase());
     }
 
     let program = job.program().map_err(|e| e.to_string())?.clone();
