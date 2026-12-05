@@ -56,3 +56,22 @@ guessing. Where no standard exists, say so.
 - Profiles are `(z, r)` polylines; G-code `X` is a diameter.
 - Tool angles per ISO 3002-1 (κr, εr, κr', rε), named after ISO 13399 symbols
   (`KAPR`, `EPSR`, `RE`).
+
+## Working agreements (for every session)
+
+- **Pure Rust in every shipped build**: no Open CASCADE or other C++ kernel in the
+  app, CLI, plugin or web bundle. Open CASCADE may be used offline as a reference only.
+- **Licensed standards**: copies of ISO/DIN texts the owner provides are for checking
+  values only. Never commit the PDFs, their text or their tables; values transcribed
+  into code, with the clause cited, are fine.
+- **Third-party models and photos stay out of the repository**: the Haas Desktop
+  Lathe STEP model (tests read it from `INTUICAM_HAAS_STEP` and skip without it) and
+  the seller's photo of the Paulimot set (only the numbers measured on it are in
+  `tests/reference/tooling/`).
+- **GPL implementations** (LinuxCNC) are compared by output only, never copied.
+- **Commits** are authored as the repository owner, with no assistant names,
+  `Co-Authored-By` or session trailers in messages. No pull request unless asked.
+  Never force-push or rewrite pushed history without the owner's go-ahead.
+- Build component by component; verify each against its reference before the next;
+  commit and push at each verified step. Show visual results as rendered images.
+- Open work and its order: `docs/roadmap.md` (Status and Backlog).
