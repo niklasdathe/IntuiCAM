@@ -10,6 +10,8 @@ use crate::material::{IsoGroup, Material};
 use crate::tool::{Tool, ToolKind};
 use serde::{Deserialize, Serialize};
 
+use crate::tolerance::GeneralTolerance;
+
 /// Kind of cut, which selects the reference data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum OperationClass {
@@ -32,18 +34,31 @@ pub enum OperationClass {
 /// What the finished surface must achieve.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Quality {
-    /// Target arithmetic mean roughness Ra (µm).
+    /// Target arithmetic mean roughness Ra (µm, ISO 21920-2); 1.6 = N7 (ISO 1302).
     pub roughness_ra_um: f64,
-    /// Dimensional tolerance (mm, ±).
-    pub tolerance_mm: f64,
+    /// General tolerance class (ISO 2768-1) for dimensions without their own tolerance.
+    pub general_tolerance: GeneralTolerance,
+    /// A tighter tolerance (mm, ±) applying to every finished dimension, if any.
+    pub tolerance_mm: Option<f64>,
 }
 
 impl Default for Quality {
+    /// Ra 1.6 µm (N7) and ISO 2768-m: the most common drawing defaults.
     fn default() -> Self {
         Self {
             roughness_ra_um: 1.6,
-            tolerance_mm: 0.02,
+            general_tolerance: GeneralTolerance::Medium,
+            tolerance_mm: None,
         }
+    }
+}
+
+impl Quality {
+    /// The tolerance (mm, ±) a dimension of size `nominal` must hold.
+    #[must_use]
+    pub fn tolerance_at(&self, nominal: f64) -> f64 {
+        let general = self.general_tolerance.linear(nominal).unwrap_or(0.1);
+        self.tolerance_mm.map_or(general, |t| t.min(general))
     }
 }
 
@@ -188,15 +203,16 @@ pub fn recommend(req: &CuttingRequest<'_>) -> CuttingData {
             let f_ra = feed_for_ra(req.quality.roughness_ra_um, nose);
             feed = f_ra.clamp(0.03, base.feed.max(0.05));
             // a tight tolerance wants a light, predictable finishing cut
-            if req.quality.tolerance_mm < 0.01 {
+            if req.quality.tolerance_at(req.diameter) < 0.01 {
                 ap = ap.min(0.2);
             }
         }
         (ToolKind::Turning { .. }, OperationClass::Roughing | OperationClass::Facing) => {
             // the chip must not exceed about 2/3 of the active edge
             if let Some(g) = &geom {
-                ap = ap
-                    .min(g.edge_length * 0.6 * g.lead_angle_deg.to_radians().sin().abs().max(0.3));
+                ap = ap.min(
+                    g.edge_length * 0.6 * g.entering_angle_deg.to_radians().sin().abs().max(0.3),
+                );
             }
             // and the feed should stay below about 2/3 of the nose radius... or more for roughing
             feed = feed.min((nose * 0.5).max(0.1)).max(0.08);
@@ -206,10 +222,10 @@ pub fn recommend(req: &CuttingRequest<'_>) -> CuttingData {
     let max_rpm = req.machine.max_rpm;
     let rpm_at_d = req.machine.rpm_for(vc, req.diameter);
     let effective_vc = std::f64::consts::PI * req.diameter * rpm_at_d / 1000.0;
-    // entering angle κr = 180° − lead (plunging tools cut with their full width: 90°)
+    // entering angle κr (plunging tools cut with their full width: 90°)
     let kappa = geom
         .as_ref()
-        .map_or(90.0, |g| (180.0 - g.lead_angle_deg).clamp(1.0, 179.0));
+        .map_or(90.0, |g| g.entering_angle_deg.clamp(1.0, 179.0));
     let power = |ap: f64, feed: f64| -> f64 {
         let kc = req
             .material
@@ -302,7 +318,7 @@ mod tests {
                 &mc,
                 Quality {
                     roughness_ra_um: ra,
-                    tolerance_mm: 0.02,
+                    ..Quality::default()
                 },
             ));
             assert!(d.expected_ra_um.unwrap() <= ra + 1e-9, "Ra {ra}: {d:?}");

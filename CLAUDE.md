@@ -9,7 +9,7 @@ author's own expectations is not enough.
 Acceptable references, in order of preference:
 
 1. **Standards** — ISO 1832 (insert codes), ISO 5608 (holder codes),
-   ISO 513 (material groups), ISO 4287/4288 (roughness), ISO 6983 (G-code),
+   ISO 513 (material groups), ISO 21920 (roughness), ISO 6983 (G-code),
    ISO 14649-12 (turning features and workingsteps), ISO 10303 (STEP test files).
 2. **Closed-form / analytic results** — e.g. Pappus volume of a revolved
    section, the kinematic roughness `Ra = f²/(32·r)`, exact intersections.
@@ -30,6 +30,15 @@ How to apply it:
 - Reference data files live under `tests/reference/` with a `SOURCE.md`
   that records where each file came from and its licence.
 
+## Rule 2: follow official standards wherever possible
+
+Use ISO, EN and DIN standards for design, naming, symbols, coordinate
+conventions, data tables and file formats, not only in tests. Before inventing
+a convention, look up the governing standard (map in `docs/standards.md`) and
+use its terms; cite standard and clause in the doc comment. Where a standard is
+paywalled and its values cannot be checked, mark them **unverified** instead of
+guessing. Where no standard exists, say so.
+
 ## Architecture
 
 - `intuicam-geom`, `-tooling`, `-analysis`, `-cam`, `-post`, `-project` form a
@@ -41,6 +50,9 @@ How to apply it:
 
 ## Lathe conventions
 
-- `z` along the spindle, from the chuck towards the tailstock; work zero on
-  the front face, so the part lies in `z ∈ [-L, 0]`.
+- Axes per ISO 841 / DIN 66217: `Z` along the spindle, positive away from the
+  workpiece (towards the tailstock); `X` radial, positive away from the axis.
+  Work zero on the finished front face, so the part lies in `z ∈ [-L, 0]`.
 - Profiles are `(z, r)` polylines; G-code `X` is a diameter.
+- Tool angles per ISO 3002-1 (κr, εr, κr', rε), named after ISO 13399 symbols
+  (`KAPR`, `EPSR`, `RE`).

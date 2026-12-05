@@ -253,8 +253,9 @@ pub struct HolderSpec {
     pub code: String,
     /// Insert shape the holder takes.
     pub insert_shape: InsertShape,
-    /// Approach (entering) angle κr in degrees.
-    pub approach_deg: f64,
+    /// Tool cutting edge angle κr (ISO 3002-1; `KAPR` in ISO 13399), degrees, set by
+    /// the holder style letter (ISO 5608).
+    pub entering_angle_deg: f64,
     /// Hand.
     pub hand: Hand,
     /// Shank height x width (mm), when given.
@@ -275,7 +276,7 @@ impl HolderSpec {
         }
         let insert_shape =
             InsertShape::from_char(c[1]).ok_or_else(|| invalid(code, "unknown insert shape"))?;
-        let approach_deg = match c[2] {
+        let entering_angle_deg = match c[2] {
             'A' | 'C' | 'F' | 'G' => 90.0,
             'B' | 'K' | 'R' => 75.0,
             'D' | 'S' => 45.0,
@@ -305,7 +306,7 @@ impl HolderSpec {
         Ok(Self {
             code: norm,
             insert_shape,
-            approach_deg,
+            entering_angle_deg,
             hand,
             shank,
         })
@@ -351,10 +352,15 @@ mod tests {
     fn holder() {
         let h = HolderSpec::parse("PCLNR 2525M12").unwrap();
         assert_eq!(h.insert_shape, InsertShape::C);
-        assert!((h.approach_deg - 95.0).abs() < 1e-9);
+        assert!((h.entering_angle_deg - 95.0).abs() < 1e-9);
         assert_eq!(h.hand, Hand::Right);
         assert_eq!(h.shank, Some((25.0, 25.0)));
-        assert!(HolderSpec::parse("SVJBR 2020K16").unwrap().approach_deg > 92.0);
+        assert!(
+            HolderSpec::parse("SVJBR 2020K16")
+                .unwrap()
+                .entering_angle_deg
+                > 92.0
+        );
     }
 
     #[test]
