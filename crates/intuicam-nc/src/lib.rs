@@ -16,9 +16,13 @@
 pub mod check;
 pub mod limits;
 pub mod read;
+pub mod timing;
 
 pub use check::{check, CheckReport, ToolTableEntry};
 pub use limits::{
     arc_bounds, check_limits, tool_envelopes, LimitsReport, MachineSetup, ToolEnvelope, ToolOffset,
 };
 pub use read::{read, Dialect, Motion, MotionKind, NcProgram, ReadError};
+pub use timing::{
+    css_linear_time, estimate_cycle_time, trapezoidal_time, CycleTimeReport, SegmentTiming,
+};

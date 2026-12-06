@@ -21,7 +21,7 @@ use intuicam_analysis::{analyze, AnalysisOptions};
 use intuicam_cam::samples::{collar_shaft_mesh, threaded_sleeve_mesh};
 use intuicam_cam::{plan, OperationKind, Plan, PlanRequest, ThreadRequest};
 use intuicam_geom::{mesh::revolve, Frame, Zr};
-use intuicam_nc::{check_limits, read, Dialect, MachineSetup, ToolOffset};
+use intuicam_nc::{check_limits, estimate_cycle_time, read, Dialect, MachineSetup, ToolOffset};
 use intuicam_post::{post, Dialect as PostDialect, PostOptions};
 use intuicam_tooling::{
     builtin_material, generate_sim_ini, LinuxCncIni, MachineProfile, MetricThread, Quality,
@@ -61,6 +61,12 @@ struct IniJson {
     z_min_mm: Option<f64>,
     z_max_mm: Option<f64>,
     traj_max_vel_mm_min: Option<f64>,
+    #[serde(default)]
+    x_max_accel_mm_s2: Option<f64>,
+    #[serde(default)]
+    z_max_accel_mm_s2: Option<f64>,
+    #[serde(default)]
+    traj_max_accel_mm_s2: Option<f64>,
     max_rpm: Option<f64>,
     tool_change_position_zr_mm: Option<[f64; 2]>,
 }
@@ -78,6 +84,13 @@ struct SimResult {
     observed_x_max_mm: Option<f64>,
     observed_z_min_mm: Option<f64>,
     observed_z_max_mm: Option<f64>,
+    #[serde(default)]
+    motion_elapsed_s: Option<f64>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    program_elapsed_s: Option<f64>,
+    #[serde(default)]
+    peak_vel_mm_s: Option<f64>,
 }
 
 fn read_ini_with_inivar(lcnc: &Path, ini_path: &Path) -> IniJson {
@@ -303,6 +316,33 @@ fn inivar_agrees_with_rust_ini_reader() {
                 "{}: tool_change_position mismatch {other:?}",
                 path.display()
             ),
+        }
+        if let (Some(dyn_lim), Some(ax), Some(az)) = (
+            profile.dynamics,
+            ref_json.x_max_accel_mm_s2,
+            ref_json.z_max_accel_mm_s2,
+        ) {
+            assert!(
+                (dyn_lim.x_max_accel_mm_s2 - ax).abs() < 1e-4,
+                "{}: x_max_accel",
+                path.display()
+            );
+            assert!(
+                (dyn_lim.z_max_accel_mm_s2 - az).abs() < 1e-4,
+                "{}: z_max_accel",
+                path.display()
+            );
+            assert_eq!(
+                dyn_lim.traj_max_accel_mm_s2.is_some(),
+                ref_json.traj_max_accel_mm_s2.is_some(),
+                "{}: traj_max_accel presence",
+                path.display()
+            );
+            if let (Some(a), Some(b)) =
+                (dyn_lim.traj_max_accel_mm_s2, ref_json.traj_max_accel_mm_s2)
+            {
+                assert!((a - b).abs() < 1e-4, "{}", path.display());
+            }
         }
     }
 }
@@ -630,4 +670,125 @@ M2
             );
         }
     }
+}
+
+// Reference: live LinuxCNC `motmod` trajectory planner (trapezoidal / triangular
+// reversals, G2 circular arc, and G96 constant surface speed across spindle RPM clamp).
+#[test]
+fn dynamic_cycle_time_matches_live_linuxcnc_trajectory_planner() {
+    let Some(lcnc) = linuxcnc_dir() else {
+        eprintln!("skipped live trajectory timing test: set LINUXCNC_DIR");
+        return;
+    };
+    let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ini_path = repo_root().join("sim/linuxcnc/bench-linuxcnc.ini");
+    let ini = LinuxCncIni::parse(&std::fs::read_to_string(&ini_path).unwrap()).unwrap();
+    let mut machine = ini.to_machine_profile("bench-linuxcnc", None).unwrap();
+    machine.tool_change_time = 0.0;
+
+    let tbl = "T1 P1 D0.4 Q9\n";
+    let g54 = Zr::new(0.0, 0.0);
+
+    // Case 1: 10 short 4 mm reversals (below crit distance v^2/a = 5 mm): triangular accel
+    // dominates (~1.789 s at 44.72 mm/s vs unaccelerated 0.80 s at 50 mm/s).
+    let mut tri_moves = String::from("G21 G18 G90 G7 G95\nT1 M6 G43\nG0 X0.0 Z0.0\n");
+    for _ in 0..5 {
+        tri_moves.push_str("G0 Z-4.0\nG0 Z0.0\n");
+    }
+    tri_moves.push_str("M2\n");
+
+    let tri_prog = read(&tri_moves, Dialect::LinuxCnc).unwrap();
+    let tri_est = estimate_cycle_time(&tri_prog, &machine);
+    assert!(tri_est.segments.iter().all(|s| s.triangular));
+    let tri_sim = run_virtual_sim(&lcnc, &ini_path, &tri_moves, Some(tbl), g54, 1.0);
+    assert!(tri_sim.ok, "triangular timing failed: {tri_sim:?}");
+    let tri_obs = tri_sim.motion_elapsed_s.expect("motion_elapsed_s");
+    let tri_peak = tri_sim.peak_vel_mm_s.expect("peak_vel_mm_s");
+    eprintln!(
+        "timing triangular: est={:.3}s peak={:.2}mm/s | lcnc obs={:.3}s peak={:.2}mm/s",
+        tri_est.motion_s, tri_est.peak_vel_mm_s, tri_obs, tri_peak
+    );
+    let tri_tol = (0.12 * tri_est.motion_s).max(0.20);
+    assert!(
+        (tri_obs - tri_est.motion_s).abs() <= tri_tol,
+        "triangular mismatch: est={:.3}s vs obs={:.3}s (tol={:.3}s)",
+        tri_est.motion_s,
+        tri_obs,
+        tri_tol
+    );
+    assert!(
+        tri_obs > 1.3,
+        "expected accel-dominated time >1.3s, got {tri_obs}"
+    );
+    assert!(
+        tri_peak < 49.0,
+        "expected peak below 50 mm/s on 4 mm move, got {tri_peak}"
+    );
+
+    // Case 2: Trapezoidal rapid (100 mm) + linear feed (30 mm @ F600) + G2 semicircle
+    // arc (R = 10 mm @ F1200).
+    let mix_ngc = "\
+G21 G18 G90 G7 G94
+T1 M6 G43
+M3 S1000
+G0 X0.0 Z0.0
+G0 Z-100.0
+G1 Z-70.0 F600
+G2 X0.0 Z-50.0 I0.0 K10.0 F1200
+M5
+M2
+";
+    let mix_prog = read(mix_ngc, Dialect::LinuxCnc).unwrap();
+    let mix_est = estimate_cycle_time(&mix_prog, &machine);
+    let mix_sim = run_virtual_sim(&lcnc, &ini_path, mix_ngc, Some(tbl), g54, 1.0);
+    assert!(mix_sim.ok, "trapezoidal mix failed: {mix_sim:?}");
+    let mix_obs = mix_sim.motion_elapsed_s.expect("motion_elapsed_s");
+    let mix_peak = mix_sim.peak_vel_mm_s.expect("peak_vel_mm_s");
+    eprintln!(
+        "timing trap+arc: est={:.3}s peak={:.2}mm/s | lcnc obs={:.3}s peak={:.2}mm/s",
+        mix_est.motion_s, mix_est.peak_vel_mm_s, mix_obs, mix_peak
+    );
+    let mix_tol = (0.08 * mix_est.motion_s).max(0.25);
+    assert!(
+        (mix_obs - mix_est.motion_s).abs() <= mix_tol,
+        "trap+arc mismatch: est={:.3}s vs obs={:.3}s (tol={:.3}s)",
+        mix_est.motion_s,
+        mix_obs,
+        mix_tol
+    );
+    assert!(
+        (mix_peak - mix_est.peak_vel_mm_s).abs() <= 2.5,
+        "peak mismatch: est={:.2} vs obs={:.2}",
+        mix_est.peak_vel_mm_s,
+        mix_peak
+    );
+
+    // Case 3: CSS (G96) facing across spindle clamp (r = 20 -> 2 mm, crossing r_clamp = 9.549 mm).
+    let css_ngc = "\
+G21 G18 G90 G7 G95
+T1 M6 G43
+G0 X0.0 Z0.0
+G0 X40.0 Z0.0
+G96 D2500 S150 M3
+G1 X4.0 F0.2
+M5
+M2
+";
+    let css_prog = read(css_ngc, Dialect::LinuxCnc).unwrap();
+    let css_est = estimate_cycle_time(&css_prog, &machine);
+    let css_sim = run_virtual_sim(&lcnc, &ini_path, css_ngc, Some(tbl), g54, 1.0);
+    assert!(css_sim.ok, "css timing failed: {css_sim:?}");
+    let css_obs = css_sim.motion_elapsed_s.expect("motion_elapsed_s");
+    eprintln!(
+        "timing css facing: est={:.3}s | lcnc obs={:.3}s",
+        css_est.motion_s, css_obs
+    );
+    let css_tol = (0.10 * css_est.motion_s).max(0.25);
+    assert!(
+        (css_obs - css_est.motion_s).abs() <= css_tol,
+        "css mismatch: est={:.3}s vs obs={:.3}s (tol={:.3}s)",
+        css_est.motion_s,
+        css_obs,
+        css_tol
+    );
 }

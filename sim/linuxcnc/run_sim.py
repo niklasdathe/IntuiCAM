@@ -239,6 +239,9 @@ def run_outer(args: argparse.Namespace) -> int:
                 "observed_x_max_mm": None,
                 "observed_z_min_mm": None,
                 "observed_z_max_mm": None,
+                "motion_elapsed_s": None,
+                "program_elapsed_s": None,
+                "peak_vel_mm_s": None,
                 "linuxcnc_returncode": lcnc_rc,
             }
 
@@ -295,6 +298,10 @@ def run_driver(cfg_path: str) -> int:
     x_max = float("-inf")
     z_min = float("inf")
     z_max = float("-inf")
+    motion_start_t: float | None = None
+    motion_end_t: float | None = None
+    program_elapsed_s: float | None = None
+    peak_vel_mm_s = 0.0
 
     s = linuxcnc.stat()
     c = linuxcnc.command()
@@ -324,8 +331,8 @@ def run_driver(cfg_path: str) -> int:
 
     drain_errors(e, errors, linuxcnc)
 
-    def record_sample() -> None:
-        nonlocal x_min, x_max, z_min, z_max
+    def record_sample(track_motion: bool = False) -> None:
+        nonlocal x_min, x_max, z_min, z_max, motion_start_t, motion_end_t, peak_vel_mm_s
         pos = s.actual_position
         x_mm = pos[0] * unit_mm
         z_mm = pos[2] * unit_mm
@@ -337,6 +344,15 @@ def run_driver(cfg_path: str) -> int:
         if t > 0 and (not tools_seen or tools_seen[-1] != t):
             if t not in tools_seen:
                 tools_seen.append(t)
+        if track_motion:
+            vel_mm_s = float(s.current_vel) * unit_mm
+            if vel_mm_s > peak_vel_mm_s:
+                peak_vel_mm_s = vel_mm_s
+            if vel_mm_s > 1e-3:
+                now = time.monotonic()
+                if motion_start_t is None:
+                    motion_start_t = now
+                motion_end_t = now
 
     try:
         c.state(linuxcnc.STATE_ESTOP_RESET)
@@ -390,13 +406,14 @@ def run_driver(cfg_path: str) -> int:
             c.auto(linuxcnc.AUTO_RUN, 0)
             saw_active = False
             was_paused = False
+            poll_dt = 0.002 if feed_override <= 1.5 else 0.01
             start_t = time.monotonic()
             deadline = start_t + timeout
 
             while True:
                 s.poll()
                 drain_errors(e, errors, linuxcnc)
-                record_sample()
+                record_sample(track_motion=True)
 
                 paused = bool(s.paused or s.interp_state == linuxcnc.INTERP_PAUSED)
                 if paused and not was_paused:
@@ -415,10 +432,11 @@ def run_driver(cfg_path: str) -> int:
                 if errors and s.interp_state == linuxcnc.INTERP_IDLE:
                     break
                 if saw_active and s.interp_state == linuxcnc.INTERP_IDLE and not paused and s.queue == 0:
+                    program_elapsed_s = time.monotonic() - start_t
                     time.sleep(0.05)
                     s.poll()
                     drain_errors(e, errors, linuxcnc)
-                    record_sample()
+                    record_sample(track_motion=True)
                     break
                 if not saw_active and (time.monotonic() - start_t) > 1.0 and s.interp_state == linuxcnc.INTERP_IDLE:
                     break
@@ -427,7 +445,7 @@ def run_driver(cfg_path: str) -> int:
                     errors.append(f"simulation timed out after {timeout:.1f}s")
                     c.abort()
                     break
-                time.sleep(0.01)
+                time.sleep(poll_dt)
 
     except Exception as exc:  # noqa: BLE001
         errors.append(f"driver exception: {exc}")
@@ -437,6 +455,11 @@ def run_driver(cfg_path: str) -> int:
         (x_min, x_max, z_min, z_max)
         if x_min != float("inf") and z_min != float("inf")
         else None
+    )
+    motion_elapsed_s = (
+        None
+        if motion_start_t is None or motion_end_t is None
+        else max(0.0, motion_end_t - motion_start_t)
     )
     ok = (len(errors) == 0) and (not timed_out)
     write_result(
@@ -448,6 +471,9 @@ def run_driver(cfg_path: str) -> int:
         tools_seen=tools_seen,
         g54_offset_mm=g54_offset_mm,
         bounds=bounds,
+        motion_elapsed_s=motion_elapsed_s,
+        program_elapsed_s=program_elapsed_s,
+        peak_vel_mm_s=peak_vel_mm_s if motion_start_t is not None else None,
     )
     return 0
 
@@ -462,6 +488,9 @@ def write_result(
     tools_seen: list[int],
     g54_offset_mm: list[float] | None,
     bounds: tuple[float, float, float, float] | None,
+    motion_elapsed_s: float | None = None,
+    program_elapsed_s: float | None = None,
+    peak_vel_mm_s: float | None = None,
 ) -> None:
     payload = {
         "ok": ok,
@@ -475,6 +504,9 @@ def write_result(
         "observed_x_max_mm": None if bounds is None else bounds[1],
         "observed_z_min_mm": None if bounds is None else bounds[2],
         "observed_z_max_mm": None if bounds is None else bounds[3],
+        "motion_elapsed_s": motion_elapsed_s,
+        "program_elapsed_s": program_elapsed_s,
+        "peak_vel_mm_s": peak_vel_mm_s,
     }
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, indent=2)
