@@ -2,7 +2,11 @@
 
 **CNC turning CAM that is as easy to use as a 3D-printing slicer.**
 
-Open a part, pick a material and a machine, and get a lathe program you can trust.
+Open a part, pick a material and a machine, and generate a lathe program — experimental preview, always verify before machining.
+
+**[Try IntuiCAM in your browser](https://niklasdathe.github.io/IntuiCAM/)** (WebAssembly, runs locally in your browser — nothing is uploaded).
+
+> **Experimental software — read the [Safety and Disclaimer](#safety-and-disclaimer) before use.** Do not run generated G-code on a physical CNC machine without independent simulation, dry-run verification, and operator supervision.
 
 ## Vision
 
@@ -15,10 +19,12 @@ Three principles guide it:
 
 - **Correct by reference.** Every result is checked against an outside authority: an
   ISO standard, a closed-form result, a known working implementation such as
-  LinuxCNC, or trusted published data. A program with a known gouge or collision is
-  never released.
-- **Machine-aware.** The plan knows the real machine: travel, chuck, turret, tool
-  holders, spindle power, so the program that leaves IntuiCAM runs on the lathe.
+  LinuxCNC, or trusted published data. The release gate is designed to block programs
+  with detected gouges or collisions, though software checks are a design aid and never
+  replace operator verification.
+- **Machine-aware.** The plan models the real machine — travel, chuck, turret, tool
+  holders, spindle power — aiming to catch machine-limit issues before a program
+  reaches the lathe.
 - **Closed loop.** In the long run IntuiCAM connects to the machine: it probes, measures,
   compares prediction with reality, and learns from every part, while the controller
   stays in charge of safety.
@@ -46,6 +52,8 @@ reader and simulated again: 200 motions, no problems. The cycle time is 76 s.
 ![G-code view: read back and simulated, no problems](docs/images/gcode-verified.png)
 
 ## Use it
+
+Try the hosted web preview directly in your browser at **[niklasdathe.github.io/IntuiCAM](https://niklasdathe.github.io/IntuiCAM/)**, or build and run locally:
 
 ```bash
 cargo run --release -p intuicam-app                                          # desktop app
@@ -99,6 +107,34 @@ lathe** for end-to-end testing.
 [`docs/standards.md`](docs/standards.md) — the standards IntuiCAM follows ·
 [`docs/references.md`](docs/references.md) — every test reference and its status
 
+## Safety and Disclaimer
+
+IntuiCAM is **experimental, pre-release software** provided strictly **"AS IS"**,
+without warranty of any kind, express or implied, including but not limited to
+warranties of merchantability, fitness for a particular purpose, accuracy, or
+non-infringement.
+
+CNC turning and metal cutting involve serious hazards, including high-speed rotating
+machinery, sharp cutting tools, flying chips, tool breakage, machine crashes, severe
+personal injury, death, and equipment or property damage. Built-in simulation,
+readback, and clearance checks are simplified geometric/kinematic models and cannot
+guarantee safe or collision-free machining. Note in particular that **Fanuc post-processor
+output has not yet been verified against a real Fanuc control**.
+
+Before running any generated G-code on a physical machine, the operator assumes sole
+responsibility for independently verifying:
+
+- All toolpaths, clearances (chuck, jaws, tailstock, turret indexing), and machine travel limits
+- Tool geometry, nose radii, tool orientations, and controller tool-table offsets
+- Workpiece setup and work zero (`Z0` on the finished front face, `X` in diameter mode)
+- Spindle speed clamps, cutting speeds, feeds, and controller G-code dialect compatibility
+- External simulation and an air-cut / dry-run in **single-block mode** with feed hold and E-stop ready
+
+To the fullest extent permitted by applicable law, the authors and contributors shall
+not be liable for any direct, indirect, incidental, special, exemplary, or consequential
+damages, machine or property damage, or personal injury arising out of or in connection
+with the use of this software or any G-code it produces.
+
 ## Licence
 
-Not settled yet. The crate manifests declare `MIT OR Apache-2.0`.
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.

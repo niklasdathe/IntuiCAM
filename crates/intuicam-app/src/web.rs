@@ -21,8 +21,20 @@ pub fn start() {
                 Box::new(|cc| Ok(Box::new(crate::app::IntuiCamApp::new(cc)))),
             )
             .await;
-        if let Err(e) = result {
-            log::error!("IntuiCAM failed to start: {e:?}");
+        match result {
+            Ok(()) => {
+                if let Some(el) = document.get_element_by_id("loading") {
+                    el.remove();
+                }
+            }
+            Err(e) => {
+                log::error!("IntuiCAM failed to start: {e:?}");
+                if let Some(el) = document.get_element_by_id("loading") {
+                    el.set_text_content(Some(&format!(
+                        "IntuiCAM failed to start (WebGPU or WebGL2 is required): {e:?}"
+                    )));
+                }
+            }
         }
     });
 }
