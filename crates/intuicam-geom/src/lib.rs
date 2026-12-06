@@ -14,12 +14,14 @@
 
 pub mod aabb;
 pub mod arc_fit;
+pub mod distance;
 pub mod frame;
 pub mod lathe;
 pub mod mesh;
 pub mod stl;
 
 pub use aabb::Aabb;
+pub use distance::{mesh_distance_at, mesh_mesh_distance, MeshDistanceResult};
 pub use frame::Frame;
 pub use glam::{DMat3, DMat4, DQuat, DVec2, DVec3};
 pub use lathe::{Zr, ZrPolyline};
