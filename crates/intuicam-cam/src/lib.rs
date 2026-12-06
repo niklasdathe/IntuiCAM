@@ -10,6 +10,7 @@ pub mod config;
 pub mod dimension;
 pub mod finding;
 pub mod fit;
+pub mod multi_setup;
 pub mod ops;
 pub mod path;
 pub mod plan;
@@ -17,6 +18,7 @@ pub mod render;
 pub mod samples;
 pub mod shape;
 pub mod simulate;
+pub mod stepnc;
 pub mod thread;
 pub mod workpiece;
 
@@ -26,6 +28,14 @@ pub use dimension::{
 };
 pub use finding::{Finding, Severity};
 pub use fit::FitRequest;
+pub use multi_setup::{
+    needs_second_setup, plan_multi_setup, AxialDatum, DatumTransfer, MultiSetupOptions,
+    MultiSetupPlan, SetupPlan, SetupStrategy, WorkOffset,
+};
 pub use path::{Move, MoveKind, Spindle, Toolpath};
-pub use plan::{plan, Operation, OperationKind, Plan, PlanError, PlanRequest};
+pub use plan::{
+    plan, plan_setup, workholding_findings, Operation, OperationKind, Plan, PlanError, PlanRequest,
+    SetupPlanOptions,
+};
+pub use stepnc::{StepNcProject, StepNcRawpiece, StepNcSetup, StepNcTechnology, StepNcWorkingstep};
 pub use thread::{ThreadCycle, ThreadRequest};
