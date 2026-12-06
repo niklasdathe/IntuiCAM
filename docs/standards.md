@@ -18,6 +18,8 @@ Which standard governs which part of IntuiCAM. ✔ = followed in code, ○ = pla
 | Surface texture | ISO 21920-1/-2 (Ra), ISO 1302 N-grades | `tolerance.rs`, `Quality` | ✔ |
 | Turning features, workingsteps | ISO 14649-12 (STEP-NC) | `intuicam-analysis::features`, planner | ✔ names; ○ workingsteps |
 | Turning tools in STEP-NC | ISO 14649-121 | tool library export | ○ |
+| Edges of undefined shape (edge breaks) | ISO 13715:2019 | `intuicam-analysis::edges`, default `−0.1 / −0.3` (0.2 mm break) on every sharp edge | ✔ applied; ○ values unverified against the standard's text |
+| Chamfer dimensioning (`0.5 × 45°`) | ISO 129-1 | `ChamferRequest::designation`; `C0.5` input as in JIS B 0001 | ✔ notation |
 | Undercuts | DIN 509 (forms E, F) | feature recognition | ○ |
 | Thread run-outs / undercuts | DIN 76-1 | feature recognition, threading | ○ |
 | Metric threads | ISO 68-1 (profile), DIN 13-1 (h3, d3), ISO 261 (pitches), ISO 965-1 (designation, g/G/h/H deviations) | `intuicam-tooling::thread` | ✔ profile; ○ ISO 261 and ISO 965-1 values unverified against the standards; ○ tolerance grades (Td2, TD2) |

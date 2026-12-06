@@ -1930,6 +1930,7 @@ dependencies = [
  "clap",
  "intuicam-analysis",
  "intuicam-cam",
+ "intuicam-geom",
  "intuicam-io",
  "intuicam-post",
  "intuicam-project",

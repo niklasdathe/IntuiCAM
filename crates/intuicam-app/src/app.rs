@@ -1,14 +1,18 @@
 //! The window: settings on the left, the part and the plan in the middle, operations on
 //! the right. Every change re-plans what it affects (`intuicam_project::Job`), as a
-//! slicer re-slices.
+//! slicer re-slices. In the Part view the user picks faces and edges of the part to
+//! thread or chamfer them ([`crate::select`]).
 
 use std::sync::{Arc, Mutex};
 
 use egui::{Color32, RichText, Ui};
+use intuicam_analysis::edges::{cone_corner, EdgeAction};
 use intuicam_analysis::features::Side;
-use intuicam_analysis::FeatureKind;
+use intuicam_analysis::{FeatureKind, LatheSetup, PartAnalysis};
 use intuicam_cam::{FitRequest, ThreadRequest};
+use intuicam_geom::lathe::Zr;
 use intuicam_post::{Dialect, PostOptions};
+use intuicam_project::ChamferRequest;
 use intuicam_project::{Job, Project, Settings};
 use intuicam_tooling::fits::{
     ToleranceClass, FIRST_CHOICE_HOLES, FIRST_CHOICE_SHAFTS, GENERAL_HOLES, GENERAL_SHAFTS,
@@ -17,7 +21,18 @@ use intuicam_tooling::tolerance::GeneralTolerance;
 use intuicam_tooling::{builtin_materials, MachineProfile, ToolLibrary};
 
 use crate::lathe_view::{self, MaterialCache, Scene, View2};
+use crate::select::{self, FaceKind, Pick};
 use crate::view3d::{self, MeshView, Orbit, Overlay};
+
+/// Colours of the Part view's picks.
+const SELECTED: Color32 = Color32::from_rgb(40, 110, 230);
+const HOVERED: Color32 = Color32::from_rgb(120, 175, 245);
+const THREADED: Color32 = Color32::from_rgb(235, 150, 40);
+const CHAMFERED: Color32 = Color32::from_rgb(20, 150, 70);
+const BROKEN: Color32 = Color32::from_rgb(70, 80, 100);
+
+/// How close (screen points) the pointer must come to an edge to pick it.
+const EDGE_PICK_PX: f64 = 7.0;
 
 /// The sample parts bundled with the app (`assets/models/`): a shaft with a groove and
 /// a blind bore, and a sleeve with an internal thread's bore and undercut.
@@ -51,6 +66,15 @@ pub struct IntuiCamApp {
     scrub: f64,
     orbit: Orbit,
     part_view: Option<MeshView>,
+    /// The setup the part view was made in (a flipped part is drawn anew).
+    part_setup: Option<LatheSetup>,
+    /// The face or edge picked in the part view, and the one under the pointer.
+    selection: Option<Pick>,
+    hovered: Option<Pick>,
+    /// Size offered for a chamfer on the picked edge (mm).
+    chamfer_size: f64,
+    /// The thread chosen for the picked cylinder, before it is added.
+    thread_choice: Option<intuicam_tooling::MetricThread>,
     view2: View2,
     material: MaterialCache,
     /// Plan the views were made for (cycle time and operation count as a cheap key).
@@ -71,6 +95,11 @@ impl IntuiCamApp {
             scrub: 0.5,
             orbit: Orbit::default(),
             part_view: None,
+            part_setup: None,
+            selection: None,
+            hovered: None,
+            chamfer_size: 0.5,
+            thread_choice: None,
             view2: View2::default(),
             material: MaterialCache::default(),
             plan_key: None,
@@ -96,6 +125,8 @@ impl IntuiCamApp {
                     let stem = name.rsplit(['/', '\\']).next().unwrap_or(name);
                     let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s).to_string();
                     self.job.set_part(stem, m.merged());
+                    // chamfers are picked on a part's edges: a new part has none
+                    self.job.settings.edges.chamfers.clear();
                     // the part's own ISO 286 classes (STEP semantic PMI)
                     let (fits, left_out) = FitRequest::from_callouts(
                         m.callouts
@@ -115,6 +146,8 @@ impl IntuiCamApp {
         match result {
             Ok(warnings) => {
                 self.part_view = None;
+                self.selection = None;
+                self.hovered = None;
                 self.selected = None;
                 self.view2.fitted = false;
                 self.plan_key = None;
@@ -154,6 +187,7 @@ impl IntuiCamApp {
     }
 
     fn settings_panel(&mut self, ui: &mut Ui) {
+        let length = self.job.analysis().ok().map(|a| a.profile.length);
         ui.heading("Job");
         ui.label(RichText::new(self.job.part_name()).strong());
         ui.horizontal(|ui| {
@@ -225,7 +259,18 @@ impl IntuiCamApp {
             });
         ui.separator();
         ui.label("Setup");
-        ui.checkbox(&mut s.analysis.flip, "Turn the part end for end");
+        if ui
+            .checkbox(&mut s.analysis.flip, "Turn the part end for end")
+            .changed()
+        {
+            // the chamfers stay on their edges
+            if let Some(l) = length {
+                s.edges.mirror(l);
+            }
+            self.selection = None;
+            self.hovered = None;
+        }
+        let s = &mut self.job.settings;
         let mut fixed = s.analysis.stock.diameter.is_some();
         ui.horizontal(|ui| {
             ui.checkbox(&mut fixed, "Bar Ø");
@@ -244,6 +289,8 @@ impl IntuiCamApp {
         });
         ui.separator();
         self.threads_section(ui);
+        ui.separator();
+        self.edges_section(ui);
         ui.separator();
         self.fits_section(ui);
         let s = &mut self.job.settings;
@@ -302,6 +349,9 @@ impl IntuiCamApp {
         if let Some(i) = remove {
             threads.remove(i);
         }
+        if threads.is_empty() {
+            ui.label(RichText::new("or click a cylinder in the Part view").weak());
+        }
         let open: Vec<_> = offers
             .into_iter()
             .filter(|(t, _)| threads.iter().all(|r| r.thread != *t))
@@ -340,6 +390,51 @@ impl IntuiCamApp {
                     }
                 }
             });
+    }
+
+    /// The edge finish: the ISO 13715 break on every sharp edge (on by default, with
+    /// its size), and the chamfers picked on single edges.
+    fn edges_section(&mut self, ui: &mut Ui) {
+        ui.label("Edges (ISO 13715)");
+        let e = &mut self.job.settings.edges;
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut e.deburr, "Break sharp edges")
+                .on_hover_text(
+                    "Every sharp outside or bore edge without a chamfer gets a 45° break; \
+                     edges of the back face are left to parting off",
+                );
+            if e.deburr {
+                ui.add(
+                    egui::DragValue::new(&mut e.break_size)
+                        .range(0.02..=2.0)
+                        .speed(0.01)
+                        .suffix(" mm"),
+                );
+            }
+        });
+        if e.deburr {
+            ui.label(RichText::new(format!("edge note {}", e.edge_note())).weak());
+        }
+        let mut remove = None;
+        for (i, c) in e.chamfers.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(c.designation()).monospace());
+                ui.label(format!(
+                    "Ø{:.2} at z {:.2}",
+                    c.corner.diameter(),
+                    c.corner.z
+                ));
+                if ui.small_button("remove").clicked() {
+                    remove = Some(i);
+                }
+            });
+        }
+        if let Some(i) = remove {
+            e.chamfers.remove(i);
+        }
+        if e.chamfers.is_empty() {
+            ui.label(RichText::new("click an edge in the Part view to chamfer it").weak());
+        }
     }
 
     /// Tolerance classes on the part's cylinders (ISO 286): one picker per diameter,
@@ -516,10 +611,10 @@ impl IntuiCamApp {
                 ui.colored_label(warn, w);
             }
             for f in &plan.warnings {
-                let colour = if f.is_critical() {
-                    egui::Color32::from_rgb(200, 30, 30)
-                } else {
-                    warn
+                let colour = match f.severity {
+                    intuicam_cam::Severity::Critical => egui::Color32::from_rgb(200, 30, 30),
+                    intuicam_cam::Severity::Info => ui.visuals().text_color(),
+                    _ => warn,
                 };
                 ui.colored_label(colour, format!("{}: {f}", f.severity.label()));
             }
@@ -607,6 +702,7 @@ impl IntuiCamApp {
                 return;
             }
         };
+        let finished = self.job.finished().ok();
         ui.label(format!(
             "Ø{:.3} × {:.3} mm · bar Ø{:.1} × {:.1} mm · {}",
             2.0 * analysis.profile.max_radius,
@@ -615,10 +711,16 @@ impl IntuiCamApp {
             analysis.stock.length,
             analysis.setup.reason
         ));
+        self.selection_bar(ui, &analysis);
+        ui.separator();
+        if self.part_setup.as_ref() != Some(&analysis.setup) {
+            self.part_view = None;
+        }
         if self.part_view.is_none() {
             if let Some(m) = self.job.part() {
                 let local = m.to_local(&analysis.setup.frame);
                 self.part_view = Some(MeshView::new(&local, Color32::from_rgb(160, 185, 220)));
+                self.part_setup = Some(analysis.setup.clone());
             }
         }
         let st = &analysis.stock;
@@ -626,7 +728,7 @@ impl IntuiCamApp {
         let back = front - st.length;
         let r = st.diameter / 2.0;
         let grey = Color32::from_rgba_unmultiplied(90, 90, 90, 160);
-        let overlays = [
+        let mut overlays = vec![
             Overlay {
                 points: view3d::ring(front, r),
                 color: grey,
@@ -651,8 +753,258 @@ impl IntuiCamApp {
                 width: 1.0,
             },
         ];
-        if let Some(v) = &mut self.part_view {
-            view3d::show(ui, v, &mut self.orbit, &overlays);
+        // the finished edges: chamfers asked for, and the default breaks
+        for c in finished.iter().flat_map(|f| &f.changes) {
+            let (color, width) = match c.action {
+                EdgeAction::Chamfered => (CHAMFERED, 2.5),
+                EdgeAction::Broken => (BROKEN, 1.0),
+            };
+            overlays.push(Overlay {
+                points: view3d::ring(c.corner.z, c.corner.r),
+                color,
+                width,
+            });
+        }
+        for (pick, color) in [(self.hovered, HOVERED), (self.selection, SELECTED)] {
+            if let Some(Pick::Edge(c)) = pick {
+                overlays.push(Overlay {
+                    points: view3d::ring(c.at.z, c.at.r),
+                    color,
+                    width: 3.0,
+                });
+            }
+        }
+        // the threaded cylinders, the picked face and the one under the pointer
+        let threaded: Vec<Pick> = self
+            .job
+            .settings
+            .threads
+            .iter()
+            .filter_map(|t| {
+                let p = intuicam_cam::thread::place(t, &analysis.features).ok()?;
+                Some(Pick::Face {
+                    side: if t.thread.internal {
+                        Side::Inner
+                    } else {
+                        Side::Outer
+                    },
+                    a: Zr::new(p.front, p.model_radius),
+                    b: Zr::new(p.back, p.model_radius),
+                })
+            })
+            .collect();
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            format!("{threaded:?}{:?}{:?}", self.selection, self.hovered).hash(&mut h);
+            h.finish()
+        };
+        let (selection, hovered) = (self.selection, self.hovered);
+        let Some(v) = &mut self.part_view else {
+            return;
+        };
+        v.set_tints(key, |c, n| {
+            if selection.is_some_and(|p| p.owns(c, n)) {
+                Some(SELECTED)
+            } else if hovered.is_some_and(|p| p.owns(c, n)) {
+                Some(HOVERED)
+            } else if threaded.iter().any(|p| p.owns(c, n)) {
+                Some(THREADED)
+            } else {
+                None
+            }
+        });
+        let resp = view3d::show(ui, v, &mut self.orbit, &overlays);
+        let tol = EDGE_PICK_PX / resp.scale.max(1e-9);
+        let hovered = resp
+            .hover
+            .and_then(|h| select::pick(&analysis.profile, &h, tol));
+        if hovered != self.hovered {
+            self.hovered = hovered;
+            ui.ctx().request_repaint();
+        }
+        if let Some(h) = resp.clicked {
+            self.selection = select::pick(&analysis.profile, &h, tol);
+            self.thread_choice = None;
+        } else if resp.clicked_empty {
+            self.selection = None;
+        }
+    }
+
+    /// What can be done with the picked face or edge: a thread on a cylinder, a chamfer
+    /// on an edge or in place of a conical face.
+    fn selection_bar(&mut self, ui: &mut Ui, analysis: &PartAnalysis) {
+        ui.horizontal_wrapped(|ui| {
+            let Some(pick) = self.selection else {
+                ui.label(
+                    RichText::new(
+                        "Click a cylinder to thread it, an edge or a conical face to chamfer \
+                         it. Drag to turn the view, scroll to zoom.",
+                    )
+                    .weak(),
+                );
+                return;
+            };
+            ui.label(RichText::new(pick.describe()).strong());
+            match pick {
+                Pick::Face { side, a, b } => match pick.face_kind() {
+                    Some(FaceKind::Cylinder) => self.thread_tools(ui, analysis, side, a, b),
+                    Some(FaceKind::Cone) => match cone_corner(&analysis.profile, a, b) {
+                        Some(corner) => self.chamfer_tools(ui, corner, "chamfer instead"),
+                        None => {
+                            ui.label(RichText::new("not between two faces").weak());
+                        }
+                    },
+                    _ => {
+                        ui.label(RichText::new("click one of its edges to chamfer it").weak());
+                    }
+                },
+                Pick::Edge(c) if !c.is_convex() => {
+                    ui.label(
+                        RichText::new("an inside corner: a chamfer would add material").weak(),
+                    );
+                }
+                Pick::Edge(c) if c.parted => {
+                    ui.label(
+                        RichText::new("made by parting off: chamfer it in a second setup").weak(),
+                    );
+                }
+                Pick::Edge(c) => {
+                    let broken = self.job.finished().ok().and_then(|f| {
+                        f.changes
+                            .iter()
+                            .find(|x| {
+                                x.action == EdgeAction::Broken
+                                    && x.corner.distance(c.at)
+                                        <= intuicam_analysis::edges::MATCH_TOL
+                            })
+                            .map(|x| x.size)
+                    });
+                    if let Some(b) = broken {
+                        ui.label(RichText::new(format!("broken {b} mm by default")).weak());
+                    }
+                    self.chamfer_tools(ui, c.at, "chamfer");
+                }
+            }
+            if ui
+                .small_button("clear")
+                .on_hover_text("clear the selection")
+                .clicked()
+            {
+                self.selection = None;
+            }
+        });
+    }
+
+    /// The ISO 261 threads that go on the picked cylinder, coarse pitch first: pick one
+    /// and add it, or remove the one it carries.
+    fn thread_tools(&mut self, ui: &mut Ui, analysis: &PartAnalysis, side: Side, a: Zr, b: Zr) {
+        let mid = (a.z + b.z) / 2.0;
+        let on_this = |p: &intuicam_cam::thread::Placement| {
+            (p.model_radius - a.r).abs() < 1e-3 && p.back <= mid && p.front >= mid
+        };
+        let internal = side == Side::Inner;
+        let threads = &mut self.job.settings.threads;
+        let carried = threads.iter().position(|t| {
+            t.thread.internal == internal
+                && intuicam_cam::thread::place(t, &analysis.features).is_ok_and(|p| on_this(&p))
+        });
+        if let Some(i) = carried {
+            ui.label(
+                RichText::new(threads[i].thread.designation())
+                    .monospace()
+                    .color(THREADED),
+            );
+            if ui.button("Remove thread").clicked() {
+                threads.remove(i);
+            }
+            return;
+        }
+        let offers: Vec<intuicam_tooling::MetricThread> =
+            intuicam_cam::thread::suggest(&analysis.features)
+                .into_iter()
+                .filter(|(t, p)| t.internal == internal && on_this(p))
+                .map(|(t, _)| t)
+                .collect();
+        let Some(&first) = offers.first() else {
+            ui.label(
+                RichText::new(format!(
+                    "no ISO 261 thread has this {}diameter",
+                    if internal { "minor " } else { "" }
+                ))
+                .weak(),
+            );
+            return;
+        };
+        let mut choice = self
+            .thread_choice
+            .filter(|t| offers.contains(t))
+            .unwrap_or(first);
+        egui::ComboBox::from_id_salt("picked_thread")
+            .selected_text(RichText::new(choice.designation()).monospace())
+            .show_ui(ui, |ui| {
+                for t in &offers {
+                    let label = if intuicam_tooling::thread::coarse_pitch(t.diameter)
+                        .is_some_and(|p| (p - t.pitch).abs() < 1e-9)
+                    {
+                        format!("{}  coarse", t.designation())
+                    } else {
+                        format!("{}  fine", t.designation())
+                    };
+                    ui.selectable_value(&mut choice, *t, RichText::new(label).monospace());
+                }
+            });
+        self.thread_choice = Some(choice);
+        if ui.button(RichText::new("Add thread").strong()).clicked() {
+            threads.push(ThreadRequest {
+                thread: choice,
+                length: None,
+            });
+        }
+    }
+
+    /// A chamfer on the edge at `corner`: its size, and add, change or remove it.
+    fn chamfer_tools(&mut self, ui: &mut Ui, corner: Zr, verb: &str) {
+        let chamfers = &mut self.job.settings.edges.chamfers;
+        let at = chamfers
+            .iter()
+            .position(|c| c.corner.distance(corner) <= intuicam_analysis::edges::MATCH_TOL);
+        if let Some(i) = at {
+            ui.label(
+                RichText::new(chamfers[i].designation())
+                    .monospace()
+                    .color(CHAMFERED),
+            );
+            let mut size = chamfers[i].size;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut size)
+                        .range(0.05..=10.0)
+                        .speed(0.05)
+                        .prefix("C"),
+                )
+                .changed()
+            {
+                chamfers[i].size = size;
+                self.chamfer_size = size;
+            }
+            if ui.button("Remove chamfer").clicked() {
+                chamfers.remove(i);
+            }
+            return;
+        }
+        ui.add(
+            egui::DragValue::new(&mut self.chamfer_size)
+                .range(0.05..=10.0)
+                .speed(0.05)
+                .prefix("C"),
+        )
+        .on_hover_text("legs along both faces (mm): C0.5 is 0.5 × 45° on a square edge");
+        if ui.button(RichText::new(verb).strong()).clicked() {
+            chamfers.push(ChamferRequest {
+                corner,
+                size: self.chamfer_size,
+            });
         }
     }
 
