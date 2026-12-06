@@ -1,153 +1,85 @@
 # IntuiCAM
 
-**CNC turning CAM that is as easy to use as a 3D-printing slicer.** Open a part, pick a
-material and a machine, and get a lathe program: IntuiCAM finds the spindle axis,
-chooses the bar stock, plans facing, drilling, roughing, finishing, grooving, metric
-threads and parting off, finishes toleranced diameters (ISO 286 fits such as Ø20 h6,
-given in the app or read from the STEP file's PMI) to the middle of their zone, breaks
-every sharp edge (ISO 13715, 0.2 mm by default) and cuts the chamfers you pick, checks
-every move in a simulation, and posts G-code for Fanuc or LinuxCNC. Tools come from a
-library: the first is Paulimot's nine-piece 12 mm set of ISO toolholders with
-indexable inserts, the second a generic 25 mm turret with drills and boring bars.
+**CNC turning CAM that is as easy to use as a 3D-printing slicer.**
 
-IntuiCAM is written in Rust. Its geometry engine is
-[solidcore](https://github.com/tangency-labs/solidcore) (STEP, B-rep, tessellation).
-It runs natively on Windows, macOS and Linux and in the browser (WebAssembly).
+Open a part, pick a material and a machine, and get a lathe program you can trust.
 
-> **Status:** early development. The pipeline from STEP file to G-code works and is
-> tested. The app is a first version.
+## Vision
+
+Programming a lathe should not take a CAM expert. IntuiCAM reads a STEP file, finds
+the spindle axis, chooses the bar stock, plans every operation (facing, drilling,
+roughing, finishing, grooving, threads, parting off), checks every move in a
+simulation and posts G-code, without a single manual step.
+
+Three principles guide it:
+
+- **Correct by reference.** Every result is checked against an outside authority: an
+  ISO standard, a closed-form result, a known working implementation such as
+  LinuxCNC, or trusted published data. A program with a known gouge or collision is
+  never released.
+- **Machine-aware.** The plan knows the real machine: travel, chuck, turret, tool
+  holders, spindle power, so the program that leaves IntuiCAM runs on the lathe.
+- **Closed loop.** In the long run IntuiCAM connects to the machine: it probes, measures,
+  compares prediction with reality, and learns from every part, while the controller
+  stays in charge of safety.
+
+Pure Rust, built on [solidcore](https://github.com/tangency-labs/solidcore). Runs on
+Windows, macOS, Linux and in the browser (WebAssembly).
 
 ## Use it
 
 ```bash
-# the desktop app (opens with a sample part; two samples are bundled). In its Part
-# view, click a cylinder to thread it, an edge or a conical face to chamfer it.
-cargo run --release -p intuicam-app
-
-# the command line
+cargo run --release -p intuicam-app                                          # desktop app
 cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step -o part.nc
-cargo run --release -p intuicam-cli -- plan part.step --machine bench-linuxcnc --ra 0.8 \
-    -o part.ngc --tool-table tool.tbl
-cargo run --release -p intuicam-cli -- plan part.step \
-    --machine-ini sim/linuxcnc/bench-linuxcnc.ini -o part.ngc --tool-table tool.tbl
-cargo run --release -p intuicam-cli -- plan part.step --thread M20x1.5 -o part.nc
-cargo run --release -p intuicam-cli -- plan assets/models/threaded_sleeve.step \
-    --thread M24x1.5-6H -o sleeve.nc
-cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step \
-    --fit "Ø20 h6" --fit "Ø12 H7" -o part.nc
-cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step \
-    --chamfer z-30:d30:0.5 --edge-break 0.3 -o part.nc   # 0 turns the edge break off
-cargo run --release -p intuicam-cli -- tools     # the tool libraries
-cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step \
-    --tools generic-25mm -o part.nc               # drills and boring bars for the bore
-
-# the web app (needs `cargo install trunk`)
-cd crates/intuicam-app && trunk serve --release
-
-# the SolidCraft plugin (needs `cargo install wasm-tools`)
-crates/intuicam-plugin/build-package.sh
+cd crates/intuicam-app && trunk serve --release                               # web app
 ```
 
-In [SolidCraft](https://github.com/tangency-labs/solidcraft), the plugin adds **File › Export ›
-Lathe program** (Fanuc `.nc`, LinuxCNC `.ngc`) for a turned body of the open design; see
-[`crates/intuicam-plugin`](crates/intuicam-plugin/README.md).
+## Roadmap
 
-## How it is built
+Full plan, with the reference each step is verified against: [`docs/roadmap.md`](docs/roadmap.md).
 
-```
-          ┌──────────── front ends (thin) ─────────────┐
-          │ intuicam-app (egui, desktop + web)         │
-          │ intuicam-cli                               │
-          │ intuicam-plugin (SolidCraft exporter)      │
-          └──────────────────┬─────────────────────────┘
-                             │
-intuicam-io ── STEP via solidcore-step/-tess/-ops, STL
-                             │
-intuicam-project ── job pipeline (analyse → plan → post, cached), project files
-   │
-   ├─ intuicam-analysis   axis, setup, (z, r) profile, ISO 14649-12 features, EN 10060 stock
-   ├─ intuicam-tooling    ISO 1832 inserts, ISO 5608 holders, ISO 513 materials,
-   │                      machines, cutting data (Kienzle, Ra = f²/32rε), ISO 2768 / ISO 286
-   ├─ intuicam-cam        configuration-space toolpaths, operation planner, 2D simulation
-   ├─ intuicam-post       ISO 6983 G-code: Fanuc (system A) and LinuxCNC
-   └─ intuicam-geom       lathe-plane geometry and meshes
-```
+**Foundation**
+- [x] STEP import, spindle axis, `(z, r)` profile, ISO 14649-12 features, EN 10060 stock
+- [x] Automatic plan: facing, drilling, roughing, finishing, grooving, parting off
+- [x] Metric threads (ISO 261 / ISO 965), fits (ISO 286), chamfers and edge breaks (ISO 13715)
+- [x] ISO tool library (ISO 1832 inserts, ISO 5608 holders), cutting data, Ra = f²/(32·rε)
+- [x] G-code post for Fanuc and LinuxCNC
+- [x] Desktop, web, CLI and SolidCraft plugin
 
-The core crates have no threads, clocks or file I/O, so the same code runs on the
-desktop, in the browser and inside a host application.
+**Phase 1 — a production-safe two-axis program**
+- [x] Release gate: no program with a critical finding leaves IntuiCAM
+- [x] Program readback and simulation, verified against LinuxCNC's interpreter
+- [ ] Tool assemblies with holders (turning holders done; drills, adapters, stations open)
+- [x] Machine limits and LinuxCNC `.ini` / tool table import
+- [ ] Editable operations and overrides
+- [ ] Exact geometry kept (B-rep and PMI)
+- [ ] Rest machining and back turning
+- [x] Dimensional verification (ISO 286, ISO 2768, ISO 14253-1)
 
-## Correctness
+**Phase 2 — the real machine**
+- [x] 3D machine assembly with turret-index, chuck and tailstock clearance
+- [x] Dynamic cycle time, verified against LinuxCNC's trajectory planner
+- [x] Spindle torque–speed envelope
+- [x] Probing (`G38.2`–`G38.5`), verified against LinuxCNC
 
-Each test is anchored to an outside reference: a standard, a closed-form result, a known
-working implementation, or trusted published data. Examples:
-
-- G-code is run through **LinuxCNC's own interpreter**, and every commanded position is
-  compared with the plan, arcs (G02/G03) included: their centre and direction as
-  LinuxCNC reads them must follow the planned path within 3 µm.
-- Roughing is compared with **LinuxCNC's G71 cycle** on the same profile, and threading
-  passes with its **G76 cycle**, move for move.
-- Threads follow **ISO 68-1, ISO 261, ISO 965-1 and DIN 13-1**: the crest is turned to
-  d + es and the passes go to the depth h3; internal threads are bored to D1 + EI and cut
-  to 5/8·H.
-- Fits follow **ISO 286-1**: the limit deviations of 34 letters are compared with the
-  5904 values printed in ISO 286-2, and a fitted cylinder is finished to the middle of
-  its zone. Classes in a STEP file's semantic PMI are read from a file written by
-  **Open CASCADE**'s AP242 writer.
-- STEP import is checked against **Pappus's theorems** and against **solidcore's exact
-  B-rep volumes**.
-- Material left in corners is checked against the **closed-form area** of a radius in a
-  corner.
-- Surface finish follows the kinematic roughness **Ra = f²/(32·rε)**.
-
-- The **bench** (`intuicam-bench`) runs the whole workflow on hundreds of generated
-  turned parts, each built with its ground truth: the section read back from STEP is
-  compared with the constructed one, its volume with **Pappus's theorem**, the features
-  with the constructed **ISO 14649-12** features, and the simulated cuts with the
-  finished section, material hit by rapids and the closed-form corner areas.
-
-  Its robustness run feeds the workflow broken STEP and STL files (truncated, random
-  bytes, missing or cyclic references, NaN and huge numbers, plus mutated copies of
-  generated parts), broken meshes (open, inverted, degenerate, non-finite) and solids
-  that are not turned parts (a cube, eccentric steps, crossed shafts, a flat, a closed
-  cavity). Each must end in a clear error or in a program whose simulation is clean,
-  and the doubtful ones must be refused or carry a warning. Analysis warnings are shown
-  in the app and the CLI, and written into the program's header.
-
-  ```bash
-  cargo run --release -p intuicam-bench -- run --count 300 --out report.json
-  cargo run --release -p intuicam-bench -- part 42     # bench-42.step and bench-42.svg
-  cargo run --release -p intuicam-bench -- robust --mutants 1000
-  ```
-
-Programs are released only when the simulation is clean: a plan with a gouge or a rapid
-through material is not exported. Released on purpose (`--release-unverified`), it names
-the problems in its header and stops with `M00` before its first move.
-
-[`docs/roadmap.md`](docs/roadmap.md) is the plan towards a machine-aware, closed-loop
-system, with the outside reference each step is verified against.
-[`docs/references.md`](docs/references.md) lists every reference and its status, and
-says which tables are still **unverified**. [`docs/standards.md`](docs/standards.md)
-maps the standards that IntuiCAM follows: ISO 841 axes, ISO 3002-1 tool angles,
-ISO 13399 symbols, ISO 6983 G-code, ISO 14649 features and others.
+**Next**
+- [ ] Phase 3 — process planning: multiple setups, workholding, tubes and hexagon stock
+- [ ] Phase 4 — physics after measurements: cutting forces, deflection, stability, tool life
+- [ ] Phase 5 — connected manufacturing: LinuxCNC telemetry, inspection reports (QIF)
+- [ ] Phase 6 — advanced machines: C/Y axes, live tooling, sub-spindle
+- [ ] Native downloads for Windows, macOS and Linux; CI on every push
 
 ## Ecosystem
 
-IntuiCAM is part of a four-repository modular architecture:
+IntuiCAM is the CAM core of [IntuiDATHE](https://github.com/niklasdathe/IntuiDATHE),
+which joins it with **IntuiGUI** (a Rust machine interface) and a **virtual LinuxCNC
+lathe** for end-to-end testing.
 
-- **IntuiCAM** (this repo, `MIT OR Apache-2.0`, pure Rust): host-independent CAM core,
-  2D/3D turning simulation, G-code post and readback; free of heavy non-Rust simulator
-  baggage.
-- **IntuiGUI** (being rewritten in Rust): shares IntuiCAM's 3D viewport and kinematic
-  crates and connects to LinuxCNC strictly over a thin local IPC/HAL bridge.
-- **Standalone virtual LinuxCNC repo** (community-usable): owns the full virtual
-  ModuLathe v2 and 6-station desktop turret lathe machines, modular HAL simulation,
-  Vismach 3D models, standard `AXIS`/`QtDragon`/`Gmoccapy` configs, and headless CI
-  runners compatible with standard LinuxCNC setups.
-- **[IntuiDATHE](https://github.com/niklasdathe/IntuiDATHE)**: umbrella repository
-  composing IntuiCAM, IntuiGUI, and the standalone virtual LinuxCNC repo as submodules
-  for end-to-end CAM → GUI → LinuxCNC integration and testing.
+## Docs
+
+[`docs/standards.md`](docs/standards.md) — the standards IntuiCAM follows ·
+[`docs/references.md`](docs/references.md) — every test reference and its status
 
 ## Licence
 
-Not settled yet. The crate manifests declare `MIT OR Apache-2.0`, and the earlier C++
-project was announced as MIT, but the repository has no licence file yet.
+Not settled yet. The crate manifests declare `MIT OR Apache-2.0`.
