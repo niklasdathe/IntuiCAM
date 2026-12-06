@@ -14,6 +14,7 @@
 //! Nothing here performs I/O or depends on a geometry kernel, so it compiles for every
 //! target, including sandboxed WebAssembly plugins.
 
+pub mod assembly;
 pub mod cutting;
 pub mod fits;
 pub mod holder;
@@ -26,6 +27,10 @@ pub mod thread;
 pub mod tolerance;
 pub mod tool;
 
+pub use assembly::{
+    AssemblyComponentKind, ClearancePair, ClearanceReport, MachineAssembly, MachinePose,
+    TailstockConfig, TurretStation3d,
+};
 pub use cutting::{recommend, CuttingData, CuttingRequest, OperationClass, Quality};
 pub use fits::ToleranceClass;
 pub use holder::HolderBody;
