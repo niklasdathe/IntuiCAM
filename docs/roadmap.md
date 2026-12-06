@@ -131,6 +131,7 @@ check. Not before phases 1–2 are verified on a real lathe.
 | 8 Dimensional verification | done (`intuicam-cam::dimension`, `Job::dimensions`): exact 2D scan-line measurement of remaining material vs ISO 286-1/2 fits, ISO 2768-1 general tolerances, and ISO 14253-1:2017 decision zones (conformance, indeterminate, non-conformance) |
 | Phase 2: Spindle torque–speed envelope | done (`SpindleEnvelope`, `MachineProfile::available_power_kw`, `cutting::recommend`): constant torque below base RPM and constant power above via `P = 2π·n·M` (ISO 80000-4) |
 | Phase 2: Dynamic cycle time | done (`MachineDynamics`, `LinuxCncIni::axis_dynamics_mm`, `intuicam-nc::timing`): trapezoidal/triangular acceleration limits, circular centripetal cap `√(a·R)`, exact `G96` CSS integral, and spindle ramp; verified differentially against live LinuxCNC `motmod` (1–20 ms agreement across triangular, trapezoidal+arc, and CSS facing cases) |
+| Phase 2: Probing (`G38.2`–`G38.5`) | done (`intuicam-nc::probe`: `ProbeKind`, `ProbeSurface`/`ProbeWorld`, `ProbeState`, `simulate_probe`, `WorkpieceZProbe`, `WorkpieceOdProbe`, `ToolSetterProbe`, `evaluate_repeatability`): RS274NGC `G38.2`–`G38.5` contact/loss-of-contact/already-in-state semantics, `#5061`/`#5063`/`#5070` parameter updates in active `G54`/tool offsets (`G7` radial `#5061`), stopping overtravel safety check, and ISO 230-10:2022 `2·s` repeatability; verified differentially against live headless LinuxCNC `uspace` + HAL `comp` probe input across all `G38.2`–`G38.5` outcome combinations |
 
 ## Validation machines
 

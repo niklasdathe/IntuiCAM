@@ -46,6 +46,7 @@ def rewrite_ini(
     display_cmd: str,
     param_file: str,
     tool_table: str,
+    extra_halfile: str | None = None,
 ) -> tuple[float, float]:
     """Rewrite file-path keys inside an INI copy without altering machine limits."""
     ini_dir = os.path.dirname(os.path.abspath(src_ini_path))
@@ -60,6 +61,7 @@ def rewrite_ini(
     saw_display = False
     saw_param = False
     saw_tool = False
+    added_extra_hal = False
 
     for line in lines:
         clean = strip_comment(line).strip()
@@ -74,6 +76,9 @@ def rewrite_ini(
             elif section == "EMCIO" and not saw_tool:
                 out.append(f"TOOL_TABLE = {tool_table}\n")
                 saw_tool = True
+            elif section == "HAL" and extra_halfile and not added_extra_hal:
+                out.append(f"HALFILE = {extra_halfile}\n")
+                added_extra_hal = True
             section = clean[1 : clean.index("]")].strip()
             out.append(line)
             continue
@@ -112,7 +117,9 @@ def rewrite_ini(
                         out.append(f"HALFILE = {abs_path} {parts[1]}\n")
                     else:
                         out.append(f"HALFILE = {abs_path}\n")
-                    continue
+                else:
+                    out.append(line)
+                continue
 
         out.append(line)
 
@@ -122,6 +129,12 @@ def rewrite_ini(
         out.append(f"PARAMETER_FILE = {param_file}\n")
     elif section == "EMCIO" and not saw_tool:
         out.append(f"TOOL_TABLE = {tool_table}\n")
+    elif section == "HAL" and extra_halfile and not added_extra_hal:
+        out.append(f"HALFILE = {extra_halfile}\n")
+        added_extra_hal = True
+
+    if extra_halfile and not added_extra_hal:
+        out.append(f"\n[HAL]\nHALFILE = {extra_halfile}\n")
 
     with open(dst_ini_path, "w", encoding="utf-8") as fh:
         fh.writelines(out)
@@ -165,13 +178,47 @@ def run_outer(args: argparse.Namespace) -> int:
         driver_cfg = os.path.join(tmp, "driver_cfg.json")
         result_path = os.path.join(tmp, "result.json")
 
+        wants_probe = (
+            args.probe_z_le is not None
+            or args.probe_x_le is not None
+            or args.probe_always is not None
+        )
+        probe_hal = os.path.join(tmp, "probe_sim.hal") if wants_probe else None
+
         unit_mm, max_override = rewrite_ini(
             src_ini,
             ini_copy,
             display_cmd=driver_sh,
             param_file=var_path,
             tool_table=tbl_copy,
+            extra_halfile=probe_hal,
         )
+
+        if probe_hal:
+            hal_lines: list[str] = []
+            if args.probe_always is not None:
+                val = 1 if int(args.probe_always) != 0 else 0
+                hal_lines.append(f"setp motion.probe-input {val}\n")
+            elif args.probe_z_le is not None:
+                thresh = args.probe_z_le / unit_mm
+                hal_lines.extend([
+                    "loadrt comp names=probe_z\n",
+                    "addf probe_z servo-thread\n",
+                    f"setp probe_z.in1 {thresh:.6f}\n",
+                    "net j1-pos => probe_z.in0\n",
+                    "net probe-in <= probe_z.out => motion.probe-input\n",
+                ])
+            elif args.probe_x_le is not None:
+                thresh = args.probe_x_le / unit_mm
+                hal_lines.extend([
+                    "loadrt comp names=probe_x\n",
+                    "addf probe_x servo-thread\n",
+                    f"setp probe_x.in1 {thresh:.6f}\n",
+                    "net j0-pos => probe_x.in0\n",
+                    "net probe-in <= probe_x.out => motion.probe-input\n",
+                ])
+            with open(probe_hal, "w", encoding="utf-8") as fh:
+                fh.writelines(hal_lines)
 
         effective_override = min(max(args.feed_override, 0.01), max(max_override, 1.0))
         with open(driver_cfg, "w", encoding="utf-8") as fh:
@@ -232,6 +279,7 @@ def run_outer(args: argparse.Namespace) -> int:
                     f"LinuxCNC exited before simulation finished (rc={lcnc_rc})",
                     lcnc_stderr[-1200:] if lcnc_stderr else lcnc_stdout[-1200:],
                 ],
+                "messages": [],
                 "m00_pauses": 0,
                 "tools_seen": [],
                 "g54_offset_mm": None,
@@ -242,6 +290,8 @@ def run_outer(args: argparse.Namespace) -> int:
                 "motion_elapsed_s": None,
                 "program_elapsed_s": None,
                 "peak_vel_mm_s": None,
+                "probe_tripped": False,
+                "probed_position_mm": None,
                 "linuxcnc_returncode": lcnc_rc,
             }
 
@@ -253,16 +303,25 @@ def run_outer(args: argparse.Namespace) -> int:
         return 0 if os.path.exists(result_path) else 1
 
 
-def drain_errors(err_chan, errors: list[str], linuxcnc_mod) -> None:
+def drain_errors(err_chan, errors: list[str], linuxcnc_mod, messages: list[str] | None = None) -> None:
     while True:
         msg = err_chan.poll()
         if msg is None:
             break
         kind, text = msg
+        cleaned = text.strip()
+        if not cleaned:
+            continue
         if kind in (linuxcnc_mod.NML_ERROR, linuxcnc_mod.OPERATOR_ERROR):
-            cleaned = text.strip()
-            if cleaned and cleaned not in errors:
+            if cleaned not in errors:
                 errors.append(cleaned)
+        elif messages is not None and kind in (
+            linuxcnc_mod.OPERATOR_DISPLAY,
+            linuxcnc_mod.OPERATOR_TEXT,
+            linuxcnc_mod.NML_DISPLAY,
+            linuxcnc_mod.NML_TEXT,
+        ):
+            messages.append(cleaned)
 
 
 def is_soft_limit_msg(msg: str) -> bool:
@@ -290,6 +349,7 @@ def run_driver(cfg_path: str) -> int:
     result_path = cfg["result"]
 
     errors: list[str] = []
+    messages: list[str] = []
     tools_seen: list[int] = []
     m00_pauses = 0
     timed_out = False
@@ -321,6 +381,7 @@ def run_driver(cfg_path: str) -> int:
                     ok=False,
                     timed_out=True,
                     errors=errors,
+                    messages=messages,
                     m00_pauses=0,
                     tools_seen=[],
                     g54_offset_mm=None,
@@ -329,7 +390,7 @@ def run_driver(cfg_path: str) -> int:
                 return 1
             time.sleep(0.02)
 
-    drain_errors(e, errors, linuxcnc)
+    drain_errors(e, errors, linuxcnc, messages)
 
     def record_sample(track_motion: bool = False) -> None:
         nonlocal x_min, x_max, z_min, z_max, motion_start_t, motion_end_t, peak_vel_mm_s
@@ -363,7 +424,7 @@ def run_driver(cfg_path: str) -> int:
         wait_until = time.monotonic() + 5.0
         while time.monotonic() < wait_until:
             s.poll()
-            drain_errors(e, errors, linuxcnc)
+            drain_errors(e, errors, linuxcnc, messages)
             if s.enabled:
                 break
             time.sleep(0.02)
@@ -373,7 +434,7 @@ def run_driver(cfg_path: str) -> int:
         wait_until = time.monotonic() + 5.0
         while time.monotonic() < wait_until:
             s.poll()
-            drain_errors(e, errors, linuxcnc)
+            drain_errors(e, errors, linuxcnc, messages)
             joints = max(1, int(s.joints))
             if all(s.homed[j] == 1 for j in range(joints)):
                 break
@@ -387,7 +448,7 @@ def run_driver(cfg_path: str) -> int:
         c.mdi(f"G21 G8 G10 L2 P1 X{g54_x:.6f} Z{g54_z:.6f}")
         c.wait_complete(5.0)
         s.poll()
-        drain_errors(e, errors, linuxcnc)
+        drain_errors(e, errors, linuxcnc, messages)
         g54_offset_mm = [s.g5x_offset[0] * unit_mm, s.g5x_offset[2] * unit_mm]
 
         if not errors:
@@ -400,7 +461,7 @@ def run_driver(cfg_path: str) -> int:
             c.program_open(program)
             c.wait_complete(5.0)
             s.poll()
-            drain_errors(e, errors, linuxcnc)
+            drain_errors(e, errors, linuxcnc, messages)
 
         if not errors:
             c.auto(linuxcnc.AUTO_RUN, 0)
@@ -412,7 +473,7 @@ def run_driver(cfg_path: str) -> int:
 
             while True:
                 s.poll()
-                drain_errors(e, errors, linuxcnc)
+                drain_errors(e, errors, linuxcnc, messages)
                 record_sample(track_motion=True)
 
                 paused = bool(s.paused or s.interp_state == linuxcnc.INTERP_PAUSED)
@@ -435,7 +496,7 @@ def run_driver(cfg_path: str) -> int:
                     program_elapsed_s = time.monotonic() - start_t
                     time.sleep(0.05)
                     s.poll()
-                    drain_errors(e, errors, linuxcnc)
+                    drain_errors(e, errors, linuxcnc, messages)
                     record_sample(track_motion=True)
                     break
                 if not saw_active and (time.monotonic() - start_t) > 1.0 and s.interp_state == linuxcnc.INTERP_IDLE:
@@ -450,7 +511,11 @@ def run_driver(cfg_path: str) -> int:
     except Exception as exc:  # noqa: BLE001
         errors.append(f"driver exception: {exc}")
 
-    drain_errors(e, errors, linuxcnc)
+    try:
+        s.poll()
+    except linuxcnc.error:
+        pass
+    drain_errors(e, errors, linuxcnc, messages)
     bounds = (
         (x_min, x_max, z_min, z_max)
         if x_min != float("inf") and z_min != float("inf")
@@ -461,12 +526,18 @@ def run_driver(cfg_path: str) -> int:
         if motion_start_t is None or motion_end_t is None
         else max(0.0, motion_end_t - motion_start_t)
     )
+    probe_tripped = bool(getattr(s, "probe_tripped", False))
+    raw_probe = getattr(s, "probed_position", None)
+    probed_position_mm = (
+        [raw_probe[0] * unit_mm, raw_probe[2] * unit_mm] if raw_probe is not None else None
+    )
     ok = (len(errors) == 0) and (not timed_out)
     write_result(
         result_path,
         ok=ok,
         timed_out=timed_out,
         errors=errors,
+        messages=messages,
         m00_pauses=m00_pauses,
         tools_seen=tools_seen,
         g54_offset_mm=g54_offset_mm,
@@ -474,6 +545,8 @@ def run_driver(cfg_path: str) -> int:
         motion_elapsed_s=motion_elapsed_s,
         program_elapsed_s=program_elapsed_s,
         peak_vel_mm_s=peak_vel_mm_s if motion_start_t is not None else None,
+        probe_tripped=probe_tripped,
+        probed_position_mm=probed_position_mm,
     )
     return 0
 
@@ -488,15 +561,19 @@ def write_result(
     tools_seen: list[int],
     g54_offset_mm: list[float] | None,
     bounds: tuple[float, float, float, float] | None,
+    messages: list[str] | None = None,
     motion_elapsed_s: float | None = None,
     program_elapsed_s: float | None = None,
     peak_vel_mm_s: float | None = None,
+    probe_tripped: bool = False,
+    probed_position_mm: list[float] | None = None,
 ) -> None:
     payload = {
         "ok": ok,
         "timed_out": timed_out,
         "soft_limit_error": any(is_soft_limit_msg(m) for m in errors),
         "errors": errors,
+        "messages": [] if messages is None else messages,
         "m00_pauses": m00_pauses,
         "tools_seen": tools_seen,
         "g54_offset_mm": g54_offset_mm,
@@ -507,6 +584,8 @@ def write_result(
         "motion_elapsed_s": motion_elapsed_s,
         "program_elapsed_s": program_elapsed_s,
         "peak_vel_mm_s": peak_vel_mm_s,
+        "probe_tripped": probe_tripped,
+        "probed_position_mm": probed_position_mm,
     }
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, indent=2)
@@ -524,6 +603,9 @@ def main() -> int:
     ap.add_argument("--g54-z", type=float, default=0.0)
     ap.add_argument("--feed-override", type=float, default=25.0)
     ap.add_argument("--timeout", type=float, default=30.0)
+    ap.add_argument("--probe-z-le", type=float, default=None)
+    ap.add_argument("--probe-x-le", type=float, default=None)
+    ap.add_argument("--probe-always", type=int, default=None)
     ap.add_argument("--result")
     args, _unknown = ap.parse_known_args()
 
