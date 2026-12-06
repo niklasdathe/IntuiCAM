@@ -12,12 +12,13 @@ Which standard governs which part of IntuiCAM. ✔ = followed in code, ○ = pla
 | Boring bar designation | ISO 6261 | `iso.rs` | ○ |
 | Workpiece material groups | ISO 513 (main groups), VDI 3323 (groups 1–41) | `material.rs` | ✔ |
 | Material names / numbers | EN 10027-1/-2, EN 573-3 (Al), EN 1982/12164 (Cu) | `material.rs` | ✔ |
-| Bar stock sizes | EN 10060 (hot rolled), EN 10278 (bright) | `stock.rs` | ✔ partly verified |
+| Bar stock sizes | EN 10060 (hot rolled), EN 10278 (bright), tubes | `stock.rs`, `workholding.rs` | ✔ partly verified; ✔ hex swept/inscribed & tube ID geometry |
+| Workholding & centrifugal clamping | DIN EN 1550 / ISO 16156, VDI 3106 | `workholding.rs`, `plan.rs`, `multi_setup.rs` | ✔ EN 1550 residual floor & torque/axial safety checks; ○ catalogue friction µ unverified |
 | General tolerances | ISO 2768-1:1989 (draft successor ISO/DIS 2768:2025) | `tolerance.rs`, `Quality` | ✔ verified |
 | Limits and fits, IT grades | ISO 286-1/-2 | `tolerance.rs`, `fits.rs` | ✔ IT1–IT18 verified; ✔ fundamental deviations a–h, js, k–u and A–H, JS, K–U up to 500 mm (ISO 286-1 Tables 2–5, 4.3.2.5), verified against ISO 286-2; ✔ classes for general use (4.4, Figures 10, 11) offered in the app; ✔ toleranced cylinders finished to the middle of the zone; ○ cd, ef, fg, j, v–zc |
 | Surface texture | ISO 21920-1/-2 (Ra), ISO 1302 N-grades | `tolerance.rs`, `Quality` | ✔ |
-| Turning features, workingsteps | ISO 14649-12 (STEP-NC) | `intuicam-analysis::features`, planner | ✔ names; ○ workingsteps |
-| Turning tools in STEP-NC | ISO 14649-121 | tool library export | ○ |
+| Turning features, workingsteps | ISO 14649-12:2005(E) (STEP-NC) | `intuicam-analysis::features`, `plan.rs`, `stepnc.rs` | ✔ verified against Annex A EXPRESS schema, Annex D/E examples |
+| Turning tools in STEP-NC | ISO 14649-121:2005(E) | `stepnc.rs` | ✔ verified against Annex A EXPRESS schema |
 | Undercuts | DIN 509 (forms E, F) | feature recognition | ○ |
 | Thread run-outs / undercuts | DIN 76-1 | feature recognition, threading | ○ |
 | Metric threads | ISO 68-1 (profile), DIN 13-1 (h3, d3), ISO 261 (pitches), ISO 965-1 (designation, g/G/h/H deviations) | `intuicam-tooling::thread` | ✔ profile; ○ ISO 261 and ISO 965-1 values unverified against the standards; ○ tolerance grades (Td2, TD2) |

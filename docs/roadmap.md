@@ -92,10 +92,12 @@ Changed:
 
 ### Phase 3: process planning
 
-Multi-setup planning (second operation, carried in-process stock, datum transfer),
-workholding (jaw geometry, grip length, clamping force), tubes and hexagon stock,
-ISO 14649-12/121 workingsteps as the plan's exchange form. Verified against ISO
-14649-121 example programs, chuck makers' clamping-force tables, and the bench.
+Multi-setup planning (second operation `G54` → `G55`, carried in-process stock, soft-jaw
+datum transfer), workholding (clamped bar stock `-grip_length..0` in all 2D/3D simulations
+and renders, DIN EN 1550 / VDI 3106 centrifugal loss and safety checks), tubes and hexagon
+stock, direct STEP B-rep analytic face extraction (`AnalyticFace`), verified ISO
+14649-12:2005(E) / -121:2005(E) workingstep Part 21 exchange, and the standalone
+`niklasdathe/linuxcnc-lathe-sim` community virtual lathe repository. **Done.**
 
 ### Phase 4: physics, after the first measurements
 
@@ -126,13 +128,15 @@ check. Not before phases 1–2 are verified on a real lathe.
 | 1 Release gate | done |
 | 2 Program readback | done: `intuicam-nc` reads every program back and simulates it; 6000 mutated programs, none accepted that LinuxCNC refuses, every one both accept moving alike |
 | 3 Tool assemblies with holders | in progress: holder codes per ISO 5608:2012 Tables 3, 5, 6; holder bodies (ISO 5610 symbols) from the code, or measured (Paulimot set, on the seller's photo); their convex parts swept in the simulation and in the readback against the standing material, and every sweep against the chuck; both critical. All nine Paulimot tools measured on the photo as straight-edged plan views with steps (parting, threading and boring bars included), with ISO 1832 insert outlines placed by the ISO 5608 κr. The planner keeps the holder off the part and off the material standing behind the tool (its shadow at the holder's trailing clearance), and enters pockets behind a collar on a ramp; what the roughing holder cannot reach there, the finishing tool roughs first (rest roughing), so the finishing cut stays at the allowance. Open: drills with their holders, adapters and stations; back turning of holder-shadowed pockets with a left-hand tool |
-| 4 Machine limits | done for travel, soft limits, `G54` work-zero window, tool-change position, chuck max RPM (`DIN 6350` / `ISO 3442`), LinuxCNC `.ini` / `.tbl` import (`intuicam-tooling::linuxcnc`, `intuicam-nc::limits`, CLI `--machine-ini`), and 3D turret-index swing / chuck / tailstock clearance (`intuicam-nc::check_program_3d_clearance`): verified differentially against LinuxCNC `bin/inivar`, live headless `uspace` simulation, and independent 3D distance oracles |
-| 5–7 | planned |
+| 4 Machine limits | done for travel, soft limits, `G54` work-zero window, tool-change position, chuck max RPM (`DIN 6350` / `ISO 3442`), LinuxCNC `.ini` / `.tbl` import (`intuicam-tooling::linuxcnc`, `intuicam-nc::limits`, CLI `--machine-ini` with `#INCLUDE` resolution), and 3D turret-index swing / chuck / tailstock clearance (`intuicam-nc::check_program_3d_clearance`): verified differentially against LinuxCNC `bin/inivar`, live headless `uspace` simulation, and independent 3D distance oracles |
+| 5–7 | planned (`#6` B-rep analytic interrogation done in `intuicam-io::step::AnalyticFace`) |
 | 8 Dimensional verification | done (`intuicam-cam::dimension`, `Job::dimensions`): exact 2D scan-line measurement of remaining material vs ISO 286-1/2 fits, ISO 2768-1 general tolerances, and ISO 14253-1:2017 decision zones (conformance, indeterminate, non-conformance) |
 | Phase 2: Spindle torque–speed envelope | done (`SpindleEnvelope`, `MachineProfile::available_power_kw`, `cutting::recommend`): constant torque below base RPM and constant power above via `P = 2π·n·M` (ISO 80000-4) |
 | Phase 2: Dynamic cycle time | done (`MachineDynamics`, `LinuxCncIni::axis_dynamics_mm`, `intuicam-nc::timing`): trapezoidal/triangular acceleration limits, circular centripetal cap `√(a·R)`, exact `G96` CSS integral, and spindle ramp; verified differentially against live LinuxCNC `motmod` (1–20 ms agreement across triangular, trapezoidal+arc, and CSS facing cases) |
 | Phase 2: Probing (`G38.2`–`G38.5`) | done (`intuicam-nc::probe`: `ProbeKind`, `ProbeSurface`/`ProbeWorld`, `ProbeState`, `simulate_probe`, `WorkpieceZProbe`, `WorkpieceOdProbe`, `ToolSetterProbe`, `evaluate_repeatability`): RS274NGC `G38.2`–`G38.5` contact/loss-of-contact/already-in-state semantics, `#5061`/`#5063`/`#5070` parameter updates in active `G54`/tool offsets (`G7` radial `#5061`), stopping overtravel safety check, and ISO 230-10:2022 `2·s` repeatability; verified differentially against live headless LinuxCNC `uspace` + HAL `comp` probe input across all `G38.2`–`G38.5` outcome combinations |
 | Phase 2: 3D machine assembly & clearance | done (`intuicam-geom::distance`: BVH exact 3D mesh distance & 17-axis SAT triangle intersection; `intuicam-tooling::assembly`: `MachineAssembly`, `MachinePose`, `TailstockConfig`, `check_pose`, `check_turret_index`, `min_safe_index_x`; `intuicam-nc::check_program_3d_clearance`): parametric + OCCT/STEP-compatible headstock, 3-jaw chuck phase, tailstock, carriage, cross-slide, and drum/toolpost turret swing checks; verified against closed forms, brute-force O(N·M), and dense barycentric 3D surface-sampling oracles on Haas & ModuLathe |
+| Phase 3: Workholding, Tube/Hex & Clamped Stock | done (`intuicam-tooling::workholding`, `intuicam-analysis::stock`, `Workpiece`, all 2D/3D renderers): clamped chuck material (`-grip_length..0`) in all sims & renders, DIN EN 1550 / VDI 3106 centrifugal clamping evaluation, bored soft-jaw profiles, `RoundBar`/`Tube`/`HexBar` (EN 10278) planning & 3D stock meshes |
+| Phase 3: Multi-setup (`G54` → `G55`) & STEP-NC | done (`intuicam-cam::multi_setup`, `stepnc.rs`, `intuicam-io::AnalyticFace`, CLI/Project wiring): automatic undercut detection, 180° Pappus-conserving carried in-process stock, bored soft-jaw datum transfer, verified ISO 14649-12:2005(E) & -121:2005(E) Part 21 workingsteps, exact STEP B-rep `AnalyticFace` extraction, and standalone `linuxcnc-lathe-sim` community repo |
 
 ## Backlog (the next session starts here)
 

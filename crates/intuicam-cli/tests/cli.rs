@@ -361,3 +361,137 @@ MAX_LIMIT = 2.0
     let text = std::fs::read_to_string(&nc).unwrap();
     assert!(text.contains("G7"), "LinuxCNC dialect expected: {text}");
 }
+
+#[test]
+fn plans_with_linuxcnc_machine_ini_include() {
+    let dir = out_dir();
+    let inc = dir.join("common_lathe.inc");
+    std::fs::write(
+        &inc,
+        "\
+[DISPLAY]
+LATHE = 1
+[TRAJ]
+COORDINATES = X Z
+LINEAR_UNITS = mm
+MAX_LINEAR_VELOCITY = 30.0
+[EMCIO]
+TOOL_CHANGE_POSITION = 60.0 0.0 40.0
+[SPINDLE_0]
+MAX_FORWARD_VELOCITY = 2500
+[AXIS_X]
+MIN_LIMIT = -10.0
+MAX_LIMIT = 140.0
+[AXIS_Z]
+MIN_LIMIT = -260.0
+MAX_LIMIT = 40.0
+",
+    )
+    .unwrap();
+    let ini = dir.join("parent_lathe.ini");
+    std::fs::write(
+        &ini,
+        "\
+[EMC]
+MACHINE = Included-Lathe-CLI
+#INCLUDE common_lathe.inc
+",
+    )
+    .unwrap();
+    let step = root().join("assets/models/collar_shaft.step");
+    let nc = dir.join("from_included_ini.ngc");
+    let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+        .args(["plan", step.to_str().unwrap(), "--tools", "generic-25mm"])
+        .arg("--machine-ini")
+        .arg(&ini)
+        .arg("-o")
+        .arg(&nc)
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let text = std::fs::read_to_string(&nc).unwrap();
+    assert!(text.contains("Included-Lathe-CLI"), "{text}");
+    assert!(text.contains("G7"), "{text}");
+}
+
+#[test]
+fn plans_tube_stock_and_exports_step_nc() {
+    let dir = out_dir();
+    let step = root().join("assets/models/threaded_sleeve.step");
+    let stpnc = dir.join("sleeve_tube.stpnc");
+    let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+        .args([
+            "plan",
+            step.to_str().unwrap(),
+            "--tools",
+            "generic-25mm",
+            "--stock-form",
+            "tube",
+            "--stock-diameter",
+            "40",
+            "--stock-inner-diameter",
+            "16",
+            "--step-nc",
+        ])
+        .arg(&stpnc)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success(), "{stdout}\n{stderr}");
+    assert!(stdout.contains("tube (ID 16.0 mm)"), "{stdout}");
+    assert!(
+        !stdout.contains(" Drill "),
+        "pre-drilled tube should skip center drilling:\n{stdout}"
+    );
+    let p21 = std::fs::read_to_string(&stpnc).unwrap();
+    assert!(p21.starts_with("ISO-10303-21;"), "{p21}");
+    assert!(p21.contains("TURNING_SCHEMA"), "{p21}");
+    assert!(p21.contains("MACHINING_WORKINGSTEP"), "{p21}");
+}
+
+#[test]
+fn plans_multi_setup_two_and_exports_g54_g55_and_step_nc() {
+    let dir = out_dir();
+    let step = root().join("assets/models/collar_shaft.step");
+    let ngc_op1 = dir.join("collar.ngc");
+    let ngc_op2 = dir.join("collar_op2.ngc");
+    let stpnc = dir.join("collar_multi.stpnc");
+    let json = dir.join("collar_multi.json");
+    let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+        .args([
+            "plan",
+            step.to_str().unwrap(),
+            "--tools",
+            "generic-25mm",
+            "--multi-setup",
+            "two",
+            "-o",
+        ])
+        .arg(&ngc_op1)
+        .arg("--step-nc")
+        .arg(&stpnc)
+        .arg("--json")
+        .arg(&json)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success(), "{stdout}\n{stderr}");
+    assert!(stdout.contains("G54") && stdout.contains("G55"), "{stdout}");
+    let g54 = std::fs::read_to_string(&ngc_op1).unwrap();
+    let g55 = std::fs::read_to_string(&ngc_op2).unwrap();
+    assert!(g54.contains("G54"), "{g54}");
+    assert!(g55.contains("G55"), "{g55}");
+    let p21 = std::fs::read_to_string(&stpnc).unwrap();
+    assert!(
+        p21.contains("WORKPLAN_SETUP_1") && p21.contains("WORKPLAN_SETUP_2"),
+        "{p21}"
+    );
+    assert!(json.exists());
+}

@@ -14,10 +14,14 @@
 //! here; front ends read and write the bytes.
 
 use intuicam_analysis::{analyze, AnalysisError, AnalysisOptions, PartAnalysis};
-use intuicam_cam::{plan, verify_plan_dimensions, Finding, Plan, PlanError, PlanRequest};
+use intuicam_cam::{
+    plan_multi_setup, plan_setup, verify_plan_dimensions, Finding, Plan, PlanError, PlanRequest,
+    SetupPlanOptions,
+};
 pub use intuicam_cam::{
-    Decision, DimensionCheck, DimensionKind, DimensionOptions, DimensionalReport, FitRequest,
-    ThreadRequest, ToleranceSource, ToleranceZone,
+    AxialDatum, DatumTransfer, Decision, DimensionCheck, DimensionKind, DimensionOptions,
+    DimensionalReport, FitRequest, MultiSetupOptions, MultiSetupPlan, SetupPlan, SetupStrategy,
+    StepNcProject, ThreadRequest, ToleranceSource, ToleranceZone, WorkOffset,
 };
 use intuicam_geom::mesh::TriMesh;
 pub use intuicam_nc::CheckReport;
@@ -343,17 +347,23 @@ impl Job {
                 .and_then(|c| c.value.as_ref().ok())
                 .expect("analysed above");
             self.runs.plan += 1;
-            let value = plan(&PlanRequest {
-                profile: &a.profile,
-                features: &a.features,
-                stock: &a.stock,
-                material: &key.0,
-                machine: &key.1,
-                tools: &key.2,
-                quality: key.3,
-                fits: &key.5,
-                threads: &key.4,
-            })
+            let value = plan_setup(
+                &PlanRequest {
+                    profile: &a.profile,
+                    features: &a.features,
+                    stock: &a.stock,
+                    material: &key.0,
+                    machine: &key.1,
+                    tools: &key.2,
+                    quality: key.3,
+                    fits: &key.5,
+                    threads: &key.4,
+                },
+                &SetupPlanOptions {
+                    stock_form: self.settings.analysis.stock.form,
+                    ..SetupPlanOptions::default()
+                },
+            )
             .map_err(JobError::from);
             self.plan = Some(Cached { key, value });
             self.program = None;
@@ -364,6 +374,79 @@ impl Job {
             .value
             .as_ref()
             .map_err(Clone::clone)
+    }
+
+    /// Plans one or two setups (`G54` -> flipped `G55`) with carried in-process stock,
+    /// bored soft jaws, and EN 1550 / VDI 3106 workholding evaluation.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Job::analysis`] and of [`plan_multi_setup`].
+    pub fn multi_setup_plan(
+        &mut self,
+        options: MultiSetupOptions,
+    ) -> Result<MultiSetupPlan, JobError> {
+        self.analysis()?;
+        let a = self
+            .analysis
+            .as_ref()
+            .and_then(|c| c.value.as_ref().ok())
+            .expect("analysed above");
+        let s = &self.settings;
+        let opts = MultiSetupOptions {
+            stock_form: if matches!(
+                options.stock_form,
+                intuicam_tooling::workholding::StockForm::RoundBar
+            ) {
+                s.analysis.stock.form
+            } else {
+                options.stock_form
+            },
+            ..options
+        };
+        plan_multi_setup(
+            &PlanRequest {
+                profile: &a.profile,
+                features: &a.features,
+                stock: &a.stock,
+                material: &s.material,
+                machine: &s.machine,
+                tools: &s.tools,
+                quality: s.quality,
+                fits: &s.fits,
+                threads: &s.threads,
+            },
+            &opts,
+        )
+        .map_err(JobError::from)
+    }
+
+    /// Exports the job's workingsteps as ISO 14649-12:2005(E) / -121:2005(E) STEP-NC
+    /// ([`StepNcProject`]) for single-setup (`None`) or multi-setup (`Some(options)`).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Job::plan`] or [`Job::multi_setup_plan`].
+    pub fn step_nc(
+        &mut self,
+        options: Option<MultiSetupOptions>,
+    ) -> Result<StepNcProject, JobError> {
+        let name = if self.part_name.is_empty() {
+            "INTUICAM_PART"
+        } else {
+            self.part_name.as_str()
+        }
+        .to_string();
+        match options {
+            Some(opts) => {
+                let multi = self.multi_setup_plan(opts)?;
+                Ok(StepNcProject::from_multi_setup(&name, &multi))
+            }
+            None => {
+                let p = self.plan()?;
+                Ok(StepNcProject::from_plan(&name, p))
+            }
+        }
     }
 
     /// The G-code program, re-posted if the plan, the dialect or the post options
