@@ -129,6 +129,8 @@ check. Not before phases 1–2 are verified on a real lathe.
 | 4 Machine limits | done for travel, soft limits, `G54` work-zero window, tool-change position, chuck max RPM (`DIN 6350` / `ISO 3442`), and LinuxCNC `.ini` / `.tbl` import (`intuicam-tooling::linuxcnc`, `intuicam-nc::limits`, CLI `--machine-ini`): verified differentially against LinuxCNC `bin/inivar` (upstream `configs/sim/axis/lathe.ini` and `sim/linuxcnc/*.ini`) and live headless `uspace` virtual lathe simulation across all four built-in machines (`bench-linuxcnc`, `modulathe-v2`, `haas-desktop-lathe`, `generic-fanuc`) plus pass/fail soft-limit oracle cases (3D turret/chuck envelopes remain in step 3 / phase 2) |
 | 5–7 | planned |
 | 8 Dimensional verification | done (`intuicam-cam::dimension`, `Job::dimensions`): exact 2D scan-line measurement of remaining material vs ISO 286-1/2 fits, ISO 2768-1 general tolerances, and ISO 14253-1:2017 decision zones (conformance, indeterminate, non-conformance) |
+| Phase 2: Spindle torque–speed envelope | done (`SpindleEnvelope`, `MachineProfile::available_power_kw`, `cutting::recommend`): constant torque below base RPM and constant power above via `P = 2π·n·M` (ISO 80000-4) |
+| Phase 2: Dynamic cycle time | done (`MachineDynamics`, `LinuxCncIni::axis_dynamics_mm`, `intuicam-nc::timing`): trapezoidal/triangular acceleration limits, circular centripetal cap `√(a·R)`, exact `G96` CSS integral, and spindle ramp; verified differentially against live LinuxCNC `motmod` (1–20 ms agreement across triangular, trapezoidal+arc, and CSS facing cases) |
 
 ## Validation machines
 

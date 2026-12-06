@@ -114,6 +114,12 @@ def main() -> int:
     if traj_v is None:
         traj_v = get_float(lcnc, ini, "TRAJ", "MAX_VELOCITY")
 
+    ax = axis_float(lcnc, ini, coords, "X", 0, "MAX_ACCELERATION")
+    az = axis_float(lcnc, ini, coords, "Z", 2, "MAX_ACCELERATION")
+    traj_a = get_float(lcnc, ini, "TRAJ", "MAX_LINEAR_ACCELERATION")
+    if traj_a is None:
+        traj_a = get_float(lcnc, ini, "TRAJ", "MAX_ACCELERATION")
+
     max_rpm = get_float(lcnc, ini, "SPINDLE_0", "MAX_FORWARD_VELOCITY")
     if max_rpm is None:
         max_rpm = get_float(lcnc, ini, "DISPLAY", "MAX_SPINDLE_0_SPEED")
@@ -138,6 +144,12 @@ def main() -> int:
         "traj_max_vel_mm_min": None if traj_v is None else traj_v * scale * 60.0,
         "x_max_vel_mm_min": None if vx is None else vx * scale * 60.0,
         "z_max_vel_mm_min": None if vz is None else vz * scale * 60.0,
+        "traj_max_vel_mm_s": None if traj_v is None else traj_v * scale,
+        "x_max_vel_mm_s": None if vx is None else vx * scale,
+        "z_max_vel_mm_s": None if vz is None else vz * scale,
+        "x_max_accel_mm_s2": None if ax is None else ax * scale,
+        "z_max_accel_mm_s2": None if az is None else az * scale,
+        "traj_max_accel_mm_s2": None if traj_a is None else traj_a * scale,
         "max_rpm": max_rpm,
         "tool_change_position_zr_mm": tc_pos,
     }
