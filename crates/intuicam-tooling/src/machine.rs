@@ -168,6 +168,91 @@ pub struct TurretEnvelope {
     pub index_clearance_radius: f64,
 }
 
+/// Spindle motor torque–speed curve: constant torque `max_torque_nm` below
+/// [`Self::base_rpm`], transitioning smoothly along `P = 2π·n·M` to constant rated
+/// power above [`Self::base_rpm`], scaled by mechanical efficiency `η`.
+///
+/// Reference: ISO 80000-4 / DIN 1301 (`P = 2π·n·M / 60 000` with `P` in kW, `n` in rpm,
+/// `M` in N·m).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SpindleEnvelope {
+    /// Base speed (rpm) where rated torque meets rated power.
+    pub base_rpm: f64,
+    /// Peak continuous spindle torque (N·m) below `base_rpm`.
+    pub max_torque_nm: f64,
+    /// Drive-train mechanical efficiency factor in `(0, 1]`.
+    pub efficiency: f64,
+}
+
+impl SpindleEnvelope {
+    /// Builds a spindle envelope from rated motor power (kW), base speed (rpm), and
+    /// drive efficiency `η`.
+    #[must_use]
+    pub fn from_base_rpm(rated_power_kw: f64, base_rpm: f64, efficiency: f64) -> Self {
+        let base = base_rpm.max(1.0);
+        let max_torque_nm =
+            rated_power_kw.max(0.0) * 60_000.0 / (2.0 * std::f64::consts::PI * base);
+        Self {
+            base_rpm: base,
+            max_torque_nm,
+            efficiency: efficiency.clamp(0.0, 1.0),
+        }
+    }
+
+    /// Builds a spindle envelope from rated motor power (kW), peak torque (N·m), and
+    /// drive efficiency `η`.
+    #[must_use]
+    pub fn from_max_torque(rated_power_kw: f64, max_torque_nm: f64, efficiency: f64) -> Self {
+        let torque = max_torque_nm.max(1e-6);
+        let base_rpm = rated_power_kw.max(0.0) * 60_000.0 / (2.0 * std::f64::consts::PI * torque);
+        Self {
+            base_rpm,
+            max_torque_nm: torque,
+            efficiency: efficiency.clamp(0.0, 1.0),
+        }
+    }
+
+    /// Net cutting power (kW) available at `rpm` given `rated_power_kw`.
+    #[must_use]
+    pub fn available_power_kw(&self, rpm: f64, rated_power_kw: f64) -> f64 {
+        if rpm <= 0.0 || !rpm.is_finite() {
+            return 0.0;
+        }
+        let torque_limited_kw = 2.0 * std::f64::consts::PI * rpm * self.max_torque_nm / 60_000.0;
+        torque_limited_kw.min(rated_power_kw.max(0.0)) * self.efficiency.clamp(0.0, 1.0)
+    }
+
+    /// Net spindle torque (N·m) available at `rpm` given `rated_power_kw`.
+    #[must_use]
+    pub fn available_torque_nm(&self, rpm: f64, rated_power_kw: f64) -> f64 {
+        if rpm <= 0.0 || !rpm.is_finite() {
+            return 0.0;
+        }
+        self.available_power_kw(rpm, rated_power_kw) * 60_000.0 / (2.0 * std::f64::consts::PI * rpm)
+    }
+}
+
+/// Axis and trajectory kinematic limits in machine units (`mm/s` and `mm/s²`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MachineDynamics {
+    /// Maximum X-axis slide velocity (`mm/s`, radial).
+    pub x_max_vel_mm_s: f64,
+    /// Maximum Z-axis carriage velocity (`mm/s`).
+    pub z_max_vel_mm_s: f64,
+    /// Maximum coordinated trajectory velocity (`mm/s`).
+    pub traj_max_vel_mm_s: f64,
+    /// Maximum X-axis acceleration (`mm/s²`, radial).
+    pub x_max_accel_mm_s2: f64,
+    /// Maximum Z-axis acceleration (`mm/s²`).
+    pub z_max_accel_mm_s2: f64,
+    /// Optional coordinated trajectory acceleration cap (`mm/s²`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traj_max_accel_mm_s2: Option<f64>,
+    /// Optional spindle ramp rate (`rpm/s`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spindle_accel_rpm_s: Option<f64>,
+}
+
 /// Work-holding chuck.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Chuck {
@@ -239,6 +324,12 @@ pub struct MachineProfile {
     /// Turret or toolpost clearance envelope, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turret_envelope: Option<TurretEnvelope>,
+    /// Spindle torque–speed envelope, when known (`None` uses the fixed 80% power fraction).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spindle_envelope: Option<SpindleEnvelope>,
+    /// Axis and trajectory velocity/acceleration limits, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dynamics: Option<MachineDynamics>,
     /// Identifier of the post-processor that writes this machine's G-code.
     pub post: String,
     /// `true` when the machine has flood coolant.
@@ -276,6 +367,8 @@ impl MachineProfile {
             chuck_max_rpm: None,
             tool_change_position: None,
             turret_envelope: None,
+            spindle_envelope: None,
+            dynamics: None,
             post: "fanuc".into(),
             coolant: true,
         }
@@ -308,6 +401,8 @@ impl MachineProfile {
             chuck_max_rpm: None,
             tool_change_position: None,
             turret_envelope: None,
+            spindle_envelope: None,
+            dynamics: None,
             post: "linuxcnc".into(),
             coolant: false,
         }
@@ -364,6 +459,8 @@ impl MachineProfile {
             chuck_max_rpm: None,
             tool_change_position: None,
             turret_envelope: None,
+            spindle_envelope: None,
+            dynamics: None,
             // Haas controls read Fanuc-style ISO 6983 G-code (system A): unverified
             post: "fanuc".into(),
             coolant: false,
@@ -417,6 +514,8 @@ impl MachineProfile {
             chuck_max_rpm: None,
             tool_change_position: None,
             turret_envelope: None,
+            spindle_envelope: None,
+            dynamics: None,
             // run from a PC: LinuxCNC
             post: "linuxcnc".into(),
             coolant: false,
@@ -485,6 +584,28 @@ impl MachineProfile {
     pub fn rpm_for(&self, vc: f64, diameter: f64) -> f64 {
         let d = diameter.max(0.5);
         (1000.0 * vc / (std::f64::consts::PI * d)).min(self.effective_max_rpm())
+    }
+
+    /// Net cutting power (kW) available at `rpm`. Uses [`Self::spindle_envelope`] when
+    /// configured, or falls back to `0.8 * self.spindle_power_kw`.
+    #[must_use]
+    pub fn available_power_kw(&self, rpm: f64) -> f64 {
+        self.spindle_envelope
+            .map_or(self.spindle_power_kw * 0.8, |e| {
+                e.available_power_kw(rpm, self.spindle_power_kw)
+            })
+    }
+
+    /// Net spindle torque (N·m) available at `rpm` (0 when stopped).
+    #[must_use]
+    pub fn available_torque_nm(&self, rpm: f64) -> f64 {
+        if rpm <= 0.0 || !rpm.is_finite() {
+            return 0.0;
+        }
+        self.spindle_envelope.map_or_else(
+            || (self.spindle_power_kw * 0.8) * 60_000.0 / (2.0 * std::f64::consts::PI * rpm),
+            |e| e.available_torque_nm(rpm, self.spindle_power_kw),
+        )
     }
 }
 
@@ -573,5 +694,38 @@ mod tests {
         assert!((t.z - 20.0).abs() < 1e-12);
         assert_eq!(t.x_limits, Some(AxisLimits::new(-1.0, 10.0)));
         assert_eq!(t.z_limits, Some(AxisLimits::new(-18.0, 2.0)));
+    }
+
+    // Reference: ISO 80000-4 (`P = 2π·n·M`): 1.5 kW at 1440 rpm equals 9.94718 N·m and
+    // 11 kW at 1500 rpm equals 70.02817 N·m; below base RPM power drops linearly at
+    // constant torque, above base RPM power stays constant at rated_power * η.
+    #[test]
+    fn spindle_torque_speed_envelope_follows_power_law() {
+        let e1 = SpindleEnvelope::from_base_rpm(1.5, 1440.0, 0.8);
+        assert!((e1.max_torque_nm - 9.947183943).abs() < 1e-5);
+        let e2 = SpindleEnvelope::from_base_rpm(11.0, 1500.0, 0.85);
+        assert!((e2.max_torque_nm - 70.02817496).abs() < 1e-5);
+        let roundtrip = SpindleEnvelope::from_max_torque(11.0, e2.max_torque_nm, 0.85);
+        assert!((roundtrip.base_rpm - 1500.0).abs() < 1e-9);
+
+        let mut m = MachineProfile::bench_linuxcnc();
+        m.spindle_power_kw = 1.5;
+        m.spindle_envelope = Some(e1);
+        assert_eq!(m.available_power_kw(0.0), 0.0);
+        // Half of base RPM -> half of net rated power (0.5 * 1.5 * 0.8 = 0.6 kW), full net torque.
+        assert!((m.available_power_kw(720.0) - 0.6).abs() < 1e-9);
+        assert!((m.available_torque_nm(720.0) - e1.max_torque_nm * 0.8).abs() < 1e-9);
+        // Above base RPM -> constant net power (1.5 * 0.8 = 1.2 kW) and inversely falling torque.
+        assert!((m.available_power_kw(2880.0) - 1.2).abs() < 1e-9);
+        assert!((m.available_torque_nm(2880.0) - 0.5 * e1.max_torque_nm * 0.8).abs() < 1e-9);
+
+        // JSON backwards compatibility: profile missing spindle_envelope and dynamics decodes cleanly.
+        let mut json = serde_json::to_value(&m).unwrap();
+        let obj = json.as_object_mut().unwrap();
+        obj.remove("spindle_envelope");
+        obj.remove("dynamics");
+        let decoded: MachineProfile = serde_json::from_value(json).unwrap();
+        assert_eq!(decoded.spindle_envelope, None);
+        assert_eq!(decoded.dynamics, None);
     }
 }
