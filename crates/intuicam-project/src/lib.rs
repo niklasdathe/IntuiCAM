@@ -14,8 +14,11 @@
 //! here; front ends read and write the bytes.
 
 use intuicam_analysis::{analyze, AnalysisError, AnalysisOptions, PartAnalysis};
-use intuicam_cam::{plan, Finding, Plan, PlanError, PlanRequest};
-pub use intuicam_cam::{FitRequest, ThreadRequest};
+use intuicam_cam::{plan, verify_plan_dimensions, Finding, Plan, PlanError, PlanRequest};
+pub use intuicam_cam::{
+    Decision, DimensionCheck, DimensionKind, DimensionOptions, DimensionalReport, FitRequest,
+    ThreadRequest, ToleranceSource, ToleranceZone,
+};
 use intuicam_geom::mesh::TriMesh;
 pub use intuicam_nc::CheckReport;
 use intuicam_nc::ToolTableEntry;
@@ -384,6 +387,34 @@ impl Job {
     /// Those of [`Job::program`].
     pub fn readback(&mut self) -> Result<&CheckReport, JobError> {
         self.posted().map(|p| &p.readback)
+    }
+
+    /// Checks every smooth diameter, groove, shoulder position, and overall length on the
+    /// simulated finished part against ISO 286 / ISO 2768 limits using ISO 14253-1
+    /// decision rules ([`verify_plan_dimensions`]).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Job::plan`].
+    pub fn dimensions(&mut self, options: DimensionOptions) -> Result<DimensionalReport, JobError> {
+        self.plan()?;
+        let a = self
+            .analysis
+            .as_ref()
+            .and_then(|c| c.value.as_ref().ok())
+            .expect("analysed above");
+        let p = self
+            .plan
+            .as_ref()
+            .and_then(|c| c.value.as_ref().ok())
+            .expect("planned above");
+        Ok(verify_plan_dimensions(
+            p,
+            &a.features,
+            &self.settings.fits,
+            self.settings.quality,
+            options,
+        ))
     }
 
     fn posted(&mut self) -> Result<&Posted, JobError> {
