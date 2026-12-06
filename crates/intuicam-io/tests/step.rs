@@ -16,7 +16,7 @@ use intuicam_cam::samples::collar_shaft_section;
 use intuicam_cam::{plan, OperationKind, PlanRequest};
 use intuicam_geom::lathe::Zr;
 use intuicam_geom::DVec3;
-use intuicam_io::{read_model, read_step, StepOptions};
+use intuicam_io::{read_model, read_step, AnalyticFace, StepOptions};
 use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary};
 use solidcore_ops::sweep::{revolve, Curve};
 use solidcore_step::write::product::{bodies, ExportBody, Header};
@@ -300,4 +300,85 @@ fn centroid(m: &intuicam_geom::mesh::TriMesh) -> intuicam_geom::DVec3 {
         c += w * (a + b + d) / 4.0;
     }
     c / v
+}
+
+// Reference: exact revolved drawing dimensions of `collar_shaft_section()` (Ø30, Ø20, Ø17, Ø12,
+// Z planes 0 and -60, 1×45° chamfer cone, 118° drill-point cone) and `threaded_sleeve_section()`
+// (Ø36, Ø24.5, ISO 68-1 M24×1.5 minor D1, Ø16 through bore), plus placed bodies of
+// `assets/models/three_jaw_chuck.step`.
+#[test]
+fn analytic_brep_faces_match_exact_drawing_dimensions() {
+    let opts = StepOptions::default();
+    let shaft = read_step(&shaft_step(), &opts).unwrap();
+    let body = &shaft.bodies[0];
+    let cyl_radii: Vec<f64> = body
+        .analytic_faces
+        .iter()
+        .filter_map(|f| match f {
+            AnalyticFace::Cylinder { radius, .. } => Some(*radius),
+            _ => None,
+        })
+        .collect();
+    for expected_r in [15.0_f64, 10.0, 8.5, 6.0] {
+        assert!(
+            cyl_radii.iter().any(|r| (*r - expected_r).abs() < 1e-9),
+            "missing exact cylinder r={expected_r} mm in {cyl_radii:?}"
+        );
+    }
+    let plane_zs: Vec<f64> = body
+        .analytic_faces
+        .iter()
+        .filter_map(|f| match f {
+            AnalyticFace::Plane { origin, normal, .. } if normal[2].abs() > 0.99 => Some(origin[2]),
+            _ => None,
+        })
+        .collect();
+    for expected_z in [0.0_f64, -60.0] {
+        assert!(
+            plane_zs.iter().any(|z| (*z - expected_z).abs() < 1e-9),
+            "missing exact end plane z={expected_z} mm in {plane_zs:?}"
+        );
+    }
+    let cone_count = body
+        .analytic_faces
+        .iter()
+        .filter(|f| matches!(f, AnalyticFace::Cone { .. }))
+        .count();
+    assert!(
+        cone_count >= 2,
+        "expected chamfer + drill cones, got {cone_count}"
+    );
+
+    let sleeve_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/models/threaded_sleeve.step"
+    );
+    let sleeve_text = std::fs::read_to_string(sleeve_path).unwrap();
+    let sleeve = read_step(&sleeve_text, &opts).unwrap();
+    let sleeve_radii: Vec<f64> = sleeve.bodies[0]
+        .analytic_faces
+        .iter()
+        .filter_map(|f| match f {
+            AnalyticFace::Cylinder { radius, .. } => Some(*radius),
+            _ => None,
+        })
+        .collect();
+    let d1_half = (24.0 - 1.25 * 3.0_f64.sqrt() / 2.0 * 1.5) * 0.5;
+    for expected_r in [18.0_f64, 12.25, d1_half, 8.0] {
+        assert!(
+            sleeve_radii.iter().any(|r| (*r - expected_r).abs() < 1e-9),
+            "missing exact sleeve cylinder r={expected_r:.6} mm in {sleeve_radii:?}"
+        );
+    }
+
+    let chuck_text = include_str!("../../../assets/models/three_jaw_chuck.step");
+    let chuck = read_step(chuck_text, &opts).unwrap();
+    assert_eq!(chuck.bodies.len(), 4);
+    for b in &chuck.bodies {
+        assert!(
+            !b.analytic_faces.is_empty(),
+            "placed chuck body {} has no analytic faces",
+            b.name
+        );
+    }
 }

@@ -17,7 +17,7 @@ pub mod write;
 use intuicam_geom::mesh::TriMesh;
 
 pub use pmi::{tolerance_callouts, ToleranceCallout};
-pub use step::{read_step, Body, StepModel, StepOptions};
+pub use step::{read_step, AnalyticFace, Body, StepModel, StepOptions};
 pub use stl::read_stl;
 pub use write::{revolved_section_step, WriteError};
 
