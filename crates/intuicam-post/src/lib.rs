@@ -92,6 +92,11 @@ pub struct PostOptions {
     /// chord of meshed STEP surfaces and the 0.5 µm tool polygons of the planner.
     #[serde(default = "default_arc_tolerance")]
     pub arc_tolerance: f64,
+    /// Optional work coordinate system (`G54`..`G59`) emitted right after the modal
+    /// safety preamble (used for multi-setup `G54`/`G55` programs). `None` leaves
+    /// single-setup programs unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_offset: Option<intuicam_cam::WorkOffset>,
 }
 
 fn default_arc_tolerance() -> f64 {
@@ -125,6 +130,7 @@ impl Default for PostOptions {
             programmed_point: ProgrammedPoint::ImaginaryTip,
             linuxcnc_g76: false,
             arc_tolerance: default_arc_tolerance(),
+            work_offset: None,
         }
     }
 }
@@ -513,6 +519,9 @@ pub fn post_with_notes(
         // mm, XZ plane, no nose radius compensation, rpm mode, feed per revolution
         Dialect::Fanuc => w.line("G21 G18 G40 G97 G99"),
         Dialect::LinuxCnc => w.line("G7 G18 G21 G40 G80 G90 G95"),
+    }
+    if let Some(wo) = opts.work_offset {
+        w.line(wo.g_code());
     }
     // a program the simulation found unsafe stops before the first move, whoever
     // released it (ISO 6983-1 M00 program stop: the operator must restart it)

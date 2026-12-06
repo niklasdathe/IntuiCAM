@@ -177,6 +177,9 @@ pub struct NcProgram {
     /// Every tool the program selects, with its line: the control refuses one that its
     /// tool table lacks (LinuxCNC: "Requested tool not found in the tool table").
     pub selected_tools: Vec<(usize, u32)>,
+    /// Active work coordinate system (`54`..=`59` for `G54`..`G59`), if explicitly set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_offset: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -358,6 +361,7 @@ struct Block {
     comp: Option<u32>,
     diameter: Option<bool>,
     tool_length: Option<u32>,
+    work_offset: Option<u32>,
     g50: bool,
     stop: Option<u32>,
     spindle: Option<u32>,
@@ -427,6 +431,7 @@ fn block(
                     (7, true) => set(&mut b.diameter, true, "diameter mode")?,
                     (8, true) => set(&mut b.diameter, false, "diameter mode")?,
                     (43 | 49, true) => set(&mut b.tool_length, g, "tool length")?,
+                    (54..=59, _) => set(&mut b.work_offset, g, "work coordinate system")?,
                     (50, false) => {
                         if b.g50 {
                             return Err("two G50 in one block".into());
@@ -586,6 +591,9 @@ fn block(
     }
     if b.distance.is_some() {
         st.distance_set = true;
+    }
+    if let Some(wo) = b.work_offset {
+        out.work_offset = Some(wo);
     }
     // 6. motion
     let axes = (b.get('Z'), b.get('X'));
@@ -842,5 +850,14 @@ mod tests {
             assert!(lcnc(bad).is_err(), "{bad}");
         }
         assert!(read("G7 G18 G21 G90 G95\nG0 X1. Z1.\n", Dialect::LinuxCnc).is_err());
+    }
+
+    #[test]
+    fn parses_work_offset_codes() {
+        let g54 = lcnc("G54\nG0 X20. Z1.\n").unwrap();
+        assert_eq!(g54.work_offset, Some(54));
+        let g55 = lcnc("G55\nG0 X20. Z1.\n").unwrap();
+        assert_eq!(g55.work_offset, Some(55));
+        assert!(lcnc("G54 G55\nG0 X20. Z1.\n").is_err());
     }
 }

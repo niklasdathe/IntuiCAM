@@ -1,0 +1,911 @@
+//! Multi-setup turning planning: parting/chuck flip detection, carried in-process stock,
+//! datum transfer (`G54` -> `G55`), soft-jaw clamping selection, and dual-setup verification.
+//!
+//! Conventions (ISO 841):
+//! - Op1 (`G54`) machines from the bar stock side with work zero `z_1 = 0` on the Op1 front face.
+//!   Parting leaves `back_face_allowance` behind `z_1 = -L`.
+//! - Flipping the parted blank 180° for Op2 (`G55`) maps `(z_1, r) -> (-L - z_1, r)` so
+//!   `z_2 = 0` lies on the finished Op2 front face (Op1's back) and the Op1 front face seats
+//!   against the Op2 axial backstop at `z_2 = -L`.
+
+use geo::{BooleanOps, CoordsIter, LineString, MultiPolygon, Polygon};
+use intuicam_analysis::features::Side;
+use intuicam_analysis::profile::TurnProfile;
+use intuicam_analysis::setup::{reversed_profile, undercut_area};
+use intuicam_analysis::{recognize_features, Feature, FeatureKind, StockSpec};
+use intuicam_geom::lathe::Zr;
+use intuicam_tooling::workholding::{
+    evaluate_clamping, soft_jaw_profile, ClampingEvaluation, ClampingLoad, ClampingMode, JawType,
+    StockForm, WorkholdingSpec,
+};
+use intuicam_tooling::Chuck;
+use serde::{Deserialize, Serialize};
+
+use crate::config::rect;
+use crate::finding::Finding;
+use crate::path::Spindle;
+use crate::plan::{plan_setup, Plan, PlanError, PlanRequest, SetupPlanOptions};
+
+/// User/automatic setup strategy selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupStrategy {
+    /// Detect automatically whether a single setup suffices or two setups are required.
+    #[default]
+    Auto,
+    /// Force a single setup (even if rear-facing steps remain as leftover material).
+    SingleSetup,
+    /// Plan two setups (`G54` then 180° flipped `G55`) with carried in-process stock.
+    TwoSetup,
+}
+
+/// Controller work-offset frame assigned to a setup (ISO 6983 / LinuxCNC `G54`–`G59`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum WorkOffset {
+    /// First fixture offset (`G54`).
+    #[default]
+    G54,
+    /// Second fixture offset (`G55`).
+    G55,
+    /// Third fixture offset (`G56`).
+    G56,
+    /// Fourth fixture offset (`G57`).
+    G57,
+    /// Fifth fixture offset (`G58`).
+    G58,
+    /// Sixth fixture offset (`G59`).
+    G59,
+}
+
+impl WorkOffset {
+    /// G-code modal word (`"G54"` .. `"G59"`).
+    #[must_use]
+    pub fn g_code(self) -> &'static str {
+        match self {
+            Self::G54 => "G54",
+            Self::G55 => "G55",
+            Self::G56 => "G56",
+            Self::G57 => "G57",
+            Self::G58 => "G58",
+            Self::G59 => "G59",
+        }
+    }
+}
+
+impl std::fmt::Display for WorkOffset {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.g_code())
+    }
+}
+
+/// Method establishing axial `Z = 0` datum on the second setup (`G55`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AxialDatum {
+    /// Bored soft-jaw internal shoulder locating the Op1 finished front face at `z_2 = -L`.
+    JawStepBackstop {
+        /// Axial coordinate of the backstop face in Op2 frame (`-L`, mm).
+        z_back_mm: f64,
+    },
+    /// Probe touch (`G38.2`) on the parted Op2 front face after clamping.
+    ProbedFrontFace {
+        /// Expected nominal front face position (`0.0`, mm).
+        z_front_mm: f64,
+        /// Approach target in `Z` beyond nominal face (mm).
+        probe_target_z_mm: f64,
+    },
+}
+
+/// Datum and workholding handoff between Op1 (`G54`) and Op2 (`G55`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DatumTransfer {
+    /// Work offset for Setup 1.
+    pub op1_work_offset: WorkOffset,
+    /// Work offset for Setup 2.
+    pub op2_work_offset: WorkOffset,
+    /// Op1-finished outer diameter gripped concentric in Op2 (mm).
+    pub radial_datum_diameter_mm: f64,
+    /// Axial locating method in Op2.
+    pub axial_datum: AxialDatum,
+    /// Axial engagement depth inside Op2 jaws (mm).
+    pub op2_grip_length_mm: f64,
+    /// Typical expected concentricity / runout TIR with the selected jaw type (mm).
+    pub expected_tir_mm: f64,
+    /// Jaw contact specification for Op2.
+    pub jaw_type: JawType,
+    /// Soft-jaw / collet chuck geometry configured for Op2.
+    pub op2_chuck: Chuck,
+}
+
+/// Options controlling multi-setup planning.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MultiSetupOptions {
+    /// Auto-detect or force 1 or 2 setups.
+    pub strategy: SetupStrategy,
+    /// Extra axial stock left behind `-L` when parting in Op1 for cleanup facing in Op2 (mm).
+    pub back_face_allowance_mm: f64,
+    /// Optional explicit Op2 clamping engagement depth (mm); `None` auto-sizes from datum length.
+    pub op2_grip_length_mm: Option<f64>,
+    /// Optional workholding override for Op1.
+    pub workholding: Option<WorkholdingSpec>,
+    /// Optional workholding override for Op2.
+    pub op2_workholding: Option<WorkholdingSpec>,
+    /// Stock form on Op1 (default `RoundBar`).
+    pub stock_form: StockForm,
+}
+
+impl Default for MultiSetupOptions {
+    fn default() -> Self {
+        Self {
+            strategy: SetupStrategy::Auto,
+            back_face_allowance_mm: 1.0,
+            op2_grip_length_mm: None,
+            workholding: None,
+            op2_workholding: None,
+            stock_form: StockForm::RoundBar,
+        }
+    }
+}
+
+/// One complete setup within a [`MultiSetupPlan`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetupPlan {
+    /// 1-based setup index (`1` for Op1, `2` for Op2).
+    pub setup_number: u8,
+    /// Controller coordinate frame (`G54` or `G55`).
+    pub work_offset: WorkOffset,
+    /// Planned operations and material-removal simulation for this setup.
+    pub plan: Plan,
+    /// DIN EN 1550 / VDI 3106 clamping safety evaluation for this setup.
+    pub clamping: ClampingEvaluation,
+    /// Human-readable summary of workholding and operations.
+    pub note: String,
+}
+
+/// Full single- or two-setup process plan with carried in-process stock.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MultiSetupPlan {
+    /// Setup 1 (`G54`).
+    pub op1: SetupPlan,
+    /// Setup 2 (`G55`), when a flip / second operation is needed or requested.
+    pub op2: Option<SetupPlan>,
+    /// Datum transfer specification between Op1 and Op2.
+    pub datum_transfer: Option<DatumTransfer>,
+    /// Carried in-process blank polygon(s) transferred into Op2 (`z_2, r`) coordinates.
+    pub carried_stock_op2: Vec<Vec<Zr>>,
+    /// Remaining finished-part + residual sliver polygons after all planned setups.
+    pub final_remaining_material: Vec<Vec<Zr>>,
+    /// Gouge area (mm²) into finished part across all setups.
+    pub final_gouge_area: f64,
+    /// Unmachined leftover area (mm²) outside finished part + chuck remnant after final setup.
+    pub final_leftover_area: f64,
+    /// Total cycle time across setups (s; excludes manual flip/chuck swap unless noted).
+    pub total_cycle_time_s: f64,
+    /// Combined warnings and advisories across setups.
+    pub warnings: Vec<Finding>,
+}
+
+/// Returns `Some(reason)` when the part has rear-facing geometry that cannot be finished by
+/// standard axial turning tools in a single setup (`Auto` strategy trigger).
+///
+/// Narrow OD undercut grooves (`FeatureKind::Groove`) remain single-setup since grooving
+/// blades plunge them directly in Op1; wider back-facing steps behind a larger OD collar
+/// or closed rear bores require a second setup (`G55`).
+#[must_use]
+pub fn needs_second_setup(profile: &TurnProfile, features: &[Feature]) -> Option<String> {
+    let total_undercut = undercut_area(&profile.outer, profile.length);
+    if total_undercut > 1.0 {
+        let groove_area: f64 = features
+            .iter()
+            .filter(|f| f.kind == FeatureKind::Groove && f.side == Side::Outer)
+            .map(|f| (f.z_front - f.z_back).max(0.0) * f.depth.max(0.0))
+            .sum();
+        let ungrooved_undercut = total_undercut - groove_area;
+        if ungrooved_undercut > 2.0 {
+            let max_r = profile.max_radius;
+            let back_r = profile
+                .outer
+                .iter()
+                .filter(|p| p.z <= -profile.length + 1e-3 && p.r > 1e-3)
+                .map(|p| p.r)
+                .fold(0.0, f64::max);
+            return Some(format!(
+                "{ungrooved_undercut:.1} mm² of rear OD section (ending at Ø{:.1} behind Ø{:.1}) faces the chuck and requires a second setup",
+                2.0 * back_r.min(max_r),
+                2.0 * max_r
+            ));
+        }
+    }
+    None
+}
+
+/// Reverses a `(z, r)` turning profile end-for-end for Setup 2 (`z_2 = -length - z_1`) and
+/// orders both outer and inner polylines front-to-back (`z_2 = 0` down to `-length`).
+#[must_use]
+pub fn reverse_turn_profile(profile: &TurnProfile) -> TurnProfile {
+    let l = profile.length;
+    let outer = reversed_profile(&profile.outer, l);
+    let inner = reversed_profile(&profile.inner, l);
+    TurnProfile {
+        outer,
+        inner,
+        length: l,
+        max_radius: profile.max_radius,
+        through_bore: profile.through_bore,
+        warnings: Vec::new(),
+    }
+}
+
+/// Transforms an in-process `(z, r)` material polygon from Op1 (`z_1`) to Op2 (`z_2 = -L - z_1`),
+/// reversing ring vertex order to keep exterior boundaries counter-clockwise (`CCW`).
+#[must_use]
+pub fn flip_material_op1_to_op2(mp: &MultiPolygon<f64>, part_length: f64) -> MultiPolygon<f64> {
+    let flip_ring = |ring: &LineString<f64>| -> LineString<f64> {
+        let mut pts: Vec<geo::Coord<f64>> = ring
+            .coords_iter()
+            .map(|c| geo::Coord {
+                x: -part_length - c.x,
+                y: c.y,
+            })
+            .collect();
+        if pts.len() >= 2 && pts.first() == pts.last() {
+            pts.pop();
+        }
+        pts.reverse();
+        if let Some(first) = pts.first().copied() {
+            pts.push(first);
+        }
+        LineString::new(pts)
+    };
+    let polys: Vec<Polygon<f64>> =
+        mp.0.iter()
+            .map(|p| {
+                let ext = flip_ring(p.exterior());
+                let ints = p.interiors().iter().map(flip_ring).collect();
+                Polygon::new(ext, ints)
+            })
+            .collect();
+    MultiPolygon(polys)
+}
+
+/// Converts a `MultiPolygon<f64>` into simple closed `(z, r)` polylines (outer boundaries).
+#[must_use]
+pub fn multipolygon_to_rings(mp: &MultiPolygon<f64>) -> Vec<Vec<Zr>> {
+    mp.0.iter()
+        .filter_map(|p| {
+            let mut pts: Vec<Zr> = p
+                .exterior()
+                .coords_iter()
+                .map(|c| Zr::new(c.x, c.y))
+                .collect();
+            if pts.len() >= 2 && (pts.first().unwrap().distance(*pts.last().unwrap()) < 1e-12) {
+                pts.pop();
+            }
+            (pts.len() >= 3).then_some(pts)
+        })
+        .collect()
+}
+
+/// Selects the concentric OD clamping datum and soft-jaw configuration on the Op1-finished
+/// half of the part for holding Setup 2 (`G55`).
+#[must_use]
+pub fn select_op2_clamping(
+    op2_profile: &TurnProfile,
+    op2_features: &[Feature],
+    chuck: &Chuck,
+    explicit_grip_length: Option<f64>,
+) -> DatumTransfer {
+    let part_l = op2_profile.length;
+    // Candidate OD cylinders in Op2 frame near the back (`z_2 = -L`, i.e. finished in Op1).
+    let mut best: Option<(f64, f64, f64)> = None; // (score, dia, len)
+    for f in op2_features
+        .iter()
+        .filter(|f| f.kind == FeatureKind::Diameter && f.side == Side::Outer)
+    {
+        let dia = f.d_front;
+        if dia < chuck.min_grip_diameter || dia > chuck.max_grip_diameter {
+            continue;
+        }
+        let seg_len = (f.z_front - f.z_back).max(0.0);
+        if seg_len < 4.0 {
+            continue;
+        }
+        // Strongly prefer the cylinder abutting the back face `z_2 = -L` (seats dead-flat
+        // against the soft-jaw backstop while leaving front steps clear).
+        let touches_back = (f.z_back + part_l).abs() < 2.0;
+        let back_score = if touches_back { 1000.0 } else { 0.0 };
+        // Prefer larger diameter & adequate grip length once seated at the back.
+        let score = back_score + seg_len.min(25.0) * 10.0 + dia;
+        if best.is_none_or(|b| score > b.0) {
+            best = Some((score, dia, seg_len));
+        }
+    }
+
+    let fallback_dia =
+        (2.0 * op2_profile.max_radius).clamp(chuck.min_grip_diameter, chuck.max_grip_diameter);
+    let (grip_dia, seg_len) =
+        best.map_or((fallback_dia, (part_l * 0.4).min(20.0)), |(_, d, l)| (d, l));
+
+    let default_grip = (0.85 * seg_len)
+        .min((0.7 * grip_dia).max(8.0))
+        .min((part_l * 0.45).max(6.0))
+        .max(5.0);
+    let op2_grip_len = explicit_grip_length
+        .unwrap_or(default_grip)
+        .min(part_l - 2.0)
+        .max(4.0);
+
+    let jaw_type = JawType::SoftBored {
+        bore_diameter_mm: grip_dia,
+        depth_mm: op2_grip_len,
+    };
+    let jaw_poly = soft_jaw_profile(op2_grip_len, 22.0, op2_grip_len + 16.0, 2.5);
+    let base_wh = chuck.workholding_or_default();
+    let op2_chuck = Chuck {
+        min_grip_diameter: (grip_dia - 2.0).max(1.0),
+        max_grip_diameter: (grip_dia + 2.0).min(chuck.max_grip_diameter),
+        grip_length: op2_grip_len,
+        jaw_clearance: 1.5,
+        body: chuck.body.clone(),
+        jaw: jaw_poly,
+        workholding: Some(WorkholdingSpec {
+            jaw_type,
+            clamping_mode: ClampingMode::ExternalOd,
+            ..base_wh
+        }),
+    };
+
+    DatumTransfer {
+        op1_work_offset: WorkOffset::G54,
+        op2_work_offset: WorkOffset::G55,
+        radial_datum_diameter_mm: grip_dia,
+        axial_datum: AxialDatum::JawStepBackstop { z_back_mm: -part_l },
+        op2_grip_length_mm: op2_grip_len,
+        expected_tir_mm: 0.008, // bored soft jaws shop estimate (unverified)
+        jaw_type,
+        op2_chuck,
+    }
+}
+
+fn evaluate_plan_clamping(
+    plan: &Plan,
+    req: &PlanRequest<'_>,
+    spec: &WorkholdingSpec,
+    grip_dia: f64,
+) -> ClampingEvaluation {
+    let mut peak_rpm = 0.0_f64;
+    let mut peak_fc = 0.0_f64;
+    for op in &plan.operations {
+        let rpm = match op.spindle {
+            Spindle::Fixed { rpm } => rpm,
+            Spindle::ConstantSurfaceSpeed { max_rpm, .. } => max_rpm,
+        }
+        .min(req.machine.effective_max_rpm());
+        peak_rpm = peak_rpm.max(rpm);
+        let ap = op.cutting.depth_of_cut.max(0.0);
+        let fn_rev = op.cutting.feed_per_rev.max(0.0);
+        if ap > 1e-6 && fn_rev > 1e-6 {
+            let hm = (fn_rev * 0.996).max(0.02);
+            let fc = req.material.specific_cutting_force(hm) * ap * fn_rev;
+            peak_fc = peak_fc.max(fc);
+        }
+    }
+    let op_d = (2.0 * plan.workpiece.stock_radius).max(1.0);
+    evaluate_clamping(
+        spec,
+        &ClampingLoad {
+            grip_diameter_mm: grip_dia.max(1.0),
+            grip_length_mm: plan.workpiece.grip_length.max(0.0),
+            overhang_length_mm: (plan.workpiece.stock_front - plan.workpiece.chuck_face).max(1.0),
+            spindle_rpm: peak_rpm,
+            cutting_force_tangential_n: peak_fc,
+            cutting_force_axial_n: 0.35 * peak_fc,
+            cutting_diameter_mm: op_d,
+        },
+    )
+}
+
+/// Plans either a single setup or a full two-setup turning process with carried in-process
+/// stock and datum transfer (`G54` -> `G55`).
+///
+/// # Errors
+///
+/// Returns [`PlanError`] if either setup lacks required tools or has un-traceable contours.
+pub fn plan_multi_setup(
+    req: &PlanRequest<'_>,
+    opts: &MultiSetupOptions,
+) -> Result<MultiSetupPlan, PlanError> {
+    let two_setup = match opts.strategy {
+        SetupStrategy::Auto => needs_second_setup(req.profile, req.features).is_some(),
+        SetupStrategy::SingleSetup => false,
+        SetupStrategy::TwoSetup => true,
+    };
+
+    let mut warnings = Vec::new();
+
+    if !two_setup {
+        let op1_plan = plan_setup(
+            req,
+            &SetupPlanOptions {
+                stock_form: opts.stock_form,
+                workholding: opts.workholding,
+                ..SetupPlanOptions::default()
+            },
+        )?;
+        let wh = opts
+            .workholding
+            .unwrap_or_else(|| req.machine.chuck.workholding_or_default());
+        let clamping =
+            evaluate_plan_clamping(&op1_plan, req, &wh, 2.0 * op1_plan.workpiece.stock_radius);
+        let rem = op1_plan.remaining_material();
+        let rem_rings = multipolygon_to_rings(&rem);
+        let gouge = op1_plan.verification.gouge_area;
+        let left = op1_plan.verification.leftover_area;
+        let cycle = op1_plan.cycle_time_s;
+        warnings.extend(op1_plan.warnings.clone());
+        return Ok(MultiSetupPlan {
+            op1: SetupPlan {
+                setup_number: 1,
+                work_offset: WorkOffset::G54,
+                plan: op1_plan,
+                clamping,
+                note: "Single setup (G54) — full part turned & parted off".to_string(),
+            },
+            op2: None,
+            datum_transfer: None,
+            carried_stock_op2: Vec::new(),
+            final_remaining_material: rem_rings,
+            final_gouge_area: gouge,
+            final_leftover_area: left,
+            total_cycle_time_s: cycle,
+            warnings,
+        });
+    }
+
+    // 1. Plan Op1 (G54), reserving `back_face_allowance_mm` behind `-L` when parting off.
+    let allow = opts.back_face_allowance_mm.max(0.2);
+    let mut op1_stock = req.stock.clone();
+    op1_stock.form = if matches!(opts.stock_form, StockForm::RoundBar) {
+        req.stock.form
+    } else {
+        opts.stock_form
+    };
+    op1_stock.chuck_face_z -= allow;
+    op1_stock.parting_z -= allow;
+    op1_stock.length += allow;
+
+    let op1_req = PlanRequest {
+        stock: &op1_stock,
+        ..*req
+    };
+    let op1_plan = plan_setup(
+        &op1_req,
+        &SetupPlanOptions {
+            skip_parting: false,
+            back_face_allowance: allow,
+            stock_form: op1_stock.form,
+            workholding: opts.workholding,
+            ..SetupPlanOptions::default()
+        },
+    )?;
+    let wh1 = opts
+        .workholding
+        .unwrap_or_else(|| req.machine.chuck.workholding_or_default());
+    let clamp1 =
+        evaluate_plan_clamping(&op1_plan, req, &wh1, 2.0 * op1_plan.workpiece.stock_radius);
+    warnings.extend(op1_plan.warnings.clone());
+
+    // 2. Extract the parted blank from Op1's remaining material and flip into Op2 frame.
+    let op1_rem = op1_plan.remaining_material();
+    let parted_window = MultiPolygon(vec![rect(
+        op1_plan.workpiece.parting_cut_z() - 0.1,
+        op1_plan.workpiece.stock_front + 1.0,
+        0.0,
+        op1_plan.workpiece.stock_radius + 1.0,
+    )]);
+    let parted_blank_op1 = op1_rem.intersection(&parted_window);
+    let part_l = req.profile.length;
+    let carried_mp = flip_material_op1_to_op2(&parted_blank_op1, part_l);
+    let carried_rings = multipolygon_to_rings(&carried_mp);
+
+    // 3. Re-orient part & recognize Op2 features + select Op2 soft-jaw datum transfer.
+    let op2_profile = reverse_turn_profile(req.profile);
+    let op2_features = recognize_features(&op2_profile);
+    let datum = select_op2_clamping(
+        &op2_profile,
+        &op2_features,
+        &req.machine.chuck,
+        opts.op2_grip_length_mm,
+    );
+
+    // 4. Plan Op2 (G55) directly against `carried_stock_op2`.
+    let op2_stock = StockSpec {
+        form: StockForm::RoundBar,
+        diameter: 2.0 * op1_plan.workpiece.stock_radius,
+        length: part_l + allow,
+        front_allowance: allow,
+        chuck_face_z: -part_l + datum.op2_grip_length_mm,
+        parting_z: -part_l,
+        fits_chuck: true,
+        reason: format!(
+            "Op1 parted blank flipped 180° onto Ø{:.2} bored soft jaws ({:.1} mm grip, backstop at z=-{part_l:.2})",
+            datum.radial_datum_diameter_mm, datum.op2_grip_length_mm
+        ),
+    };
+    let op2_wh = opts
+        .op2_workholding
+        .or(datum.op2_chuck.workholding)
+        .unwrap_or_else(|| datum.op2_chuck.workholding_or_default());
+
+    let op2_req = PlanRequest {
+        profile: &op2_profile,
+        features: &op2_features,
+        stock: &op2_stock,
+        material: req.material,
+        machine: req.machine,
+        tools: req.tools,
+        quality: req.quality,
+        threads: &[],
+        fits: req.fits,
+    };
+    let op2_plan = plan_setup(
+        &op2_req,
+        &SetupPlanOptions {
+            skip_parting: true,
+            back_face_allowance: 0.0,
+            initial_stock: Some(carried_rings.clone()),
+            stock_form: StockForm::RoundBar,
+            workholding: Some(op2_wh),
+            custom_chuck: Some(datum.op2_chuck.clone()),
+            grip_radius: Some(datum.radial_datum_diameter_mm * 0.5),
+        },
+    )?;
+    let clamp2 =
+        evaluate_plan_clamping(&op2_plan, &op2_req, &op2_wh, datum.radial_datum_diameter_mm);
+    warnings.extend(op2_plan.warnings.clone());
+
+    let final_rem = op2_plan.remaining_material();
+    let final_rings = multipolygon_to_rings(&final_rem);
+    let final_gouge = op1_plan.verification.gouge_area + op2_plan.verification.gouge_area;
+    let final_left = op2_plan.verification.leftover_area;
+    let total_cycle = op1_plan.cycle_time_s + op2_plan.cycle_time_s;
+
+    Ok(MultiSetupPlan {
+        op1: SetupPlan {
+            setup_number: 1,
+            work_offset: WorkOffset::G54,
+            plan: op1_plan,
+            clamping: clamp1,
+            note: format!("Setup 1 (G54): turn front & part off leaving {allow:.2} mm back-face allowance"),
+        },
+        op2: Some(SetupPlan {
+            setup_number: 2,
+            work_offset: WorkOffset::G55,
+            plan: op2_plan,
+            clamping: clamp2,
+            note: format!(
+                "Setup 2 (G55): flip onto Ø{:.2} soft jaws, face {allow:.2} mm & finish rear features",
+                datum.radial_datum_diameter_mm
+            ),
+        }),
+        datum_transfer: Some(datum),
+        carried_stock_op2: carried_rings,
+        final_remaining_material: final_rings,
+        final_gouge_area: final_gouge,
+        final_leftover_area: final_left,
+        total_cycle_time_s: total_cycle,
+        warnings,
+    })
+}
+
+/// Computes Pappus revolved volume `2π ∫ r dA` (mm³) over closed polygons in `(z, r)`.
+#[must_use]
+pub fn pappus_volume_mm3(mp: &MultiPolygon<f64>) -> f64 {
+    mp.0.iter()
+        .map(|p| {
+            let mut pts: Vec<Zr> = p
+                .exterior()
+                .coords_iter()
+                .map(|c| Zr::new(c.x, c.y))
+                .collect();
+            if pts.len() >= 2 && pts.first().unwrap().distance(*pts.last().unwrap()) < 1e-12 {
+                pts.pop();
+            }
+            let n = pts.len();
+            if n < 3 {
+                return 0.0;
+            }
+            let moment: f64 = (0..n)
+                .map(|i| {
+                    let (a, b) = (pts[i], pts[(i + 1) % n]);
+                    (a.z * b.r - b.z * a.r) * (a.r + b.r) / 6.0
+                })
+                .sum::<f64>()
+                .abs();
+            2.0 * std::f64::consts::PI * moment
+        })
+        .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{polygon, union_all};
+    use geo::Area;
+    use intuicam_analysis::{analyze, AnalysisOptions};
+    use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary};
+
+    fn double_ended_shaft_profile() -> TurnProfile {
+        // Front Ø20 × 15 (z ∈ [-15, 0]), center collar Ø36 × 20 (z ∈ [-35, -15]),
+        // rear Ø24 × 15 (z ∈ [-50, -35]), total length L = 50 mm.
+        let p = Zr::new;
+        TurnProfile {
+            outer: vec![
+                p(0.0, 10.0),
+                p(-15.0, 10.0),
+                p(-15.0, 18.0),
+                p(-35.0, 18.0),
+                p(-35.0, 12.0),
+                p(-50.0, 12.0),
+            ],
+            inner: Vec::new(),
+            length: 50.0,
+            max_radius: 18.0,
+            through_bore: false,
+            warnings: Vec::new(),
+        }
+    }
+
+    // Reference: closed-form undercut behind Ø36 collar on Ø24 × 15 mm rear step is
+    // `(18 - 12) * 15 = 90.0 mm²`, impossible for Op1 axial turning; 180° rigid flip
+    // preserves carried blank area and Pappus volume identically while Op2 finishes the
+    // rear step and back face cleanly with near-zero leftover.
+    #[test]
+    fn double_ended_shaft_plans_two_setups_and_conserves_carried_stock_volume() {
+        let prof = double_ended_shaft_profile();
+        let feats = recognize_features(&prof);
+        assert!(
+            needs_second_setup(&prof, &feats).is_some(),
+            "double-ended shaft has 90 mm² rear undercut"
+        );
+
+        let machine = MachineProfile::generic_fanuc();
+        let stock = intuicam_analysis::size_stock(&prof, &machine.chuck, &Default::default());
+        let mat = builtin_material("c45").unwrap();
+        let lib = ToolLibrary::default_lathe();
+        let req = PlanRequest {
+            profile: &prof,
+            features: &feats,
+            stock: &stock,
+            material: &mat,
+            machine: &machine,
+            tools: &lib,
+            quality: Quality::default(),
+            threads: &[],
+            fits: &[],
+        };
+
+        // Single setup cannot square off the 90° rear shoulder due to the finishing insert's
+        // trailing relief angle, leaving an unmachinable triangular shadow wedge (> 15 mm²).
+        let single = plan_multi_setup(
+            &req,
+            &MultiSetupOptions {
+                strategy: SetupStrategy::SingleSetup,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(single.op2.is_none());
+        assert!(
+            single.final_leftover_area > 15.0,
+            "expected > 15 mm² rear-shoulder shadow wedge in single setup, got {}",
+            single.final_leftover_area
+        );
+
+        // Two-setup plan flips onto Ø20 soft jaws and clears the rear Ø24 step & back face.
+        let multi = plan_multi_setup(&req, &MultiSetupOptions::default()).unwrap();
+        let op2 = multi.op2.as_ref().expect("Op2 generated");
+        let datum = multi
+            .datum_transfer
+            .as_ref()
+            .expect("datum transfer populated");
+        assert_eq!(multi.op1.work_offset, WorkOffset::G54);
+        assert_eq!(op2.work_offset, WorkOffset::G55);
+        assert!((datum.radial_datum_diameter_mm - 20.0).abs() < 1e-6);
+
+        // Verify Pappus volume & area conservation between Op1 parted blank and Op2 initial stock.
+        let op1_rem = multi.op1.plan.remaining_material();
+        let window = MultiPolygon(vec![rect(
+            multi.op1.plan.workpiece.parting_cut_z() - 0.1,
+            multi.op1.plan.workpiece.stock_front + 1.0,
+            0.0,
+            multi.op1.plan.workpiece.stock_radius + 1.0,
+        )]);
+        let blank_op1 = op1_rem.intersection(&window);
+        let carried_op2 = union_all(multi.carried_stock_op2.iter().map(|r| polygon(r)).collect());
+        assert!(
+            (blank_op1.unsigned_area() - carried_op2.unsigned_area()).abs() < 1e-6,
+            "area mismatch"
+        );
+        assert!(
+            (pappus_volume_mm3(&blank_op1) - pappus_volume_mm3(&carried_op2)).abs() < 1e-3,
+            "Pappus volume mismatch across flip"
+        );
+
+        assert!(
+            multi.final_gouge_area < 1e-4,
+            "gouge={}",
+            multi.final_gouge_area
+        );
+        assert!(
+            multi.final_leftover_area < 2.0,
+            "Op2 should finish rear step & face; leftover={}",
+            multi.final_leftover_area
+        );
+        assert!(
+            multi.op1.clamping.clamping_ok,
+            "op1 clamping: {:?}",
+            multi.op1.clamping
+        );
+        assert!(op2.clamping.clamping_ok, "op2 clamping: {:?}", op2.clamping);
+    }
+
+    // Reference: collar_shaft is monotonic towards the chuck (except a 3 mm groove) so
+    // Auto stays single-setup, and tube stock Ø40 × Ø16 skips pilot drilling directly.
+    #[test]
+    fn single_setup_collar_shaft_and_tube_stock_direct_boring() {
+        let machine = MachineProfile::generic_fanuc();
+        let mat = builtin_material("c45").unwrap();
+        let lib = ToolLibrary::default_lathe();
+
+        // 1. collar_shaft stays single setup under Auto.
+        let cs_mesh = crate::samples::collar_shaft_mesh();
+        let a_cs = analyze(&cs_mesh, &machine.chuck, &AnalysisOptions::default()).unwrap();
+        let m_cs = plan_multi_setup(
+            &PlanRequest {
+                profile: &a_cs.profile,
+                features: &a_cs.features,
+                stock: &a_cs.stock,
+                material: &mat,
+                machine: &machine,
+                tools: &lib,
+                quality: Quality::default(),
+                threads: &[],
+                fits: &[],
+            },
+            &MultiSetupOptions::default(),
+        )
+        .unwrap();
+        assert!(m_cs.op2.is_none());
+
+        // 2. Bushing sleeve on Ø40 × Ø16 ID tube stock skips pilot drilling and bores cleanly.
+        let p = Zr::new;
+        let sleeve = TurnProfile {
+            outer: vec![p(0.0, 12.0), p(0.0, 18.0), p(-30.0, 18.0), p(-30.0, 0.0)],
+            inner: vec![p(0.0, 12.0), p(-30.0, 12.0)],
+            length: 30.0,
+            max_radius: 18.0,
+            through_bore: true,
+            warnings: Vec::new(),
+        };
+        let sleeve_feats = recognize_features(&sleeve);
+        let tube_opts = AnalysisOptions {
+            stock: intuicam_analysis::StockOptions {
+                form: StockForm::Tube {
+                    inner_diameter: 16.0,
+                },
+                diameter: Some(40.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let tube_stock = intuicam_analysis::size_stock(&sleeve, &machine.chuck, &tube_opts.stock);
+        let tube_plan = plan_setup(
+            &PlanRequest {
+                profile: &sleeve,
+                features: &sleeve_feats,
+                stock: &tube_stock,
+                material: &mat,
+                machine: &machine,
+                tools: &lib,
+                quality: Quality::default(),
+                threads: &[],
+                fits: &[],
+            },
+            &SetupPlanOptions {
+                stock_form: tube_opts.stock.form,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            !tube_plan
+                .operations
+                .iter()
+                .any(|o| o.kind == crate::plan::OperationKind::Drilling),
+            "tube Ø16 ID should skip pilot drill when boring bar fits"
+        );
+        assert!(
+            tube_plan
+                .operations
+                .iter()
+                .any(|o| o.kind == crate::plan::OperationKind::FinishBoring),
+            "tube Ø16 -> Ø24 bore should be finish-bored"
+        );
+        assert!(tube_plan.verification.gouge_area < 1e-4);
+        assert!(tube_plan.verification.leftover_area < 0.5);
+    }
+
+    // Reference: DIN EN 1550 residual grip floor (F_eff < F_0 / 3) and VDI 3106 slip-torque
+    // safety factor (< 1.0) must emit Critical workholding findings inside `plan_setup`.
+    #[test]
+    fn weak_clamping_or_overspeed_triggers_critical_workholding_finding() {
+        let cs_mesh = crate::samples::collar_shaft_mesh();
+        let machine = MachineProfile::generic_fanuc();
+        let analysis = analyze(&cs_mesh, &machine.chuck, &AnalysisOptions::default()).unwrap();
+        let mat = builtin_material("c45").unwrap();
+        let lib = ToolLibrary::default_lathe();
+
+        // Low static jaw force causes torque safety factor < 1.0 -> Critical finding.
+        let mut weak_wh = machine.chuck.workholding_or_default();
+        weak_wh.static_clamping_force_n = 400.0;
+        let weak_plan = plan_setup(
+            &PlanRequest {
+                profile: &analysis.profile,
+                features: &analysis.features,
+                stock: &analysis.stock,
+                material: &mat,
+                machine: &machine,
+                tools: &lib,
+                quality: Quality::default(),
+                threads: &[],
+                fits: &[],
+            },
+            &SetupPlanOptions {
+                workholding: Some(weak_wh),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            weak_plan
+                .warnings
+                .iter()
+                .any(|f| f.severity == crate::finding::Severity::Critical
+                    && f.message.contains("workholding:")),
+            "expected critical workholding finding for 400 N clamping, got: {:?}",
+            weak_plan.warnings
+        );
+
+        // Heavy hard jaws at high spindle speed exceed EN 1550 residual clamping floor -> Critical finding.
+        let mut heavy_wh = machine.chuck.workholding_or_default();
+        heavy_wh.jaw_mass_kg = 2.5;
+        heavy_wh.jaw_cg_radial_offset_mm = 70.0;
+        heavy_wh.static_clamping_force_n = 12_000.0;
+        let fast_plan = plan_setup(
+            &PlanRequest {
+                profile: &analysis.profile,
+                features: &analysis.features,
+                stock: &analysis.stock,
+                material: &mat,
+                machine: &machine,
+                tools: &lib,
+                quality: Quality::default(),
+                threads: &[],
+                fits: &[],
+            },
+            &SetupPlanOptions {
+                workholding: Some(heavy_wh),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            fast_plan.warnings.iter().any(|f| {
+                f.severity == crate::finding::Severity::Critical && f.message.contains("EN 1550")
+            }),
+            "expected EN 1550 critical finding for heavy jaws at high RPM, got: {:?}",
+            fast_plan.warnings
+        );
+    }
+}

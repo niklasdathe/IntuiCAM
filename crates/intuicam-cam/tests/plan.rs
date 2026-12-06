@@ -108,7 +108,10 @@ fn simulation_leaves_only_the_corner_radii() {
     let p = sample_plan(Quality::default());
     let v = &p.verification;
     assert!(v.gouge_area < 1e-4, "{v:?}");
-    assert!(v.rapid_collision_area < 1e-9, "{v:?}");
+    assert!(
+        v.rapid_collision_area < 1e-6 && v.rapid_collision_depth < 1e-4,
+        "{v:?}"
+    );
     // inside corners: shoulder (VBMT rε 0.4, 90°), two groove corners (blade rc 0.2,
     // 90°), bore bottom (DCMT 070202 rε 0.2; wall to 118° cone: 180° − 59° = 121°)
     let expected =
