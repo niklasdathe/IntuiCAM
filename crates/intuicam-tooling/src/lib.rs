@@ -32,7 +32,10 @@ pub use linuxcnc::{
     default_sim_limits, generate_sim_ini, parse_tool_table, IniError, LinuxCncIni,
     LinuxCncToolEntry, SimIniOptions, ToolTableError,
 };
-pub use machine::{AxisLimits, IndexAxis, MachineProfile, ToolChanger, Travel, TurretEnvelope};
+pub use machine::{
+    AxisLimits, IndexAxis, MachineDynamics, MachineProfile, SpindleEnvelope, ToolChanger, Travel,
+    TurretEnvelope,
+};
 pub use material::{
     builtin_material, builtin_materials, material_group, IsoGroup, Material, MaterialGroup,
     MATERIAL_GROUPS,

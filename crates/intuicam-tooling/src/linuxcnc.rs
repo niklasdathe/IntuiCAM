@@ -356,6 +356,7 @@ impl LinuxCncIni {
             .unwrap_or(2500.0);
 
         let tool_change_position = self.tool_change_position_mm()?;
+        let dynamics = self.axis_dynamics_mm()?;
         let display_name = name
             .or_else(|| self.machine_name())
             .unwrap_or(id)
@@ -388,9 +389,61 @@ impl LinuxCncIni {
             chuck_max_rpm: None,
             tool_change_position,
             turret_envelope: None,
+            spindle_envelope: None,
+            dynamics,
             post: "linuxcnc".into(),
             coolant: false,
         })
+    }
+
+    /// Reads axis and trajectory velocity (`mm/s`) and acceleration (`mm/s²`) limits from
+    /// `[TRAJ]`, `[AXIS_X]` / `[AXIS_Z]`, and `[JOINT_n]` (LinuxCNC 2.8+).
+    ///
+    /// Returns `Ok(None)` if neither axis nor `[TRAJ]` specifies acceleration limits.
+    ///
+    /// # Errors
+    ///
+    /// [`IniError`] if `[TRAJ] LINEAR_UNITS` or a present numeric key is malformed.
+    pub fn axis_dynamics_mm(&self) -> Result<Option<crate::machine::MachineDynamics>, IniError> {
+        let scale = self.linear_unit_mm()?;
+        let traj_v = self
+            .get_f64("TRAJ", "MAX_LINEAR_VELOCITY")?
+            .or(self.get_f64("TRAJ", "MAX_VELOCITY")?)
+            .map(|v| v * scale);
+        let vx = self
+            .axis_f64('X', 0, "MAX_VELOCITY")?
+            .map(|v| v * scale)
+            .or(traj_v);
+        let vz = self
+            .axis_f64('Z', 2, "MAX_VELOCITY")?
+            .map(|v| v * scale)
+            .or(traj_v);
+
+        let traj_a = self
+            .get_f64("TRAJ", "MAX_LINEAR_ACCELERATION")?
+            .or(self.get_f64("TRAJ", "MAX_ACCELERATION")?)
+            .map(|a| a * scale);
+        let ax = self
+            .axis_f64('X', 0, "MAX_ACCELERATION")?
+            .map(|a| a * scale)
+            .or(traj_a);
+        let az = self
+            .axis_f64('Z', 2, "MAX_ACCELERATION")?
+            .map(|a| a * scale)
+            .or(traj_a);
+
+        let (Some(x_vel), Some(z_vel), Some(x_acc), Some(z_acc)) = (vx, vz, ax, az) else {
+            return Ok(None);
+        };
+        Ok(Some(crate::machine::MachineDynamics {
+            x_max_vel_mm_s: x_vel,
+            z_max_vel_mm_s: z_vel,
+            traj_max_vel_mm_s: traj_v.unwrap_or_else(|| x_vel.min(z_vel)),
+            x_max_accel_mm_s2: x_acc,
+            z_max_accel_mm_s2: z_acc,
+            traj_max_accel_mm_s2: traj_a,
+            spindle_accel_rpm_s: None,
+        }))
     }
 }
 
@@ -734,6 +787,7 @@ LATHE = 1
 COORDINATES = X Z
 LINEAR_UNITS = inch
 MAX_LINEAR_VELOCITY = 2.0
+MAX_LINEAR_ACCELERATION = 20.0
 
 [EMCIO]
 TOOL_TABLE = lathe.tbl
@@ -746,11 +800,13 @@ MAX_FORWARD_VELOCITY = 3000
 MIN_LIMIT = -1.0
 MAX_LIMIT = 10.0
 MAX_VELOCITY = 1.5
+MAX_ACCELERATION = 15.0
 
 [AXIS_Z]
 MIN_LIMIT = -18.0
 MAX_LIMIT = 2.0
 MAX_VELOCITY = 1.5
+MAX_ACCELERATION = 18.0
 "#;
         let ini = LinuxCncIni::parse(ini_text).unwrap();
         assert!(ini.is_lathe());
@@ -763,6 +819,14 @@ MAX_VELOCITY = 1.5
         assert_eq!(m.max_rpm, 3000.0);
         // 2.0 in/s * 25.4 mm/in * 60 s/min = 3048.0 mm/min
         assert!((m.rapid_rate - 3048.0).abs() < 1e-9);
+
+        let dyn_lim = m.dynamics.expect("dynamics populated");
+        assert!((dyn_lim.x_max_vel_mm_s - 1.5 * 25.4).abs() < 1e-9);
+        assert!((dyn_lim.z_max_vel_mm_s - 1.5 * 25.4).abs() < 1e-9);
+        assert!((dyn_lim.traj_max_vel_mm_s - 2.0 * 25.4).abs() < 1e-9);
+        assert!((dyn_lim.x_max_accel_mm_s2 - 15.0 * 25.4).abs() < 1e-9);
+        assert!((dyn_lim.z_max_accel_mm_s2 - 18.0 * 25.4).abs() < 1e-9);
+        assert!((dyn_lim.traj_max_accel_mm_s2.unwrap() - 20.0 * 25.4).abs() < 1e-9);
 
         let t = m.travel.unwrap();
         let xl = t.x_limits.unwrap();
@@ -803,6 +867,7 @@ MAX_VELOCITY = 50.0
             .to_machine_profile("mm-lathe", Some("Metric Lathe"))
             .unwrap();
         assert_eq!(m.name, "Metric Lathe");
+        assert_eq!(m.dynamics, None);
         let t = m.travel.unwrap();
         assert_eq!(t.x_limits, Some(AxisLimits::new(-5.0, 120.0)));
         assert_eq!(t.z_limits, Some(AxisLimits::new(-300.0, 20.0)));
@@ -877,6 +942,9 @@ T5 P5 Z-2.0 D0 Q9 ; Drill
                 m.id
             );
             assert_eq!(rt.tool_change_position, m.tool_change_position, "{}", m.id);
+            let dyn_lim = rt.dynamics.expect("dynamics populated in sim ini");
+            assert!((dyn_lim.traj_max_vel_mm_s - m.rapid_rate / 60.0).abs() < 1e-3);
+            assert!(dyn_lim.x_max_accel_mm_s2 > 0.0 && dyn_lim.z_max_accel_mm_s2 > 0.0);
         }
     }
 }
