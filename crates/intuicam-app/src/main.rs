@@ -3,6 +3,7 @@
 
 mod app;
 mod lathe_view;
+mod select;
 mod view3d;
 #[cfg(target_arch = "wasm32")]
 mod web;
