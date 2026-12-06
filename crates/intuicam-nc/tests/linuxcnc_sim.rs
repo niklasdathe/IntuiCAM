@@ -21,7 +21,10 @@ use intuicam_analysis::{analyze, AnalysisOptions};
 use intuicam_cam::samples::{collar_shaft_mesh, threaded_sleeve_mesh};
 use intuicam_cam::{plan, OperationKind, Plan, PlanRequest, ThreadRequest};
 use intuicam_geom::{mesh::revolve, Frame, Zr};
-use intuicam_nc::{check_limits, estimate_cycle_time, read, Dialect, MachineSetup, ToolOffset};
+use intuicam_nc::{
+    check_limits, estimate_cycle_time, read, simulate_probe, Dialect, MachineSetup, ProbeError,
+    ProbeKind, ProbeState, ProbeSurface, ProbeWorld, ToolOffset, WorkpieceOdProbe, WorkpieceZProbe,
+};
 use intuicam_post::{post, Dialect as PostDialect, PostOptions};
 use intuicam_tooling::{
     builtin_material, generate_sim_ini, LinuxCncIni, MachineProfile, MetricThread, Quality,
@@ -77,6 +80,8 @@ struct SimResult {
     timed_out: bool,
     soft_limit_error: bool,
     errors: Vec<String>,
+    #[serde(default)]
+    messages: Vec<String>,
     m00_pauses: usize,
     tools_seen: Vec<u32>,
     g54_offset_mm: Option<[f64; 2]>,
@@ -91,6 +96,10 @@ struct SimResult {
     program_elapsed_s: Option<f64>,
     #[serde(default)]
     peak_vel_mm_s: Option<f64>,
+    #[serde(default)]
+    probe_tripped: bool,
+    #[serde(default)]
+    probed_position_mm: Option<[f64; 2]>,
 }
 
 fn read_ini_with_inivar(lcnc: &Path, ini_path: &Path) -> IniJson {
@@ -119,6 +128,26 @@ fn run_virtual_sim(
     tool_table: Option<&str>,
     g54: Zr,
     feed_override: f64,
+) -> SimResult {
+    run_virtual_sim_with_args(
+        lcnc,
+        ini_path,
+        ngc_text,
+        tool_table,
+        g54,
+        feed_override,
+        &[],
+    )
+}
+
+fn run_virtual_sim_with_args(
+    lcnc: &Path,
+    ini_path: &Path,
+    ngc_text: &str,
+    tool_table: Option<&str>,
+    g54: Zr,
+    feed_override: f64,
+    extra_args: &[&str],
 ) -> SimResult {
     static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -151,6 +180,9 @@ fn run_virtual_sim(
         .arg("120");
     if let Some(ref tbl) = tbl_path {
         cmd.arg("--tool-table").arg(tbl);
+    }
+    for a in extra_args {
+        cmd.arg(a);
     }
     let out = cmd.output().expect("run sim/linuxcnc/run_sim.py");
     let _ = std::fs::remove_dir_all(&dir);
@@ -791,4 +823,443 @@ M2
         css_obs,
         css_tol
     );
+}
+
+fn parse_probe_debug(messages: &[String]) -> Option<(f64, f64, f64)> {
+    for msg in messages.iter().rev() {
+        if let Some(idx) = msg.find("PROBE_RESULT") {
+            let rest = &msg[idx + "PROBE_RESULT".len()..];
+            let nums: Vec<f64> = rest
+                .split_whitespace()
+                .filter_map(|t| t.parse::<f64>().ok())
+                .collect();
+            if nums.len() >= 3 {
+                return Some((nums[0], nums[1], nums[2]));
+            }
+        }
+    }
+    None
+}
+
+// Reference: live LinuxCNC `uspace` controller + HAL `comp` probe simulation for
+// `G38.2`–`G38.5`, `#5061`/`#5063`/`#5070` parameters, `s.probe_tripped` /
+// `s.probed_position`, and workpiece Z/OD touch-off cycles in `G7` diameter mode.
+#[test]
+fn probing_g38_semantics_and_params_match_live_linuxcnc() {
+    let Some(lcnc) = linuxcnc_dir() else {
+        eprintln!("skipped live HAL probe test: set LINUXCNC_DIR");
+        return;
+    };
+    let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ini_path = repo_root().join("sim/linuxcnc/bench-linuxcnc.ini");
+    let ini = LinuxCncIni::parse(&std::fs::read_to_string(&ini_path).unwrap()).unwrap();
+    let machine = ini.to_machine_profile("bench-linuxcnc", None).unwrap();
+
+    // 1. Two-touch WorkpieceZProbe (G54 Z = -50.0, machine surface Z <= -60.0 -> work Z = -10.0).
+    let g54_z_case = Zr::new(-50.0, 0.0);
+    let z_cycle = WorkpieceZProbe {
+        probe_r: 5.0,
+        start_z: 5.0,
+        target_z: -25.0,
+        rough_feed: 300.0,
+        fine_feed: 60.0,
+        retract_mm: 2.0,
+    };
+    let z_ngc = z_cycle.to_linuxcnc_gcode(true);
+    let z_world = ProbeWorld {
+        surfaces: vec![ProbeSurface::ZPlane {
+            z: -60.0,
+            solid_below: true,
+        }],
+        stylus_radius: 0.0,
+        max_overtravel_mm: Some(0.5),
+    };
+    let mut z_st = ProbeState::new(
+        Zr::new(g54_z_case.z + 5.0, 5.0),
+        g54_z_case,
+        Zr::new(0.0, 0.0),
+    );
+    let _ = simulate_probe(
+        &mut z_st,
+        ProbeKind::G38_2,
+        Zr::new(-25.0, 5.0),
+        300.0,
+        &z_world,
+        &machine,
+    )
+    .unwrap();
+    z_st.machine_pos.z += 2.0;
+    let z_rust = simulate_probe(
+        &mut z_st,
+        ProbeKind::G38_2,
+        Zr::new(-25.0, 5.0),
+        60.0,
+        &z_world,
+        &machine,
+    )
+    .unwrap();
+    let z_sim = run_virtual_sim_with_args(
+        &lcnc,
+        &ini_path,
+        &z_ngc,
+        None,
+        g54_z_case,
+        1.0,
+        &["--probe-z-le", "-60.0"],
+    );
+    assert!(z_sim.ok, "WorkpieceZProbe failed: {z_sim:?}");
+    let (p5061, p5063, p5070) = parse_probe_debug(&z_sim.messages)
+        .unwrap_or_else(|| panic!("missing PROBE_RESULT in {:?}", z_sim.messages));
+    eprintln!(
+        "probe Z: rust z5063={:.3} | lcnc #5061={:.4} #5063={:.4} #5070={:.1} pos={:?}",
+        z_st.z_5063, p5061, p5063, p5070, z_sim.probed_position_mm
+    );
+    assert!(z_rust.tripped && z_sim.probe_tripped && (p5070 - 1.0).abs() < 1e-6);
+    assert!((p5063 - z_st.z_5063).abs() < 0.01);
+    let z_mpos = z_sim.probed_position_mm.expect("probed_position_mm");
+    assert!((z_mpos[1] - z_rust.stop_machine_pos.z).abs() < 0.01);
+
+    // 2. Two-touch WorkpieceOdProbe in G7 diameter mode: verify #5061 is radial 15.0 (not 30.0).
+    let g54_x_case = Zr::new(-50.0, 5.0);
+    let od_cycle = WorkpieceOdProbe {
+        probe_z: -5.0,
+        start_x_diam: 60.0,
+        target_x_diam: 10.0,
+        rough_feed: 300.0,
+        fine_feed: 60.0,
+        retract_mm: 2.0,
+    };
+    let od_ngc = od_cycle.to_linuxcnc_gcode(true);
+    let od_world = ProbeWorld {
+        surfaces: vec![ProbeSurface::XRadius {
+            r: 20.0,
+            solid_below: true,
+        }],
+        stylus_radius: 0.0,
+        max_overtravel_mm: None,
+    };
+    let mut od_st = ProbeState::new(
+        Zr::new(g54_x_case.z - 5.0, g54_x_case.r + 30.0),
+        g54_x_case,
+        Zr::new(0.0, 0.0),
+    );
+    let _ = simulate_probe(
+        &mut od_st,
+        ProbeKind::G38_2,
+        Zr::new(-5.0, 5.0),
+        300.0,
+        &od_world,
+        &machine,
+    )
+    .unwrap();
+    od_st.machine_pos.r += 2.0;
+    let od_rust = simulate_probe(
+        &mut od_st,
+        ProbeKind::G38_2,
+        Zr::new(-5.0, 5.0),
+        60.0,
+        &od_world,
+        &machine,
+    )
+    .unwrap();
+    let od_sim = run_virtual_sim_with_args(
+        &lcnc,
+        &ini_path,
+        &od_ngc,
+        None,
+        g54_x_case,
+        1.0,
+        &["--probe-x-le", "20.0"],
+    );
+    assert!(od_sim.ok, "WorkpieceOdProbe failed: {od_sim:?}");
+    let (ox, _oz, o70) = parse_probe_debug(&od_sim.messages)
+        .unwrap_or_else(|| panic!("missing OD PROBE_RESULT in {:?}", od_sim.messages));
+    eprintln!(
+        "probe OD (G7): rust x5061={:.3} diam={:.3} | lcnc #5061={:.4} #5070={:.1} pos={:?}",
+        od_st.x_5061,
+        WorkpieceOdProbe::measured_diameter(od_st.x_5061, 0.0),
+        ox,
+        o70,
+        od_sim.probed_position_mm
+    );
+    assert!(od_rust.tripped && (o70 - 1.0).abs() < 1e-6);
+    assert!(
+        (ox - od_st.x_5061).abs() < 0.01,
+        "#5061 should be radial 15.0 in G7, got {ox}"
+    );
+    assert!((WorkpieceOdProbe::measured_diameter(ox, 0.0) - 30.0).abs() < 0.02);
+    let od_mpos = od_sim.probed_position_mm.expect("od probed_position_mm");
+    assert!((od_mpos[0] - od_rust.stop_machine_pos.r).abs() < 0.01);
+
+    // 3. G38.2 miss -> BOTH fail.
+    let miss_world = ProbeWorld::default();
+    let mut m_st = ProbeState::new(Zr::new(0.0, 0.0), Zr::new(0.0, 0.0), Zr::new(0.0, 0.0));
+    assert_eq!(
+        simulate_probe(
+            &mut m_st,
+            ProbeKind::G38_2,
+            Zr::new(-5.0, 0.0),
+            60.0,
+            &miss_world,
+            &machine
+        ),
+        Err(ProbeError::NoContact)
+    );
+    let g38_2_miss = "\
+G21 G18 G90 G7 G94
+G0 X0.0 Z0.0
+G38.2 Z-5.0 F60.0
+M2
+";
+    let miss_sim = run_virtual_sim_with_args(
+        &lcnc,
+        &ini_path,
+        g38_2_miss,
+        None,
+        Zr::new(0.0, 0.0),
+        1.0,
+        &["--probe-always", "0"],
+    );
+    assert!(
+        !miss_sim.ok,
+        "G38.2 miss unexpectedly succeeded: {miss_sim:?}"
+    );
+
+    // 4. G38.3 miss -> BOTH succeed with #5070 = 0.
+    let mut m3_st = ProbeState::new(Zr::new(0.0, 0.0), Zr::new(0.0, 0.0), Zr::new(0.0, 0.0));
+    let m3_res = simulate_probe(
+        &mut m3_st,
+        ProbeKind::G38_3,
+        Zr::new(-5.0, 0.0),
+        60.0,
+        &miss_world,
+        &machine,
+    )
+    .unwrap();
+    let g38_3_miss = "\
+G21 G18 G90 G7 G94
+G0 X0.0 Z0.0
+G38.3 Z-5.0 F60.0
+(DEBUG, PROBE_RESULT #5061 #5063 #5070)
+M2
+";
+    let m3_sim = run_virtual_sim_with_args(
+        &lcnc,
+        &ini_path,
+        g38_3_miss,
+        None,
+        Zr::new(0.0, 0.0),
+        1.0,
+        &["--probe-always", "0"],
+    );
+    assert!(m3_sim.ok, "G38.3 miss failed: {m3_sim:?}");
+    let (_, _, m3_5070) = parse_probe_debug(&m3_sim.messages).expect("G38.3 PROBE_RESULT");
+    assert!(!m3_res.tripped && !m3_st.tripped_5070 && m3_5070.abs() < 1e-6);
+
+    // 5. G38.2 already tripped -> BOTH fail; G38.3 already tripped -> BOTH succeed immediately at
+    //    start without moving and set #5070 = 1.
+    let solid_world = ProbeWorld {
+        surfaces: vec![ProbeSurface::ZPlane {
+            z: 100.0,
+            solid_below: true,
+        }],
+        stylus_radius: 0.0,
+        max_overtravel_mm: None,
+    };
+    let mut s2_st = ProbeState::new(Zr::new(0.0, 0.0), Zr::new(0.0, 0.0), Zr::new(0.0, 0.0));
+    assert_eq!(
+        simulate_probe(
+            &mut s2_st,
+            ProbeKind::G38_2,
+            Zr::new(-5.0, 0.0),
+            60.0,
+            &solid_world,
+            &machine
+        ),
+        Err(ProbeError::AlreadyTripped(ProbeKind::G38_2))
+    );
+    let g38_2_tripped_prog = "G21 G18 G90 G7 G94\nG0 X0.0 Z0.0\nG38.2 Z-5.0 F60.0\nM2\n";
+    let s2_sim = run_virtual_sim_with_args(
+        &lcnc,
+        &ini_path,
+        g38_2_tripped_prog,
+        None,
+        Zr::new(0.0, 0.0),
+        1.0,
+        &["--probe-always", "1"],
+    );
+    assert!(
+        !s2_sim.ok,
+        "G38.2 already-tripped unexpectedly succeeded: {s2_sim:?}"
+    );
+
+    let mut s3_st = ProbeState::new(Zr::new(0.0, 0.0), Zr::new(0.0, 0.0), Zr::new(0.0, 0.0));
+    let s3_rust = simulate_probe(
+        &mut s3_st,
+        ProbeKind::G38_3,
+        Zr::new(-5.0, 0.0),
+        60.0,
+        &solid_world,
+        &machine,
+    )
+    .unwrap();
+    let g38_3_tripped_prog = "\
+G21 G18 G90 G7 G94
+G0 X0.0 Z0.0
+G38.3 Z-5.0 F60.0
+(DEBUG, PROBE_RESULT #5061 #5063 #5070)
+M2
+";
+    let s3_sim = run_virtual_sim_with_args(
+        &lcnc,
+        &ini_path,
+        g38_3_tripped_prog,
+        None,
+        Zr::new(0.0, 0.0),
+        1.0,
+        &["--probe-always", "1"],
+    );
+    assert!(s3_sim.ok, "G38.3 already-tripped failed: {s3_sim:?}");
+    let (s3_x5061, s3_z5063, s3_5070) =
+        parse_probe_debug(&s3_sim.messages).expect("G38.3 already-tripped PROBE_RESULT");
+    assert!(s3_rust.tripped && s3_st.tripped_5070 && (s3_5070 - 1.0).abs() < 1e-6);
+    assert!((s3_x5061 - s3_st.x_5061).abs() < 0.01 && (s3_z5063 - s3_st.z_5063).abs() < 0.01);
+    assert!(s3_sim.observed_z_min_mm.unwrap_or(-1.0).abs() < 0.01);
+
+    // 6. G38.4 probe-away loss of contact: approach cleanly with G38.2 at F1200 (20 mm/s,
+    //    overtravel v^2/(2a) = 0.40 mm -> stops inside at machine Z ≈ -60.40 mm), then
+    //    retract with G38.4 until contact breaks at machine Z = -60.0 (work Z = -10.0).
+    let mut aw_st = ProbeState::new(
+        Zr::new(g54_z_case.z - 10.4, 0.0),
+        g54_z_case,
+        Zr::new(0.0, 0.0),
+    );
+    let aw_rust = simulate_probe(
+        &mut aw_st,
+        ProbeKind::G38_4,
+        Zr::new(0.0, 0.0),
+        60.0,
+        &z_world,
+        &machine,
+    )
+    .unwrap();
+    let g38_4_ok = "\
+G21 G18 G90 G7 G94
+G0 X0.0 Z0.0
+G38.2 Z-15.0 F1200.0
+G38.4 Z0.0 F60.0
+(DEBUG, PROBE_RESULT #5061 #5063 #5070)
+M2
+";
+    let aw_sim = run_virtual_sim_with_args(
+        &lcnc,
+        &ini_path,
+        g38_4_ok,
+        None,
+        g54_z_case,
+        1.0,
+        &["--probe-z-le", "-60.0"],
+    );
+    assert!(aw_sim.ok, "G38.4 away failed: {aw_sim:?}");
+    let (_, aw_z5063, aw_5070) = parse_probe_debug(&aw_sim.messages).expect("G38.4 PROBE_RESULT");
+    eprintln!(
+        "probe away G38.4: rust z5063={:.3} | lcnc #5063={:.4} #5070={:.1}",
+        aw_st.z_5063, aw_z5063, aw_5070
+    );
+    assert!(aw_rust.tripped && (aw_5070 - 1.0).abs() < 1e-6);
+    assert!((aw_z5063 - aw_st.z_5063).abs() < 0.01);
+
+    // 7. G38.4 already clear -> BOTH fail; G38.5 never loses contact -> BOTH ok with #5070 = 0.
+    let mut clr_st = ProbeState::new(Zr::new(0.0, 0.0), Zr::new(0.0, 0.0), Zr::new(0.0, 0.0));
+    assert_eq!(
+        simulate_probe(
+            &mut clr_st,
+            ProbeKind::G38_4,
+            Zr::new(5.0, 0.0),
+            60.0,
+            &miss_world,
+            &machine
+        ),
+        Err(ProbeError::AlreadyClear(ProbeKind::G38_4))
+    );
+    let g38_4_clr = "G21 G18 G90 G7 G94\nG0 X0.0 Z0.0\nG38.4 Z5.0 F60.0\nM2\n";
+    let clr_sim = run_virtual_sim_with_args(
+        &lcnc,
+        &ini_path,
+        g38_4_clr,
+        None,
+        Zr::new(0.0, 0.0),
+        1.0,
+        &["--probe-always", "0"],
+    );
+    assert!(
+        !clr_sim.ok,
+        "G38.4 already-clear unexpectedly succeeded: {clr_sim:?}"
+    );
+
+    let mut s5_st = ProbeState::new(Zr::new(0.0, 0.0), Zr::new(0.0, 0.0), Zr::new(0.0, 0.0));
+    let s5_rust = simulate_probe(
+        &mut s5_st,
+        ProbeKind::G38_5,
+        Zr::new(5.0, 0.0),
+        60.0,
+        &solid_world,
+        &machine,
+    )
+    .unwrap();
+    let g38_5_stuck = "\
+G21 G18 G90 G7 G94
+G0 X0.0 Z0.0
+G38.5 Z5.0 F60.0
+(DEBUG, PROBE_RESULT #5061 #5063 #5070)
+M2
+";
+    let s5_sim = run_virtual_sim_with_args(
+        &lcnc,
+        &ini_path,
+        g38_5_stuck,
+        None,
+        Zr::new(0.0, 0.0),
+        1.0,
+        &["--probe-always", "1"],
+    );
+    assert!(s5_sim.ok, "G38.5 miss failed: {s5_sim:?}");
+    let (_, _, s5_5070) = parse_probe_debug(&s5_sim.messages).expect("G38.5 PROBE_RESULT");
+    assert!(!s5_rust.tripped && !s5_st.tripped_5070 && s5_5070.abs() < 1e-6);
+
+    // 8. G38.5 already clear at start -> BOTH succeed immediately without moving, #5070 = 1.
+    let mut s5_clr_st = ProbeState::new(Zr::new(0.0, 0.0), Zr::new(0.0, 0.0), Zr::new(0.0, 0.0));
+    let s5_clr_rust = simulate_probe(
+        &mut s5_clr_st,
+        ProbeKind::G38_5,
+        Zr::new(5.0, 0.0),
+        60.0,
+        &miss_world,
+        &machine,
+    )
+    .unwrap();
+    let g38_5_clr_prog = "\
+G21 G18 G90 G7 G94
+G0 X0.0 Z0.0
+G38.5 Z5.0 F60.0
+(DEBUG, PROBE_RESULT #5061 #5063 #5070)
+M2
+";
+    let s5_clr_sim = run_virtual_sim_with_args(
+        &lcnc,
+        &ini_path,
+        g38_5_clr_prog,
+        None,
+        Zr::new(0.0, 0.0),
+        1.0,
+        &["--probe-always", "0"],
+    );
+    assert!(s5_clr_sim.ok, "G38.5 already-clear failed: {s5_clr_sim:?}");
+    let (s5c_x5061, s5c_z5063, s5c_5070) =
+        parse_probe_debug(&s5_clr_sim.messages).expect("G38.5 already-clear PROBE_RESULT");
+    assert!(s5_clr_rust.tripped && s5_clr_st.tripped_5070 && (s5c_5070 - 1.0).abs() < 1e-6);
+    assert!(
+        (s5c_x5061 - s5_clr_st.x_5061).abs() < 0.01 && (s5c_z5063 - s5_clr_st.z_5063).abs() < 0.01
+    );
+    assert!(s5_clr_sim.observed_z_max_mm.unwrap_or(1.0).abs() < 0.01);
 }
