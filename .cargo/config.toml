@@ -1,0 +1,11 @@
+[env]
+# Match solidcore's 8 MiB thread stack so unoptimised B-rep frames never overflow
+# Rust's 2 MiB default thread stack during tests.
+RUST_MIN_STACK = "8388608"
+
+[alias]
+test-fast = "test -p intuicam-geom -p intuicam-tooling -p intuicam-analysis -p intuicam-cam -p intuicam-nc -p intuicam-post -p intuicam-project -p intuicam-plugin --locked"
+clippy-fast = "clippy -p intuicam-geom -p intuicam-tooling -p intuicam-analysis -p intuicam-cam -p intuicam-nc -p intuicam-post -p intuicam-project -p intuicam-plugin --all-targets --locked -- -D warnings"
+test-io = "test -p intuicam-io -p intuicam-cli --locked"
+test-headless = "test --workspace --exclude intuicam-app --exclude intuicam-bench --locked"
+test-bench = "test -p intuicam-bench --locked"
