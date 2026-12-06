@@ -311,3 +311,53 @@ fn tolerance_classes_in_the_file_are_used() {
     );
     assert!(nc.contains("TO D12.0090"));
 }
+
+#[test]
+fn plans_with_linuxcnc_machine_ini() {
+    // Reference: LinuxCNC INI configuration (`[TRAJ] LINEAR_UNITS = inch`,
+    // `[AXIS_X]` / `[AXIS_Z]` soft limits, ISO 31-1 25.4 mm/in).
+    let dir = out_dir();
+    let ini = dir.join("sim_lathe.ini");
+    std::fs::write(
+        &ini,
+        "\
+[EMC]
+MACHINE = Sim-Lathe-CLI
+[DISPLAY]
+LATHE = 1
+[TRAJ]
+COORDINATES = X Z
+LINEAR_UNITS = inch
+MAX_LINEAR_VELOCITY = 2.0
+[EMCIO]
+TOOL_CHANGE_POSITION = 2.0 0.0 1.0
+[SPINDLE_0]
+MAX_FORWARD_VELOCITY = 2800
+[AXIS_X]
+MIN_LIMIT = -1.0
+MAX_LIMIT = 10.0
+[AXIS_Z]
+MIN_LIMIT = -18.0
+MAX_LIMIT = 2.0
+",
+    )
+    .unwrap();
+    let step = root().join("assets/models/collar_shaft.step");
+    let nc = dir.join("from_ini.ngc");
+    let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+        .args(["plan", step.to_str().unwrap(), "--tools", "generic-25mm"])
+        .arg("--machine-ini")
+        .arg(&ini)
+        .arg("-o")
+        .arg(&nc)
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let text = std::fs::read_to_string(&nc).unwrap();
+    assert!(text.contains("G7"), "LinuxCNC dialect expected: {text}");
+}

@@ -219,7 +219,7 @@ pub fn recommend(req: &CuttingRequest<'_>) -> CuttingData {
         }
         _ => {}
     }
-    let max_rpm = req.machine.max_rpm;
+    let max_rpm = req.machine.effective_max_rpm();
     let rpm_at_d = req.machine.rpm_for(vc, req.diameter);
     let effective_vc = std::f64::consts::PI * req.diameter * rpm_at_d / 1000.0;
     // entering angle κr (plunging tools cut with their full width: 90°)
@@ -237,8 +237,8 @@ pub fn recommend(req: &CuttingRequest<'_>) -> CuttingData {
         }
         cutting_power_kw(effective_vc, ap, feed, kc)
     };
-    // stay within 80 % of spindle power by reducing the depth of cut, then the feed
-    let limit = req.machine.spindle_power_kw * 0.8;
+    // stay within the spindle torque-speed envelope (or 80 % of rated power when absent)
+    let limit = req.machine.available_power_kw(rpm_at_d);
     let mut p = power(ap, feed);
     let mut guard = 0;
     while p > limit && guard < 60 {
@@ -373,5 +373,41 @@ mod tests {
             Quality::default(),
         ));
         assert!(a.cutting_speed > s.cutting_speed);
+    }
+
+    // Reference: ISO 80000-4 (`P = 2π·n·M`): on a 1.5 kW spindle with base speed 1440 rpm
+    // (9.95 N·m), roughing C45 at Ø150 mm drops RPM below base speed so available power
+    // falls below rated power, forcing a lighter cut than at Ø30 mm.
+    #[test]
+    fn low_rpm_torque_limit_throttles_large_diameter_cut() {
+        let lib = ToolLibrary::default_lathe();
+        let m = builtin_material("42crmo4").unwrap();
+        let t = lib.get("od-rough").unwrap();
+        let mut mc = MachineProfile::bench_linuxcnc();
+        mc.spindle_power_kw = 1.5;
+        mc.spindle_envelope = Some(crate::machine::SpindleEnvelope::from_base_rpm(
+            1.5, 1440.0, 0.8,
+        ));
+
+        let small_d = recommend(&CuttingRequest {
+            class: OperationClass::Roughing,
+            material: &m,
+            tool: t,
+            machine: &mc,
+            quality: Quality::default(),
+            diameter: 30.0,
+        });
+        let large_d = recommend(&CuttingRequest {
+            class: OperationClass::Roughing,
+            material: &m,
+            tool: t,
+            machine: &mc,
+            quality: Quality::default(),
+            diameter: 150.0,
+        });
+        let rpm_large = mc.rpm_for(large_d.cutting_speed, 150.0);
+        assert!(rpm_large < 1440.0);
+        assert!(large_d.power_kw <= mc.available_power_kw(rpm_large) + 1e-9);
+        assert!(large_d.depth_of_cut < small_d.depth_of_cut);
     }
 }

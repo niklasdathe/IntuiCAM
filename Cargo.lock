@@ -1977,6 +1977,7 @@ dependencies = [
  "intuicam-post",
  "intuicam-tooling",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -2011,6 +2012,7 @@ dependencies = [
 name = "intuicam-project"
 version = "0.1.0"
 dependencies = [
+ "geo",
  "intuicam-analysis",
  "intuicam-cam",
  "intuicam-geom",

@@ -14,20 +14,35 @@
 //! Nothing here performs I/O or depends on a geometry kernel, so it compiles for every
 //! target, including sandboxed WebAssembly plugins.
 
+pub mod assembly;
 pub mod cutting;
 pub mod fits;
+pub mod holder;
 pub mod iso;
 pub mod library;
+pub mod linuxcnc;
 pub mod machine;
 pub mod material;
 pub mod thread;
 pub mod tolerance;
 pub mod tool;
 
+pub use assembly::{
+    AssemblyComponentKind, ClearancePair, ClearanceReport, MachineAssembly, MachinePose,
+    TailstockConfig, TurretStation3d,
+};
 pub use cutting::{recommend, CuttingData, CuttingRequest, OperationClass, Quality};
 pub use fits::ToleranceClass;
+pub use holder::HolderBody;
 pub use library::ToolLibrary;
-pub use machine::{IndexAxis, MachineProfile, ToolChanger, Travel};
+pub use linuxcnc::{
+    default_sim_limits, generate_sim_ini, parse_tool_table, IniError, LinuxCncIni,
+    LinuxCncToolEntry, SimIniOptions, ToolTableError,
+};
+pub use machine::{
+    AxisLimits, IndexAxis, MachineDynamics, MachineProfile, SpindleEnvelope, ToolChanger, Travel,
+    TurretEnvelope,
+};
 pub use material::{
     builtin_material, builtin_materials, material_group, IsoGroup, Material, MaterialGroup,
     MATERIAL_GROUPS,

@@ -5,7 +5,8 @@ Each algorithm and data table and the authority its tests are checked against.
 | Area | Reference | Status |
 |---|---|---|
 | Insert codes (`iso.rs`) | DIN ISO 1832:2017-06: Table 1 (shapes, corner angles), Table 2 (clearance), Annex A Table A.1 (size symbols, transcribed and checked against the edge-length formulas of its note; V at 31.75 mm gives 54 where the formula gives 55.35, the table is followed), Table A.2 (metric round), Annex B Table B.1 (thickness), Table 9 (corner radius) | ✔ checked against the standard's text; this fixed size D07 (now 6.35 mm, was read as 5.56) and added shapes A, B, thickness 12 and W size L3 |
-| Holder codes (`iso.rs`) | ISO 5608:2012 style letters and approach angles | in tests |
+| Holder codes (`iso.rs`) | ISO 5608:2012 Tables 3, 5 and 6 (style letters with cutting edge angle, straight or offset shank, side or end cutting; hand; tool length l1) and the §2.2.2 example | in tests |
+| Holder bodies (`holder.rs`) | f per shank width (ISO 5610, Hoffmann Group data sheets: b 12 → 16, b 25 → 32; PCLNR 2525M12 l1 150); radial projection = plan view at centre height (ISO 5608 §3.6.1, h1 = h); Paulimot bodies measured on the seller's photo (`tests/reference/tooling/`) | in tests; **unverified**: f for other widths and straight shanks, l2 = 4/3·b, l1 = 8·b for a dash; the 45° head-to-shank chamfer is the Paulimot holders' shape, not a standard |
 | Material groups / `kc1.1`, `mc` (`material.rs`) | DIN ISO 513:2014-05 Table 5 (main groups P, M, K, N, S, H and colours); the 41 groups of VDI 3323 with `kc1.1` and `mc` from ISCAR's catalogue, "Materials and grades: material groups", page 1112, and for `mc` of groups 38–41 ISCAR's leaflets 5088/5092; Kienzle law per Sandvik formula sheet | ✔ transcribed and spot-checked in tests; the leaflets differ from the page in groups 2, 4, 36, 37 (page followed); POM, densities and speed factors **unverified** |
 | Theoretical roughness | `Ra ≈ f²/(32·rε)` (Sandvik formula sheet; Shaw, *Metal Cutting Principles*; Ra per ISO 21920-2) | in tests |
 | Cutting power, chip thickness, spindle speed | Sandvik turning formulas: `Pc = vc·ap·fn·kc/60000`, `hm = fn·sin κr`, `n = 1000·vc/(π·D)` | in tests |
@@ -58,28 +59,36 @@ Each algorithm and data table and the authority its tests are checked against.
 | Command line (`intuicam-cli`) | the drawing of the sample part (Ø30 × 60, operations); the program written equals the library's; its LinuxCNC output interprets in `rs274` without error | in tests |
 | App views (`intuicam-app`) | ISO 841 / DIN 66217 axes for the camera at rest, orthonormal right-handed basis; arc length along a polyline | in tests; the UI itself is checked by screenshots only |
 | SolidCraft plugin (`intuicam-plugin`) | SolidCraft's plugin interface (`craft:plugin@0.2.0` WIT) and `model.mesh` reply; its own `solidcraft-cli plugin check` and `plugin test` on the built component; rigid motion of the part leaves the program unchanged; ISO 2768-1 classes; the program equals the job's | in tests |
+| LinuxCNC INI and tool-table reader (`intuicam-tooling::linuxcnc`) | LinuxCNC Configuration documentation ("INI Configuration", `[TRAJ]`, `[AXIS_X]`/`[AXIS_Z]`, `[JOINT_n]`, `[EMCIO]`, `[SPINDLE_0]`), "Lathe Configuration" (radial `X` limits), "Tool Table Format" (`T`, `P`, `X`, `Z`, `D`, `I`, `J`, `Q`), ISO 31-1 / NIST SP 811 (`1 in = 25.4 mm` exact); compared against LinuxCNC's own `bin/inivar` (`sim/linuxcnc/read_ini.py`) on upstream `configs/sim/axis/lathe.ini` and all four `sim/linuxcnc/*.ini` | **in tests** (`linuxcnc.rs`, `intuicam-nc/tests/linuxcnc_sim.rs` with `LINUXCNC_DIR`) |
+| Machine soft limits, arc extrema, feasible `G54` window, chuck max RPM (`intuicam-nc::limits`) | Closed form for circular arc bounding boxes (endpoints + cardinal angles `0, π/2, π, 3π/2`); closed form for feasible `G54` work-zero intersection `⋂_i [MIN − (p_min,i + o_i), MAX − (p_max,i + o_i)]`; DIN 6350 / ISO 3442 chuck speed limit; verified differentially against a live headless LinuxCNC `uspace` controller (`sim/linuxcnc/run_sim.py`) on all four built-in machines (`bench-linuxcnc`, `modulathe-v2`, `haas-desktop-lathe`, `generic-fanuc`) and 5 pass/fail soft-limit oracle cases | **in tests** (`limits.rs`, `tests/limits.rs`, `tests/linuxcnc_sim.rs` with `LINUXCNC_DIR`) |
+| Dimensional verification (`intuicam-cam::dimension`, `Job::dimensions`) | DIN EN ISO 286-1/2:2019-09 (`h6`, `H7`, etc.), DIN ISO 2768-1:1991-06 Table 1 (general tolerances `f`/`m`/`c`/`v`), ISO 14253-1:2017 §5.2–5.4 decision rules (conformance `[LSL+U, USL−U]`, uncertainty, non-conformance zones), closed-form half-open scan-line slicing with vertex-station extrema | **in tests** (`dimension.rs`, `intuicam-project/tests/dimensions.rs`) |
+| Spindle torque–speed envelope (`intuicam-tooling::machine`, `cutting.rs`) | ISO 80000-4 (`P = 2π·n·M / 60 000`) and standard 4-pole motor torque–speed checkpoints (`1.5 kW @ 1440 rpm = 9.947 N·m`, `11 kW @ 1500 rpm = 70.028 N·m`); low-RPM torque throttling on large-diameter roughing | **in tests** (`machine.rs`, `cutting.rs`) |
+| Dynamic cycle time & axis dynamics (`intuicam-tooling::linuxcnc`, `intuicam-nc::timing`) | Closed-form rest-to-rest trapezoidal/triangular kinematics, centripetal limit `v ≤ √(a·R)`, exact `G96` CSS integral, LinuxCNC `bin/inivar` (`MAX_ACCELERATION`), and live LinuxCNC `motmod` trajectory execution (`sim/linuxcnc/run_sim.py` triangular reversals, trapezoidal+arc, and CSS facing) | **in tests** (`timing.rs`, `linuxcnc_sim.rs` with `LINUXCNC_DIR`) |
+| Probing operations & repeatability (`intuicam-nc::probe`) | LinuxCNC RS274NGC `G38.2`–`G38.5` straight probe specification (contact, miss, and already-in-state `#5070`/`#5061`/`#5063` behavior), live LinuxCNC `uspace` + HAL `comp` (`motion.probe-input`) oracle (`sim/linuxcnc/run_sim.py` `--probe-z-le`/`--probe-x-le`/`--probe-always`), closed-form overtravel `v²/(2·a)`, and ISO 230-10:2022 §6.2 unidirectional repeatability (`2·s`) | **in tests** (`probe.rs`, `linuxcnc_sim.rs` with `LINUXCNC_DIR`) |
+| 3D machine assembly & distance layer (`intuicam-geom::distance`, `intuicam-tooling::assembly`, `intuicam-nc::limits`) | Ericson *Real-Time Collision Detection* §5.1.5/§5.1.9 (point–triangle, segment–segment), 17-axis SAT 3D triangle intersection, Haas Desktop Lathe & ModuLathe v2 OCCT STEP measurements (`Toolpost60Simple` 60 mm block, `Head-SpindleFront` Ø82 mm nose, Haas chuck/jaw profiles), closed-form turret swing & box-corner gaps, unpruned brute-force O(N·M) distance oracle, and independent dense barycentric 3D surface-sampling oracle | **in tests** (`distance.rs`, `assembly.rs`, `tests/limits.rs`) |
 
 ## Running the LinuxCNC differential tests
 
-LinuxCNC is not packaged for Ubuntu 24.04, so the interpreter is built from source
-(GPL-2.0; only its *output* is compared, no code is copied):
+LinuxCNC is not packaged for Ubuntu 24.04, so the interpreter and `uspace` sim are built from source
+(GPL-2.0; only their *output* and IPC state are compared, no code is copied):
 
 ```bash
 git clone --depth 1 https://github.com/LinuxCNC/linuxcnc.git && cd linuxcnc/src
 sudo apt-get install autoconf automake intltool asciidoctor libboost-python-dev libtirpc-dev \
   libreadline-dev libedit-dev libfmt-dev libudev-dev libmodbus-dev libgpiod-dev libcap-dev \
-  libxmu-dev libxinerama-dev libglu1-mesa-dev python3-dev python3-pybind11 tcl8.6-dev tk8.6-dev \
-  tclx bwidget yapps2 kmod
+  libxmu-dev libxinerama-dev libglu1-mesa-dev python3-dev python3-pybind11 tclx8.4 \
+  bwidget yapps2 kmod
 ./autogen.sh
 PATH=/usr/sbin:/usr/bin:/sbin:/bin ./configure --with-realtime=uspace --disable-gtk --disable-gui \
   --without-libusb-1.0 --disable-check-runtime-deps --disable-build-documentation
 make -j"$(nproc)"
 ```
 
-Then point the tests at a wrapper that sets the library path:
+Then point the tests at `LINUXCNC_DIR` (the LinuxCNC root) and the `rs274` wrapper:
 
 ```bash
 printf '#!/bin/sh\nLD_LIBRARY_PATH=%s/../lib exec %s/../bin/rs274 "$@"\n' "$PWD" "$PWD" > rs274.sh
 chmod +x rs274.sh
-LINUXCNC_RS274=$PWD/rs274.sh cargo test -p intuicam-post
+LINUXCNC_DIR="$(dirname "$PWD")" LINUXCNC_RS274="$PWD/rs274.sh" \
+  cargo test -p intuicam-tooling -p intuicam-nc -p intuicam-post
 ```

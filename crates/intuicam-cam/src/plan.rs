@@ -27,7 +27,7 @@ use crate::finding::Finding;
 use crate::ops::{self, CLEARANCE};
 use crate::path::{Spindle, Toolpath};
 use crate::shape::{blade_outline, tool_outline, turning_outline};
-use crate::simulate::{verify, Verification};
+use crate::simulate::{verify_with, Cut, Verification};
 use crate::thread::{self as threading, ThreadCycle, ThreadRequest};
 use crate::workpiece::{mirror_path, Workpiece};
 use geo::{Area, BooleanOps, MultiPolygon};
@@ -147,6 +147,11 @@ pub struct Operation {
     pub path: Toolpath,
     /// Tool outline about the reference point, as it stands on the machine.
     pub outline: Vec<Zr>,
+    /// The tool's holder about the same point, in convex parts (ISO 5608 / ISO 5610
+    /// body, see [`intuicam_tooling::HolderBody`]); empty where none is modelled
+    /// (boring bars, blades, drills).
+    #[serde(default)]
+    pub holder: Vec<Vec<Zr>>,
     /// Nose (corner) radius about the reference point (mm), 0 for drills.
     pub nose_radius: f64,
     /// Why this tool and these numbers.
@@ -330,7 +335,9 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
         .tools
         .iter()
         .filter_map(|t| match t.kind {
-            ToolKind::Parting { width, max_depth } => Some((t, width, max_depth)),
+            ToolKind::Parting {
+                width, max_depth, ..
+            } => Some((t, width, max_depth)),
             _ => None,
         })
         .filter(|(_, _, depth)| *depth >= req.stock.radius())
@@ -498,6 +505,11 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             spindle,
             path,
             outline,
+            holder: if internal {
+                Vec::new()
+            } else {
+                tool.holder_parts()
+            },
             nose_radius,
             reason,
             time_s,
@@ -631,7 +643,13 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
     }
 
     // 3. rough turning: G71-style passes, then a contour pass at the allowance
-    let cs_r = ConfigSpace::new(&wp.protected(allowance), &kr);
+    // (the holder too: a pass stops where its holder would meet the part)
+    let cs_r = ConfigSpace::with_holder(
+        &wp.protected(allowance),
+        &kr,
+        &rough.tool.holder_parts(),
+        gr.nose_radius,
+    );
     let mut roughing = ops::rough_turn(
         &cs_r,
         wp.stock_radius,
@@ -666,6 +684,94 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
             gr.included_angle_deg, rough_data.depth_of_cut, allowance
         ),
     );
+
+    // 3b. rest roughing: where the roughing tool's holder kept it out (a pocket behind a
+    // collar, under the holder's trailing clearance) and the finishing tool reaches, the
+    // finishing tool roughs first, so that its finishing cut stays at the allowance
+    let cs_rest = ConfigSpace::with_holder(
+        &wp.protected(allowance),
+        &kf,
+        &finish.tool.holder_parts(),
+        gf.nose_radius,
+    );
+    let top_r = wp.stock_radius + gr.nose_radius.max(gf.nose_radius) + CLEARANCE;
+    let lowest = |cs: &ConfigSpace, z: f64, rn: f64| {
+        cs.free_intervals_at_z(z, rn, top_r)
+            .first()
+            .map(|&(lo, _)| lo - rn)
+    };
+    // (not in the outer grooves: their blades cut them after finishing)
+    let in_groove = |z: f64| {
+        req.features.iter().any(|f| {
+            f.kind == FeatureKind::Groove
+                && f.side == Side::Outer
+                && z >= f.z_back - 1.0
+                && z <= f.z_front + 1.0
+        })
+    };
+    // the lowest each reaches, every half millimetre; the finishing tool's taken as the
+    // highest within a millimetre either way, so that a shoulder (which the smaller nose
+    // merely comes closer to) does not count, only a stretch the roughing tool missed
+    let mut samples = Vec::new();
+    let mut z = -0.5;
+    while z > wp.remnant_start() {
+        if !in_groove(z) {
+            samples.push((
+                z,
+                lowest(&cs_r, z, gr.nose_radius),
+                lowest(&cs_rest, z, gf.nose_radius),
+            ));
+        }
+        z -= 0.5;
+    }
+    let left = samples
+        .iter()
+        .filter_map(|&(z, a, _)| {
+            let b = samples
+                .iter()
+                .filter(|s| (s.0 - z).abs() <= 1.0 + 1e-9)
+                .map(|s| s.2)
+                .try_fold(f64::NEG_INFINITY, |m, b| b.map(|b| m.max(b)))?;
+            Some(a? - b)
+        })
+        .fold(0.0_f64, f64::max);
+    if left > finish_data.depth_of_cut {
+        let rest_data = data(OperationClass::Roughing, finish.tool, d_stock);
+        let rhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
+        let mut rest = ops::rough_pockets(
+            &cs_rest,
+            wp.stock_radius,
+            0.0,
+            wp.remnant_start(),
+            gf.nose_radius,
+            gf.nose_radius,
+            rest_data.depth_of_cut,
+            rest_data.feed_per_rev,
+        );
+        if let Some(chain) = ops::contour_chain(&cs_rest, r_start, wp.remnant_start() + 1.0) {
+            rest.append(&ops::contour_pass(
+                &cs_rest,
+                &chain,
+                rest_data.feed_per_rev,
+                rhome,
+            ));
+        }
+        push(
+            OperationKind::RoughTurning,
+            finish.tool,
+            false,
+            rest_data,
+            constant_speed(&rest_data),
+            rest,
+            kf.clone(),
+            gf.nose_radius,
+            format!(
+                "rest roughing: up to {left:.2} mm the roughing holder cannot reach, \
+                 passes of ≤ {:.2} mm",
+                rest_data.depth_of_cut
+            ),
+        );
+    }
 
     // 4. rough boring, planned mirrored like external turning
     let bars: Vec<&Turning<'_>> = bore_from
@@ -743,7 +849,12 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
     }
 
     // 5. finish turning
-    let cs_f = ConfigSpace::new(&wp.protected(0.0), &kf);
+    let cs_f = ConfigSpace::with_holder(
+        &wp.protected(0.0),
+        &kf,
+        &finish.tool.holder_parts(),
+        gf.nose_radius,
+    );
     let chain = ops::contour_chain(&cs_f, r_start, wp.remnant_start() + 1.0)
         .ok_or(PlanError::NoContour("finishing"))?;
     let fhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
@@ -818,7 +929,9 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
                 max_depth,
                 internal,
             } => Some((t, width, corner_radius, max_depth, internal)),
-            ToolKind::Parting { width, max_depth } => {
+            ToolKind::Parting {
+                width, max_depth, ..
+            } => {
                 let rc = t.geometry().map_or(0.0, |g| g.nose_radius);
                 Some((t, width, rc, max_depth, false))
             }
@@ -963,6 +1076,7 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
                 max_pitch,
                 internal,
                 min_bore_diameter,
+                ..
             } => {
                 (profile_angle_deg - 60.0).abs() < 1e-6
                     && (min_pitch - 1e-9..=max_pitch + 1e-9).contains(&th.pitch)
@@ -1192,10 +1306,7 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
     }
 
     // simulation and time
-    let cuts: Vec<(Vec<Zr>, Toolpath)> = operations
-        .iter()
-        .map(|o| (o.outline.clone(), o.path.clone()))
-        .collect();
+    let cuts: Vec<Cut> = operations.iter().map(Operation::cut).collect();
     for (op, c) in operations
         .iter_mut()
         .filter(|o| o.kind == OperationKind::Threading)
@@ -1203,10 +1314,11 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
     {
         op.thread = Some(c);
     }
-    let (verification, _) = verify(
+    let (verification, _) = verify_with(
         &wp.stock(),
         &protected_part(&wp, &thread_zones),
         &wp.keep_after_turning(),
+        &wp.fixture(),
         &cuts,
     );
     warnings.extend(simulation_findings(&verification, "simulation"));
@@ -1323,41 +1435,64 @@ pub fn simulation_findings(v: &Verification, source: &str) -> Vec<Finding> {
             v.rapid_collision_area, v.rapid_collision_depth
         )));
     }
+    if v.holder_collision_area > 1e-6 && v.holder_collision_depth > COLLISION_DEPTH {
+        out.push(Finding::critical(format!(
+            "{source}: a tool holder runs through {:.4} mm² of material, up to {:.3} mm deep",
+            v.holder_collision_area, v.holder_collision_depth
+        )));
+    }
+    if v.fixture_collision_area > 1e-6 && v.fixture_collision_depth > COLLISION_DEPTH {
+        out.push(Finding::critical(format!(
+            "{source}: a tool or its holder runs {:.3} mm into the chuck ({:.4} mm²)",
+            v.fixture_collision_depth, v.fixture_collision_area
+        )));
+    }
     out
 }
 
-impl Plan {
-    /// Simulates `cuts` (outline about the reference point, path) on this plan's bar,
-    /// as the plan's own operations were: the same stock, part and material to keep.
-    /// Used to check toolpaths that come from elsewhere, such as the posted program
-    /// read back.
+impl Operation {
+    /// The operation as the simulation runs it: outline, holder and path.
     #[must_use]
-    pub fn simulate(&self, cuts: &[(Vec<Zr>, Toolpath)]) -> Verification {
+    pub fn cut(&self) -> Cut {
+        Cut {
+            outline: self.outline.clone(),
+            holder: self.holder.clone(),
+            path: self.path.clone(),
+        }
+    }
+}
+
+impl Plan {
+    /// Simulates `cuts` (outline and holder about the reference point, path) on this
+    /// plan's bar, as the plan's own operations were: the same stock, part, material to
+    /// keep and chuck. Used to check toolpaths that come from elsewhere, such as the
+    /// posted program read back.
+    #[must_use]
+    pub fn simulate(&self, cuts: &[Cut]) -> Verification {
         self.simulate_material(cuts).0
     }
 
     /// [`Plan::simulate`], with the material left standing after the cuts.
     #[must_use]
-    pub fn simulate_material(
-        &self,
-        cuts: &[(Vec<Zr>, Toolpath)],
-    ) -> (Verification, MultiPolygon<f64>) {
-        verify(
+    pub fn simulate_material(&self, cuts: &[Cut]) -> (Verification, MultiPolygon<f64>) {
+        verify_with(
             &self.workpiece.stock(),
             &protected_part(&self.workpiece, &self.thread_zones),
             &self.workpiece.keep_after_turning(),
+            &self.workpiece.fixture(),
             cuts,
         )
+    }
+
+    /// The plan's own operations as the simulation runs them.
+    #[must_use]
+    pub fn cuts(&self) -> Vec<Cut> {
+        self.operations.iter().map(Operation::cut).collect()
     }
 
     /// The material the plan's own operations leave standing.
     #[must_use]
     pub fn remaining_material(&self) -> MultiPolygon<f64> {
-        let cuts: Vec<(Vec<Zr>, Toolpath)> = self
-            .operations
-            .iter()
-            .map(|o| (o.outline.clone(), o.path.clone()))
-            .collect();
-        self.simulate_material(&cuts).1
+        self.simulate_material(&self.cuts()).1
     }
 }

@@ -5,7 +5,9 @@
 //! in-process workpiece; intersecting them with the finished part reveals gouges.
 //! This is an independent check of the toolpath generators, which never look at it.
 
-use geo::{Area, BooleanOps, ConvexHull, MultiPoint, MultiPolygon, Point, Polygon};
+use geo::{
+    Area, BooleanOps, BoundingRect, ConvexHull, MultiPoint, MultiPolygon, Point, Polygon, Rect,
+};
 use intuicam_geom::lathe::{point_segment_distance, Zr};
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +64,59 @@ pub struct Verification {
     /// rounding of the polygon arithmetic.
     #[serde(default)]
     pub leftover_depth: f64,
+    /// Area (mm²) of material a tool holder runs through, feeding or rapid: must be 0.
+    /// Material its own insert removes in the same move or before does not count: the
+    /// holder stands behind the cutting edges.
+    #[serde(default)]
+    pub holder_collision_area: f64,
+    /// Deepest (mm) a holder runs into material.
+    #[serde(default)]
+    pub holder_collision_depth: f64,
+    /// Area (mm²) of the chuck (jaws and body) any tool or holder runs into: must be 0.
+    #[serde(default)]
+    pub fixture_collision_area: f64,
+    /// Deepest (mm) a tool or holder runs into the chuck.
+    #[serde(default)]
+    pub fixture_collision_depth: f64,
+}
+
+/// One operation for [`verify_with`]: the tool's cutting outline and its holder's
+/// convex parts (none: no holder modelled), both about the reference point, and the
+/// path of the reference point.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cut {
+    /// Cutting outline (convex).
+    pub outline: Vec<Zr>,
+    /// Holder, in convex parts.
+    pub holder: Vec<Vec<Zr>>,
+    /// Path of the reference point.
+    pub path: Toolpath,
+}
+
+fn overlap(a: Option<Rect<f64>>, b: Option<Rect<f64>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            a.min().x <= b.max().x
+                && b.min().x <= a.max().x
+                && a.min().y <= b.max().y
+                && b.min().y <= a.max().y
+        }
+        _ => false,
+    }
+}
+
+/// Area and depth of `region ∩ inside`, after a bounding-box test.
+fn hit(region: &Polygon<f64>, inside: &MultiPolygon<f64>, bbox: Option<Rect<f64>>) -> (f64, f64) {
+    if !overlap(region.bounding_rect(), bbox) {
+        return (0.0, 0.0);
+    }
+    let h = MultiPolygon(vec![region.clone()]).intersection(inside);
+    let a = h.unsigned_area();
+    if a > 0.0 {
+        (a, depth_into(&h, inside))
+    } else {
+        (0.0, 0.0)
+    }
 }
 
 /// How deep `region` (inside `part`) reaches: the largest distance of its corners from
@@ -105,6 +160,7 @@ pub fn remove(stock: &MultiPolygon<f64>, cuts: &[(Vec<Zr>, Toolpath)]) -> MultiP
 ///
 /// Moves are simulated in order: each rapid is checked against the material standing
 /// at that moment (consecutive feed moves are removed together just before it).
+/// No holders and no chuck: see [`verify_with`].
 #[must_use]
 pub fn verify(
     stock: &MultiPolygon<f64>,
@@ -112,17 +168,81 @@ pub fn verify(
     keep: &MultiPolygon<f64>,
     cuts: &[(Vec<Zr>, Toolpath)],
 ) -> (Verification, MultiPolygon<f64>) {
+    let cuts: Vec<Cut> = cuts
+        .iter()
+        .map(|(outline, path)| Cut {
+            outline: outline.clone(),
+            holder: Vec::new(),
+            path: path.clone(),
+        })
+        .collect();
+    verify_with(stock, part, keep, &MultiPolygon(vec![]), &cuts)
+}
+
+/// [`verify`] with the tools' holders and the chuck (`fixture`): every holder part is
+/// swept along the path like the cutting outline and checked against the material
+/// standing at that moment, less what its own insert has removed up to that move; every
+/// tool and holder sweep is checked against the fixture.
+#[must_use]
+pub fn verify_with(
+    stock: &MultiPolygon<f64>,
+    part: &MultiPolygon<f64>,
+    keep: &MultiPolygon<f64>,
+    fixture: &MultiPolygon<f64>,
+    cuts: &[Cut],
+) -> (Verification, MultiPolygon<f64>) {
     let mut wp = stock.clone();
     let mut gouge = 0.0;
     let mut depth: f64 = 0.0;
     let mut rapid_hit = 0.0;
     let mut rapid_depth: f64 = 0.0;
-    for (outline, path) in cuts {
+    let mut holder_hit = 0.0;
+    let mut holder_depth: f64 = 0.0;
+    let mut fixture_hit = 0.0;
+    let mut fixture_depth: f64 = 0.0;
+    let fixture_box = fixture.bounding_rect();
+    for cut in cuts {
+        // cutting sweeps of the current run of feed moves; holder sweeps with the
+        // number of cutting sweeps up to and including their move
         let mut batch: Vec<Polygon<f64>> = Vec::new();
+        let mut holders: Vec<(usize, Polygon<f64>)> = Vec::new();
         let flush = |wp: &mut MultiPolygon<f64>,
                      batch: &mut Vec<Polygon<f64>>,
+                     holders: &mut Vec<(usize, Polygon<f64>)>,
                      gouge: &mut f64,
-                     depth: &mut f64| {
+                     depth: &mut f64,
+                     holder_hit: &mut f64,
+                     holder_depth: &mut f64| {
+            let wp_box = wp.bounding_rect();
+            for (n, h) in holders.drain(..) {
+                if !overlap(h.bounding_rect(), wp_box) {
+                    continue;
+                }
+                let mut met = MultiPolygon(vec![h]).intersection(wp);
+                if met.unsigned_area() <= 0.0 {
+                    continue;
+                }
+                // what the insert has cut by then is no longer there: measure the hit
+                // and its depth against the material that stands at that moment
+                let met_box = met.bounding_rect();
+                let near: Vec<Polygon<f64>> = batch[..n]
+                    .iter()
+                    .filter(|s| overlap(s.bounding_rect(), met_box))
+                    .cloned()
+                    .collect();
+                let standing = if near.is_empty() {
+                    wp.clone()
+                } else {
+                    let cut = union_all(near);
+                    met = met.difference(&cut);
+                    wp.difference(&cut)
+                };
+                let a = met.unsigned_area();
+                if a > 0.0 {
+                    *holder_hit += a;
+                    *holder_depth = holder_depth.max(depth_into(&met, &standing));
+                }
+            }
             if !batch.is_empty() {
                 let cut = union_all(std::mem::take(batch));
                 let hit = cut.intersection(part);
@@ -134,21 +254,48 @@ pub fn verify(
                 *wp = wp.difference(&cut);
             }
         };
-        for (a, m) in path.segments() {
-            let s = sweep(outline, a, m.to);
+        for (a, m) in cut.path.segments() {
+            let s = sweep(&cut.outline, a, m.to);
+            let hs: Vec<Polygon<f64>> = cut.holder.iter().map(|k| sweep(k, a, m.to)).collect();
+            for p in std::iter::once(&s).chain(&hs) {
+                let (ar, d) = hit(p, fixture, fixture_box);
+                fixture_hit += ar;
+                fixture_depth = fixture_depth.max(d);
+            }
             if m.kind.cuts() {
                 batch.push(s);
+                let n = batch.len();
+                holders.extend(hs.into_iter().map(|h| (n, h)));
             } else {
-                flush(&mut wp, &mut batch, &mut gouge, &mut depth);
-                let hit = MultiPolygon(vec![s]).intersection(&wp);
-                let a = hit.unsigned_area();
-                if a > 0.0 {
-                    rapid_hit += a;
-                    rapid_depth = rapid_depth.max(depth_into(&hit, &wp));
+                flush(
+                    &mut wp,
+                    &mut batch,
+                    &mut holders,
+                    &mut gouge,
+                    &mut depth,
+                    &mut holder_hit,
+                    &mut holder_depth,
+                );
+                let wp_box = wp.bounding_rect();
+                let (ar, d) = hit(&s, &wp, wp_box);
+                rapid_hit += ar;
+                rapid_depth = rapid_depth.max(d);
+                for h in &hs {
+                    let (ar, d) = hit(h, &wp, wp_box);
+                    holder_hit += ar;
+                    holder_depth = holder_depth.max(d);
                 }
             }
         }
-        flush(&mut wp, &mut batch, &mut gouge, &mut depth);
+        flush(
+            &mut wp,
+            &mut batch,
+            &mut holders,
+            &mut gouge,
+            &mut depth,
+            &mut holder_hit,
+            &mut holder_depth,
+        );
     }
     let left = wp.difference(keep);
     let leftover = left.unsigned_area();
@@ -165,6 +312,10 @@ pub fn verify(
             rapid_collision_depth: rapid_depth,
             leftover_area: leftover,
             leftover_depth,
+            holder_collision_area: holder_hit,
+            holder_collision_depth: holder_depth,
+            fixture_collision_area: fixture_hit,
+            fixture_collision_depth: fixture_depth,
         },
         wp,
     )

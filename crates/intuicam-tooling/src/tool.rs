@@ -5,7 +5,8 @@
 //! (`+r` side) and its main edge faces `-z`, the usual direction of feed. Internal tools
 //! (boring bars) are the same picture mirrored in `r`: their body is towards the axis.
 
-use crate::iso::{HolderSpec, InsertSpec, IsoError};
+use crate::holder::HolderBody;
+use crate::iso::{Hand, HolderSpec, InsertSpec, IsoError};
 use intuicam_geom::Zr;
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +24,10 @@ pub enum ToolKind {
         internal: bool,
         /// Smallest bore a boring bar enters (mm, diameter); ignored for external tools.
         min_bore_diameter: f64,
+        /// The holder's body as measured, when known; otherwise it is derived from the
+        /// ISO 5608 code ([`HolderBody::from_code`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<HolderBody>,
     },
     /// Grooving tool with a flat-bottomed insert.
     Grooving {
@@ -41,6 +46,9 @@ pub enum ToolKind {
         width: f64,
         /// Largest radius the blade reaches through (mm).
         max_depth: f64,
+        /// The holder's body as measured, when known (no ISO code describes it).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<HolderBody>,
     },
     /// Single-point threading tool.
     Threading {
@@ -55,6 +63,9 @@ pub enum ToolKind {
         /// Smallest bore the bar enters (mm, diameter); ignored for external tools.
         #[serde(default)]
         min_bore_diameter: f64,
+        /// The holder's body as measured, when known (no ISO code describes it).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<HolderBody>,
     },
     /// Twist drill on the spindle axis.
     Drill {
@@ -78,6 +89,14 @@ pub struct Tool {
     pub number: u32,
     /// Geometry.
     pub kind: ToolKind,
+}
+
+/// A tool's holder as the collision check sees it.
+enum Holder {
+    /// An external turning holder, cut back behind its insert's cutting edges.
+    Turning(HolderBody, CuttingGeometry, Hand),
+    /// A measured holder kept whole (parting blade, threading tool).
+    Measured(HolderBody),
 }
 
 /// The planning-relevant geometry of a tool, decoded from its [`ToolKind`].
@@ -119,6 +138,18 @@ impl Tool {
             } => {
                 let i = InsertSpec::parse(insert)?;
                 let h = HolderSpec::parse(holder)?;
+                // An end-cutting style takes its cutting edge angle from a feed along
+                // the shank (ISO 5608:2012 Table 3): along z for a boring bar, but a
+                // facing feed for an external holder across the axis, which the
+                // turning passes here do not model.
+                if h.end_cutting && !internal {
+                    return Err(IsoError::Invalid {
+                        code: holder.clone(),
+                        reason: "an end-cutting style (C, F, K, U, W, Y) on an external \
+                                 holder faces; it is not a turning tool here"
+                            .into(),
+                    });
+                }
                 CuttingGeometry {
                     nose_radius: i.nose_radius,
                     entering_angle_deg: h.entering_angle_deg,
@@ -141,7 +172,9 @@ impl Tool {
                 width: *width,
                 internal: *internal,
             },
-            ToolKind::Parting { width, max_depth } => CuttingGeometry {
+            ToolKind::Parting {
+                width, max_depth, ..
+            } => CuttingGeometry {
                 nose_radius: 0.1,
                 entering_angle_deg: 90.0,
                 included_angle_deg: 0.0,
@@ -177,6 +210,92 @@ impl Tool {
                 internal: false,
             },
         })
+    }
+
+    /// Radial projection of an external tool's holder about the nose centre: for a
+    /// turning tool from its measured body or else its ISO 5608 code (see
+    /// [`HolderBody::outline`]); for a parting or threading tool from its measured plan
+    /// ([`HolderBody::plan_outline`], kept whole: the photographed holder there excludes
+    /// the insert). `None` for boring bars (a bar's radial projection depends on its
+    /// height; [`ToolKind::Turning::min_bore_diameter`] bounds it), drills, and tools
+    /// without a known body.
+    #[must_use]
+    pub fn holder_outline(&self) -> Option<Vec<Zr>> {
+        let p = match self.holder()? {
+            Holder::Turning(body, g, hand) => body.outline(&g, hand),
+            Holder::Measured(body) => body.plan_outline(None),
+        };
+        (p.len() >= 3).then_some(p)
+    }
+
+    /// [`Tool::holder_outline`] in convex parts (see [`HolderBody::parts`] and
+    /// [`HolderBody::plan_parts`]), for sweeping along a toolpath; empty where there is
+    /// no holder outline.
+    #[must_use]
+    pub fn holder_parts(&self) -> Vec<Vec<Zr>> {
+        match self.holder() {
+            Some(Holder::Turning(body, g, hand)) => body.parts(&g, hand),
+            Some(Holder::Measured(body)) => body.plan_parts(None),
+            None => Vec::new(),
+        }
+    }
+
+    /// The insert's plan outline about its nose centre, in the frame of
+    /// [`CuttingGeometry::outline`] (an external right-hand tool; mirrored in `z` for a
+    /// left hand): for a turning tool the whole ISO 1832 shape
+    /// ([`InsertSpec::outline`]), its major edge at κr of the holder's ISO 5608 style;
+    /// otherwise the cutting outline.
+    #[must_use]
+    pub fn insert_outline(&self) -> Option<Vec<Zr>> {
+        let g = self.geometry().ok()?;
+        let ToolKind::Turning { insert, holder, .. } = &self.kind else {
+            return Some(g.outline());
+        };
+        let o = InsertSpec::parse(insert)
+            .ok()?
+            .outline(g.trail_direction_deg())
+            .unwrap_or_else(|| g.outline());
+        Some(match HolderSpec::parse(holder).ok()?.hand {
+            Hand::Left => o.iter().rev().map(|p| Zr::new(-p.z, p.r)).collect(),
+            _ => o,
+        })
+    }
+
+    /// The holder's body, when known, whether external or not.
+    #[must_use]
+    pub fn body(&self) -> Option<&HolderBody> {
+        match &self.kind {
+            ToolKind::Turning { body, .. }
+            | ToolKind::Parting { body, .. }
+            | ToolKind::Threading { body, .. } => body.as_ref(),
+            ToolKind::Grooving { .. } | ToolKind::Drill { .. } => None,
+        }
+    }
+
+    fn holder(&self) -> Option<Holder> {
+        match &self.kind {
+            ToolKind::Turning {
+                holder,
+                internal: false,
+                body,
+                ..
+            } => {
+                let spec = HolderSpec::parse(holder).ok()?;
+                let g = self.geometry().ok()?;
+                let body = match body {
+                    Some(b) => b.clone(),
+                    None => HolderBody::from_code(&spec)?,
+                };
+                Some(Holder::Turning(body, g, spec.hand))
+            }
+            ToolKind::Parting { body: Some(b), .. }
+            | ToolKind::Threading {
+                internal: false,
+                body: Some(b),
+                ..
+            } if !b.plan.is_empty() => Some(Holder::Measured(b.clone())),
+            _ => None,
+        }
     }
 
     /// `true` for tools working inside a bore.
@@ -313,6 +432,7 @@ mod tests {
                 holder: holder.into(),
                 internal: false,
                 min_bore_diameter: 0.0,
+                body: None,
             },
         }
     }
