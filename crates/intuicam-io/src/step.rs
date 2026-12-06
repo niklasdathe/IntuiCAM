@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use solidcore_ops::eval_curve::ExactCurve;
 use solidcore_ops::pcurve::{exact_pcurves, pcurves_within, EdgeUse, TrimFace, Trims};
 use solidcore_ops::probe::SurfaceEvaluator;
-use solidcore_record::brep::Curve2;
+use solidcore_record::brep::{Brep, Curve2, Frame, Loop, Surface};
 use solidcore_step::p21;
 use solidcore_step::topology::read_solids_with;
 use solidcore_tess::MeshTolerance;
@@ -30,6 +30,54 @@ impl Default for StepOptions {
     }
 }
 
+/// Analytic B-rep face descriptor extracted directly from STEP geometry before tessellation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AnalyticFace {
+    /// Planar face (`PLANE`).
+    Plane {
+        face_index: usize,
+        origin: [f64; 3],
+        normal: [f64; 3],
+    },
+    /// Cylindrical face (`CYLINDRICAL_SURFACE`).
+    Cylinder {
+        face_index: usize,
+        origin: [f64; 3],
+        axis: [f64; 3],
+        radius: f64,
+        axial_range: [f64; 2],
+    },
+    /// Conical face (`CONICAL_SURFACE`).
+    Cone {
+        face_index: usize,
+        origin: [f64; 3],
+        axis: [f64; 3],
+        radius_at_origin: f64,
+        half_angle_rad: f64,
+        axial_range: [f64; 2],
+    },
+    /// Spherical face (`SPHERICAL_SURFACE` / ball patch).
+    Sphere {
+        face_index: usize,
+        center: [f64; 3],
+        radius: f64,
+    },
+    /// Toroidal face (`TOROIDAL_SURFACE`).
+    Torus {
+        face_index: usize,
+        center: [f64; 3],
+        axis: [f64; 3],
+        major_radius: f64,
+        minor_radius: f64,
+    },
+    /// Non-analytic / freeform surface (`B_SPLINE_SURFACE`, revolution, blend, sweep).
+    Freeform {
+        face_index: usize,
+        surface_kind: String,
+    },
+}
+
 /// One body read from a file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Body {
@@ -43,6 +91,9 @@ pub struct Body {
     /// product structure (ISO 10303-44 assembly occurrences, ISO 10303-43 mapped items)
     /// are applied, and a body used `n` times is `n` bodies.
     pub mesh: TriMesh,
+    /// Exact analytic faces from the STEP B-rep before tessellation.
+    #[serde(default)]
+    pub analytic_faces: Vec<AnalyticFace>,
     /// `false` for a sheet (open shells only).
     pub solid: bool,
     /// Faces the mesher left out, with why.
@@ -460,6 +511,7 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
                     name: s.name,
                     item: s.item,
                     mesh: m,
+                    analytic_faces: extract_analytic_faces(&s.brep),
                     solid: !s.sheet,
                     left_out_faces: refused
                         .iter()
@@ -483,6 +535,175 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
         failures,
         callouts: crate::pmi::tolerance_callouts(&ex),
     })
+}
+
+fn frame_axis(frame: &Frame) -> DVec3 {
+    DVec3::from_array(frame.x_axis)
+        .cross(DVec3::from_array(frame.y_axis))
+        .normalize_or_zero()
+}
+
+fn face_vertex_points(brep: &Brep, face: &solidcore_record::brep::Face) -> Vec<[f64; 3]> {
+    let mut pts = Vec::new();
+    for lp in &face.loops {
+        match lp {
+            Loop::Edges { edges } => {
+                for oe in edges {
+                    if let Some(edge) = brep.edges.get(oe.edge as usize) {
+                        for &vid in &edge.vertices {
+                            if let Some(v) = brep.vertices.get(vid as usize) {
+                                pts.push(v.point);
+                            }
+                        }
+                    }
+                }
+            }
+            Loop::Vertex { vertex } => {
+                if let Some(v) = brep.vertices.get(*vertex as usize) {
+                    pts.push(v.point);
+                }
+            }
+        }
+    }
+    pts
+}
+
+fn face_axial_range(
+    origin: [f64; 3],
+    axis: DVec3,
+    pts: &[[f64; 3]],
+    domain_v: [f64; 2],
+) -> [f64; 2] {
+    if pts.is_empty() {
+        return [domain_v[0].min(domain_v[1]), domain_v[0].max(domain_v[1])];
+    }
+    let orig = DVec3::from_array(origin);
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    for &p in pts {
+        let t = (DVec3::from_array(p) - orig).dot(axis);
+        if t.is_finite() {
+            lo = lo.min(t);
+            hi = hi.max(t);
+        }
+    }
+    if lo <= hi && lo.is_finite() && hi.is_finite() {
+        [lo, hi]
+    } else {
+        [domain_v[0].min(domain_v[1]), domain_v[0].max(domain_v[1])]
+    }
+}
+
+fn extract_analytic_faces(brep: &Brep) -> Vec<AnalyticFace> {
+    brep.faces
+        .iter()
+        .enumerate()
+        .map(|(face_index, face)| {
+            let pts = face_vertex_points(brep, face);
+            match &face.surface {
+                Surface::Plane {
+                    origin,
+                    u_axis,
+                    v_axis,
+                } => {
+                    let normal = DVec3::from_array(*u_axis)
+                        .cross(DVec3::from_array(*v_axis))
+                        .normalize_or_zero()
+                        .to_array();
+                    AnalyticFace::Plane {
+                        face_index,
+                        origin: *origin,
+                        normal,
+                    }
+                }
+                Surface::PlaneThrough {
+                    origin,
+                    u_point,
+                    v_point,
+                } => {
+                    let o = DVec3::from_array(*origin);
+                    let normal = (DVec3::from_array(*u_point) - o)
+                        .cross(DVec3::from_array(*v_point) - o)
+                        .normalize_or_zero()
+                        .to_array();
+                    AnalyticFace::Plane {
+                        face_index,
+                        origin: *origin,
+                        normal,
+                    }
+                }
+                Surface::Cylinder { frame, radius } => {
+                    let axis = frame_axis(frame);
+                    let axial_range = face_axial_range(frame.origin, axis, &pts, face.domain[1]);
+                    AnalyticFace::Cylinder {
+                        face_index,
+                        origin: frame.origin,
+                        axis: axis.to_array(),
+                        radius: *radius,
+                        axial_range,
+                    }
+                }
+                Surface::Cone {
+                    frame,
+                    radius_at_origin,
+                    half_angle,
+                } => {
+                    let axis = frame_axis(frame);
+                    let axial_range = face_axial_range(frame.origin, axis, &pts, face.domain[1]);
+                    AnalyticFace::Cone {
+                        face_index,
+                        origin: frame.origin,
+                        axis: axis.to_array(),
+                        radius_at_origin: *radius_at_origin,
+                        half_angle_rad: *half_angle,
+                        axial_range,
+                    }
+                }
+                Surface::Sphere { frame, radius } => AnalyticFace::Sphere {
+                    face_index,
+                    center: frame.origin,
+                    radius: *radius,
+                },
+                Surface::BallPatch { center, radius } => AnalyticFace::Sphere {
+                    face_index,
+                    center: *center,
+                    radius: *radius,
+                },
+                Surface::Torus {
+                    frame,
+                    major_radius,
+                    minor_radius,
+                    ..
+                } => AnalyticFace::Torus {
+                    face_index,
+                    center: frame.origin,
+                    axis: frame_axis(frame).to_array(),
+                    major_radius: *major_radius,
+                    minor_radius: *minor_radius,
+                },
+                Surface::Spline { .. } => AnalyticFace::Freeform {
+                    face_index,
+                    surface_kind: "spline".into(),
+                },
+                Surface::RationalSpline { .. } => AnalyticFace::Freeform {
+                    face_index,
+                    surface_kind: "rational_spline".into(),
+                },
+                Surface::PlacedRevolution { .. } => AnalyticFace::Freeform {
+                    face_index,
+                    surface_kind: "placed_revolution".into(),
+                },
+                Surface::Blend { .. } => AnalyticFace::Freeform {
+                    face_index,
+                    surface_kind: "blend".into(),
+                },
+                Surface::Sweep { .. } => AnalyticFace::Freeform {
+                    face_index,
+                    surface_kind: "sweep".into(),
+                },
+            }
+        })
+        .collect()
 }
 
 /// A 4×4 affine matrix in the row-vector convention (`p' = p·A + t`, row 3 the translation).
@@ -510,13 +731,87 @@ fn placements(
     out
 }
 
+fn transform_point(p: [f64; 3], t: &Matrix4) -> [f64; 3] {
+    [
+        p[0] * t[0][0] + p[1] * t[1][0] + p[2] * t[2][0] + t[3][0],
+        p[0] * t[0][1] + p[1] * t[1][1] + p[2] * t[2][1] + t[3][1],
+        p[0] * t[0][2] + p[1] * t[1][2] + p[2] * t[2][2] + t[3][2],
+    ]
+}
+
+fn transform_dir(d: [f64; 3], t: &Matrix4) -> [f64; 3] {
+    DVec3::new(
+        d[0] * t[0][0] + d[1] * t[1][0] + d[2] * t[2][0],
+        d[0] * t[0][1] + d[1] * t[1][1] + d[2] * t[2][1],
+        d[0] * t[0][2] + d[1] * t[1][2] + d[2] * t[2][2],
+    )
+    .normalize_or_zero()
+    .to_array()
+}
+
 /// `body` moved by `t`; a mirroring placement turns its triangles so they still face out.
 fn placed(body: &Body, t: &Matrix4) -> Body {
     let mut b = body.clone();
     for p in &mut b.mesh.positions {
-        let q = [p.x, p.y, p.z];
-        let c = |k: usize| q[0] * t[0][k] + q[1] * t[1][k] + q[2] * t[2][k] + t[3][k];
-        *p = DVec3::new(c(0), c(1), c(2));
+        let q = transform_point([p.x, p.y, p.z], t);
+        *p = DVec3::new(q[0], q[1], q[2]);
+    }
+    let scale = DVec3::new(t[0][0], t[0][1], t[0][2]).length();
+    let s = if (scale - 1.0).abs() > 1e-12 && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    for face in &mut b.analytic_faces {
+        match face {
+            AnalyticFace::Plane { origin, normal, .. } => {
+                *origin = transform_point(*origin, t);
+                *normal = transform_dir(*normal, t);
+            }
+            AnalyticFace::Cylinder {
+                origin,
+                axis,
+                radius,
+                axial_range,
+                ..
+            } => {
+                *origin = transform_point(*origin, t);
+                *axis = transform_dir(*axis, t);
+                *radius *= s;
+                axial_range[0] *= s;
+                axial_range[1] *= s;
+            }
+            AnalyticFace::Cone {
+                origin,
+                axis,
+                radius_at_origin,
+                axial_range,
+                ..
+            } => {
+                *origin = transform_point(*origin, t);
+                *axis = transform_dir(*axis, t);
+                *radius_at_origin *= s;
+                axial_range[0] *= s;
+                axial_range[1] *= s;
+            }
+            AnalyticFace::Sphere { center, radius, .. } => {
+                *center = transform_point(*center, t);
+                *radius *= s;
+            }
+            AnalyticFace::Torus {
+                center,
+                axis,
+                major_radius,
+                minor_radius,
+                ..
+            } => {
+                *center = transform_point(*center, t);
+                *axis = transform_dir(*axis, t);
+                *major_radius *= s;
+                *minor_radius *= s;
+            }
+            AnalyticFace::Freeform { .. } => {}
+        }
     }
     let r = |i: usize| DVec3::new(t[i][0], t[i][1], t[i][2]);
     if r(0).cross(r(1)).dot(r(2)) < 0.0 {
