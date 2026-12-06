@@ -77,6 +77,59 @@ pub fn rough_turn(
     ap: f64,
     feed: f64,
 ) -> Toolpath {
+    rough_levels(
+        cs,
+        stock_radius,
+        z_front,
+        z_limit,
+        nose_radius,
+        r_min,
+        ap,
+        feed,
+        false,
+    )
+}
+
+/// Rest roughing: only the pocket passes of [`rough_turn`] (behind an obstacle, entered
+/// from above), for a second tool that reaches where the first one's holder did not.
+/// The levels the front passes would cut are taken as cut already.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn rough_pockets(
+    cs: &ConfigSpace,
+    stock_radius: f64,
+    z_front: f64,
+    z_limit: f64,
+    nose_radius: f64,
+    r_min: f64,
+    ap: f64,
+    feed: f64,
+) -> Toolpath {
+    rough_levels(
+        cs,
+        stock_radius,
+        z_front,
+        z_limit,
+        nose_radius,
+        r_min,
+        ap,
+        feed,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
+fn rough_levels(
+    cs: &ConfigSpace,
+    stock_radius: f64,
+    z_front: f64,
+    z_limit: f64,
+    nose_radius: f64,
+    r_min: f64,
+    ap: f64,
+    feed: f64,
+    pockets_only: bool,
+) -> Toolpath {
     let z_start = z_front + nose_radius + CLEARANCE;
     let top = stock_radius + nose_radius + CLEARANCE;
     let mut p = Toolpath::new(Zr::new(z_start, top));
@@ -132,10 +185,12 @@ pub fn rough_turn(
                 if !front_open || z_end >= z_front + nose_radius - 1e-6 {
                     continue; // nothing to cut at this level
                 }
-                p.rapid(Zr::new(z_start, rc));
-                p.feed(Zr::new(z_end, rc), feed);
-                retract(cs, &mut p, z_end, rc, feed);
-                p.rapid(Zr::new(z_start, p.end().r));
+                if !pockets_only {
+                    p.rapid(Zr::new(z_start, rc));
+                    p.feed(Zr::new(z_end, rc), feed);
+                    retract(cs, &mut p, z_end, rc, feed);
+                    p.rapid(Zr::new(z_start, p.end().r));
+                }
                 clear = Some((rc, z_end));
                 continue;
             }
