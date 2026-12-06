@@ -20,8 +20,10 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use intuicam_cam::{Finding, ThreadCycle};
-use intuicam_geom::lathe::Zr;
-use intuicam_tooling::{AxisLimits, LinuxCncToolEntry, MachineProfile};
+use intuicam_geom::{lathe::Zr, TriMesh};
+use intuicam_tooling::{
+    AxisLimits, LinuxCncToolEntry, MachineAssembly, MachinePose, MachineProfile,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::read::{Motion, MotionKind, NcProgram, SpindleSpeed};
@@ -495,6 +497,122 @@ fn check_rpm_limits(program: &NcProgram, machine: &MachineProfile, findings: &mu
             }
         }
     }
+}
+
+/// Checks an NC program against a 3D [`MachineAssembly`] for turret-index swing collisions
+/// at tool changes and 3D machine/chuck/tailstock clearances at motion endpoints (ISO 841).
+///
+/// During cutting blocks (`G01`/`G02`/`G03`/`G76`), active cutting-tool-vs-workpiece contact
+/// is excluded so normal material removal does not produce false positives, while turret
+/// body, slides, inactive stations, chuck jaws, headstock, and tailstock are checked
+/// continuously. Rapid (`G00`) moves check all components including active tool vs
+/// workpiece, and tool switches check a full 360° turret-index sweep at the pre-change
+/// slide pose.
+#[must_use]
+pub fn check_program_3d_clearance(
+    program: &NcProgram,
+    assembly: &MachineAssembly,
+    setup: &MachineSetup,
+    workpiece: Option<&TriMesh>,
+    min_margin_mm: f64,
+    index_steps: usize,
+) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    let mut prev_tool: Option<u32> = None;
+    let mut prev_end: Option<Zr> = None;
+    let mut index_warned = false;
+    let mut move_warned = false;
+
+    for m in &program.motions {
+        let Some(tool) = m.tool else {
+            continue;
+        };
+
+        if let Some(prev) = prev_tool {
+            if prev != tool && !index_warned {
+                let (ox, oz) = setup.offset_for(prev);
+                let tc_prog = prev_end.unwrap_or(m.from);
+                let tc_mach_x = setup.work_zero.r + tc_prog.r + ox;
+                let tc_mach_z = setup.work_zero.z + tc_prog.z + oz;
+                let rep = assembly.check_turret_index(
+                    tc_mach_x,
+                    tc_mach_z,
+                    0.0,
+                    TAU,
+                    index_steps.max(12),
+                    workpiece,
+                    3,
+                );
+                if rep.has_collision(min_margin_mm) {
+                    let detail = rep.worst_pair().map_or_else(
+                        || "turret index collision".to_string(),
+                        |p| {
+                            format!(
+                                "{} comes within {:.3} mm of {} (min {:.3} mm) at turret {:.1}°",
+                                p.moving.label(),
+                                p.distance_mm,
+                                p.fixed.label(),
+                                min_margin_mm,
+                                rep.worst_turret_angle_rad.to_degrees(),
+                            )
+                        },
+                    );
+                    findings.push(Finding::critical(format!(
+                        "unsafe turret index T{prev} -> T{tool} at machine X={tc_mach_x:.3}, Z={tc_mach_z:.3} mm: {detail} (line {})",
+                        m.line
+                    )));
+                    index_warned = true;
+                }
+            }
+        }
+        prev_tool = Some(tool);
+        prev_end = Some(m.to);
+
+        if move_warned {
+            continue;
+        }
+        let (ox, oz) = setup.offset_for(tool);
+        let mach_x = setup.work_zero.r + m.to.r + ox;
+        let mach_z = setup.work_zero.z + m.to.z + oz;
+        let turret_angle_rad = assembly
+            .turret_stations
+            .iter()
+            .find(|s| s.station == tool)
+            .map_or(0.0, |s| -s.angle_rad);
+        let active_station = if matches!(m.kind, MotionKind::Rapid) {
+            None
+        } else {
+            Some(tool)
+        };
+        let pose = MachinePose {
+            x: mach_x,
+            z: mach_z,
+            turret_angle_rad,
+            spindle_angle_rad: 0.0,
+        };
+        let rep = assembly.check_pose_filtered(pose, workpiece, active_station);
+        if rep.has_collision(min_margin_mm) {
+            let detail = rep.worst_pair().map_or_else(
+                || "3D collision".to_string(),
+                |p| {
+                    format!(
+                        "{} comes within {:.3} mm of {} (min {:.3} mm)",
+                        p.moving.label(),
+                        p.distance_mm,
+                        p.fixed.label(),
+                        min_margin_mm,
+                    )
+                },
+            );
+            findings.push(Finding::critical(format!(
+                "3D clearance violation with T{tool} at machine X={mach_x:.3}, Z={mach_z:.3} mm: {detail} (line {})",
+                m.line
+            )));
+            move_warned = true;
+        }
+    }
+
+    findings
 }
 
 #[cfg(test)]
