@@ -26,10 +26,11 @@ pub mod material;
 pub mod thread;
 pub mod tolerance;
 pub mod tool;
+pub mod workholding;
 
 pub use assembly::{
-    AssemblyComponentKind, ClearancePair, ClearanceReport, MachineAssembly, MachinePose,
-    TailstockConfig, TurretStation3d,
+    workpiece_stock_mesh, AssemblyComponentKind, ClearancePair, ClearanceReport, MachineAssembly,
+    MachinePose, TailstockConfig, TurretStation3d,
 };
 pub use cutting::{recommend, CuttingData, CuttingRequest, OperationClass, Quality};
 pub use fits::ToleranceClass;
@@ -40,8 +41,8 @@ pub use linuxcnc::{
     LinuxCncToolEntry, SimIniOptions, ToolTableError,
 };
 pub use machine::{
-    AxisLimits, IndexAxis, MachineDynamics, MachineProfile, SpindleEnvelope, ToolChanger, Travel,
-    TurretEnvelope,
+    AxisLimits, Chuck, IndexAxis, MachineDynamics, MachineProfile, SpindleEnvelope, ToolChanger,
+    Travel, TurretEnvelope,
 };
 pub use material::{
     builtin_material, builtin_materials, material_group, IsoGroup, Material, MaterialGroup,
@@ -50,3 +51,7 @@ pub use material::{
 pub use thread::MetricThread;
 pub use tolerance::GeneralTolerance;
 pub use tool::{CuttingGeometry, Tool, ToolKind};
+pub use workholding::{
+    evaluate_clamping, soft_jaw_profile, ClampingEvaluation, ClampingLoad, ClampingMode, JawType,
+    StockForm, WorkholdingSpec,
+};

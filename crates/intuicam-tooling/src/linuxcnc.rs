@@ -127,6 +127,25 @@ impl LinuxCncIni {
         Ok(Self { entries })
     }
 
+    /// Parses a LinuxCNC `.ini` file, recursively expanding `#INCLUDE <path>` lines via
+    /// `resolve(path)` (up to depth 16).
+    ///
+    /// Matches LinuxCNC's INI preprocessor convention so shared machine `.inc` files work
+    /// seamlessly. [`Self::parse`] remains zero-I/O for pure-string fixtures.
+    ///
+    /// # Errors
+    ///
+    /// [`IniError::Syntax`] when `#INCLUDE` fails to resolve, exceeds depth 16, or
+    /// any file has invalid syntax.
+    pub fn parse_with_includes<F>(text: &str, mut resolve: F) -> Result<Self, IniError>
+    where
+        F: FnMut(&str) -> Result<String, String>,
+    {
+        let mut expanded = String::new();
+        expand_ini_includes(text, 0, &mut resolve, &mut expanded)?;
+        Self::parse(&expanded)
+    }
+
     /// First value for `[section] key`, matching LinuxCNC's `IniFile::Find`.
     #[must_use]
     pub fn get(&self, section: &str, key: &str) -> Option<&str> {
@@ -385,6 +404,7 @@ impl LinuxCncIni {
                 jaw_clearance: 3.0,
                 body: Vec::new(),
                 jaw: Vec::new(),
+                workholding: None,
             },
             chuck_max_rpm: None,
             tool_change_position,
@@ -765,6 +785,49 @@ fn strip_comment(line: &str) -> &str {
     &line[..end]
 }
 
+fn expand_ini_includes<F>(
+    text: &str,
+    depth: usize,
+    resolve: &mut F,
+    out: &mut String,
+) -> Result<(), IniError>
+where
+    F: FnMut(&str) -> Result<String, String>,
+{
+    if depth > 16 {
+        return Err(IniError::Syntax {
+            line: 1,
+            message: "#INCLUDE recursion depth exceeded 16".into(),
+        });
+    }
+    for (idx, raw) in text.lines().enumerate() {
+        let trimmed = raw.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("#include") {
+            let valid_sep = rest.is_empty() || rest.starts_with(char::is_whitespace);
+            if valid_sep {
+                let arg = trimmed["#include".len()..].trim();
+                let path = arg.trim_matches('"').trim_matches('\'').trim();
+                if path.is_empty() {
+                    return Err(IniError::Syntax {
+                        line: idx + 1,
+                        message: "empty #INCLUDE path".into(),
+                    });
+                }
+                let inc = resolve(path).map_err(|msg| IniError::Syntax {
+                    line: idx + 1,
+                    message: format!("#INCLUDE {path}: {msg}"),
+                })?;
+                expand_ini_includes(&inc, depth + 1, resolve, out)?;
+                continue;
+            }
+        }
+        out.push_str(raw);
+        out.push('\n');
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -946,5 +1009,24 @@ T5 P5 Z-2.0 D0 Q9 ; Drill
             assert!((dyn_lim.traj_max_vel_mm_s - m.rapid_rate / 60.0).abs() < 1e-3);
             assert!(dyn_lim.x_max_accel_mm_s2 > 0.0 && dyn_lim.z_max_accel_mm_s2 > 0.0);
         }
+    }
+
+    // Reference: LinuxCNC INI `#INCLUDE` preprocessor directive loads shared `.inc`
+    // sections recursively up to depth 16 and detects cycles.
+    #[test]
+    fn parses_ini_with_includes() {
+        let top = "[EMC]\nMACHINE = Included Lathe\n#INCLUDE base.inc\n";
+        let base = "[DISPLAY]\nLATHE = 1\n[TRAJ]\nCOORDINATES = X Z\nLINEAR_UNITS = mm\n[AXIS_X]\nMIN_LIMIT = -5\nMAX_LIMIT = 120\n[AXIS_Z]\nMIN_LIMIT = -300\nMAX_LIMIT = 15\n";
+        let ini = LinuxCncIni::parse_with_includes(top, |p| match p {
+            "base.inc" => Ok(base.to_string()),
+            _ => Err("not found".into()),
+        })
+        .unwrap();
+        let prof = ini.to_machine_profile("inc-test", None).unwrap();
+        assert_eq!(prof.name, "Included Lathe");
+        assert_eq!(prof.travel.unwrap().x, 125.0);
+
+        let cyclic = "#INCLUDE self.inc\n";
+        assert!(LinuxCncIni::parse_with_includes(cyclic, |_| Ok(cyclic.to_string())).is_err());
     }
 }

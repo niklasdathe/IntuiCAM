@@ -275,6 +275,56 @@ pub struct Chuck {
     /// when unknown.
     #[serde(default)]
     pub jaw: Vec<Zr>,
+    /// Clamping force, jaw mass, friction, and EN 1550 safety-factor parameters.
+    /// `None` uses conservative defaults scaled to `max_grip_diameter`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workholding: Option<crate::workholding::WorkholdingSpec>,
+}
+
+impl Chuck {
+    /// Returns [`Self::workholding`] when configured, or typical catalog defaults calibrated
+    /// to [`Self::max_grip_diameter`] (**unverified** shop estimates).
+    #[must_use]
+    pub fn workholding_or_default(&self) -> crate::workholding::WorkholdingSpec {
+        if let Some(w) = self.workholding {
+            return w;
+        }
+        use crate::workholding::{ClampingMode, JawType, WorkholdingSpec};
+        if self.max_grip_diameter <= 60.0 {
+            WorkholdingSpec {
+                jaw_count: 3,
+                jaw_type: JawType::HardSerrated,
+                clamping_mode: ClampingMode::ExternalOd,
+                static_clamping_force_n: 4_500.0,
+                jaw_mass_kg: 0.06,
+                jaw_cg_radial_offset_mm: 10.0,
+                friction_coeff: None,
+                min_safety_factor: 2.5,
+            }
+        } else if self.max_grip_diameter <= 130.0 {
+            WorkholdingSpec {
+                jaw_count: 3,
+                jaw_type: JawType::HardSerrated,
+                clamping_mode: ClampingMode::ExternalOd,
+                static_clamping_force_n: 14_000.0,
+                jaw_mass_kg: 0.18,
+                jaw_cg_radial_offset_mm: 16.0,
+                friction_coeff: None,
+                min_safety_factor: 2.5,
+            }
+        } else {
+            WorkholdingSpec {
+                jaw_count: 3,
+                jaw_type: JawType::HardSerrated,
+                clamping_mode: ClampingMode::ExternalOd,
+                static_clamping_force_n: 36_000.0,
+                jaw_mass_kg: 0.45,
+                jaw_cg_radial_offset_mm: 24.0,
+                friction_coeff: None,
+                min_safety_factor: 2.5,
+            }
+        }
+    }
 }
 
 /// A polygon from `(z, r)` pairs.
@@ -363,6 +413,17 @@ impl MachineProfile {
                 jaw_clearance: 3.0,
                 body: Vec::new(),
                 jaw: Vec::new(),
+                // Representative 8" hydraulic 3-jaw power chuck (e.g. ~57–58 kN static class).
+                workholding: Some(crate::workholding::WorkholdingSpec {
+                    jaw_count: 3,
+                    jaw_type: crate::workholding::JawType::HardSerrated,
+                    clamping_mode: crate::workholding::ClampingMode::ExternalOd,
+                    static_clamping_force_n: 58_000.0,
+                    jaw_mass_kg: 0.45,
+                    jaw_cg_radial_offset_mm: 28.0,
+                    friction_coeff: None,
+                    min_safety_factor: 2.5,
+                }),
             },
             chuck_max_rpm: None,
             tool_change_position: None,
@@ -397,6 +458,7 @@ impl MachineProfile {
                 jaw_clearance: 3.0,
                 body: Vec::new(),
                 jaw: Vec::new(),
+                workholding: None,
             },
             chuck_max_rpm: None,
             tool_change_position: None,
@@ -455,6 +517,7 @@ impl MachineProfile {
                 jaw_clearance: 2.0,
                 body: Self::haas_chuck_body(),
                 jaw: Self::haas_chuck_jaw(),
+                workholding: None,
             },
             chuck_max_rpm: None,
             tool_change_position: None,
@@ -510,6 +573,7 @@ impl MachineProfile {
                 jaw_clearance: 3.0,
                 body: Vec::new(),
                 jaw: Vec::new(),
+                workholding: None,
             },
             chuck_max_rpm: None,
             tool_change_position: None,

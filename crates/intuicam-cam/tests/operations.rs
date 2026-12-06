@@ -46,6 +46,7 @@ fn workpiece(outer: &[(f64, f64)], inner: &[(f64, f64)], length: f64) -> Workpie
         warnings: vec![],
     };
     let stock = StockSpec {
+        form: intuicam_analysis::StockForm::RoundBar,
         diameter: 32.0,
         length: length + 37.0,
         front_allowance: 1.0,

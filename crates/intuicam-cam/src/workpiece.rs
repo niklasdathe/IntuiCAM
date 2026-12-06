@@ -23,6 +23,9 @@ pub struct Workpiece {
     pub chuck_face: f64,
     /// Width reserved behind the part for the parting tool (mm).
     pub parting_width: f64,
+    /// Extra back-face stock allowance left behind `-length` on Op1 for facing in Op2 (mm).
+    #[serde(default)]
+    pub back_face_allowance: f64,
     /// Outer radius at the back of the part (mm).
     pub back_radius: f64,
     /// Bore radius at the back for through bores, else 0 (mm).
@@ -31,6 +34,16 @@ pub struct Workpiece {
     pub front_bore_radius: f64,
     /// Outer radius where the front face meets the outer profile (mm).
     pub front_outer_radius: f64,
+    /// Axial length of bar stock clamped inside the chuck jaws behind [`Self::chuck_face`] (mm).
+    #[serde(default)]
+    pub grip_length: f64,
+    /// Inner bore radius of hollow tube stock (`0.0` for solid round / hex bar, mm).
+    #[serde(default)]
+    pub stock_inner_radius: f64,
+    /// Carried in-process stock polygons in setup `(z, r)` coordinates for second-setup
+    /// operations; when `None`, raw bar stock from `stock_back()..stock_front` is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_stock: Option<Vec<Vec<Zr>>>,
     /// The chuck as it holds this bar: its body and a jaw gripping the bar's radius,
     /// placed at [`Self::chuck_face`]. Empty when the chuck's shape is unknown.
     #[serde(default)]
@@ -76,17 +89,85 @@ impl Workpiece {
             chuck_face: stock.chuck_face_z,
             chuck: Vec::new(),
             parting_width,
+            back_face_allowance: 0.0,
             back_radius,
             back_bore_radius,
             front_bore_radius,
             front_outer_radius,
+            grip_length: stock.grip_length(),
+            stock_inner_radius: stock.inner_radius(),
+            initial_stock: None,
         }
+    }
+
+    /// Axial `z` coordinate where the parting blade's leading wall sits (mm).
+    #[must_use]
+    pub fn parting_cut_z(&self) -> f64 {
+        -self.length - self.back_face_allowance.max(0.0)
+    }
+
+    /// Axial `z` coordinate where the clamped material ends inside the chuck jaws (mm).
+    #[must_use]
+    pub fn stock_back(&self) -> f64 {
+        self.chuck_face - self.grip_length.max(0.0)
+    }
+
+    /// Portion of the raw stock clamped behind the chuck jaw face (`z ∈ [stock_back, chuck_face]`).
+    #[must_use]
+    pub fn clamped_region(&self) -> MultiPolygon<f64> {
+        if self.grip_length <= 1e-6 || self.stock_radius <= self.stock_inner_radius + 1e-6 {
+            return MultiPolygon(Vec::new());
+        }
+        MultiPolygon(vec![rect(
+            self.stock_back(),
+            self.chuck_face,
+            self.stock_inner_radius,
+            self.stock_radius,
+        )])
+    }
+
+    /// Builds a 3D solid mesh of the raw (or carried Op2) stock in chuck-face coordinates
+    /// (`z = 0` at [`Self::chuck_face`]), including the material clamped inside the jaws.
+    #[must_use]
+    pub fn stock_mesh_3d(
+        &self,
+        form: intuicam_tooling::workholding::StockForm,
+        segments: usize,
+    ) -> intuicam_geom::TriMesh {
+        if let Some(polys) = &self.initial_stock {
+            let mut out = intuicam_geom::TriMesh::new();
+            let segs = segments.max(18);
+            for poly in polys {
+                if poly.len() < 3 {
+                    continue;
+                }
+                let shifted: Vec<Zr> = poly
+                    .iter()
+                    .map(|p| Zr::new(p.z - self.chuck_face, p.r.max(0.0)))
+                    .collect();
+                let mut m =
+                    intuicam_geom::mesh::revolve(&shifted, segs, &intuicam_geom::Frame::WORLD)
+                        .welded(1e-9);
+                if m.volume() < 0.0 {
+                    m.flip();
+                }
+                out.append(&m);
+            }
+            return out;
+        }
+        intuicam_tooling::workpiece_stock_mesh(
+            form,
+            self.stock_radius,
+            -self.grip_length.max(0.0),
+            self.stock_front - self.chuck_face,
+            segments,
+        )
     }
 
     /// z where the bar left for the chuck begins: behind the parting groove.
     #[must_use]
     pub fn remnant_start(&self) -> f64 {
-        -self.length - self.parting_width - 0.5
+        self.parting_cut_z() - self.parting_width - 0.5
     }
 
     /// The finished part.
@@ -95,13 +176,23 @@ impl Workpiece {
         MultiPolygon(vec![polygon(&self.section)])
     }
 
-    /// The bar stock before machining.
+    /// The bar stock before machining, including both the portion clamped in the chuck
+    /// (`[stock_back, chuck_face]`) and any carried in-process stock for multi-setup Op2.
     #[must_use]
     pub fn stock(&self) -> MultiPolygon<f64> {
+        if let Some(polys) = &self.initial_stock {
+            return union_all(
+                polys
+                    .iter()
+                    .filter(|p| p.len() >= 3)
+                    .map(|p| polygon(p))
+                    .collect(),
+            );
+        }
         MultiPolygon(vec![rect(
-            self.chuck_face,
+            self.stock_back(),
             self.stock_front,
-            0.0,
+            self.stock_inner_radius,
             self.stock_radius,
         )])
     }
@@ -114,32 +205,36 @@ impl Workpiece {
         if allowance > 0.0 {
             parts = self.part().buffer(allowance).0;
         }
-        let rs = self.remnant_start();
-        // web under the parting groove, at the part's back radius
-        parts.push(rect(
-            rs - 1.0,
-            -self.length + 1e-9,
-            self.back_bore_radius,
-            self.back_radius + allowance,
-        ));
-        parts.push(self.remnant());
+        if self.initial_stock.is_none() {
+            let rs = self.remnant_start();
+            // web under the parting groove (and any Op2 back-face allowance), at the part's back radius
+            parts.push(rect(
+                rs - 1.0,
+                self.parting_cut_z() + 1e-9,
+                self.back_bore_radius,
+                self.back_radius + allowance,
+            ));
+            parts.push(self.remnant());
+        }
         parts.extend(self.jaws());
         union_all(parts)
     }
 
     /// Material allowed to remain after turning: everything [`Self::protected`] keeps
     /// plus all of the bar behind the part's back face (cut off with the bar when
-    /// parting).
+    /// parting) when turning from bar stock.
     #[must_use]
     pub fn keep_after_turning(&self) -> MultiPolygon<f64> {
         let mut parts = vec![polygon(&self.section)];
         parts.extend(self.jaws());
-        parts.push(rect(
-            self.chuck_face - 1.0,
-            -self.length,
-            0.0,
-            self.stock_radius + 1.0,
-        ));
+        if self.initial_stock.is_none() {
+            parts.push(rect(
+                self.stock_back() - 1.0,
+                -self.length,
+                self.stock_inner_radius,
+                self.stock_radius + 1.0,
+            ));
+        }
         union_all(parts)
     }
 
@@ -168,16 +263,22 @@ impl Workpiece {
 
     fn remnant(&self) -> geo::Polygon<f64> {
         rect(
-            self.chuck_face - 1.0,
+            self.stock_back() - 1.0,
             self.remnant_start(),
-            0.0,
+            self.stock_inner_radius,
             self.stock_radius,
         )
     }
 
     /// Places `chuck`'s body at the jaw face and its jaws on the bar's radius.
     pub fn place_chuck(&mut self, chuck: &intuicam_tooling::machine::Chuck) {
-        let (z0, r0) = (self.chuck_face, self.stock_radius);
+        self.place_chuck_at(chuck, self.stock_radius);
+    }
+
+    /// Places `chuck`'s body at [`Self::chuck_face`] and its jaws at an explicit gripping
+    /// radius `grip_radius` (used by second setups gripping an Op1-turned step).
+    pub fn place_chuck_at(&mut self, chuck: &intuicam_tooling::machine::Chuck, grip_radius: f64) {
+        let (z0, r0) = (self.chuck_face, grip_radius);
         let at = |pts: &[Zr], dr: f64| -> Vec<Zr> {
             pts.iter().map(|p| Zr::new(p.z + z0, p.r + dr)).collect()
         };
@@ -194,18 +295,24 @@ impl Workpiece {
         crate::config::union_all(self.jaws())
     }
 
-    /// The chuck: its placed outline, or, when its shape is unknown, a block 40 mm
-    /// deep reaching 30 mm above the bar.
+    /// The chuck: its placed outline, or, when its shape is unknown, an upper jaw block
+    /// holding the bar from `chuck_face - jaw_len` to `chuck_face` plus the solid chuck
+    /// body behind the clamped bar end.
     fn jaws(&self) -> Vec<geo::Polygon<f64>> {
         if !self.chuck.is_empty() {
             return self.chuck.iter().map(|p| polygon(p)).collect();
         }
-        vec![rect(
-            self.chuck_face - 40.0,
-            self.chuck_face,
-            0.0,
-            self.stock_radius + 30.0,
-        )]
+        let jaw_len = self.grip_length.clamp(24.0, 40.0);
+        let body_front = self.stock_back().min(self.chuck_face - jaw_len);
+        vec![
+            rect(
+                self.chuck_face - jaw_len,
+                self.chuck_face,
+                self.stock_radius,
+                self.stock_radius + 30.0,
+            ),
+            rect(body_front - 25.0, body_front, 0.0, self.stock_radius + 30.0),
+        ]
     }
 }
 

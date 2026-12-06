@@ -25,6 +25,7 @@ fn cylinder() -> Workpiece {
         warnings: vec![],
     };
     let stock = StockSpec {
+        form: intuicam_analysis::StockForm::RoundBar,
         diameter: 32.0,
         length: 77.0,
         front_allowance: 1.0,

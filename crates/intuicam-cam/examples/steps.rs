@@ -90,30 +90,35 @@ fn main() {
     let wp = &p.workpiece;
     let view = |s: Scene| {
         s.view(
-            wp.chuck_face - 4.0,
+            wp.stock_back().min(wp.chuck_face - 12.0) - 4.0,
             wp.stock_front + 8.0,
-            -wp.stock_radius - 3.0,
-            wp.stock_radius + 9.0,
+            -wp.stock_radius - 10.0,
+            wp.stock_radius + 12.0,
         )
     };
 
     // 1. part, stock and what must stay
     let mut s = view(Scene::new(&format!(
-        "1 · Analysis: part section, Ø{} bar (EN 10060), bar kept for the chuck",
-        2.0 * wp.stock_radius
+        "1 · Analysis: part section, Ø{} bar (EN 10060), {:.0} mm clamped in chuck jaws",
+        2.0 * wp.stock_radius,
+        wp.grip_length
     )));
     s.region(&wp.stock(), STOCK, "#888", 0.6, true);
     s.region(
-        &wp.protected(0.0).difference(&wp.part()),
+        &wp.protected(0.0)
+            .difference(&wp.part())
+            .difference(&wp.fixture()),
         KEEP,
         "#666",
         0.8,
         true,
     );
+    s.region(&wp.fixture(), "#525b66", "#333", 0.75, true);
     s.region(&wp.part(), PART, "#1d3557", 0.9, true);
     s.legend(STOCK, "bar stock")
         .legend(PART, "part")
-        .legend(KEEP, "bar in chuck / parting web / jaws");
+        .legend(KEEP, "clamped remnant & parting web")
+        .legend("#525b66", "chuck jaws");
     save("01-analysis.svg", &s);
 
     // 2. configuration space of the roughing tool

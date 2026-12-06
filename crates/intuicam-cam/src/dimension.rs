@@ -837,6 +837,7 @@ mod tests {
         };
         let features = recognize_features(&prof);
         let stock = StockSpec {
+            form: intuicam_analysis::StockForm::RoundBar,
             diameter: 32.0,
             length: 80.0,
             front_allowance: 1.0,
@@ -929,6 +930,7 @@ mod tests {
         };
         let features = recognize_features(&prof);
         let stock = StockSpec {
+            form: intuicam_analysis::StockForm::RoundBar,
             diameter: 22.0,
             length: 50.0,
             front_allowance: 0.0,
