@@ -80,6 +80,12 @@ pub struct IntuiCamApp {
     /// Plan the views were made for (cycle time and operation count as a cheap key).
     plan_key: Option<(usize, u64)>,
     message: Option<(String, bool)>,
+    /// Whether the operator acknowledged the safety & liability notice this session.
+    safety_acknowledged: bool,
+    safety_checkbox: bool,
+    show_safety_dialog: bool,
+    pending_export: bool,
+    export_checkbox: bool,
 }
 
 impl IntuiCamApp {
@@ -104,6 +110,11 @@ impl IntuiCamApp {
             material: MaterialCache::default(),
             plan_key: None,
             message: None,
+            safety_acknowledged: false,
+            safety_checkbox: false,
+            show_safety_dialog: false,
+            pending_export: false,
+            export_checkbox: false,
         };
         app.load(SAMPLES[0].0, SAMPLES[0].1);
         app
@@ -158,6 +169,9 @@ impl IntuiCamApp {
     }
 
     fn open_dialog(&self) {
+        if !self.safety_acknowledged {
+            return;
+        }
         let picked = self.picked.clone();
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -621,7 +635,20 @@ impl IntuiCamApp {
         });
     }
 
-    fn export(&mut self) {
+    fn request_export(&mut self) {
+        if !self.safety_acknowledged {
+            return;
+        }
+        if let Err(e) = self.job.program() {
+            // a program the simulation found unsafe is not written
+            self.message = Some((format!("Not exported: {e}"), true));
+            return;
+        }
+        self.pending_export = true;
+        self.export_checkbox = false;
+    }
+
+    fn perform_export(&mut self) {
         let name = self.job.part_name().to_string();
         let program = match self.job.program() {
             Ok(p) => p,
@@ -654,7 +681,7 @@ impl IntuiCamApp {
                     self.save_project();
                 }
                 if ui.button(RichText::new("Export G-code").strong()).clicked() {
-                    self.export();
+                    self.request_export();
                 }
             });
         });
@@ -663,6 +690,15 @@ impl IntuiCamApp {
             Tab::Part => self.part_tab(ui),
             Tab::Plan => self.plan_tab(ui),
             Tab::GCode => {
+                ui.label(
+                    RichText::new(
+                        "Experimental G-code — verify in a simulator and dry-run in single-block \
+                         mode before cutting. Operator assumes all risk.",
+                    )
+                    .strong()
+                    .color(Color32::from_rgb(185, 65, 0)),
+                );
+                ui.separator();
                 let text = match self.job.program() {
                     Ok(p) => p.text.clone(),
                     Err(e) => e.to_string(),
@@ -1059,6 +1095,170 @@ impl IntuiCamApp {
             },
         );
     }
+
+    fn show_safety_modals(&mut self, ui: &Ui) {
+        if !self.safety_acknowledged {
+            egui::Modal::new(egui::Id::unique("safety_gate"))
+                .backdrop_color(Color32::from_black_alpha(160))
+                .show(ui.ctx(), |ui| {
+                    ui.set_max_width(540.0);
+                    ui.heading("Experimental Software — Safety & Liability Notice");
+                    ui.separator();
+                    let max_h = (ui.ctx().content_rect().height() * 0.5).max(180.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(max_h)
+                        .show(ui, safety_notice_body);
+                    ui.separator();
+                    ui.checkbox(
+                        &mut self.safety_checkbox,
+                        "I understand this is experimental software provided AS IS, and I assume \
+                         full responsibility for independently verifying any G-code before running \
+                         it on a machine.",
+                    );
+                    ui.add_space(6.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled(
+                                self.safety_checkbox,
+                                egui::Button::new(RichText::new("Continue to IntuiCAM").strong()),
+                            )
+                            .clicked()
+                        {
+                            self.safety_acknowledged = true;
+                        }
+                    });
+                });
+        } else if self.show_safety_dialog {
+            let mut close = false;
+            let modal = egui::Modal::new(egui::Id::unique("safety_info"))
+                .backdrop_color(Color32::from_black_alpha(140))
+                .show(ui.ctx(), |ui| {
+                    ui.set_max_width(540.0);
+                    ui.heading("Safety & Liability Notice");
+                    ui.separator();
+                    let max_h = (ui.ctx().content_rect().height() * 0.5).max(180.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(max_h)
+                        .show(ui, safety_notice_body);
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Source & licence (MIT OR Apache-2.0):");
+                        ui.hyperlink_to(
+                            "github.com/niklasdathe/IntuiCAM",
+                            "https://github.com/niklasdathe/IntuiCAM",
+                        );
+                    });
+                    ui.separator();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Close").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            if close || modal.should_close() {
+                self.show_safety_dialog = false;
+            }
+        } else if self.pending_export {
+            let machine = self.job.settings.machine.name.clone();
+            let dialect = self.job.settings.dialect();
+            let mut do_export = false;
+            let mut close = false;
+            let modal = egui::Modal::new(egui::Id::unique("export_confirm"))
+                .backdrop_color(Color32::from_black_alpha(140))
+                .show(ui.ctx(), |ui| {
+                    ui.set_max_width(480.0);
+                    ui.heading("Confirm G-code Export");
+                    ui.separator();
+                    ui.label(format!(
+                        "Machine: {machine}  ·  Dialect: {dialect:?}  ·  Work zero: Z0 finished front face, X diameter"
+                    ));
+                    if dialect == Dialect::Fanuc {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(
+                                "Fanuc output has not yet been verified against a real Fanuc control.",
+                            )
+                            .strong()
+                            .color(Color32::from_rgb(185, 65, 0)),
+                        );
+                    }
+                    ui.add_space(6.0);
+                    ui.label("Before running this program on a physical machine:");
+                    ui.label("• Verify tool geometry, nose radii, orientations, and tool offsets.");
+                    ui.label("• Verify chuck, jaw, tailstock, turret-index clearances, and spindle speed limits.");
+                    ui.label("• Simulate externally and dry-run / air-cut in single-block mode with E-stop ready.");
+                    ui.label("• Provided AS IS with no warranty; operator assumes all risk.");
+                    ui.separator();
+                    ui.checkbox(
+                        &mut self.export_checkbox,
+                        "I understand this is experimental software provided AS IS and I will \
+                         independently verify the G-code before machining.",
+                    );
+                    ui.add_space(6.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled(
+                                self.export_checkbox,
+                                egui::Button::new(RichText::new("Export G-code").strong()),
+                            )
+                            .clicked()
+                        {
+                            do_export = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            if do_export {
+                self.pending_export = false;
+                self.perform_export();
+            } else if close || modal.should_close() {
+                self.pending_export = false;
+            }
+        }
+    }
+}
+
+fn safety_notice_body(ui: &mut Ui) {
+    ui.label(
+        RichText::new(
+            "Experimental pre-release software — DO NOT run generated G-code on a CNC machine \
+             without independent verification.",
+        )
+        .strong()
+        .color(Color32::from_rgb(185, 65, 0)),
+    );
+    ui.add_space(8.0);
+    ui.label(RichText::new("No warranty (AS IS)").strong());
+    ui.label(
+        "IntuiCAM is provided strictly \"AS IS\", without warranty of any kind (MIT OR Apache-2.0). \
+         Built-in simulation, readback, and clearance checks are incomplete models and cannot \
+         guarantee collision-free or safe machining.",
+    );
+    ui.add_space(6.0);
+    ui.label(RichText::new("CNC machining hazards").strong());
+    ui.label(
+        "Lathes and CNC machine tools operate at high speeds and forces and can cause severe \
+         personal injury, death, machine crashes, or property damage.",
+    );
+    ui.add_space(6.0);
+    ui.label(RichText::new("Operator responsibility").strong());
+    ui.label(
+        "Before running any program on a real machine, you must independently verify toolpaths, \
+         tool geometry and offsets, work zero (Z0 finished front face, X diameter), \
+         chuck/jaw/tailstock clearances, spindle speed clamps, machine travel limits, and \
+         controller dialect compatibility (note: Fanuc output is currently unverified against a \
+         real Fanuc control). Always verify in an external simulator and dry-run / air-cut in \
+         single-block mode with feed hold and E-stop ready.",
+    );
+    ui.add_space(6.0);
+    ui.label(RichText::new("Limitation of liability").strong());
+    ui.label(
+        "To the fullest extent permitted by applicable law, the authors and contributors shall not \
+         be liable for any damage, crash, loss, or injury arising from use of this software or its \
+         output.",
+    );
 }
 
 impl eframe::App for IntuiCamApp {
@@ -1071,6 +1271,16 @@ impl eframe::App for IntuiCamApp {
             ui.horizontal(|ui| {
                 ui.heading(RichText::new("IntuiCAM").strong());
                 ui.label("CNC turning, as simple as slicing");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Safety & Legal").clicked() {
+                        self.show_safety_dialog = true;
+                    }
+                    ui.label(
+                        RichText::new("EXPERIMENTAL — VERIFY BEFORE MACHINING")
+                            .strong()
+                            .color(Color32::from_rgb(185, 65, 0)),
+                    );
+                });
             });
         });
         if let Some((text, error)) = self.message.clone() {
@@ -1097,6 +1307,7 @@ impl eframe::App for IntuiCamApp {
             .default_size(270.0)
             .show(ui, |ui| self.operations_panel(ui));
         egui::CentralPanel::default().show(ui, |ui| self.central(ui));
+        self.show_safety_modals(ui);
     }
 }
 

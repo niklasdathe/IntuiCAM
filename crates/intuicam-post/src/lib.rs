@@ -509,6 +509,9 @@ pub fn post_with_notes(
         plan.cycle_time_s
     ));
     w.comment("Work zero on the finished front face, X diameter");
+    w.comment("WARNING: EXPERIMENTAL SOFTWARE - PROVIDED AS IS, NO WARRANTY.");
+    w.comment("Verify in a simulator and dry-run single-block before cutting.");
+    w.comment("Check tool offsets, work zero, speeds and clearances. Operator assumes all risk.");
     for note in notes {
         w.comment(&format!("WARNING: {note}"));
     }
@@ -692,5 +695,46 @@ mod tests {
         // ISO 13715 edge notes are written with the minus sign U+2212; ISO 646 has
         // only the hyphen-minus
         assert_eq!(ascii("ISO 13715 −0.1 / −0.3"), "ISO 13715 -0.1 / -0.3");
+    }
+
+    // Reference: ISO 12100:2010 §6.4 (information for use) and ISO 6983-1 ASCII comments.
+    #[test]
+    fn posted_program_includes_safety_warning_header() {
+        let machine = MachineProfile::bench_linuxcnc();
+        let a = intuicam_analysis::analyze(
+            &intuicam_cam::samples::collar_shaft_mesh(),
+            &machine.chuck,
+            &intuicam_analysis::AnalysisOptions::default(),
+        )
+        .expect("analysis");
+        let p = intuicam_cam::plan(&intuicam_cam::PlanRequest {
+            profile: &a.profile,
+            features: &a.features,
+            stock: &a.stock,
+            material: &intuicam_tooling::builtin_material("c45").unwrap(),
+            machine: &machine,
+            tools: &intuicam_tooling::ToolLibrary::default_lathe(),
+            quality: intuicam_tooling::Quality::default(),
+            fits: &[],
+            threads: &[],
+        })
+        .expect("plan");
+        for dialect in [Dialect::LinuxCnc, Dialect::Fanuc] {
+            let prog = post(&p, &machine, dialect, &PostOptions::default());
+            let upper = prog.text.to_ascii_uppercase();
+            assert!(upper.contains("EXPERIMENTAL SOFTWARE"), "{dialect:?}");
+            assert!(upper.contains("NO WARRANTY"), "{dialect:?}");
+            assert!(upper.contains("SINGLE-BLOCK"), "{dialect:?}");
+            for line in prog.text.lines().filter(|l| l.starts_with('(')) {
+                assert!(line.len() <= COMMENT_WIDTH + 2, "comment too long: {line}");
+                assert!(
+                    !line.to_ascii_lowercase().contains("error"),
+                    "comment must not contain 'error': {line}"
+                );
+                if dialect == Dialect::Fanuc {
+                    assert_eq!(line, line.to_ascii_uppercase(), "{line}");
+                }
+            }
+        }
     }
 }
