@@ -12,6 +12,7 @@ name = "intuicam"
 path = "src/main.rs"
 
 [dependencies]
+intuicam-geom.workspace = true
 intuicam-io.workspace = true
 intuicam-project.workspace = true
 intuicam-tooling.workspace = true

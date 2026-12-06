@@ -64,7 +64,8 @@ pub fn pass_count(depth: f64) -> u32 {
 pub struct Placement {
     /// Front end of the threaded length: the cylinder's, or that of a chamfer in front.
     pub front: f64,
-    /// Back end of the cylinder.
+    /// Back end of the threaded length: the cylinder's, or that of a chamfer or edge
+    /// break (ISO 13715) behind it, through which the thread runs out.
     pub back: f64,
     /// Radius of the cylinder as modelled.
     pub model_radius: f64,
@@ -85,6 +86,14 @@ const NEAR: f64 = 1e-3;
 ///
 /// A message when the part has no such cylinder.
 pub fn place(req: &ThreadRequest, features: &[Feature]) -> Result<Placement, String> {
+    place_on(req, features).map(|(p, _)| p)
+}
+
+/// [`place`], and the cylinder the thread goes on.
+fn place_on<'f>(
+    req: &ThreadRequest,
+    features: &'f [Feature],
+) -> Result<(Placement, &'f Feature), String> {
     let t = &req.thread;
     let side = if t.internal { Side::Inner } else { Side::Outer };
     let p4 = t.pitch / 4.0;
@@ -133,9 +142,14 @@ pub fn place(req: &ThreadRequest, features: &[Feature]) -> Result<Placement, Str
         .find(|f| f.kind == FeatureKind::Chamfer && (f.z_back - cyl.z_front).abs() < NEAR)
         .map_or(cyl.z_front, |c| c.z_front);
     let root_r = t.cut_diameters().1 / 2.0;
+    // the thread ends at the cylinder's end, or behind the chamfer or edge break
+    // (ISO 13715) there; an undercut starts at that rim
+    let rim = same_side()
+        .find(|f| f.kind == FeatureKind::Chamfer && (f.z_front - cyl.z_back).abs() < NEAR)
+        .map_or(cyl.z_back, |c| c.z_back);
     let undercut = same_side()
         .find(|f| {
-            f.kind == FeatureKind::Groove && (f.z_front - cyl.z_back).abs() < NEAR && {
+            f.kind == FeatureKind::Groove && (f.z_front - rim).abs() < NEAR && {
                 // a groove's depth is measured from its shallower rim (the analysis'
                 // `groove_at`): inwards from the smaller outside, outwards from the larger
                 // inside
@@ -147,12 +161,15 @@ pub fn place(req: &ThreadRequest, features: &[Feature]) -> Result<Placement, Str
             }
         })
         .map(|g| (g.z_front, g.z_back));
-    Ok(Placement {
-        front,
-        back: cyl.z_back,
-        model_radius: cyl.d_front / 2.0,
-        undercut,
-    })
+    Ok((
+        Placement {
+            front,
+            back: rim,
+            model_radius: cyl.d_front / 2.0,
+            undercut,
+        },
+        cyl,
+    ))
 }
 
 /// The ISO 261 threads (coarse first, then fine by falling pitch) that [`place`] puts on
@@ -189,10 +206,8 @@ pub fn suggest(features: &[Feature]) -> Vec<(MetricThread, Placement)> {
                     length: None,
                 };
                 // only threads this cylinder carries (place picks among all of them)
-                if let Ok(placement) = place(&req, features) {
-                    if (placement.back - cyl.z_back).abs() < NEAR
-                        && (placement.model_radius - cyl.d_front / 2.0).abs() < NEAR
-                    {
+                if let Ok((placement, on)) = place_on(&req, features) {
+                    if std::ptr::eq(on, cyl) {
                         out.push((thread, placement));
                     }
                 }
@@ -393,6 +408,42 @@ mod tests {
         // a cylinder clearly closer to the nominal diameter still wins
         let f = [cylinder(19.8, -1.0, -21.0), cylinder(20.0, -24.0, -30.0)];
         assert_eq!(place(&req, &f).unwrap().back, -30.0);
+    }
+
+    // Reference: construction (DIN 76-1 thread undercut behind the cylinder, its rim
+    // broken 0.2 × 45° as an ISO 13715 edge note asks). The thread runs out through the
+    // break into the undercut, as it does without the break.
+    #[test]
+    fn a_broken_undercut_rim_keeps_the_undercut() {
+        use intuicam_analysis::{recognize_features, TurnProfile};
+        let p = |z, r| Zr::new(z, r);
+        let profile = |rim: &[Zr]| {
+            let mut outer = vec![p(0.0, 0.0), p(0.0, 9.0), p(-1.0, 10.0)];
+            outer.extend_from_slice(rim);
+            outer.extend([p(-24.0, 8.5), p(-24.0, 12.0), p(-30.0, 12.0), p(-30.0, 0.0)]);
+            TurnProfile {
+                outer,
+                length: 30.0,
+                max_radius: 12.0,
+                ..TurnProfile::default()
+            }
+        };
+        let req = ThreadRequest {
+            thread: MetricThread::new(20.0, 1.5, false),
+            length: None,
+        };
+        let sharp = recognize_features(&profile(&[p(-21.0, 10.0), p(-21.0, 8.5)]));
+        let broken = recognize_features(&profile(&[p(-20.8, 10.0), p(-21.0, 9.8), p(-21.0, 8.5)]));
+        let a = place(&req, &sharp).unwrap();
+        let b = place(&req, &broken).unwrap();
+        assert_eq!(a.undercut, Some((-21.0, -24.0)));
+        assert_eq!(b.undercut, a.undercut);
+        assert_eq!((a.back, b.back), (-21.0, -21.0));
+        assert_eq!(b.front, 0.0);
+        // and it is offered on that cylinder
+        assert!(suggest(&broken)
+            .iter()
+            .any(|(t, q)| *t == req.thread && *q == b));
     }
 
     // Reference: the constant-area law (R 2) makes pass n end at J·√n; with J = K/√n the

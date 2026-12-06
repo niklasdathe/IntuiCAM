@@ -4,8 +4,11 @@
 //! settings it is planned with. [`Job`] runs the chain
 //!
 //! ```text
-//! part mesh ──analyze──▶ PartAnalysis ──plan──▶ Plan ──post──▶ Program (G-code)
+//! part mesh ──analyze──▶ PartAnalysis ──edges──▶ finished profile ──plan──▶ Plan ──post──▶ Program (G-code)
 //! ```
+//!
+//! The `edges` step applies the chamfers asked for and the ISO 13715 edge break
+//! ([`intuicam_analysis::edges`]) to the analysed profile; the planner plans that.
 //!
 //! lazily, and keeps each stage until something it depends on changes: a new roughness
 //! target re-plans without re-analysing, a new dialect re-posts without re-planning.
@@ -13,7 +16,10 @@
 //! [`Project`] is what is saved: the settings and the part, as JSON. No I/O happens
 //! here; front ends read and write the bytes.
 
-use intuicam_analysis::{analyze, AnalysisError, AnalysisOptions, PartAnalysis};
+pub use intuicam_analysis::edges::{ChamferRequest, EdgeFinish, FinishedProfile};
+use intuicam_analysis::{
+    analyze, finish_edges, recognize_features, AnalysisError, AnalysisOptions, PartAnalysis,
+};
 use intuicam_cam::{plan, Finding, Plan, PlanError, PlanRequest};
 pub use intuicam_cam::{FitRequest, ThreadRequest};
 use intuicam_geom::mesh::TriMesh;
@@ -48,6 +54,9 @@ pub struct Settings {
     pub threads: Vec<ThreadRequest>,
     /// ISO 286 tolerance classes on the part's cylinders (`Ø20 h6`).
     pub fits: Vec<FitRequest>,
+    /// Chamfers on single edges, and the edge break on every other sharp edge
+    /// (ISO 13715); on by default.
+    pub edges: EdgeFinish,
     /// Write the program even when the simulation found something critical (a gouge, a
     /// rapid through material). Off by default: such a program is not released. When
     /// on, the program still names the problems in its header and stops with `M00`
@@ -69,6 +78,7 @@ impl Default for Settings {
             post: PostOptions::default(),
             threads: Vec::new(),
             fits: Vec::new(),
+            edges: EdgeFinish::default(),
             release_unverified: false,
         }
     }
@@ -181,6 +191,38 @@ pub fn read_back(
     intuicam_nc::check(plan, &program.text, dialect, machine, &table, deviation)
 }
 
+/// One line on what the edge finish did, for the plan's findings and the program's
+/// header: `edges: 4 broken 0.2 × 45° (ISO 13715 −0.1 / −0.3); chamfer 0.5 × 45° on Ø20`.
+fn edge_summary(f: &FinishedProfile, finish: &EdgeFinish) -> Option<String> {
+    use intuicam_analysis::edges::EdgeAction;
+    let broken = f
+        .changes
+        .iter()
+        .filter(|c| c.action == EdgeAction::Broken)
+        .count();
+    let mut parts = Vec::new();
+    if broken > 0 {
+        parts.push(format!(
+            "{broken} sharp edge(s) broken {} × 45° (ISO 13715 {})",
+            finish.break_size,
+            finish.edge_note()
+        ));
+    }
+    for c in f
+        .changes
+        .iter()
+        .filter(|c| c.action == EdgeAction::Chamfered)
+    {
+        parts.push(format!(
+            "chamfer {:.2} × 45° on the Ø{:.3} edge at z {:.3}",
+            c.size,
+            c.corner.diameter(),
+            c.corner.z
+        ));
+    }
+    (!parts.is_empty()).then(|| format!("edges: {}", parts.join("; ")))
+}
+
 fn list(findings: &[Finding]) -> String {
     findings
         .iter()
@@ -204,6 +246,7 @@ type PlanKey = (
     Quality,
     Vec<ThreadRequest>,
     Vec<FitRequest>,
+    EdgeFinish,
 );
 type PostKey = (Dialect, PostOptions, MachineProfile, bool);
 
@@ -301,8 +344,21 @@ impl Job {
             .map_err(Clone::clone)
     }
 
+    /// The analysed profile with its edges finished as [`Settings::edges`] asks: what
+    /// is planned.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Job::analysis`].
+    pub fn finished(&mut self) -> Result<FinishedProfile, JobError> {
+        let edges = self.settings.edges.clone();
+        Ok(finish_edges(&self.analysis()?.profile, &edges))
+    }
+
     /// The plan, recomputed if the analysis or material, machine, tools, quality,
-    /// threads or fits changed.
+    /// threads, fits or edge finish changed. It is made for the profile with its edges
+    /// finished ([`Job::finished`]); what the finish could not do as asked is reported
+    /// among the plan's findings.
     ///
     /// # Errors
     ///
@@ -317,6 +373,7 @@ impl Job {
             s.quality,
             s.threads.clone(),
             s.fits.clone(),
+            s.edges.clone(),
         );
         if self.plan.as_ref().is_none_or(|c| c.key != key) {
             let a = self
@@ -325,9 +382,11 @@ impl Job {
                 .and_then(|c| c.value.as_ref().ok())
                 .expect("analysed above");
             self.runs.plan += 1;
+            let finished = finish_edges(&a.profile, &key.6);
+            let features = recognize_features(&finished.profile);
             let value = plan(&PlanRequest {
-                profile: &a.profile,
-                features: &a.features,
+                profile: &finished.profile,
+                features: &features,
                 stock: &a.stock,
                 material: &key.0,
                 machine: &key.1,
@@ -335,6 +394,14 @@ impl Job {
                 quality: key.3,
                 fits: &key.5,
                 threads: &key.4,
+            })
+            .map(|mut p| {
+                if let Some(summary) = edge_summary(&finished, &key.6) {
+                    p.warnings.push(Finding::info(summary));
+                }
+                p.warnings
+                    .extend(finished.notes.iter().map(|n| Finding::quality(n.clone())));
+                p
             })
             .map_err(JobError::from);
             self.plan = Some(Cached { key, value });

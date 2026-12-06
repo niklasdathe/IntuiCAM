@@ -4,7 +4,8 @@
 material and a machine, and get a lathe program: IntuiCAM finds the spindle axis,
 chooses the bar stock, plans facing, drilling, roughing, finishing, grooving, metric
 threads and parting off, finishes toleranced diameters (ISO 286 fits such as Ø20 h6,
-given in the app or read from the STEP file's PMI) to the middle of their zone, checks
+given in the app or read from the STEP file's PMI) to the middle of their zone, breaks
+every sharp edge (ISO 13715, 0.2 mm by default) and cuts the chamfers you pick, checks
 every move in a simulation, and posts G-code for Fanuc or LinuxCNC. Tools come from a
 library: the first is Paulimot's nine-piece 12 mm set of ISO toolholders with
 indexable inserts, the second a generic 25 mm turret with drills and boring bars.
@@ -19,7 +20,8 @@ It runs natively on Windows, macOS and Linux and in the browser (WebAssembly).
 ## Use it
 
 ```bash
-# the desktop app (opens with a sample part; two samples are bundled)
+# the desktop app (opens with a sample part; two samples are bundled). In its Part
+# view, click a cylinder to thread it, an edge or a conical face to chamfer it.
 cargo run --release -p intuicam-app
 
 # the command line
@@ -31,6 +33,8 @@ cargo run --release -p intuicam-cli -- plan assets/models/threaded_sleeve.step \
     --thread M24x1.5-6H -o sleeve.nc
 cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step \
     --fit "Ø20 h6" --fit "Ø12 H7" -o part.nc
+cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step \
+    --chamfer z-30:d30:0.5 --edge-break 0.3 -o part.nc   # 0 turns the edge break off
 cargo run --release -p intuicam-cli -- tools     # the tool libraries
 cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step \
     --tools generic-25mm -o part.nc               # drills and boring bars for the bore

@@ -1,6 +1,7 @@
 //! A 3D view of the part on the lathe: flat-shaded triangles drawn with egui's painter
 //! (depth-sorted, back faces culled), so it runs unchanged on every eframe backend and
-//! in the browser. Drag to orbit, scroll to zoom.
+//! in the browser. Drag to orbit, scroll to zoom, click to pick a face or an edge
+//! ([`Hit`]); faces can be tinted ([`MeshView::set_tints`]) to show what is selected.
 
 use std::sync::Arc;
 
@@ -47,7 +48,32 @@ pub struct MeshView {
     centre: DVec3,
     radius: f64,
     color: Color32,
-    cached: Option<(Orbit, Rect, Arc<Mesh>)>,
+    /// Colour of each triangle where it is not `color`, and what it was made for.
+    tints: Vec<Option<Color32>>,
+    tint_key: u64,
+    cached: Option<(Orbit, Rect, u64, Arc<Mesh>)>,
+}
+
+/// A point of the part under the pointer, in the mesh's coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hit {
+    /// Where the ray meets the surface.
+    pub point: DVec3,
+    /// Outward unit normal of the triangle met.
+    pub normal: DVec3,
+}
+
+/// What the view reports after drawing.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ViewResponse {
+    /// The surface under the pointer.
+    pub hover: Option<Hit>,
+    /// The surface clicked this frame (a click, not the end of a drag).
+    pub clicked: Option<Hit>,
+    /// A click on empty background this frame.
+    pub clicked_empty: bool,
+    /// Screen points per mm at the current zoom.
+    pub scale: f64,
 }
 
 impl MeshView {
@@ -66,9 +92,67 @@ impl MeshView {
             centre: (b.min + b.max) * 0.5,
             radius: ((b.max - b.min).length() * 0.5).max(1.0),
             color,
+            tints: Vec::new(),
+            tint_key: 0,
             cached: None,
         }
     }
+
+    /// Tints the triangles `tint` gives a colour for (from each triangle's centroid and
+    /// outward normal); recomputed only when `key` changes.
+    pub fn set_tints(&mut self, key: u64, tint: impl Fn(DVec3, DVec3) -> Option<Color32>) {
+        if key == self.tint_key && self.tints.len() == self.tris.len() {
+            return;
+        }
+        self.tints = self
+            .tris
+            .iter()
+            .zip(&self.normals)
+            .map(|([a, b, c], n)| tint((*a + *b + *c) / 3.0, *n))
+            .collect();
+        self.tint_key = key;
+    }
+
+    /// The front-most triangle under screen point `pos` (front faces only, as drawn).
+    fn pick(&self, pos: Pos2, project: impl Fn(DVec3) -> Pos2, toward: DVec3) -> Option<Hit> {
+        let mut best: Option<(f64, Hit)> = None;
+        for (t, n) in self.tris.iter().zip(&self.normals) {
+            if n.dot(toward) <= 0.0 {
+                continue;
+            }
+            let [a, b, c] = t.map(&project);
+            let Some((l0, l1, l2)) = barycentric(pos, a, b, c) else {
+                continue;
+            };
+            let point = t[0] * l0 + t[1] * l1 + t[2] * l2;
+            let depth = point.dot(toward);
+            if best.as_ref().is_none_or(|(d, _)| depth > *d) {
+                best = Some((depth, Hit { point, normal: *n }));
+            }
+        }
+        best.map(|(_, h)| h)
+    }
+}
+
+/// Barycentric coordinates of `p` in the screen triangle `a b c`, when it lies inside.
+fn barycentric(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> Option<(f64, f64, f64)> {
+    let (px, py) = (f64::from(p.x), f64::from(p.y));
+    let (ax, ay, bx, by, cx, cy) = (
+        f64::from(a.x),
+        f64::from(a.y),
+        f64::from(b.x),
+        f64::from(b.y),
+        f64::from(c.x),
+        f64::from(c.y),
+    );
+    let det = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let l1 = ((px - ax) * (cy - ay) - (cx - ax) * (py - ay)) / det;
+    let l2 = ((bx - ax) * (py - ay) - (px - ax) * (by - ay)) / det;
+    let l0 = 1.0 - l1 - l2;
+    (l0 >= 0.0 && l1 >= 0.0 && l2 >= 0.0).then_some((l0, l1, l2))
 }
 
 /// Screen axes for an orbit: right, up and towards the viewer, in model coordinates.
@@ -87,8 +171,37 @@ fn axes(o: &Orbit) -> (DVec3, DVec3, DVec3) {
     (right, up, toward)
 }
 
-/// Draws the view in the available space; returns `true` while the user interacts.
-pub fn show(ui: &mut Ui, view: &mut MeshView, orbit: &mut Orbit, overlays: &[Overlay]) -> bool {
+/// The screen projection of `view` in `rect` for an orbit: the projection, the
+/// direction towards the viewer and the scale (screen points per mm).
+fn projection(view: &MeshView, orbit: &Orbit, rect: Rect) -> (impl Fn(DVec3) -> Pos2, DVec3, f64) {
+    let (right, up, toward) = axes(orbit);
+    let scale = f64::from(rect.width().min(rect.height())) * 0.45 / view.radius * orbit.zoom;
+    let c = rect.center();
+    let centre = view.centre;
+    let project = move |p: DVec3| -> Pos2 {
+        let d = p - centre;
+        Pos2::new(
+            c.x + (d.dot(right) * scale) as f32,
+            c.y - (d.dot(up) * scale) as f32,
+        )
+    };
+    (project, toward, scale)
+}
+
+/// The surface of `view` under screen point `pos`, drawn in `rect` from `orbit`.
+#[must_use]
+pub fn pick_at(view: &MeshView, orbit: &Orbit, rect: Rect, pos: Pos2) -> Option<Hit> {
+    let (project, toward, _) = projection(view, orbit, rect);
+    view.pick(pos, project, toward)
+}
+
+/// Draws the view in the available space, and reports what is under the pointer.
+pub fn show(
+    ui: &mut Ui,
+    view: &mut MeshView,
+    orbit: &mut Orbit,
+    overlays: &[Overlay],
+) -> ViewResponse {
     let size = ui.available_size().max(Vec2::splat(64.0));
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
     if resp.dragged() {
@@ -109,18 +222,10 @@ pub fn show(ui: &mut Ui, view: &mut MeshView, orbit: &mut Orbit, overlays: &[Ove
     painter.rect_filled(rect, 0.0, Color32::from_rgb(236, 239, 243));
 
     let (right, up, toward) = axes(orbit);
-    let scale = f64::from(rect.width().min(rect.height())) * 0.45 / view.radius * orbit.zoom;
-    let c = rect.center();
-    let centre = view.centre;
-    let project = move |p: DVec3| -> Pos2 {
-        let d = p - centre;
-        Pos2::new(
-            c.x + (d.dot(right) * scale) as f32,
-            c.y - (d.dot(up) * scale) as f32,
-        )
-    };
+    let (project, _, scale) = projection(view, orbit, rect);
 
-    let fresh = matches!(&view.cached, Some((o, r, _)) if o == orbit && *r == rect);
+    let key = view.tint_key;
+    let fresh = matches!(&view.cached, Some((o, r, k, _)) if o == orbit && *r == rect && *k == key);
     if !fresh {
         let light = (toward * 0.6 + up * 0.5 + right * 0.3).normalize();
         let mut order: Vec<(f64, usize)> = view
@@ -137,8 +242,9 @@ pub fn show(ui: &mut Ui, view: &mut MeshView, orbit: &mut Orbit, overlays: &[Ove
         let mut mesh = Mesh::default();
         mesh.reserve_vertices(order.len() * 3);
         mesh.reserve_triangles(order.len());
-        let [r0, g0, b0, _] = view.color.to_array();
         for (_, i) in order {
+            let base_colour = view.tints.get(i).copied().flatten().unwrap_or(view.color);
+            let [r0, g0, b0, _] = base_colour.to_array();
             let shade = 0.35 + 0.65 * view.normals[i].dot(light).max(0.0);
             let col = Color32::from_rgb(
                 (f64::from(r0) * shade) as u8,
@@ -151,16 +257,27 @@ pub fn show(ui: &mut Ui, view: &mut MeshView, orbit: &mut Orbit, overlays: &[Ove
             }
             mesh.add_triangle(base, base + 1, base + 2);
         }
-        view.cached = Some((*orbit, rect, Arc::new(mesh)));
+        view.cached = Some((*orbit, rect, key, Arc::new(mesh)));
     }
-    if let Some((_, _, mesh)) = &view.cached {
+    if let Some((_, _, _, mesh)) = &view.cached {
         painter.add(Shape::Mesh(mesh.clone()));
     }
     for o in overlays {
         let pts: Vec<Pos2> = o.points.iter().map(|p| project(*p)).collect();
         painter.add(Shape::line(pts, Stroke::new(o.width, o.color)));
     }
-    resp.dragged() || resp.hovered()
+    let hover = if resp.dragged() {
+        None
+    } else {
+        resp.hover_pos().and_then(|p| pick_at(view, orbit, rect, p))
+    };
+    let clicked = resp.clicked().then_some(hover).flatten();
+    ViewResponse {
+        hover,
+        clicked,
+        clicked_empty: resp.clicked() && clicked.is_none(),
+        scale,
+    }
 }
 
 /// A circle of radius `r` about the z axis at `z`, as an overlay polyline.
@@ -177,6 +294,39 @@ pub fn ring(z: f64, r: f64) -> Vec<DVec3> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use intuicam_geom::lathe::Zr;
+    use intuicam_geom::mesh::revolve;
+    use intuicam_geom::Frame;
+
+    // Reference: closed form. A Ø20 × 40 bar seen from the front at rest (ISO 841: +X
+    // up, the viewer on +Y): the ray through the centre of the view meets the cylinder
+    // at y = R·cos(π/n) or more (between a facet's chord and the circle), its normal
+    // +Y within half a facet's angle; a point above the bar is background.
+    #[test]
+    fn a_click_meets_the_nearest_surface() {
+        let n = 128;
+        let section = [
+            Zr::new(0.0, 10.0),
+            Zr::new(-40.0, 10.0),
+            Zr::new(-40.0, 0.0),
+            Zr::new(0.0, 0.0),
+        ];
+        let mesh = revolve(&section, n, &Frame::WORLD);
+        assert!(mesh.volume() > 0.0);
+        let view = MeshView::new(&mesh, Color32::GRAY);
+        let rest = Orbit {
+            yaw: 0.0,
+            pitch: 0.0,
+            zoom: 1.0,
+        };
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 400.0));
+        let hit = pick_at(&view, &rest, rect, rect.center()).expect("the bar");
+        let half = std::f64::consts::PI / n as f64;
+        assert!(hit.point.y >= 10.0 * half.cos() - 1e-9 && hit.point.y <= 10.0 + 1e-9);
+        assert!((hit.point.z + 20.0).abs() < 1e-3 && hit.point.x.abs() < 1e-3);
+        assert!(hit.normal.dot(DVec3::Y) >= half.cos() - 1e-9);
+        assert!(pick_at(&view, &rest, rect, Pos2::new(200.0, 5.0)).is_none());
+    }
 
     // Reference: ISO 841 / DIN 66217 lathe axes seen from the front: +Z along the
     // spindle to the right (towards the tailstock), +X up; the screen basis must stay
