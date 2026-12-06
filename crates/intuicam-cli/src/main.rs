@@ -8,15 +8,22 @@
 //! intuicam materials | machines | tools
 //! ```
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use intuicam_cam::{FitRequest, ThreadRequest};
-use intuicam_post::Dialect;
-use intuicam_project::{Job, Project, Settings};
+use intuicam_analysis::PartAnalysis;
+use intuicam_cam::{
+    AxialDatum, DatumTransfer, FitRequest, MultiSetupPlan, Plan, SetupPlan, ThreadRequest,
+};
+use intuicam_post::{Dialect, PostOptions, Program};
+use intuicam_project::{
+    post_checked, CheckReport, Job, MultiSetupOptions, Project, Settings, SetupStrategy,
+    StepNcProject,
+};
 use intuicam_tooling::{
-    builtin_material, builtin_materials, MachineProfile, MetricThread, ToolLibrary,
+    builtin_material, builtin_materials, JawType, MachineProfile, MetricThread, StockForm,
+    ToolLibrary,
 };
 
 #[derive(Parser)]
@@ -48,11 +55,27 @@ enum DialectArg {
     Linuxcnc,
 }
 
+#[derive(Clone, Copy, ValueEnum, Default)]
+enum StockFormArg {
+    #[default]
+    Round,
+    Tube,
+    Hex,
+}
+
+#[derive(Clone, Copy, ValueEnum, Default)]
+enum MultiSetupArg {
+    #[default]
+    Off,
+    Auto,
+    Two,
+}
+
 #[derive(clap::Args)]
 struct PlanArgs {
     /// The part: STEP (.stp, .step), STL (.stl) or an IntuiCAM project (.intuicam).
     input: PathBuf,
-    /// Write the G-code program here.
+    /// Write the G-code program here (in two-setup mode, Op2 is written as `<stem>_op2.<ext>`).
     #[arg(short, long)]
     output: Option<PathBuf>,
     /// Workpiece material (see `intuicam materials`).
@@ -61,7 +84,7 @@ struct PlanArgs {
     /// Machine (see `intuicam machines`).
     #[arg(long)]
     machine: Option<String>,
-    /// Load machine limits and travel from a LinuxCNC `.ini` file.
+    /// Load machine limits and travel from a LinuxCNC `.ini` file (supports `#INCLUDE`).
     #[arg(long, value_name = "FILE")]
     machine_ini: Option<PathBuf>,
     /// Tool library (see `intuicam tools`).
@@ -93,9 +116,24 @@ struct PlanArgs {
     /// replaces; 0 writes lines only.
     #[arg(long, value_name = "MM")]
     arc_tolerance: Option<f64>,
-    /// Bar stock diameter in mm, instead of the next EN 10060 size.
+    /// Bar stock outer diameter in mm, instead of the next EN 10060 size.
     #[arg(long)]
     stock_diameter: Option<f64>,
+    /// Raw stock cross-section form (`round`, `tube`, or `hex`).
+    #[arg(long, value_enum, default_value_t = StockFormArg::Round)]
+    stock_form: StockFormArg,
+    /// Inner bore diameter in mm when `--stock-form tube`.
+    #[arg(long, value_name = "MM")]
+    stock_inner_diameter: Option<f64>,
+    /// Hexagon across-flats width SW in mm when `--stock-form hex`.
+    #[arg(long, value_name = "MM")]
+    stock_across_flats: Option<f64>,
+    /// Multi-setup planning (`off`, `auto`, or `two` for `G54` -> flipped `G55`).
+    #[arg(long, value_enum, default_value_t = MultiSetupArg::Off)]
+    multi_setup: MultiSetupArg,
+    /// Export ISO 14649-12/-121 STEP-NC Part 21 workingsteps here.
+    #[arg(long, value_name = "FILE")]
+    step_nc: Option<PathBuf>,
     /// Write a LinuxCNC tool table for the program's tools here.
     #[arg(long)]
     tool_table: Option<PathBuf>,
@@ -159,7 +197,7 @@ fn read(path: &PathBuf) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn write(path: &PathBuf, text: &str) -> Result<(), String> {
+fn write(path: &Path, text: &str) -> Result<(), String> {
     std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -212,8 +250,12 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
     if let Some(ini_path) = &a.machine_ini {
         let raw = std::fs::read_to_string(ini_path)
             .map_err(|e| format!("{}: {e}", ini_path.display()))?;
-        let ini = intuicam_tooling::LinuxCncIni::parse(&raw)
-            .map_err(|e| format!("{}: {e}", ini_path.display()))?;
+        let base_dir = ini_path.parent().unwrap_or_else(|| Path::new("."));
+        let ini = intuicam_tooling::LinuxCncIni::parse_with_includes(&raw, |inc| {
+            let resolved = base_dir.join(inc);
+            std::fs::read_to_string(&resolved).map_err(|e| format!("{}: {e}", resolved.display()))
+        })
+        .map_err(|e| format!("{}: {e}", ini_path.display()))?;
         let id = ini_path.file_stem().map_or_else(
             || "linuxcnc-ini".into(),
             |f| f.to_string_lossy().to_string(),
@@ -239,6 +281,48 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
     if let Some(d) = a.stock_diameter {
         s.analysis.stock.diameter = Some(d);
     }
+    s.analysis.stock.form = match a.stock_form {
+        StockFormArg::Round => {
+            if a.stock_inner_diameter.is_some() {
+                return Err("--stock-inner-diameter requires `--stock-form tube`".into());
+            }
+            if a.stock_across_flats.is_some() {
+                return Err("--stock-across-flats requires `--stock-form hex`".into());
+            }
+            StockForm::RoundBar
+        }
+        StockFormArg::Tube => {
+            if a.stock_across_flats.is_some() {
+                return Err("--stock-across-flats is only valid with `--stock-form hex`".into());
+            }
+            let id = a
+                .stock_inner_diameter
+                .ok_or("--stock-form tube requires `--stock-inner-diameter <MM>`")?;
+            if !(id > 0.0 && id.is_finite()) {
+                return Err(format!("--stock-inner-diameter: {id} must be > 0"));
+            }
+            if let Some(od) = a.stock_diameter {
+                if id >= od {
+                    return Err(format!(
+                        "--stock-inner-diameter ({id}) must be less than --stock-diameter ({od})"
+                    ));
+                }
+            }
+            StockForm::Tube { inner_diameter: id }
+        }
+        StockFormArg::Hex => {
+            if a.stock_inner_diameter.is_some() {
+                return Err("--stock-inner-diameter is only valid with `--stock-form tube`".into());
+            }
+            let sw = a
+                .stock_across_flats
+                .ok_or("--stock-form hex requires `--stock-across-flats <MM>`")?;
+            if !(sw > 0.0 && sw.is_finite()) {
+                return Err(format!("--stock-across-flats: {sw} must be > 0"));
+            }
+            StockForm::HexBar { across_flats: sw }
+        }
+    };
     s.post.linuxcnc_g76 |= a.g76;
     s.release_unverified = a.release_unverified;
     if let Some(t) = a.arc_tolerance {
@@ -265,6 +349,15 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
     }
 
     let an = job.analysis().map_err(|e| e.to_string())?.clone();
+    print_analysis_summary(&job, &an);
+
+    match a.multi_setup {
+        MultiSetupArg::Off => run_single_setup(a, &mut job),
+        MultiSetupArg::Auto | MultiSetupArg::Two => run_multi_setup(a, &mut job, &an),
+    }
+}
+
+fn print_analysis_summary(job: &Job, an: &PartAnalysis) {
     println!("part      {}", job.part_name());
     println!(
         "size      Ø{:.3} × {:.3} mm{}",
@@ -276,8 +369,13 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
             ""
         }
     );
+    let form_label = match an.stock.form {
+        StockForm::RoundBar => "bar".to_string(),
+        StockForm::Tube { inner_diameter } => format!("tube (ID {inner_diameter:.1} mm)"),
+        StockForm::HexBar { across_flats } => format!("hex (SW {across_flats:.1} mm)"),
+    };
     println!(
-        "stock     Ø{:.1} × {:.1} mm bar{}",
+        "stock     Ø{:.1} × {:.1} mm {form_label}{}",
         an.stock.diameter,
         an.stock.length,
         if an.stock.fits_chuck {
@@ -295,8 +393,191 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
     for w in &an.warnings {
         println!("warning   {w}");
     }
+}
 
+fn run_single_setup(a: &PlanArgs, job: &mut Job) -> Result<(), String> {
     let p = job.plan().map_err(|e| e.to_string())?.clone();
+    print_plan_table(&p);
+
+    let program = job.program().map_err(|e| e.to_string())?.clone();
+    let readback = job.readback().map_err(|e| e.to_string())?;
+    print_readback(None, readback);
+    if let Some(out) = &a.output {
+        write(out, &program.text)?;
+        println!(
+            "wrote {} ({:?}, {} lines)",
+            out.display(),
+            program.dialect,
+            program.text.lines().count()
+        );
+    }
+    if let Some(out) = &a.tool_table {
+        write(out, &program.linuxcnc_tool_table())?;
+        println!("wrote {}", out.display());
+    }
+    if let Some(out) = &a.step_nc {
+        let stepnc = job.step_nc(None).map_err(|e| e.to_string())?;
+        write(out, &stepnc.to_part21())?;
+        println!("wrote {}", out.display());
+    }
+    if let Some(out) = &a.project {
+        write(out, &job.to_project().to_json())?;
+        println!("wrote {}", out.display());
+    }
+    if let Some(out) = &a.json {
+        write(
+            out,
+            &serde_json::to_string_pretty(&p).map_err(|e| e.to_string())?,
+        )?;
+        println!("wrote {}", out.display());
+    }
+    Ok(())
+}
+
+fn run_multi_setup(a: &PlanArgs, job: &mut Job, an: &PartAnalysis) -> Result<(), String> {
+    let strategy = match a.multi_setup {
+        MultiSetupArg::Auto => SetupStrategy::Auto,
+        MultiSetupArg::Two => SetupStrategy::TwoSetup,
+        MultiSetupArg::Off => unreachable!(),
+    };
+    let opts = MultiSetupOptions {
+        strategy,
+        stock_form: job.settings.analysis.stock.form,
+        ..MultiSetupOptions::default()
+    };
+    let multi: MultiSetupPlan = job.multi_setup_plan(opts).map_err(|e| e.to_string())?;
+
+    println!();
+    println!(
+        "setup {} ({}) — {}",
+        multi.op1.setup_number, multi.op1.work_offset, multi.op1.note
+    );
+    print_plan_table(&multi.op1.plan);
+    print_clamping(&multi.op1);
+    if let Some(dt) = &multi.datum_transfer {
+        print_datum_transfer(dt);
+    }
+    if let Some(op2) = &multi.op2 {
+        println!();
+        println!(
+            "setup {} ({}) — {}",
+            op2.setup_number, op2.work_offset, op2.note
+        );
+        print_plan_table(&op2.plan);
+        print_clamping(op2);
+    }
+    println!("total cycle time {:.0} s", multi.total_cycle_time_s);
+    for w in &multi.warnings {
+        println!("{:<10} {w}", w.severity.label().to_lowercase());
+    }
+
+    let dialect = job.settings.dialect();
+    let release_unverified = job.settings.release_unverified;
+    let op1_post_opts = PostOptions {
+        work_offset: Some(multi.op1.work_offset),
+        ..job.settings.post.clone()
+    };
+    let (prog1, rb1) = post_checked(
+        &multi.op1.plan,
+        &job.settings.machine,
+        dialect,
+        &op1_post_opts,
+        &an.warnings,
+        release_unverified,
+    )
+    .map_err(|e| e.to_string())?;
+    print_readback(Some(multi.op1.work_offset.g_code()), &rb1);
+
+    let posted_op2 = if let Some(op2) = &multi.op2 {
+        let mut op2_machine = job.settings.machine.clone();
+        if let Some(dt) = &multi.datum_transfer {
+            op2_machine.chuck = dt.op2_chuck.clone();
+        }
+        let op2_post_opts = PostOptions {
+            program_number: job.settings.post.program_number + 1,
+            program_name: format!("{}_OP2", job.settings.post.program_name),
+            work_offset: Some(op2.work_offset),
+            ..job.settings.post.clone()
+        };
+        let (prog2, rb2) = post_checked(
+            &op2.plan,
+            &op2_machine,
+            dialect,
+            &op2_post_opts,
+            &an.warnings,
+            release_unverified,
+        )
+        .map_err(|e| e.to_string())?;
+        print_readback(Some(op2.work_offset.g_code()), &rb2);
+        Some(prog2)
+    } else {
+        None
+    };
+
+    if let Some(out) = &a.output {
+        write(out, &prog1.text)?;
+        println!(
+            "wrote {} ({:?}, {} lines)",
+            out.display(),
+            prog1.dialect,
+            prog1.text.lines().count()
+        );
+        if let Some(prog2) = &posted_op2 {
+            let op2_out = op2_output_path(out);
+            write(&op2_out, &prog2.text)?;
+            println!(
+                "wrote {} ({:?}, {} lines)",
+                op2_out.display(),
+                prog2.dialect,
+                prog2.text.lines().count()
+            );
+        }
+    }
+    if let Some(out) = &a.tool_table {
+        let mut merged_tools = prog1.tools.clone();
+        if let Some(prog2) = &posted_op2 {
+            for t in &prog2.tools {
+                if !merged_tools
+                    .iter()
+                    .any(|existing| existing.number == t.number)
+                {
+                    merged_tools.push(t.clone());
+                }
+            }
+        }
+        let merged = Program {
+            dialect: prog1.dialect,
+            text: String::new(),
+            tools: merged_tools,
+        };
+        write(out, &merged.linuxcnc_tool_table())?;
+        println!("wrote {}", out.display());
+    }
+    if let Some(out) = &a.step_nc {
+        let name = if job.part_name().is_empty() {
+            "INTUICAM_PART"
+        } else {
+            job.part_name()
+        };
+        let stepnc = StepNcProject::from_multi_setup(name, &multi);
+        write(out, &stepnc.to_part21())?;
+        println!("wrote {}", out.display());
+    }
+    if let Some(out) = &a.project {
+        write(out, &job.to_project().to_json())?;
+        println!("wrote {}", out.display());
+    }
+    if let Some(out) = &a.json {
+        write(
+            out,
+            &serde_json::to_string_pretty(&multi).map_err(|e| e.to_string())?,
+        )?;
+        println!("wrote {}", out.display());
+    }
+    Ok(())
+}
+
+fn print_plan_table(p: &Plan) {
     println!();
     println!("  #  operation          tool               vc m/min  f mm/rev  ap mm   time s");
     for (i, o) in p.operations.iter().enumerate() {
@@ -316,41 +597,78 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
     for w in &p.warnings {
         println!("{:<10} {w}", w.severity.label().to_lowercase());
     }
+}
 
-    let program = job.program().map_err(|e| e.to_string())?.clone();
-    let readback = job.readback().map_err(|e| e.to_string())?;
+fn print_clamping(setup: &SetupPlan) {
+    let c = &setup.clamping;
+    let en1550 = if c.max_safe_rpm_en1550.is_finite() {
+        format!("{:.0} rpm", c.max_safe_rpm_en1550)
+    } else {
+        "unlimited".into()
+    };
+    println!(
+        "clamping  {} — {} (SF_torque {:.2}, n_max_EN1550 {}, grip_len {})",
+        setup.work_offset,
+        if c.clamping_ok { "OK" } else { "UNSAFE" },
+        c.torque_safety_factor,
+        en1550,
+        if c.grip_length_ok { "OK" } else { "SHORT" },
+    );
+}
+
+fn print_datum_transfer(dt: &DatumTransfer) {
+    let jaw = match dt.jaw_type {
+        JawType::HardSerrated => "hard serrated jaws".into(),
+        JawType::SoftBored {
+            bore_diameter_mm,
+            depth_mm,
+        } => format!("bored soft jaws Ø{bore_diameter_mm:.2} × {depth_mm:.1} mm"),
+        JawType::Collet => "spring collet".into(),
+    };
+    let axial = match dt.axial_datum {
+        AxialDatum::JawStepBackstop { z_back_mm } => {
+            format!("jaw backstop z={z_back_mm:.3} mm")
+        }
+        AxialDatum::ProbedFrontFace { z_front_mm, .. } => {
+            format!("probed G38.2 face z={z_front_mm:.3} mm")
+        }
+    };
+    println!(
+        "datum     {} -> {}: grip Ø{:.3} × {:.1} mm in {}, {}, TIR ~{:.3} mm",
+        dt.op1_work_offset,
+        dt.op2_work_offset,
+        dt.radial_datum_diameter_mm,
+        dt.op2_grip_length_mm,
+        jaw,
+        axial,
+        dt.expected_tir_mm,
+    );
+}
+
+fn print_readback(label: Option<&str>, readback: &CheckReport) {
+    let prefix = label.map_or_else(String::new, |l| format!("[{l}] "));
     if readback.findings.is_empty() {
         println!(
-            "program read back and simulated: {} motions, clean",
+            "{prefix}program read back and simulated: {} motions, clean",
             readback.motions
         );
     }
     for f in &readback.findings {
-        println!("{:<10} {f}", f.severity.label().to_lowercase());
+        println!("{prefix}{:<10} {f}", f.severity.label().to_lowercase());
     }
-    if let Some(out) = &a.output {
-        write(out, &program.text)?;
-        println!(
-            "wrote {} ({:?}, {} lines)",
-            out.display(),
-            program.dialect,
-            program.text.lines().count()
-        );
+}
+
+fn op2_output_path(path: &Path) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("program");
+    let name = match path.extension().and_then(|e| e.to_str()) {
+        Some(ext) if !ext.is_empty() => format!("{stem}_op2.{ext}"),
+        _ => format!("{stem}_op2"),
+    };
+    match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.join(name),
+        _ => PathBuf::from(name),
     }
-    if let Some(out) = &a.tool_table {
-        write(out, &program.linuxcnc_tool_table())?;
-        println!("wrote {}", out.display());
-    }
-    if let Some(out) = &a.project {
-        write(out, &job.to_project().to_json())?;
-        println!("wrote {}", out.display());
-    }
-    if let Some(out) = &a.json {
-        write(
-            out,
-            &serde_json::to_string_pretty(&p).map_err(|e| e.to_string())?,
-        )?;
-        println!("wrote {}", out.display());
-    }
-    Ok(())
 }
