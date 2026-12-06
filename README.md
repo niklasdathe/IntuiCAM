@@ -26,6 +26,25 @@ Three principles guide it:
 Pure Rust, built on [solidcore](https://github.com/tangency-labs/solidcore). Runs on
 Windows, macOS, Linux and in the browser (WebAssembly).
 
+## Screenshots
+
+**Pick a feature in 3D.** Click the Ø30 collar and choose an ISO 261 thread
+(M30×1.5-6g); the plan gains a threading pass with a 60° insert. The Ø20 seat
+carries an ISO 286 h6 fit, and every sharp edge is broken to ISO 13715.
+
+![Part view: a picked cylinder threaded M30×1.5](docs/images/part-3d-thread.png)
+
+**Nine operations, planned automatically.** The roughing passes in the lathe
+half-plane, with the CNMG insert in position. The simulation checks every cut:
+gouge 2·10⁻⁶ mm² (rounding), 0.054 mm² of material left.
+
+![Toolpaths: rough turning in the lathe half-plane](docs/images/toolpath-roughing.png)
+
+**G-code that has been read back.** The posted program is parsed by an independent
+reader and simulated again: 200 motions, no problems. The cycle time is 76 s.
+
+![G-code view: read back and simulated, no problems](docs/images/gcode-verified.png)
+
 ## Use it
 
 ```bash
