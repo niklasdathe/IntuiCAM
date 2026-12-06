@@ -14,8 +14,11 @@
 //! here; front ends read and write the bytes.
 
 use intuicam_analysis::{analyze, AnalysisError, AnalysisOptions, PartAnalysis};
-use intuicam_cam::{plan, Finding, Plan, PlanError, PlanRequest};
-pub use intuicam_cam::{FitRequest, ThreadRequest};
+use intuicam_cam::{plan, verify_plan_dimensions, Finding, Plan, PlanError, PlanRequest};
+pub use intuicam_cam::{
+    Decision, DimensionCheck, DimensionKind, DimensionOptions, DimensionalReport, FitRequest,
+    ThreadRequest, ToleranceSource, ToleranceZone,
+};
 use intuicam_geom::mesh::TriMesh;
 pub use intuicam_nc::CheckReport;
 use intuicam_nc::ToolTableEntry;
@@ -178,7 +181,22 @@ pub fn read_back(
             orientation: t.orientation,
         })
         .collect();
-    intuicam_nc::check(plan, &program.text, dialect, machine, &table, deviation)
+    let mut report = intuicam_nc::check(plan, &program.text, dialect, machine, &table, deviation);
+    if let Ok(nc) = intuicam_nc::read(&program.text, dialect) {
+        let limits = intuicam_nc::check_limits(&nc, machine, None);
+        for f in limits.findings {
+            // Avoid duplicating a stroke finding already emitted by `intuicam_nc::check`.
+            let dup_stroke = f.message.contains("the slide strokes")
+                && report
+                    .findings
+                    .iter()
+                    .any(|g| g.message.contains("the slide strokes"));
+            if !dup_stroke && !report.findings.contains(&f) {
+                report.findings.push(f);
+            }
+        }
+    }
+    report
 }
 
 fn list(findings: &[Finding]) -> String {
@@ -369,6 +387,34 @@ impl Job {
     /// Those of [`Job::program`].
     pub fn readback(&mut self) -> Result<&CheckReport, JobError> {
         self.posted().map(|p| &p.readback)
+    }
+
+    /// Checks every smooth diameter, groove, shoulder position, and overall length on the
+    /// simulated finished part against ISO 286 / ISO 2768 limits using ISO 14253-1
+    /// decision rules ([`verify_plan_dimensions`]).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Job::plan`].
+    pub fn dimensions(&mut self, options: DimensionOptions) -> Result<DimensionalReport, JobError> {
+        self.plan()?;
+        let a = self
+            .analysis
+            .as_ref()
+            .and_then(|c| c.value.as_ref().ok())
+            .expect("analysed above");
+        let p = self
+            .plan
+            .as_ref()
+            .and_then(|c| c.value.as_ref().ok())
+            .expect("planned above");
+        Ok(verify_plan_dimensions(
+            p,
+            &a.features,
+            &self.settings.fits,
+            self.settings.quality,
+            options,
+        ))
     }
 
     fn posted(&mut self) -> Result<&Posted, JobError> {

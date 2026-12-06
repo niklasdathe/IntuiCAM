@@ -14,7 +14,20 @@
 //! No I/O; the crate builds for `wasm32-unknown-unknown`.
 
 pub mod check;
+pub mod limits;
+pub mod probe;
 pub mod read;
+pub mod timing;
 
 pub use check::{check, CheckReport, ToolTableEntry};
+pub use limits::{
+    arc_bounds, check_limits, tool_envelopes, LimitsReport, MachineSetup, ToolEnvelope, ToolOffset,
+};
+pub use probe::{
+    evaluate_repeatability, simulate_probe, ProbeError, ProbeKind, ProbePerformance, ProbeState,
+    ProbeStepResult, ProbeSurface, ProbeWorld, ToolSetterProbe, WorkpieceOdProbe, WorkpieceZProbe,
+};
 pub use read::{read, Dialect, Motion, MotionKind, NcProgram, ReadError};
+pub use timing::{
+    css_linear_time, estimate_cycle_time, trapezoidal_time, CycleTimeReport, SegmentTiming,
+};

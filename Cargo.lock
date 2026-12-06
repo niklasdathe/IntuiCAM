@@ -1976,6 +1976,7 @@ dependencies = [
  "intuicam-post",
  "intuicam-tooling",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
