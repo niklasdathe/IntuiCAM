@@ -22,8 +22,16 @@ pub fn render(run: &CaseRun) -> String {
         .as_ref()
         .map_or(p.max_diameter / 2.0, |a| a.stock.radius())
         .max(p.max_diameter / 2.0);
-    let z_min = -p.length - 6.0;
-    let z_max = 6.0;
+    let z_min = run
+        .analysis
+        .as_ref()
+        .map_or(-p.length - 6.0, |a| a.stock.z_back() - 4.0)
+        .min(-p.length - 6.0);
+    let z_max = run
+        .analysis
+        .as_ref()
+        .map_or(6.0, |a| a.stock.z_front() + 5.0)
+        .max(6.0);
     let width = 960.0;
     let scale = (width - 80.0) / (z_max - z_min);
     let height = 2.0 * (r_max + 6.0) * scale + 140.0;
@@ -64,16 +72,27 @@ pub fn render(run: &CaseRun) -> String {
         r#"<text x="40" y="48" font-size="13">{}</text>"#,
         run.report.part
     );
-    // stock
+    // stock (extending back to z_back inside chuck jaws) and chuck-face marker
     if let Some(a) = &run.analysis {
         let rs = a.stock.radius();
+        let zb = a.stock.z_back();
+        let zf = a.stock.z_front();
         let _ = writeln!(
             s,
             r##"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" fill="none" stroke="#bbb" stroke-dasharray="4 3"/>"##,
-            x(z_min),
+            x(zb),
             y(rs),
-            x(z_max) - x(z_min),
+            x(zf) - x(zb),
             y(-rs) - y(rs)
+        );
+        let zc = a.stock.chuck_face_z;
+        let _ = writeln!(
+            s,
+            r##"<line x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}" stroke="#c87800" stroke-width="1.5" stroke-dasharray="3 2"/>"##,
+            x(zc),
+            y(rs + 4.0),
+            x(zc),
+            y(-rs - 4.0)
         );
     }
     // the constructed section, both halves

@@ -623,9 +623,10 @@ impl IntuiCamApp {
         }
         let st = &analysis.stock;
         let front = st.front_allowance;
-        let back = front - st.length;
-        let r = st.diameter / 2.0;
+        let back = st.z_back();
+        let r = st.radius();
         let grey = Color32::from_rgba_unmultiplied(90, 90, 90, 160);
+        let orange = Color32::from_rgb(200, 120, 0);
         let overlays = [
             Overlay {
                 points: view3d::ring(front, r),
@@ -634,13 +635,29 @@ impl IntuiCamApp {
             },
             Overlay {
                 points: view3d::ring(back, r),
+                color: orange,
+                width: 1.4,
+            },
+            Overlay {
+                points: view3d::ring(st.chuck_face_z, r),
+                color: orange,
+                width: 1.8,
+            },
+            Overlay {
+                points: vec![
+                    intuicam_geom::DVec3::new(r, 0.0, back),
+                    intuicam_geom::DVec3::new(r, 0.0, front),
+                ],
                 color: grey,
                 width: 1.0,
             },
             Overlay {
-                points: view3d::ring(st.chuck_face_z, r),
-                color: Color32::from_rgb(200, 120, 0),
-                width: 1.5,
+                points: vec![
+                    intuicam_geom::DVec3::new(-r, 0.0, back),
+                    intuicam_geom::DVec3::new(-r, 0.0, front),
+                ],
+                color: grey,
+                width: 1.0,
             },
             Overlay {
                 points: vec![

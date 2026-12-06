@@ -27,7 +27,7 @@ pub use axis::{detect_axis, AxisFit};
 pub use features::{recognize_features, Feature, FeatureKind};
 pub use profile::{extract_profile, TurnProfile};
 pub use setup::{LatheSetup, Orientation};
-pub use stock::{size_stock, StockOptions, StockSpec};
+pub use stock::{size_stock, StockForm, StockOptions, StockSpec};
 
 /// Errors of the analysis.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]

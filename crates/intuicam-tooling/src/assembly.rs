@@ -629,6 +629,65 @@ impl MachineAssembly {
     }
 }
 
+/// Builds a closed, outward-oriented 3D stock mesh for `form` spanning `z_back..z_front`
+/// in chuck-face coordinates (`z = 0` at the chuck jaw front face, so `z_back = -grip_length`
+/// captures the material clamped inside the jaws).
+///
+/// Supports [`StockForm::RoundBar`], [`StockForm::Tube`] (hollow annulus), and
+/// [`StockForm::HexBar`] (6-sided regular prism of across-flats `s`).
+#[must_use]
+pub fn workpiece_stock_mesh(
+    form: crate::workholding::StockForm,
+    outer_radius: f64,
+    z_back: f64,
+    z_front: f64,
+    segments: usize,
+) -> TriMesh {
+    use crate::workholding::StockForm;
+
+    let (z0, z1) = if z_back <= z_front {
+        (z_back, z_front)
+    } else {
+        (z_front, z_back)
+    };
+    if (z1 - z0) <= 1e-9 || outer_radius <= 1e-6 {
+        return TriMesh::new();
+    }
+    let segs = segments.max(12);
+    match form {
+        StockForm::RoundBar => cylinder(z0, z1, outer_radius, segs),
+        StockForm::Tube { inner_diameter } => {
+            let r_in = (inner_diameter * 0.5).clamp(0.0, outer_radius - 1e-4);
+            if r_in <= 1e-4 {
+                return cylinder(z0, z1, outer_radius, segs);
+            }
+            let mut m = revolve(
+                &[
+                    Zr::new(z0, r_in),
+                    Zr::new(z1, r_in),
+                    Zr::new(z1, outer_radius),
+                    Zr::new(z0, outer_radius),
+                ],
+                segs,
+                &Frame::WORLD,
+            )
+            .welded(1e-9);
+            if m.volume() < 0.0 {
+                m.flip();
+            }
+            m
+        }
+        StockForm::HexBar { across_flats } => {
+            let r_corner = if across_flats.is_finite() && across_flats > 0.0 {
+                across_flats / 3.0_f64.sqrt()
+            } else {
+                outer_radius
+            };
+            cylinder(z0, z1, r_corner, 6)
+        }
+    }
+}
+
 fn build_tailstock_mesh(ts: TailstockConfig) -> TriMesh {
     let z0 = ts.z_nose;
     let z1 = z0 + ts.center_length.max(5.0);
@@ -868,5 +927,54 @@ mod tests {
         assert!((modu.turret_body.volume() - 216_000.0).abs() < 1e-6);
         assert_eq!(modu.headstock.open_edges(1e-9), 0);
         assert!(modu.tailstock.is_some());
+    }
+
+    // Reference: Pappus closed-form volumes for annular tube `π·(R² - r²)·L` and regular
+    // hexagonal prism `(√3 / 2)·s²·L`, plus clamped stock extending behind `z = 0` inside
+    // the three chuck jaws.
+    #[test]
+    fn tube_hex_and_clamped_stock_3d_meshes() {
+        use crate::workholding::StockForm;
+
+        let tube = workpiece_stock_mesh(
+            StockForm::Tube {
+                inner_diameter: 16.0,
+            },
+            20.0,
+            -12.0,
+            40.0,
+            48,
+        );
+        assert_eq!(tube.open_edges(1e-9), 0);
+        let len = 52.0;
+        let pappus_tube = std::f64::consts::PI * (20.0_f64.powi(2) - 8.0_f64.powi(2)) * len;
+        assert!((tube.volume() - pappus_tube).abs() / pappus_tube < 0.01);
+
+        let s = 30.0_f64;
+        let hex =
+            workpiece_stock_mesh(StockForm::HexBar { across_flats: s }, 20.0, -10.0, 30.0, 24);
+        assert_eq!(hex.open_edges(1e-9), 0);
+        let exact_hex = 0.5 * 3.0_f64.sqrt() * s * s * 40.0;
+        assert!((hex.volume() - exact_hex).abs() < 1e-4);
+
+        // Clamped stock mesh extends back into the chuck jaws by `grip_length = 8 mm`.
+        let haas_prof = MachineProfile::haas_desktop_lathe();
+        let haas = MachineAssembly::from_profile(&haas_prof, 10.0, None);
+        let stock = workpiece_stock_mesh(
+            StockForm::RoundBar,
+            10.0,
+            -haas_prof.chuck.grip_length,
+            25.0,
+            32,
+        );
+        // Stock cylinder touches jaw gripping faces at R = 10.0 inside [-8, 0].
+        assert!(stock.bounds().min.z <= -8.0 + 1e-6);
+        let jaw_dist = mesh_mesh_distance(&haas.chuck_jaws[0], &stock)
+            .unwrap()
+            .distance;
+        assert!(
+            jaw_dist < 1e-3,
+            "clamped stock should contact jaw: {jaw_dist}"
+        );
     }
 }

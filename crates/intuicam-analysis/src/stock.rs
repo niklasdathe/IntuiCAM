@@ -5,6 +5,7 @@
 //! back, and the length the chuck jaws hold.
 
 use intuicam_tooling::machine::Chuck;
+pub use intuicam_tooling::workholding::StockForm;
 use serde::{Deserialize, Serialize};
 
 use crate::profile::TurnProfile;
@@ -25,6 +26,8 @@ pub const EN_10060_DIAMETERS: [f64; 58] = [
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StockOptions {
+    /// Cross-sectional form of the raw bar (solid round bar, hollow tube, or hex bar).
+    pub form: StockForm,
     /// Use exactly this diameter (mm) instead of picking a standard bar.
     pub diameter: Option<f64>,
     /// Use exactly this length (mm) instead of computing one.
@@ -44,6 +47,7 @@ pub struct StockOptions {
 impl Default for StockOptions {
     fn default() -> Self {
         Self {
+            form: StockForm::RoundBar,
             diameter: None,
             length: None,
             min_radial_allowance: 0.5,
@@ -58,7 +62,10 @@ impl Default for StockOptions {
 /// The chosen stock, in setup coordinates (front of the bar at `z = front_allowance`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StockSpec {
-    /// Bar diameter (mm).
+    /// Cross-sectional form of the stock.
+    #[serde(default)]
+    pub form: StockForm,
+    /// Outer (or hex circumscribed) bar diameter (mm).
     pub diameter: f64,
     /// Total length to cut from the bar, including the part held in the chuck (mm).
     pub length: f64,
@@ -75,16 +82,34 @@ pub struct StockSpec {
 }
 
 impl StockSpec {
-    /// Bar radius (mm).
+    /// Outer / swept bar radius (mm).
     #[must_use]
     pub fn radius(&self) -> f64 {
         self.diameter * 0.5
+    }
+
+    /// Inner bore radius of hollow tube stock (`0.0` for solid round / hex bar, mm).
+    #[must_use]
+    pub fn inner_radius(&self) -> f64 {
+        self.form.inner_diameter() * 0.5
     }
 
     /// z of the bar's front end.
     #[must_use]
     pub fn z_front(&self) -> f64 {
         self.front_allowance
+    }
+
+    /// z of the bar's back end inside the chuck jaws (`z_front - length`).
+    #[must_use]
+    pub fn z_back(&self) -> f64 {
+        self.front_allowance - self.length
+    }
+
+    /// Axial length of material clamped inside the chuck jaws (mm).
+    #[must_use]
+    pub fn grip_length(&self) -> f64 {
+        (self.chuck_face_z - self.z_back()).max(0.0)
     }
 }
 
@@ -97,33 +122,72 @@ pub fn size_stock(profile: &TurnProfile, chuck: &Chuck, opts: &StockOptions) -> 
     } else {
         &opts.available_diameters
     };
-    let (diameter, mut reason) = match opts.diameter {
-        Some(d) => (d, format!("Ø{d:.1} bar as chosen")),
-        None => {
-            let mut sorted = list.to_vec();
-            sorted.sort_by(f64::total_cmp);
-            match sorted.iter().copied().find(|d| *d >= need - 1e-9) {
-                Some(d) => (
-                    d,
-                    format!(
-                        "Ø{d:.0} is the smallest standard bar covering the part's Ø{:.2} plus {:.1} mm per side",
-                        profile.max_radius * 2.0,
-                        opts.min_radial_allowance
-                    ),
-                ),
+    let (diameter, mut reason) = match opts.form {
+        StockForm::HexBar { across_flats } if across_flats.is_finite() && across_flats > 0.0 => {
+            let circ = opts
+                .diameter
+                .unwrap_or_else(|| opts.form.swept_diameter(need));
+            let mut msg = format!(
+                "SW{across_flats:.1} hex bar (circumscribed Ø{circ:.2}, inscribed Ø{across_flats:.1})"
+            );
+            if across_flats < need - 1e-9 {
+                msg.push_str(&format!(
+                    "; inscribed flat Ø{across_flats:.1} is smaller than needed Ø{need:.1}"
+                ));
+            }
+            (circ, msg)
+        }
+        StockForm::Tube { inner_diameter } => {
+            let od = match opts.diameter {
+                Some(d) => d,
                 None => {
-                    let d = need.ceil();
-                    (d, format!("no standard bar is large enough: Ø{d:.0} needed"))
+                    let mut sorted = list.to_vec();
+                    sorted.sort_by(f64::total_cmp);
+                    sorted
+                        .iter()
+                        .copied()
+                        .find(|d| *d >= need - 1e-9 && *d > inner_diameter + 1.0)
+                        .unwrap_or_else(|| need.max(inner_diameter + 2.0).ceil())
+                }
+            };
+            let mut msg = format!("Ø{od:.1} × Ø{inner_diameter:.1} ID tube stock");
+            if inner_diameter >= od - 1e-9 {
+                msg.push_str("; tube inner diameter must be smaller than outer diameter");
+            }
+            (od, msg)
+        }
+        StockForm::RoundBar | StockForm::HexBar { .. } => match opts.diameter {
+            Some(d) => (d, format!("Ø{d:.1} bar as chosen")),
+            None => {
+                let mut sorted = list.to_vec();
+                sorted.sort_by(f64::total_cmp);
+                match sorted.iter().copied().find(|d| *d >= need - 1e-9) {
+                    Some(d) => (
+                        d,
+                        format!(
+                            "Ø{d:.0} is the smallest standard bar covering the part's Ø{:.2} plus {:.1} mm per side",
+                            profile.max_radius * 2.0,
+                            opts.min_radial_allowance
+                        ),
+                    ),
+                    None => {
+                        let d = need.ceil();
+                        (d, format!("no standard bar is large enough: Ø{d:.0} needed"))
+                    }
                 }
             }
-        }
+        },
     };
     let parting_z = -profile.length;
     let chuck_face_z =
         parting_z - opts.parting_width - opts.parting_clearance - chuck.jaw_clearance;
     let computed = opts.face_allowance - chuck_face_z + chuck.grip_length;
     let length = opts.length.unwrap_or(computed);
-    let fits_chuck = diameter >= chuck.min_grip_diameter && diameter <= chuck.max_grip_diameter;
+    let grip_dia = match opts.form {
+        StockForm::HexBar { across_flats } if across_flats > 0.0 => across_flats,
+        StockForm::RoundBar | StockForm::Tube { .. } | StockForm::HexBar { .. } => diameter,
+    };
+    let fits_chuck = grip_dia >= chuck.min_grip_diameter && grip_dia <= chuck.max_grip_diameter;
     if !fits_chuck {
         reason.push_str(&format!(
             "; outside the chuck's gripping range Ø{:.0}–Ø{:.0}",
@@ -134,6 +198,7 @@ pub fn size_stock(profile: &TurnProfile, chuck: &Chuck, opts: &StockOptions) -> 
         reason.push_str("; the chosen length is shorter than the part needs");
     }
     StockSpec {
+        form: opts.form,
         diameter,
         length,
         front_allowance: opts.face_allowance,
@@ -156,6 +221,7 @@ mod tests {
             jaw_clearance: 5.0,
             body: Vec::new(),
             jaw: Vec::new(),
+            workholding: None,
         }
     }
 
@@ -173,6 +239,44 @@ mod tests {
         // 1 face + 60 part + 3 parting + 2 clearance + 5 jaw clearance + 30 grip
         assert!((s.length - 101.0).abs() < 1e-9);
         assert!((s.chuck_face_z + 70.0).abs() < 1e-9);
+        assert!((s.z_back() + 100.0).abs() < 1e-9);
+        assert!((s.grip_length() - 30.0).abs() < 1e-9);
         assert!(s.fits_chuck);
+    }
+
+    // Reference: EN 10278 bright hexagon SW30 has circumscribed OD 34.641 mm and DIN EN 10305
+    // tube Ø40 × Ø16 carries 8 mm inner radius.
+    #[test]
+    fn sizes_hex_and_tube_stock() {
+        let p = TurnProfile {
+            max_radius: 12.0,
+            length: 40.0,
+            ..Default::default()
+        };
+        let hex = size_stock(
+            &p,
+            &chuck(),
+            &StockOptions {
+                form: StockForm::HexBar { across_flats: 30.0 },
+                ..StockOptions::default()
+            },
+        );
+        assert!((hex.diameter - 20.0 * 3.0_f64.sqrt()).abs() < 1e-9);
+        assert!(hex.fits_chuck);
+
+        let tube = size_stock(
+            &p,
+            &chuck(),
+            &StockOptions {
+                form: StockForm::Tube {
+                    inner_diameter: 16.0,
+                },
+                diameter: Some(40.0),
+                ..StockOptions::default()
+            },
+        );
+        assert!((tube.diameter - 40.0).abs() < 1e-12);
+        assert!((tube.inner_radius() - 8.0).abs() < 1e-12);
+        assert!((tube.grip_length() - 30.0).abs() < 1e-9);
     }
 }

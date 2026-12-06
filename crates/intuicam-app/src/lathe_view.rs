@@ -87,7 +87,8 @@ pub struct Scene<'a> {
 
 fn fit(view: &mut View2, plan: &Plan, rect: Rect) {
     let w = &plan.workpiece;
-    let (z0, z1) = (w.chuck_face - 8.0, w.stock_front + 12.0);
+    let z0 = (w.stock_back() - 8.0).min(w.chuck_face - 12.0);
+    let z1 = w.stock_front + 12.0;
     let (r0, r1) = (-3.0, w.stock_radius + 12.0);
     view.scale =
         (f64::from(rect.width()) / (z1 - z0)).min(f64::from(rect.height()) / (r1 - r0)) * 0.95;
@@ -126,17 +127,6 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
     let plan = scene.plan;
     let w = &plan.workpiece;
 
-    // the chuck jaws
-    let jaw = Rect::from_two_pos(
-        to(Zr::new(w.chuck_face - 30.0, w.stock_radius + 8.0)),
-        to(Zr::new(w.chuck_face, w.stock_radius)),
-    );
-    painter.rect_filled(jaw, 0.0, Color32::from_gray(150));
-
-    // material: the raw bar faintly, what is left after the chosen operation solid
-    let shown = scene.selected;
-    let raw = cache.after(plan, None);
-    let left = cache.after(plan, shown);
     let fill = |tris: &[[Zr; 3]], col: Color32| {
         let mut m = Mesh::default();
         for t in tris {
@@ -148,8 +138,57 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
         }
         Shape::mesh(m)
     };
+
+    // material: the raw bar faintly (including clamped grip inside jaws), then remaining stock
+    let shown = scene.selected;
+    let raw = cache.after(plan, None);
+    let left = cache.after(plan, shown);
     painter.add(fill(&raw, Color32::from_rgb(226, 230, 236)));
     painter.add(fill(&left, Color32::from_rgb(150, 170, 196)));
+
+    // chuck body & jaws drawn over the clamped stock border so jaw engagement is visible
+    if !w.chuck.is_empty() {
+        let mut tris: Vec<[Zr; 3]> = Vec::new();
+        for poly in &w.chuck {
+            let mut coords: Vec<geo::Coord<f64>> =
+                poly.iter().map(|p| geo::Coord { x: p.z, y: p.r }).collect();
+            if coords.len() >= 3 {
+                coords.push(coords[0]);
+                let gp = geo::Polygon::new(geo::LineString::new(coords), vec![]);
+                for t in gp.earcut_triangles() {
+                    tris.push([t.v1(), t.v2(), t.v3()].map(|p| Zr::new(p.x, p.y)));
+                }
+            }
+            let mut pts: Vec<Pos2> = poly.iter().map(|p| to(*p)).collect();
+            if let Some(first) = pts.first().copied() {
+                pts.push(first);
+            }
+            painter.add(Shape::line(pts, Stroke::new(1.0, Color32::from_gray(85))));
+        }
+        painter.add(fill(
+            &tris,
+            Color32::from_rgba_unmultiplied(120, 125, 134, 155),
+        ));
+    } else {
+        let jaw_len = w.grip_length.clamp(24.0, 40.0);
+        let jaw = Rect::from_two_pos(
+            to(Zr::new(w.chuck_face - jaw_len, w.stock_radius + 8.0)),
+            to(Zr::new(w.chuck_face, w.stock_radius)),
+        );
+        painter.rect_filled(jaw, 0.0, Color32::from_gray(145));
+    }
+    if w.grip_length > 1e-3 {
+        let clamped_rect = Rect::from_two_pos(
+            to(Zr::new(w.stock_back(), w.stock_radius)),
+            to(Zr::new(w.chuck_face, w.stock_inner_radius)),
+        );
+        painter.rect_stroke(
+            clamped_rect,
+            0.0,
+            Stroke::new(1.2, Color32::from_rgb(200, 120, 0)),
+            egui::StrokeKind::Inside,
+        );
+    }
 
     // finished section and axis
     let mut section: Vec<Pos2> = w.section.iter().map(|p| to(*p)).collect();
@@ -162,7 +201,7 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
     ));
     painter.add(Shape::dashed_line(
         &[
-            to(Zr::new(w.chuck_face - 30.0, 0.0)),
+            to(Zr::new(w.stock_back().min(w.chuck_face - 30.0) - 4.0, 0.0)),
             to(Zr::new(plan.tool_change.z + 5.0, 0.0)),
         ],
         Stroke::new(1.0, Color32::from_gray(120)),
