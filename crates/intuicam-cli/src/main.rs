@@ -5,6 +5,7 @@
 //! intuicam plan part.step --machine bench-linuxcnc --ra 0.8 -o part.ngc --tool-table tool.tbl
 //! intuicam plan part.step --thread M20x1.5 -o part.nc
 //! intuicam plan part.step --fit "Ø20 h6" --fit "Ø12 H7" -o part.nc
+//! intuicam plan part.step --edge-break 0.3 --chamfer z0:d20:0.5 -o part.nc
 //! intuicam materials | machines | tools
 //! ```
 
@@ -109,6 +110,15 @@ struct PlanArgs {
     /// holes in a bore; repeat for more diameters).
     #[arg(long = "fit", value_name = "CALLOUT")]
     fits: Vec<String>,
+    /// Break every sharp edge without a chamfer by this much (mm, legs of a 45°
+    /// chamfer; ISO 13715 edge state). `0` leaves the edges as modelled. Default 0.2.
+    #[arg(long, value_name = "MM")]
+    edge_break: Option<f64>,
+    /// Chamfer one edge, given by its place in setup coordinates and its size:
+    /// `z<Z>:d<DIAMETER>:<SIZE>`, e.g. `z0:d20:0.5` for 0.5 × 45° on the front edge of
+    /// Ø20 (repeat for more edges).
+    #[arg(long = "chamfer", value_name = "z<Z>:d<D>:<SIZE>")]
+    chamfers: Vec<String>,
     /// LinuxCNC: write each thread as one G76 cycle instead of its G33 passes.
     #[arg(long)]
     g76: bool,
@@ -147,6 +157,34 @@ struct PlanArgs {
     /// then names the problems in its header and stops with M00 before its first move.
     #[arg(long)]
     release_unverified: bool,
+}
+
+/// `z<Z>:d<DIAMETER>:<SIZE>` (mm): a chamfer of `SIZE` × 45° on the edge at `Z`, `Ø D`.
+fn parse_chamfer(text: &str) -> Option<intuicam_project::ChamferRequest> {
+    let mut parts = text.split(':');
+    let z: f64 = parts
+        .next()?
+        .trim()
+        .strip_prefix(['z', 'Z'])?
+        .parse()
+        .ok()?;
+    let d = parts.next()?.trim();
+    let d: f64 = d
+        .strip_prefix(['d', 'D'])
+        .or_else(|| d.strip_prefix('Ø'))?
+        .parse()
+        .ok()?;
+    let size: f64 = parts.next()?.trim().parse().ok()?;
+    let ok = parts.next().is_none()
+        && z.is_finite()
+        && d.is_finite()
+        && d > 0.0
+        && size.is_finite()
+        && size > 0.0;
+    ok.then(|| intuicam_project::ChamferRequest {
+        corner: intuicam_geom::lathe::Zr::new(z, d / 2.0),
+        size,
+    })
 }
 
 fn main() -> ExitCode {
@@ -337,6 +375,20 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
             thread,
             length: None,
         });
+    }
+    if let Some(b) = a.edge_break {
+        if !(b >= 0.0 && b.is_finite()) {
+            return Err(format!("--edge-break: {b} is not a length of 0 or more"));
+        }
+        s.edges.deburr = b > 0.0;
+        if b > 0.0 {
+            s.edges.break_size = b;
+        }
+    }
+    for c in &a.chamfers {
+        s.edges.chamfers.push(parse_chamfer(c).ok_or_else(|| {
+            format!("--chamfer: {c:?} is not z<Z>:d<DIAMETER>:<SIZE>, such as z0:d20:0.5")
+        })?);
     }
     for f in &a.fits {
         let fit = FitRequest::parse(f).ok_or_else(|| {
@@ -670,5 +722,29 @@ fn op2_output_path(path: &Path) -> PathBuf {
     match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir.join(name),
         _ => PathBuf::from(name),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Reference: the setup coordinates of the collar shaft's drawing (ISO 841, work zero
+    // on the front face): its Ø30 collar's front edge is at z −30, r 15.
+    #[test]
+    fn chamfer_argument() {
+        let c = parse_chamfer("z-30:d30:0.5").expect("valid");
+        assert_eq!((c.corner.z, c.corner.r, c.size), (-30.0, 15.0, 0.5));
+        assert_eq!(parse_chamfer("Z0:Ø20:1").map(|c| c.corner.r), Some(10.0));
+        for bad in [
+            "z0:d20",
+            "0:d20:1",
+            "z0:d20:-1",
+            "z0:d0:1",
+            "z0:d20:1:2",
+            "z0:dx:1",
+        ] {
+            assert!(parse_chamfer(bad).is_none(), "{bad}");
+        }
     }
 }

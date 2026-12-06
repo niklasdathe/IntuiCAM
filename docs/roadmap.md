@@ -143,10 +143,13 @@ check. Not before phases 1–2 are verified on a real lathe.
 In order; each item names its reference, as in the phase tables above.
 
 1. ~~Paulimot holders matched to the photo~~ (step 3): done; see the status above.
-2. **Threads and chamfers picked in the viewer**: the user selects a cylindrical face
-   for a thread (ISO 261 size suggested from its diameter) and an edge or face for a
-   chamfer. **Deburring by default**: every sharp edge broken per ISO 13715 (edge
-   states, default size stated in the drawing note), unless the user turns it off.
+2. ~~Threads and chamfers picked in the viewer; deburring by default~~: done. In the
+   app's Part view a cylinder offers the ISO 261 threads that fit it (coarse first),
+   an edge or a conical face a chamfer; every other sharp edge gets a 0.2 mm break
+   (ISO 13715 `−0.1 / −0.3`, switchable), applied to the profile before planning
+   (`intuicam-analysis::edges`). Verified by closed-form areas and Pappus volumes and
+   on the collar shaft's drawing. Open: the plan's check for a fit on a threaded
+   cylinder (`plan.rs`) misses a cylinder whose ends are chamfered or broken.
 3. **Drills with their holders** (Paulimot drills in an MK2 chuck, ER collet holder
    in the tool post): radial projection of a body of revolution about the drill axis
    on the spindle axis is its half section. Reference: DIN 228 (Morse taper), ISO

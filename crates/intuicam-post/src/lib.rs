@@ -239,7 +239,7 @@ pub fn ascii(s: &str) -> String {
             '×' => out.push('x'),
             '²' => out.push('2'),
             'µ' | 'μ' => out.push('u'),
-            '–' | '—' | '→' => out.push('-'),
+            '–' | '—' | '−' | '→' => out.push('-'),
             '(' | '[' => out.push('<'),
             ')' | ']' => out.push('>'),
             c if c.is_ascii() && !c.is_ascii_control() => out.push(c),
@@ -689,5 +689,8 @@ mod tests {
             ascii("Ø10 (κr 95°, εr ≤ 80°)"),
             "D10 <kr 95deg, er <= 80deg>"
         );
+        // ISO 13715 edge notes are written with the minus sign U+2212; ISO 646 has
+        // only the hyphen-minus
+        assert_eq!(ascii("ISO 13715 −0.1 / −0.3"), "ISO 13715 -0.1 / -0.3");
     }
 }
