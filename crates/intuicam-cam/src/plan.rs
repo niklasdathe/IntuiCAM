@@ -685,6 +685,94 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
         ),
     );
 
+    // 3b. rest roughing: where the roughing tool's holder kept it out (a pocket behind a
+    // collar, under the holder's trailing clearance) and the finishing tool reaches, the
+    // finishing tool roughs first, so that its finishing cut stays at the allowance
+    let cs_rest = ConfigSpace::with_holder(
+        &wp.protected(allowance),
+        &kf,
+        &finish.tool.holder_parts(),
+        gf.nose_radius,
+    );
+    let top_r = wp.stock_radius + gr.nose_radius.max(gf.nose_radius) + CLEARANCE;
+    let lowest = |cs: &ConfigSpace, z: f64, rn: f64| {
+        cs.free_intervals_at_z(z, rn, top_r)
+            .first()
+            .map(|&(lo, _)| lo - rn)
+    };
+    // (not in the outer grooves: their blades cut them after finishing)
+    let in_groove = |z: f64| {
+        req.features.iter().any(|f| {
+            f.kind == FeatureKind::Groove
+                && f.side == Side::Outer
+                && z >= f.z_back - 1.0
+                && z <= f.z_front + 1.0
+        })
+    };
+    // the lowest each reaches, every half millimetre; the finishing tool's taken as the
+    // highest within a millimetre either way, so that a shoulder (which the smaller nose
+    // merely comes closer to) does not count, only a stretch the roughing tool missed
+    let mut samples = Vec::new();
+    let mut z = -0.5;
+    while z > wp.remnant_start() {
+        if !in_groove(z) {
+            samples.push((
+                z,
+                lowest(&cs_r, z, gr.nose_radius),
+                lowest(&cs_rest, z, gf.nose_radius),
+            ));
+        }
+        z -= 0.5;
+    }
+    let left = samples
+        .iter()
+        .filter_map(|&(z, a, _)| {
+            let b = samples
+                .iter()
+                .filter(|s| (s.0 - z).abs() <= 1.0 + 1e-9)
+                .map(|s| s.2)
+                .try_fold(f64::NEG_INFINITY, |m, b| b.map(|b| m.max(b)))?;
+            Some(a? - b)
+        })
+        .fold(0.0_f64, f64::max);
+    if left > finish_data.depth_of_cut {
+        let rest_data = data(OperationClass::Roughing, finish.tool, d_stock);
+        let rhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
+        let mut rest = ops::rough_pockets(
+            &cs_rest,
+            wp.stock_radius,
+            0.0,
+            wp.remnant_start(),
+            gf.nose_radius,
+            gf.nose_radius,
+            rest_data.depth_of_cut,
+            rest_data.feed_per_rev,
+        );
+        if let Some(chain) = ops::contour_chain(&cs_rest, r_start, wp.remnant_start() + 1.0) {
+            rest.append(&ops::contour_pass(
+                &cs_rest,
+                &chain,
+                rest_data.feed_per_rev,
+                rhome,
+            ));
+        }
+        push(
+            OperationKind::RoughTurning,
+            finish.tool,
+            false,
+            rest_data,
+            constant_speed(&rest_data),
+            rest,
+            kf.clone(),
+            gf.nose_radius,
+            format!(
+                "rest roughing: up to {left:.2} mm the roughing holder cannot reach, \
+                 passes of ≤ {:.2} mm",
+                rest_data.depth_of_cut
+            ),
+        );
+    }
+
     // 4. rough boring, planned mirrored like external turning
     let bars: Vec<&Turning<'_>> = bore_from
         .map(|r| {
