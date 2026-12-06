@@ -142,3 +142,64 @@ fn a_pin_runs_within_the_haas_strokes() {
     );
     j.program().unwrap();
 }
+
+// Reference: LinuxCNC INI configuration (`[TRAJ] LINEAR_UNITS = mm`, `[AXIS_X]` / `[AXIS_Z]`
+// `MIN_LIMIT` / `MAX_LIMIT`, `[EMCIO] TOOL_CHANGE_POSITION`) and DIN 6350 / ISO 3442 chuck
+// speed rating.
+#[test]
+fn linuxcnc_ini_and_chuck_rpm_enforced_in_job() {
+    let ini = intuicam_tooling::LinuxCncIni::parse(
+        r#"
+[EMC]
+MACHINE = Bench-MM
+[DISPLAY]
+LATHE = 1
+[TRAJ]
+COORDINATES = X Z
+LINEAR_UNITS = mm
+MAX_LINEAR_VELOCITY = 50.0
+[EMCIO]
+TOOL_CHANGE_POSITION = 80.0 0.0 15.0
+[SPINDLE_0]
+MAX_FORWARD_VELOCITY = 3500
+[AXIS_X]
+MIN_LIMIT = -5.0
+MAX_LIMIT = 100.0
+[AXIS_Z]
+MIN_LIMIT = -250.0
+MAX_LIMIT = 20.0
+"#,
+    )
+    .unwrap();
+    let mut machine = ini.to_machine_profile("bench-mm", None).unwrap();
+    machine.chuck_max_rpm = Some(1800.0);
+
+    let mut j = job(machine.clone(), "pin", pin());
+    let prog = j.program().unwrap().clone();
+    let r = j.readback().unwrap();
+    assert!(
+        r.findings.iter().all(|f| !f.is_critical()),
+        "{:?}",
+        r.findings
+    );
+    // Every spindle speed clamp or fixed speed in the posted program stays within 1800 rpm.
+    let nc = intuicam_nc::read(&prog.text, intuicam_nc::Dialect::LinuxCnc).unwrap();
+    let lim = intuicam_nc::check_limits(&nc, &machine, None);
+    assert!(lim.findings.is_empty(), "{:?}", lim.findings);
+    assert!(lim.feasible_x_zero.is_some() && lim.feasible_z_zero.is_some());
+
+    // Moving the tool-change position past Z MAX_LIMIT (20 mm) must block release.
+    let mut bad = machine;
+    bad.tool_change_position = Some(Zr::new(40.0, 80.0));
+    let mut j_bad = job(bad, "pin", pin());
+    match j_bad.program() {
+        Err(JobError::NotReleased(f)) => {
+            assert!(
+                f.iter()
+                    .any(|f| f.is_critical() && f.contains("tool-change position")),
+                "{f:?}"
+            );
+        }
+        other => panic!("expected NotReleased, got {other:?}"),
+    }
+}

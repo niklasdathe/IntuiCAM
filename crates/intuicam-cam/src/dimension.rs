@@ -1,0 +1,967 @@
+//! Dimensional verification of simulated cut parts against ISO tolerance zones.
+//!
+//! Reads the remaining in-process material ([`geo::MultiPolygon`] from
+//! [`Plan::remaining_material`](crate::Plan::remaining_material)) using exact 2D
+//! scan-line slicing in the `(z, r)` half-plane, compares measured extrema against
+//! ISO 286-1/2 (explicit [`FitRequest`](crate::fit::FitRequest) classes) or
+//! ISO 2768-1 (general tolerances from [`Quality`]), and classifies conformance per
+//! **ISO 14253-1:2017** (5.2–5.4) with expanded measurement uncertainty `U`.
+//!
+//! Core crate rules apply: pure Rust, no threads, clocks, or I/O (`wasm32`-clean).
+
+use geo::MultiPolygon;
+use intuicam_analysis::features::Side;
+use intuicam_analysis::{Feature, FeatureKind};
+use intuicam_tooling::fits::ToleranceClass;
+use intuicam_tooling::{GeneralTolerance, Quality};
+use serde::{Deserialize, Serialize};
+
+use crate::finding::Finding;
+use crate::fit::{FitRequest, MATCH};
+use crate::plan::Plan;
+use crate::workpiece::Workpiece;
+
+/// Distance below which a radius or gap counts as zero (mm).
+const AXIS_EPS: f64 = 1e-6;
+/// Minimum span (mm) required to place a gauge band safely away from corner radii.
+const MIN_GAUGE_SPAN: f64 = 0.05;
+
+/// ISO 14253-1:2017 decision outcome for one dimensional specification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Decision {
+    /// Entire measured interval plus expanded uncertainty `U` lies inside `[LSL + U, USL - U]`.
+    Conform,
+    /// Measured values lie inside `[LSL, USL]` (or extend no further than `U`), but
+    /// uncertainty prevents a proof of conformance or non-conformance.
+    Indeterminate,
+    /// Measured values lie outside `[LSL - U, USL + U]`: proved non-conforming.
+    NonConform,
+    /// Feature could not be measured (e.g. part still attached to bar stock, or span too short).
+    Unmeasured,
+}
+
+/// Standard authority supplying the tolerance zone.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ToleranceSource {
+    /// Specific ISO 286 fit class (e.g. `h6`, `H7`).
+    Iso286(ToleranceClass),
+    /// ISO 2768-1 general linear tolerance class (`f`, `m`, `c`, `v`).
+    Iso2768(GeneralTolerance),
+    /// Tighter per-job general tolerance (`Quality::tolerance_mm`).
+    TighterGeneral,
+}
+
+impl std::fmt::Display for ToleranceSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Iso286(c) => write!(f, "ISO 286 {c}"),
+            Self::Iso2768(g) => write!(f, "ISO 2768-{}", g.letter()),
+            Self::TighterGeneral => f.write_str("general tolerance"),
+        }
+    }
+}
+
+/// Kind of turned dimension checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DimensionKind {
+    /// External cylindrical diameter (mm).
+    OuterDiameter,
+    /// Internal cylindrical bore diameter (mm).
+    InnerDiameter,
+    /// Cylindrical groove bottom diameter (mm).
+    GrooveDiameter,
+    /// End-to-end part length between front face and back face (mm).
+    OverallLength,
+    /// Axial position of a shoulder measured from the front face (`z = 0`, positive distance).
+    ShoulderPosition,
+}
+
+impl std::fmt::Display for DimensionKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::OuterDiameter => "outer diameter",
+            Self::InnerDiameter => "bore diameter",
+            Self::GrooveDiameter => "groove diameter",
+            Self::OverallLength => "overall length",
+            Self::ShoulderPosition => "shoulder position",
+        })
+    }
+}
+
+/// Lower and upper specification limits around a nominal dimension (mm).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToleranceZone {
+    /// Nominal drawing dimension (mm).
+    pub nominal_mm: f64,
+    /// Lower limit deviation relative to nominal (mm; negative means below nominal).
+    pub lower_dev_mm: f64,
+    /// Upper limit deviation relative to nominal (mm; positive means above nominal).
+    pub upper_dev_mm: f64,
+    /// Standard or setting supplying these limits.
+    pub source: ToleranceSource,
+}
+
+impl ToleranceZone {
+    /// Lower specification limit `LSL` (mm).
+    #[must_use]
+    pub fn lower_limit(&self) -> f64 {
+        self.nominal_mm + self.lower_dev_mm
+    }
+
+    /// Upper specification limit `USL` (mm).
+    #[must_use]
+    pub fn upper_limit(&self) -> f64 {
+        self.nominal_mm + self.upper_dev_mm
+    }
+
+    /// Evaluates `[min_measured, max_measured]` against `[LSL, USL]` with expanded
+    /// measurement uncertainty `U` (`uncertainty.max(0.0)`), per ISO 14253-1:2017 §5.2–5.4:
+    ///
+    /// - Conformance zone: `[LSL + U, USL - U]`
+    /// - Non-conformance zone: `(-∞, LSL - U) ∪ (USL + U, +∞)`
+    /// - Uncertainty zone (indeterminate): everywhere else (including whenever `2·U > USL − LSL`).
+    #[must_use]
+    pub fn evaluate(&self, min_measured: f64, max_measured: f64, uncertainty: f64) -> Decision {
+        if !min_measured.is_finite() || !max_measured.is_finite() || min_measured > max_measured {
+            return Decision::Unmeasured;
+        }
+        let u = uncertainty.max(0.0);
+        let lsl = self.lower_limit();
+        let usl = self.upper_limit();
+        if min_measured < lsl - u || max_measured > usl + u {
+            Decision::NonConform
+        } else if min_measured >= lsl + u && max_measured <= usl - u {
+            Decision::Conform
+        } else {
+            Decision::Indeterminate
+        }
+    }
+}
+
+/// Verification result for one geometric dimension.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DimensionCheck {
+    /// Human-readable label (e.g. `Ø20.000 h6`, `overall length 60.000`).
+    pub label: String,
+    /// Kind of dimension.
+    pub kind: DimensionKind,
+    /// Tolerance specification evaluated.
+    pub zone: ToleranceZone,
+    /// Minimum measured value across all sampled/vertex stations (mm).
+    pub measured_min_mm: Option<f64>,
+    /// Maximum measured value across all sampled/vertex stations (mm).
+    pub measured_max_mm: Option<f64>,
+    /// Arithmetic mean across the uniform gauge stations (mm).
+    pub measured_mean_mm: Option<f64>,
+    /// ISO 14253-1 decision outcome.
+    pub decision: Decision,
+}
+
+/// Settings controlling dimensional inspection of the simulated workpiece.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DimensionOptions {
+    /// Expanded measurement uncertainty `U` (mm, ISO 14253-1). Default `0.002` (2 µm,
+    /// matching IntuiCAM's 2 µm mesh chord tolerance).
+    pub uncertainty_mm: f64,
+    /// End inset (mm) staying clear of corner radii / chamfers at feature ends.
+    pub corner_inset_mm: f64,
+    /// Minimum number of uniform gauge stations per feature (≥ 2).
+    pub sample_count: usize,
+}
+
+impl Default for DimensionOptions {
+    fn default() -> Self {
+        Self {
+            uncertainty_mm: 0.002,
+            corner_inset_mm: 0.8,
+            sample_count: 9,
+        }
+    }
+}
+
+/// Dimensional verification report across all checkable features of a part.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DimensionalReport {
+    /// Uncertainty `U` (mm) used for ISO 14253-1 decisions.
+    pub uncertainty_mm: f64,
+    /// Individual dimension checks in feature order, followed by overall length.
+    pub checks: Vec<DimensionCheck>,
+}
+
+impl DimensionalReport {
+    /// `true` when at least one dimension was checked and every check is [`Decision::Conform`].
+    #[must_use]
+    pub fn all_conform(&self) -> bool {
+        !self.checks.is_empty() && self.checks.iter().all(|c| c.decision == Decision::Conform)
+    }
+
+    /// Checks proved non-conforming.
+    pub fn non_conforming(&self) -> impl Iterator<Item = &DimensionCheck> {
+        self.checks
+            .iter()
+            .filter(|c| c.decision == Decision::NonConform)
+    }
+
+    /// Checks in the ISO 14253-1 uncertainty (indeterminate) zone.
+    pub fn indeterminate(&self) -> impl Iterator<Item = &DimensionCheck> {
+        self.checks
+            .iter()
+            .filter(|c| c.decision == Decision::Indeterminate)
+    }
+
+    /// Findings suitable for reporting alongside CAM/readback diagnostics.
+    #[must_use]
+    pub fn findings(&self) -> Vec<Finding> {
+        let mut out = Vec::new();
+        for c in &self.checks {
+            match c.decision {
+                Decision::Conform => {}
+                Decision::NonConform => {
+                    let (min, max) = (
+                        c.measured_min_mm.unwrap_or(f64::NAN),
+                        c.measured_max_mm.unwrap_or(f64::NAN),
+                    );
+                    out.push(Finding::quality(format!(
+                        "{} is out of tolerance ({}): measured [{min:.4}, {max:.4}] mm vs [{:.4}, {:.4}] mm (±U={:.4})",
+                        c.label,
+                        c.zone.source,
+                        c.zone.lower_limit(),
+                        c.zone.upper_limit(),
+                        self.uncertainty_mm,
+                    )));
+                }
+                Decision::Indeterminate => {
+                    let (min, max) = (
+                        c.measured_min_mm.unwrap_or(f64::NAN),
+                        c.measured_max_mm.unwrap_or(f64::NAN),
+                    );
+                    out.push(Finding::quality(format!(
+                        "{} cannot be proved within {} (indeterminate): measured [{min:.4}, {max:.4}] mm vs [{:.4}, {:.4}] mm (±U={:.4})",
+                        c.label,
+                        c.zone.source,
+                        c.zone.lower_limit(),
+                        c.zone.upper_limit(),
+                        self.uncertainty_mm,
+                    )));
+                }
+                Decision::Unmeasured => {
+                    out.push(Finding::info(format!(
+                        "{} could not be measured against {}",
+                        c.label, c.zone.source
+                    )));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Verifies every smooth diameter, groove, shoulder position, and overall length of a
+/// planned part from its simulated [`Plan::remaining_material`].
+#[must_use]
+pub fn verify_plan_dimensions(
+    plan: &Plan,
+    features: &[Feature],
+    fits: &[FitRequest],
+    quality: Quality,
+    options: DimensionOptions,
+) -> DimensionalReport {
+    let remaining = plan.remaining_material();
+    verify_dimensions(
+        &remaining,
+        &plan.workpiece,
+        features,
+        fits,
+        &plan.thread_zones,
+        quality,
+        options,
+    )
+}
+
+/// Verifies dimensions on a supplied remaining-material polygon (e.g. a post-edit or
+/// post-readback simulation result).
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn verify_dimensions(
+    remaining: &MultiPolygon<f64>,
+    workpiece: &Workpiece,
+    features: &[Feature],
+    fits: &[FitRequest],
+    thread_zones: &[[f64; 4]],
+    quality: Quality,
+    options: DimensionOptions,
+) -> DimensionalReport {
+    let mut checks = Vec::new();
+    let u = options.uncertainty_mm.max(0.0);
+
+    for feat in features {
+        match feat.kind {
+            FeatureKind::Diameter => {
+                if overlaps_thread_zone(feat, thread_zones) {
+                    continue;
+                }
+                let Some(zone) = diameter_zone(feat, fits, quality) else {
+                    continue;
+                };
+                let span = feat.length();
+                if span <= MIN_GAUGE_SPAN {
+                    continue;
+                }
+                let inset = options.corner_inset_mm.min(0.25 * span);
+                let z_lo = feat.z_back + inset;
+                let z_hi = feat.z_front - inset;
+                if z_hi - z_lo < MIN_GAUGE_SPAN {
+                    continue;
+                }
+                let measure = |z: f64| -> Option<f64> {
+                    let ivs = vertical_intervals(remaining, z);
+                    match feat.side {
+                        Side::Outer => Some(ivs.last().map_or(0.0, |&(_, hi)| 2.0 * hi)),
+                        Side::Inner => match ivs.first() {
+                            Some(&(r0, _)) if r0 <= AXIS_EPS => Some(0.0),
+                            Some(&(r0, _)) => Some(2.0 * r0),
+                            None => None,
+                        },
+                    }
+                };
+                let stats =
+                    sample_feature(remaining, z_lo, z_hi, options.sample_count, true, measure);
+                let (kind, side_prefix) = match feat.side {
+                    Side::Outer => (DimensionKind::OuterDiameter, "Ø"),
+                    Side::Inner => (DimensionKind::InnerDiameter, "bore Ø"),
+                };
+                let fit_suffix = match &zone.source {
+                    ToleranceSource::Iso286(c) => format!(" {c}"),
+                    _ => String::new(),
+                };
+                let label = format!("{side_prefix}{:.3}{fit_suffix}", feat.d_front);
+                checks.push(build_check(label, kind, zone, stats, u));
+            }
+            FeatureKind::Groove => {
+                if overlaps_thread_zone(feat, thread_zones) {
+                    continue;
+                }
+                let d_bottom = match feat.side {
+                    Side::Outer => (feat.d_front.min(feat.d_back) - 2.0 * feat.depth).max(0.0),
+                    Side::Inner => feat.d_front.max(feat.d_back) + 2.0 * feat.depth,
+                };
+                let Some(zone) = general_zone(d_bottom, quality) else {
+                    continue;
+                };
+                let span = feat.length();
+                if span <= MIN_GAUGE_SPAN {
+                    continue;
+                }
+                let inset = options.corner_inset_mm.min(0.20 * span);
+                let z_lo = feat.z_back + inset;
+                let z_hi = feat.z_front - inset;
+                if z_hi - z_lo < MIN_GAUGE_SPAN {
+                    continue;
+                }
+                let measure = |z: f64| -> Option<f64> {
+                    let ivs = vertical_intervals(remaining, z);
+                    match feat.side {
+                        Side::Outer => Some(ivs.last().map_or(0.0, |&(_, hi)| 2.0 * hi)),
+                        Side::Inner => match ivs.first() {
+                            Some(&(r0, _)) if r0 <= AXIS_EPS => Some(0.0),
+                            Some(&(r0, _)) => Some(2.0 * r0),
+                            None => None,
+                        },
+                    }
+                };
+                let stats =
+                    sample_feature(remaining, z_lo, z_hi, options.sample_count, true, measure);
+                let side_prefix = match feat.side {
+                    Side::Outer => "groove Ø",
+                    Side::Inner => "internal groove Ø",
+                };
+                let label = format!("{side_prefix}{d_bottom:.3}");
+                checks.push(build_check(
+                    label,
+                    DimensionKind::GrooveDiameter,
+                    zone,
+                    stats,
+                    u,
+                ));
+            }
+            FeatureKind::Shoulder => {
+                let z_nom = 0.5 * (feat.z_front + feat.z_back);
+                if z_nom.abs() < 0.5 || (z_nom + workpiece.length).abs() < 1e-3 {
+                    continue;
+                }
+                let r_lo = feat.d_front.min(feat.d_back) * 0.5;
+                let r_hi = feat.d_front.max(feat.d_back) * 0.5;
+                let r_span = r_hi - r_lo;
+                if r_span < 0.5 {
+                    continue;
+                }
+                let inset = options.corner_inset_mm.min(0.25 * r_span);
+                let g_lo = r_lo + inset;
+                let g_hi = r_hi - inset;
+                if g_hi - g_lo < MIN_GAUGE_SPAN {
+                    continue;
+                }
+                let nominal = -z_nom;
+                let Some(zone) = general_zone(nominal, quality) else {
+                    continue;
+                };
+                let faces_front = match feat.side {
+                    Side::Outer => feat.d_back > feat.d_front,
+                    Side::Inner => feat.d_front > feat.d_back,
+                };
+                let measure = |r: f64| -> Option<f64> {
+                    let ivs = horizontal_intervals(remaining, r);
+                    let z_hit = ivs
+                        .iter()
+                        .map(|&(lo, hi)| if faces_front { hi } else { lo })
+                        .min_by(|a, b| (a - z_nom).abs().total_cmp(&(b - z_nom).abs()))?;
+                    Some(-z_hit)
+                };
+                let stats =
+                    sample_feature(remaining, g_lo, g_hi, options.sample_count, false, measure);
+                let label = format!("shoulder at {nominal:.3} mm");
+                checks.push(build_check(
+                    label,
+                    DimensionKind::ShoulderPosition,
+                    zone,
+                    stats,
+                    u,
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    if workpiece.length >= 0.5 {
+        if let Some(zone) = general_zone(workpiece.length, quality) {
+            let length_check = check_overall_length(remaining, workpiece, zone, options, u);
+            checks.push(length_check);
+        }
+    }
+
+    DimensionalReport {
+        uncertainty_mm: u,
+        checks,
+    }
+}
+
+fn check_overall_length(
+    remaining: &MultiPolygon<f64>,
+    workpiece: &Workpiece,
+    zone: ToleranceZone,
+    options: DimensionOptions,
+    u: f64,
+) -> DimensionCheck {
+    let label = format!("overall length {:.3} mm", workpiece.length);
+    let part_threshold = -workpiece.length + (0.5_f64).min(0.25 * workpiece.length);
+    let attach_threshold = -workpiece.length - 0.5 * workpiece.parting_width.max(0.5);
+
+    let front_span = workpiece.front_outer_radius - workpiece.front_bore_radius;
+    let back_span = workpiece.back_radius - workpiece.back_bore_radius;
+    if front_span <= MIN_GAUGE_SPAN || back_span <= MIN_GAUGE_SPAN {
+        return unmeasured_check(label, DimensionKind::OverallLength, zone);
+    }
+
+    let f_inset = options.corner_inset_mm.min(0.25 * front_span);
+    let b_inset = options.corner_inset_mm.min(0.25 * back_span);
+    let (f_lo, f_hi) = (
+        workpiece.front_bore_radius + f_inset,
+        workpiece.front_outer_radius - f_inset,
+    );
+    let (b_lo, b_hi) = (
+        workpiece.back_bore_radius + b_inset,
+        workpiece.back_radius - b_inset,
+    );
+    if f_hi - f_lo < MIN_GAUGE_SPAN || b_hi - b_lo < MIN_GAUGE_SPAN {
+        return unmeasured_check(label, DimensionKind::OverallLength, zone);
+    }
+
+    let measure_front = |r: f64| -> Option<f64> {
+        horizontal_intervals(remaining, r)
+            .into_iter()
+            .filter(|&(_, hi)| hi > part_threshold)
+            .map(|(_, hi)| hi)
+            .max_by(f64::total_cmp)
+    };
+    let mut attached_to_bar = false;
+    let measure_back = |r: f64| -> Option<f64> {
+        let first_part = horizontal_intervals(remaining, r)
+            .into_iter()
+            .find(|&(_, hi)| hi > part_threshold)?;
+        if first_part.0 < attach_threshold {
+            attached_to_bar = true;
+            return None;
+        }
+        Some(first_part.0)
+    };
+
+    let front_stats = sample_feature(
+        remaining,
+        f_lo,
+        f_hi,
+        options.sample_count,
+        false,
+        measure_front,
+    );
+    let back_stats = sample_feature(
+        remaining,
+        b_lo,
+        b_hi,
+        options.sample_count,
+        false,
+        measure_back,
+    );
+
+    if attached_to_bar {
+        return unmeasured_check(label, DimensionKind::OverallLength, zone);
+    }
+    match (front_stats, back_stats) {
+        (Some(f), Some(b)) => {
+            let min_len = f.min - b.max;
+            let max_len = f.max - b.min;
+            let mean_len = f.mean - b.mean;
+            build_check(
+                label,
+                DimensionKind::OverallLength,
+                zone,
+                Some(SampleStats {
+                    min: min_len,
+                    max: max_len,
+                    mean: mean_len,
+                }),
+                u,
+            )
+        }
+        _ => unmeasured_check(label, DimensionKind::OverallLength, zone),
+    }
+}
+
+fn unmeasured_check(label: String, kind: DimensionKind, zone: ToleranceZone) -> DimensionCheck {
+    DimensionCheck {
+        label,
+        kind,
+        zone,
+        measured_min_mm: None,
+        measured_max_mm: None,
+        measured_mean_mm: None,
+        decision: Decision::Unmeasured,
+    }
+}
+
+fn build_check(
+    label: String,
+    kind: DimensionKind,
+    zone: ToleranceZone,
+    stats: Option<SampleStats>,
+    uncertainty_mm: f64,
+) -> DimensionCheck {
+    match stats {
+        Some(s) => {
+            let decision = zone.evaluate(s.min, s.max, uncertainty_mm);
+            DimensionCheck {
+                label,
+                kind,
+                zone,
+                measured_min_mm: Some(s.min),
+                measured_max_mm: Some(s.max),
+                measured_mean_mm: Some(s.mean),
+                decision,
+            }
+        }
+        None => unmeasured_check(label, kind, zone),
+    }
+}
+
+fn diameter_zone(feat: &Feature, fits: &[FitRequest], quality: Quality) -> Option<ToleranceZone> {
+    if let Some(fit) = fits
+        .iter()
+        .find(|f| f.side() == feat.side && (feat.d_front - f.diameter()).abs() <= MATCH)
+    {
+        if let Some((lo, hi)) = fit.limits() {
+            return Some(ToleranceZone {
+                nominal_mm: fit.diameter(),
+                lower_dev_mm: lo,
+                upper_dev_mm: hi,
+                source: ToleranceSource::Iso286(fit.class.clone()),
+            });
+        }
+    }
+    general_zone(feat.d_front, quality)
+}
+
+fn general_zone(nominal_mm: f64, quality: Quality) -> Option<ToleranceZone> {
+    let iso_t = quality.general_tolerance.linear(nominal_mm);
+    match (iso_t, quality.tolerance_mm) {
+        (Some(g), Some(t)) if t < g => Some(ToleranceZone {
+            nominal_mm,
+            lower_dev_mm: -t.abs(),
+            upper_dev_mm: t.abs(),
+            source: ToleranceSource::TighterGeneral,
+        }),
+        (Some(g), _) => Some(ToleranceZone {
+            nominal_mm,
+            lower_dev_mm: -g,
+            upper_dev_mm: g,
+            source: ToleranceSource::Iso2768(quality.general_tolerance),
+        }),
+        (None, Some(t)) => Some(ToleranceZone {
+            nominal_mm,
+            lower_dev_mm: -t.abs(),
+            upper_dev_mm: t.abs(),
+            source: ToleranceSource::TighterGeneral,
+        }),
+        (None, None) => None,
+    }
+}
+
+fn overlaps_thread_zone(feat: &Feature, thread_zones: &[[f64; 4]]) -> bool {
+    let r = match feat.kind {
+        FeatureKind::Groove => {
+            let r_rim = feat.d_front.min(feat.d_back) * 0.5;
+            match feat.side {
+                Side::Outer => r_rim - feat.depth,
+                Side::Inner => feat.d_front.max(feat.d_back) * 0.5 + feat.depth,
+            }
+        }
+        _ => 0.5 * (feat.d_front + feat.d_back) * 0.5,
+    };
+    thread_zones.iter().any(|z| {
+        let (tz0, tz1) = (z[0].min(z[1]), z[0].max(z[1]));
+        let (tr0, tr1) = (z[2].min(z[3]), z[2].max(z[3]));
+        let z_overlap = feat.z_front > tz0 + 1e-3 && feat.z_back < tz1 - 1e-3;
+        let r_near = r >= tr0 - 0.5 && r <= tr1 + 0.5;
+        z_overlap && r_near
+    })
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SampleStats {
+    min: f64,
+    max: f64,
+    mean: f64,
+}
+
+fn sample_feature(
+    mp: &MultiPolygon<f64>,
+    lo: f64,
+    hi: f64,
+    sample_count: usize,
+    vertical: bool,
+    mut measure: impl FnMut(f64) -> Option<f64>,
+) -> Option<SampleStats> {
+    let n = sample_count.max(2);
+    let mut grid = Vec::with_capacity(n);
+    for i in 0..n {
+        #[allow(clippy::cast_precision_loss)]
+        let t = (i as f64) / ((n - 1) as f64);
+        grid.push(lo + t * (hi - lo));
+    }
+
+    let mut sum = 0.0;
+    let mut mean_count = 0usize;
+    let mut min_v = f64::INFINITY;
+    let mut max_v = f64::NEG_INFINITY;
+
+    for &s in &grid {
+        let v = measure(s)?;
+        sum += v;
+        mean_count += 1;
+        min_v = min_v.min(v);
+        max_v = max_v.max(v);
+    }
+
+    let mut extra = Vec::new();
+    for poly in &mp.0 {
+        for ring in std::iter::once(poly.exterior()).chain(poly.interiors()) {
+            for c in &ring.0 {
+                let coord = if vertical { c.x } else { c.y };
+                if coord > lo - 1e-6 && coord < hi + 1e-6 {
+                    extra.push((coord - 1e-6).clamp(lo, hi));
+                    extra.push(coord.clamp(lo, hi));
+                    extra.push((coord + 1e-6).clamp(lo, hi));
+                }
+            }
+        }
+    }
+    extra.sort_by(f64::total_cmp);
+    extra.dedup_by(|a, b| (*a - *b).abs() < 1e-8);
+
+    for s in extra {
+        if grid.iter().any(|&g| (g - s).abs() < 1e-8) {
+            continue;
+        }
+        let v = measure(s)?;
+        min_v = min_v.min(v);
+        max_v = max_v.max(v);
+    }
+
+    if mean_count == 0 || !min_v.is_finite() || !max_v.is_finite() {
+        return None;
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let mean = sum / (mean_count as f64);
+    Some(SampleStats {
+        min: min_v,
+        max: max_v,
+        mean,
+    })
+}
+
+/// Exact disjoint `(r_lo, r_hi)` material intervals along `z = slice_z`.
+#[must_use]
+pub fn vertical_intervals(mp: &MultiPolygon<f64>, slice_z: f64) -> Vec<(f64, f64)> {
+    slice_intervals(mp, slice_z, true)
+}
+
+/// Exact disjoint `(z_lo, z_hi)` material intervals along `r = slice_r`.
+#[must_use]
+pub fn horizontal_intervals(mp: &MultiPolygon<f64>, slice_r: f64) -> Vec<(f64, f64)> {
+    slice_intervals(mp, slice_r, false)
+}
+
+fn slice_intervals(mp: &MultiPolygon<f64>, coord: f64, vertical: bool) -> Vec<(f64, f64)> {
+    let mut intervals = Vec::new();
+    for poly in &mp.0 {
+        let mut crossings = Vec::new();
+        for ring in std::iter::once(poly.exterior()).chain(poly.interiors()) {
+            for seg in ring.0.windows(2) {
+                let (ax, ay) = if vertical {
+                    (seg[0].x, seg[0].y)
+                } else {
+                    (seg[0].y, seg[0].x)
+                };
+                let (bx, by) = if vertical {
+                    (seg[1].x, seg[1].y)
+                } else {
+                    (seg[1].y, seg[1].x)
+                };
+                // Half-open crossing test avoids double counting shared ring vertices and
+                // excludes segments collinear with `x = coord` (`bx != ax` is guaranteed).
+                if (ax <= coord && bx > coord) || (bx <= coord && ax > coord) {
+                    let t = (coord - ax) / (bx - ax);
+                    crossings.push(ay + t * (by - ay));
+                }
+            }
+        }
+        crossings.sort_by(f64::total_cmp);
+        for k in 0..crossings.len() / 2 {
+            let lo = crossings[2 * k];
+            let hi = crossings[2 * k + 1];
+            if hi > lo + 1e-12 {
+                intervals.push((lo, hi));
+            }
+        }
+    }
+    intervals.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+    let mut merged: Vec<(f64, f64)> = Vec::with_capacity(intervals.len());
+    for (lo, hi) in intervals {
+        if let Some(last) = merged.last_mut() {
+            if lo <= last.1 + 1e-9 {
+                last.1 = last.1.max(hi);
+                continue;
+            }
+        }
+        merged.push((lo, hi));
+    }
+    merged
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::rect;
+    use geo::BooleanOps;
+    use intuicam_analysis::features::recognize_features;
+    use intuicam_analysis::{StockSpec, TurnProfile};
+    use intuicam_geom::lathe::Zr;
+
+    // Reference: ISO 14253-1:2017 §5.2–5.4 decision rules; DIN EN ISO 286-2:2019-09
+    // Table 22 (Ø20 h6: 0 / -13 µm) and Table 6 (Ø12 H7: 0 / +18 µm).
+    #[test]
+    fn iso_14253_1_decision_zones_and_degenerate_uncertainty() {
+        let h6 = ToleranceClass::parse("h6").unwrap();
+        let (ei, es) = h6.limit_deviations(20.0).unwrap();
+        assert!((ei + 0.013).abs() < 1e-12 && es.abs() < 1e-12);
+        let zone = ToleranceZone {
+            nominal_mm: 20.0,
+            lower_dev_mm: ei,
+            upper_dev_mm: es,
+            source: ToleranceSource::Iso286(h6),
+        };
+        let u = 0.002;
+        // Strictly within [19.989, 19.998] -> Conforming.
+        assert_eq!(zone.evaluate(19.990, 19.997, u), Decision::Conform);
+        assert_eq!(zone.evaluate(19.989, 19.998, u), Decision::Conform);
+        // Inside spec [19.987, 20.000] but within uncertainty band U -> Indeterminate.
+        assert_eq!(zone.evaluate(19.988, 19.997, u), Decision::Indeterminate);
+        assert_eq!(zone.evaluate(19.990, 19.999, u), Decision::Indeterminate);
+        // Slightly outside spec by <= U -> still Indeterminate per ISO 14253-1 §5.4.
+        assert_eq!(zone.evaluate(19.986, 19.994, u), Decision::Indeterminate);
+        assert_eq!(zone.evaluate(19.993, 20.001, u), Decision::Indeterminate);
+        // Proved outside [LSL - U, USL + U] -> Non-conforming.
+        assert_eq!(zone.evaluate(19.984, 19.994, u), Decision::NonConform);
+        assert_eq!(zone.evaluate(19.994, 20.003, u), Decision::NonConform);
+        // When 2*U > USL - LSL (14 µm > 13 µm), conformance can never be proved.
+        assert_eq!(
+            zone.evaluate(19.9935, 19.9935, 0.007),
+            Decision::Indeterminate
+        );
+    }
+
+    // Reference: closed-form geometry of a stepped shaft with a groove, bore, shoulder,
+    // and parted length, plus an exact narrow 5 µm bump placed between uniform grid lines
+    // to verify vertex-station extrema detection.
+    #[test]
+    fn closed_form_stepped_cylinder_bore_groove_and_spike_detection() {
+        let p = Zr::new;
+        let prof = TurnProfile {
+            outer: vec![
+                p(0.0, 6.0),
+                p(0.0, 9.0),
+                p(-1.0, 10.0),
+                p(-18.0, 10.0),
+                p(-18.0, 8.5),
+                p(-21.0, 8.5),
+                p(-21.0, 10.0),
+                p(-28.0, 10.0),
+                p(-28.0, 15.0),
+                p(-50.0, 15.0),
+                p(-50.0, 0.0),
+            ],
+            inner: vec![p(0.0, 6.0), p(-10.0, 6.0), p(-12.0, 0.0)],
+            length: 50.0,
+            max_radius: 15.0,
+            through_bore: false,
+            warnings: vec![],
+        };
+        let features = recognize_features(&prof);
+        let stock = StockSpec {
+            diameter: 32.0,
+            length: 80.0,
+            front_allowance: 1.0,
+            chuck_face_z: -70.0,
+            parting_z: -50.0,
+            fits_chuck: true,
+            reason: String::new(),
+        };
+        let wp = Workpiece::new(&prof, &stock, 3.0);
+
+        // Construct exact target geometry: Ø20 shifted to Ø19.9935 (h6 mid) and Ø12 to 12.009 (H7 mid).
+        let exact_poly = crate::config::polygon(&[
+            p(-12.0, 0.0),
+            p(-10.0, 6.0045),
+            p(0.0, 6.0045),
+            p(0.0, 9.0),
+            p(-1.0, 9.99675),
+            p(-18.0, 9.99675),
+            p(-18.0, 8.5),
+            p(-21.0, 8.5),
+            p(-21.0, 9.99675),
+            p(-28.0, 9.99675),
+            p(-28.0, 15.0),
+            p(-50.0, 15.0),
+            p(-50.0, 0.0),
+        ]);
+        // Remnant bar behind the 3 mm parting kerf.
+        let remnant = rect(-70.0, -53.0, 0.0, 16.0);
+        let remaining = MultiPolygon(vec![exact_poly, remnant]);
+
+        let fits = vec![
+            FitRequest::parse("Ø20 h6").unwrap(),
+            FitRequest::parse("Ø12 H7").unwrap(),
+        ];
+        let report = verify_dimensions(
+            &remaining,
+            &wp,
+            &features,
+            &fits,
+            &[],
+            Quality::default(),
+            DimensionOptions::default(),
+        );
+        assert!(report.all_conform(), "findings: {:?}", report.findings());
+        assert!(report
+            .checks
+            .iter()
+            .any(|c| c.kind == DimensionKind::OverallLength && c.decision == Decision::Conform));
+        assert!(report
+            .checks
+            .iter()
+            .any(|c| c.kind == DimensionKind::ShoulderPosition && c.decision == Decision::Conform));
+
+        // Add a narrow 0.020 mm radial spike (+40 µm on diameter) strictly between uniform
+        // grid stations on the [-18, -1] gauge band: vertex sampling must still catch it.
+        let bumped = remaining.union(&MultiPolygon(vec![rect(-9.61, -9.59, 9.99, 10.02)]));
+        let bump_report = verify_dimensions(
+            &bumped,
+            &wp,
+            &features,
+            &fits,
+            &[],
+            Quality::default(),
+            DimensionOptions::default(),
+        );
+        let h6_check = bump_report
+            .checks
+            .iter()
+            .find(|c| {
+                matches!(&c.zone.source, ToleranceSource::Iso286(t) if t.letter == "h" && t.grade == 6)
+                    && c.measured_max_mm.is_some_and(|v| v > 20.01)
+            })
+            .expect("vertex sampling catches spike between grid stations");
+        assert_eq!(h6_check.decision, Decision::NonConform);
+    }
+
+    // Reference: ISO 14253-1:2017 and ISO 286-2: an unmachined blind bore (solid stock at
+    // r = 0) measures 0.0 mm and fails; an uncut bar still joined across the parting line
+    // makes overall length unmeasured.
+    #[test]
+    fn unmachined_bore_and_unparted_length_report_accurately() {
+        let p = Zr::new;
+        let prof = TurnProfile {
+            outer: vec![p(0.0, 6.0), p(0.0, 10.0), p(-30.0, 10.0), p(-30.0, 0.0)],
+            inner: vec![p(0.0, 6.0), p(-10.0, 6.0), p(-12.0, 0.0)],
+            length: 30.0,
+            max_radius: 10.0,
+            through_bore: false,
+            warnings: vec![],
+        };
+        let features = recognize_features(&prof);
+        let stock = StockSpec {
+            diameter: 22.0,
+            length: 50.0,
+            front_allowance: 0.0,
+            chuck_face_z: -45.0,
+            parting_z: -30.0,
+            fits_chuck: true,
+            reason: String::new(),
+        };
+        let wp = Workpiece::new(&prof, &stock, 3.0);
+        // Part left joined to the bar at z = -45..0 and bore not drilled.
+        let unparted = MultiPolygon(vec![rect(-45.0, 0.0, 0.0, 10.0)]);
+        let report = verify_dimensions(
+            &unparted,
+            &wp,
+            &features,
+            &[],
+            &[],
+            Quality::default(),
+            DimensionOptions::default(),
+        );
+        let bore = report
+            .checks
+            .iter()
+            .find(|c| c.kind == DimensionKind::InnerDiameter)
+            .expect("bore check");
+        assert_eq!(bore.decision, Decision::NonConform);
+        assert_eq!(bore.measured_max_mm, Some(0.0));
+
+        let len = report
+            .checks
+            .iter()
+            .find(|c| c.kind == DimensionKind::OverallLength)
+            .expect("length check");
+        assert_eq!(len.decision, Decision::Unmeasured);
+    }
+}

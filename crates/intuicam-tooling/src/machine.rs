@@ -82,6 +82,53 @@ impl ToolChanger {
     }
 }
 
+/// Machine-coordinate soft limits along one axis (mm, ISO 841).
+///
+/// Matches LinuxCNC's `[AXIS_X]` / `[AXIS_Z]` `MIN_LIMIT` and `MAX_LIMIT`
+/// (radial for `X`, axial for `Z`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AxisLimits {
+    /// Minimum machine coordinate (mm).
+    pub min: f64,
+    /// Maximum machine coordinate (mm).
+    pub max: f64,
+}
+
+impl AxisLimits {
+    /// Limits `[min, max]`, ordering the two endpoints if reversed.
+    #[must_use]
+    pub fn new(min: f64, max: f64) -> Self {
+        Self {
+            min: min.min(max),
+            max: min.max(max),
+        }
+    }
+
+    /// Total stroke `max - min` (mm).
+    #[must_use]
+    pub fn stroke(self) -> f64 {
+        (self.max - self.min).max(0.0)
+    }
+
+    /// `true` when `value` lies within `[min - tol, max + tol]`.
+    #[must_use]
+    pub fn contains(self, value: f64, tol: f64) -> bool {
+        value >= self.min - tol && value <= self.max + tol
+    }
+
+    /// Distance (mm) `value` lies outside `[min, max]`, or `0.0` when inside.
+    #[must_use]
+    pub fn violation(self, value: f64) -> f64 {
+        if value < self.min {
+            self.min - value
+        } else if value > self.max {
+            value - self.max
+        } else {
+            0.0
+        }
+    }
+}
+
 /// Strokes of the slides (mm): `x` radial, `z` along the spindle (ISO 841).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Travel {
@@ -89,6 +136,121 @@ pub struct Travel {
     pub x: f64,
     /// Carriage stroke (mm, along the spindle).
     pub z: f64,
+    /// Machine-coordinate soft limits on X (radial, mm), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_limits: Option<AxisLimits>,
+    /// Machine-coordinate soft limits on Z (axial, mm), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z_limits: Option<AxisLimits>,
+}
+
+impl Travel {
+    /// Travel from known machine-coordinate soft limits on both axes.
+    #[must_use]
+    pub fn from_limits(x_limits: AxisLimits, z_limits: AxisLimits) -> Self {
+        Self {
+            x: x_limits.stroke(),
+            z: z_limits.stroke(),
+            x_limits: Some(x_limits),
+            z_limits: Some(z_limits),
+        }
+    }
+}
+
+/// Radial projection of the turret or toolpost body relative to the active tool's
+/// mount point, in the lathe half-plane `(z, r)` (ISO 841).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TurretEnvelope {
+    /// Closed polygon `(z, r)` (mm) of the turret or toolpost body.
+    pub body: Vec<Zr>,
+    /// Swept clearance radius (mm) needed around the turret axis when indexing.
+    #[serde(default)]
+    pub index_clearance_radius: f64,
+}
+
+/// Spindle motor torque–speed curve: constant torque `max_torque_nm` below
+/// [`Self::base_rpm`], transitioning smoothly along `P = 2π·n·M` to constant rated
+/// power above [`Self::base_rpm`], scaled by mechanical efficiency `η`.
+///
+/// Reference: ISO 80000-4 / DIN 1301 (`P = 2π·n·M / 60 000` with `P` in kW, `n` in rpm,
+/// `M` in N·m).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SpindleEnvelope {
+    /// Base speed (rpm) where rated torque meets rated power.
+    pub base_rpm: f64,
+    /// Peak continuous spindle torque (N·m) below `base_rpm`.
+    pub max_torque_nm: f64,
+    /// Drive-train mechanical efficiency factor in `(0, 1]`.
+    pub efficiency: f64,
+}
+
+impl SpindleEnvelope {
+    /// Builds a spindle envelope from rated motor power (kW), base speed (rpm), and
+    /// drive efficiency `η`.
+    #[must_use]
+    pub fn from_base_rpm(rated_power_kw: f64, base_rpm: f64, efficiency: f64) -> Self {
+        let base = base_rpm.max(1.0);
+        let max_torque_nm =
+            rated_power_kw.max(0.0) * 60_000.0 / (2.0 * std::f64::consts::PI * base);
+        Self {
+            base_rpm: base,
+            max_torque_nm,
+            efficiency: efficiency.clamp(0.0, 1.0),
+        }
+    }
+
+    /// Builds a spindle envelope from rated motor power (kW), peak torque (N·m), and
+    /// drive efficiency `η`.
+    #[must_use]
+    pub fn from_max_torque(rated_power_kw: f64, max_torque_nm: f64, efficiency: f64) -> Self {
+        let torque = max_torque_nm.max(1e-6);
+        let base_rpm = rated_power_kw.max(0.0) * 60_000.0 / (2.0 * std::f64::consts::PI * torque);
+        Self {
+            base_rpm,
+            max_torque_nm: torque,
+            efficiency: efficiency.clamp(0.0, 1.0),
+        }
+    }
+
+    /// Net cutting power (kW) available at `rpm` given `rated_power_kw`.
+    #[must_use]
+    pub fn available_power_kw(&self, rpm: f64, rated_power_kw: f64) -> f64 {
+        if rpm <= 0.0 || !rpm.is_finite() {
+            return 0.0;
+        }
+        let torque_limited_kw = 2.0 * std::f64::consts::PI * rpm * self.max_torque_nm / 60_000.0;
+        torque_limited_kw.min(rated_power_kw.max(0.0)) * self.efficiency.clamp(0.0, 1.0)
+    }
+
+    /// Net spindle torque (N·m) available at `rpm` given `rated_power_kw`.
+    #[must_use]
+    pub fn available_torque_nm(&self, rpm: f64, rated_power_kw: f64) -> f64 {
+        if rpm <= 0.0 || !rpm.is_finite() {
+            return 0.0;
+        }
+        self.available_power_kw(rpm, rated_power_kw) * 60_000.0 / (2.0 * std::f64::consts::PI * rpm)
+    }
+}
+
+/// Axis and trajectory kinematic limits in machine units (`mm/s` and `mm/s²`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MachineDynamics {
+    /// Maximum X-axis slide velocity (`mm/s`, radial).
+    pub x_max_vel_mm_s: f64,
+    /// Maximum Z-axis carriage velocity (`mm/s`).
+    pub z_max_vel_mm_s: f64,
+    /// Maximum coordinated trajectory velocity (`mm/s`).
+    pub traj_max_vel_mm_s: f64,
+    /// Maximum X-axis acceleration (`mm/s²`, radial).
+    pub x_max_accel_mm_s2: f64,
+    /// Maximum Z-axis acceleration (`mm/s²`).
+    pub z_max_accel_mm_s2: f64,
+    /// Optional coordinated trajectory acceleration cap (`mm/s²`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traj_max_accel_mm_s2: Option<f64>,
+    /// Optional spindle ramp rate (`rpm/s`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spindle_accel_rpm_s: Option<f64>,
 }
 
 /// Work-holding chuck.
@@ -146,11 +308,28 @@ pub struct MachineProfile {
     /// How tools are held and changed (a turret unless configured otherwise).
     #[serde(default)]
     pub tool_changer: ToolChanger,
-    /// Slide strokes, when known.
+    /// Slide strokes and optional soft limits, when known.
     #[serde(default)]
     pub travel: Option<Travel>,
     /// Chuck.
     pub chuck: Chuck,
+    /// Maximum permissible speed of the mounted chuck (rpm, DIN 6350 / ISO 3442).
+    /// When set and lower than [`Self::max_rpm`], caps the spindle speed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chuck_max_rpm: Option<f64>,
+    /// Safe tool-change position `(z, x_radial)` in machine coordinates (mm),
+    /// e.g. from LinuxCNC `[EMCIO] TOOL_CHANGE_POSITION`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_change_position: Option<Zr>,
+    /// Turret or toolpost clearance envelope, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turret_envelope: Option<TurretEnvelope>,
+    /// Spindle torque–speed envelope, when known (`None` uses the fixed 80% power fraction).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spindle_envelope: Option<SpindleEnvelope>,
+    /// Axis and trajectory velocity/acceleration limits, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dynamics: Option<MachineDynamics>,
     /// Identifier of the post-processor that writes this machine's G-code.
     pub post: String,
     /// `true` when the machine has flood coolant.
@@ -185,6 +364,11 @@ impl MachineProfile {
                 body: Vec::new(),
                 jaw: Vec::new(),
             },
+            chuck_max_rpm: None,
+            tool_change_position: None,
+            turret_envelope: None,
+            spindle_envelope: None,
+            dynamics: None,
             post: "fanuc".into(),
             coolant: true,
         }
@@ -214,6 +398,11 @@ impl MachineProfile {
                 body: Vec::new(),
                 jaw: Vec::new(),
             },
+            chuck_max_rpm: None,
+            tool_change_position: None,
+            turret_envelope: None,
+            spindle_envelope: None,
+            dynamics: None,
             post: "linuxcnc".into(),
             coolant: false,
         }
@@ -252,7 +441,12 @@ impl MachineProfile {
                 index_axis: IndexAxis::ParallelToZ,
             },
             // 2.70 in × 2.75 in: unverified
-            travel: Some(Travel { x: 68.58, z: 69.85 }),
+            travel: Some(Travel {
+                x: 68.58,
+                z: 69.85,
+                x_limits: None,
+                z_limits: None,
+            }),
             // 2.5 in three-jaw chuck; body Ø66.55 in the model. Grip range: unverified.
             chuck: Chuck {
                 min_grip_diameter: 2.0,
@@ -262,6 +456,11 @@ impl MachineProfile {
                 body: Self::haas_chuck_body(),
                 jaw: Self::haas_chuck_jaw(),
             },
+            chuck_max_rpm: None,
+            tool_change_position: None,
+            turret_envelope: None,
+            spindle_envelope: None,
+            dynamics: None,
             // Haas controls read Fanuc-style ISO 6983 G-code (system A): unverified
             post: "fanuc".into(),
             coolant: false,
@@ -297,7 +496,12 @@ impl MachineProfile {
             tool_change_time: 60.0,
             tool_changer: ToolChanger::Toolpost { positions: 1 },
             // 136 mm cross slide; Z: unverified
-            travel: Some(Travel { x: 136.0, z: 400.0 }),
+            travel: Some(Travel {
+                x: 136.0,
+                z: 400.0,
+                x_limits: None,
+                z_limits: None,
+            }),
             // Sanou 125 mm three-jaw chuck. Grip range: unverified.
             chuck: Chuck {
                 min_grip_diameter: 3.0,
@@ -307,6 +511,11 @@ impl MachineProfile {
                 body: Vec::new(),
                 jaw: Vec::new(),
             },
+            chuck_max_rpm: None,
+            tool_change_position: None,
+            turret_envelope: None,
+            spindle_envelope: None,
+            dynamics: None,
             // run from a PC: LinuxCNC
             post: "linuxcnc".into(),
             coolant: false,
@@ -361,12 +570,42 @@ impl MachineProfile {
         ]
     }
 
+    /// Effective top spindle speed (rpm): the lesser of the spindle's [`Self::max_rpm`]
+    /// and the mounted chuck's [`Self::chuck_max_rpm`] (when set).
+    #[must_use]
+    pub fn effective_max_rpm(&self) -> f64 {
+        self.chuck_max_rpm
+            .map_or(self.max_rpm, |c| self.max_rpm.min(c))
+    }
+
     /// Spindle speed (rpm) for cutting speed `vc` (m/min) at `diameter` (mm), limited to
-    /// the machine's top speed.
+    /// the machine's effective top speed (spindle and chuck).
     #[must_use]
     pub fn rpm_for(&self, vc: f64, diameter: f64) -> f64 {
         let d = diameter.max(0.5);
-        (1000.0 * vc / (std::f64::consts::PI * d)).min(self.max_rpm)
+        (1000.0 * vc / (std::f64::consts::PI * d)).min(self.effective_max_rpm())
+    }
+
+    /// Net cutting power (kW) available at `rpm`. Uses [`Self::spindle_envelope`] when
+    /// configured, or falls back to `0.8 * self.spindle_power_kw`.
+    #[must_use]
+    pub fn available_power_kw(&self, rpm: f64) -> f64 {
+        self.spindle_envelope
+            .map_or(self.spindle_power_kw * 0.8, |e| {
+                e.available_power_kw(rpm, self.spindle_power_kw)
+            })
+    }
+
+    /// Net spindle torque (N·m) available at `rpm` (0 when stopped).
+    #[must_use]
+    pub fn available_torque_nm(&self, rpm: f64) -> f64 {
+        if rpm <= 0.0 || !rpm.is_finite() {
+            return 0.0;
+        }
+        self.spindle_envelope.map_or_else(
+            || (self.spindle_power_kw * 0.8) * 60_000.0 / (2.0 * std::f64::consts::PI * rpm),
+            |e| e.available_torque_nm(rpm, self.spindle_power_kw),
+        )
     }
 }
 
@@ -426,5 +665,67 @@ mod tests {
         let m = MachineProfile::generic_fanuc();
         assert!((m.rpm_for(200.0, 50.0) - 1273.2).abs() < 0.1);
         assert!((m.rpm_for(200.0, 1.0) - m.max_rpm).abs() < 1e-9);
+    }
+
+    // Reference: DIN 6350 / ISO 3442 chuck speed rating caps the spindle speed when
+    // lower than the spindle motor's own limit; closed form for interval containment.
+    #[test]
+    fn chuck_max_rpm_and_axis_limits() {
+        let mut m = MachineProfile::generic_fanuc();
+        assert_eq!(m.effective_max_rpm(), 4000.0);
+        m.chuck_max_rpm = Some(2800.0);
+        assert_eq!(m.effective_max_rpm(), 2800.0);
+        assert!((m.rpm_for(200.0, 1.0) - 2800.0).abs() < 1e-9);
+        // chuck rated higher than the spindle does not raise the spindle's limit
+        m.chuck_max_rpm = Some(6000.0);
+        assert_eq!(m.effective_max_rpm(), 4000.0);
+
+        let lim = AxisLimits::new(-10.0, 50.0);
+        assert_eq!(lim.stroke(), 60.0);
+        assert!(lim.contains(-10.0, 1e-9));
+        assert!(lim.contains(50.0, 1e-9));
+        assert!(!lim.contains(50.01, 1e-6));
+        assert!((lim.violation(52.5) - 2.5).abs() < 1e-12);
+        assert!((lim.violation(-13.0) - 3.0).abs() < 1e-12);
+        assert_eq!(lim.violation(0.0), 0.0);
+
+        let t = Travel::from_limits(AxisLimits::new(-1.0, 10.0), AxisLimits::new(-18.0, 2.0));
+        assert!((t.x - 11.0).abs() < 1e-12);
+        assert!((t.z - 20.0).abs() < 1e-12);
+        assert_eq!(t.x_limits, Some(AxisLimits::new(-1.0, 10.0)));
+        assert_eq!(t.z_limits, Some(AxisLimits::new(-18.0, 2.0)));
+    }
+
+    // Reference: ISO 80000-4 (`P = 2π·n·M`): 1.5 kW at 1440 rpm equals 9.94718 N·m and
+    // 11 kW at 1500 rpm equals 70.02817 N·m; below base RPM power drops linearly at
+    // constant torque, above base RPM power stays constant at rated_power * η.
+    #[test]
+    fn spindle_torque_speed_envelope_follows_power_law() {
+        let e1 = SpindleEnvelope::from_base_rpm(1.5, 1440.0, 0.8);
+        assert!((e1.max_torque_nm - 9.947183943).abs() < 1e-5);
+        let e2 = SpindleEnvelope::from_base_rpm(11.0, 1500.0, 0.85);
+        assert!((e2.max_torque_nm - 70.02817496).abs() < 1e-5);
+        let roundtrip = SpindleEnvelope::from_max_torque(11.0, e2.max_torque_nm, 0.85);
+        assert!((roundtrip.base_rpm - 1500.0).abs() < 1e-9);
+
+        let mut m = MachineProfile::bench_linuxcnc();
+        m.spindle_power_kw = 1.5;
+        m.spindle_envelope = Some(e1);
+        assert_eq!(m.available_power_kw(0.0), 0.0);
+        // Half of base RPM -> half of net rated power (0.5 * 1.5 * 0.8 = 0.6 kW), full net torque.
+        assert!((m.available_power_kw(720.0) - 0.6).abs() < 1e-9);
+        assert!((m.available_torque_nm(720.0) - e1.max_torque_nm * 0.8).abs() < 1e-9);
+        // Above base RPM -> constant net power (1.5 * 0.8 = 1.2 kW) and inversely falling torque.
+        assert!((m.available_power_kw(2880.0) - 1.2).abs() < 1e-9);
+        assert!((m.available_torque_nm(2880.0) - 0.5 * e1.max_torque_nm * 0.8).abs() < 1e-9);
+
+        // JSON backwards compatibility: profile missing spindle_envelope and dynamics decodes cleanly.
+        let mut json = serde_json::to_value(&m).unwrap();
+        let obj = json.as_object_mut().unwrap();
+        obj.remove("spindle_envelope");
+        obj.remove("dynamics");
+        let decoded: MachineProfile = serde_json::from_value(json).unwrap();
+        assert_eq!(decoded.spindle_envelope, None);
+        assert_eq!(decoded.dynamics, None);
     }
 }

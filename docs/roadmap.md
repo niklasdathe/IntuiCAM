@@ -45,8 +45,25 @@ Changed:
 - **Physics, optimisation and telemetry wait for measurements.** A cutting-force or
   deflection model that has never met a measured value is an opinion. They follow the
   first measured jobs, not precede them.
-- **Product split** (IntuiCNC, IntuiTwin, ...) is not decided here; the crates are
-  kept so that it stays possible.
+- **Four-repository ecosystem split**:
+  - **IntuiCAM** (`MIT OR Apache-2.0`, pure Rust): host-independent CAM core, 2D/3D
+    simulation, G-code post and readback; kept free of heavy non-Rust simulator
+    baggage (only minimal text `.ini`/headless fixtures or CI-fetched external oracles —
+    no Vismach models, large machine meshes, or Docker images inside `IntuiCAM`).
+  - **IntuiGUI** (to be rewritten in Rust): shares the 3D machine viewport and kinematic
+    crates with `IntuiCAM` and talks to LinuxCNC strictly over a thin local IPC/HAL
+    bridge, keeping both `IntuiCAM` and `IntuiGUI` cleanly decoupled from LinuxCNC's GPL
+    runtime.
+  - **Standalone virtual LinuxCNC repo** (e.g. `linuxcnc-lathe-sim`, community-usable):
+    owns the full interactive virtual lathes (`ModuLathe v2` + 6-station desktop turret
+    lathe), modular HAL simulation (spindle encoder, tool changer, simulated `G38.x`
+    probe), Vismach 3D models (MIT-attributed `ModuLathe v2`; clean original/parametric
+    desktop turret lathe without redistributing proprietary Haas STEP files), and
+    standard LinuxCNC `#INCLUDE` configs for stock `AXIS`, `QtDragon`, `Gmoccapy`, and
+    headless CI — compatible with standard published LinuxCNC setups.
+  - **IntuiDATHE** (`https://github.com/niklasdathe/IntuiDATHE`): umbrella repo
+    composing `IntuiCAM`, `IntuiGUI`, and the standalone virtual LinuxCNC repo as
+    submodules for end-to-end CAM → GUI → LinuxCNC testing.
 
 ## Order of work, each with its reference
 
@@ -109,8 +126,12 @@ check. Not before phases 1–2 are verified on a real lathe.
 | 1 Release gate | done |
 | 2 Program readback | done: `intuicam-nc` reads every program back and simulates it; 6000 mutated programs, none accepted that LinuxCNC refuses, every one both accept moving alike |
 | 3 Tool assemblies with holders | in progress: holder codes per ISO 5608:2012 Tables 3, 5, 6; holder bodies (ISO 5610 symbols) from the code, or measured (Paulimot set, on the seller's photo); their convex parts swept in the simulation and in the readback against the standing material, and every sweep against the chuck; both critical. All nine Paulimot tools measured on the photo as straight-edged plan views with steps (parting, threading and boring bars included), with ISO 1832 insert outlines placed by the ISO 5608 κr. The planner keeps the holder off the part and off the material standing behind the tool (its shadow at the holder's trailing clearance), and enters pockets behind a collar on a ramp; what the roughing holder cannot reach there, the finishing tool roughs first (rest roughing), so the finishing cut stays at the allowance. Open: drills with their holders, adapters and stations; back turning of holder-shadowed pockets with a left-hand tool |
-| 4 Machine limits | started: tool changer (turret by default; toolpost changed by hand; gang plate), bar size against the machine and chuck, each tool's moves against the slide strokes |
-| 5–8 | planned |
+| 4 Machine limits | done for travel, soft limits, `G54` work-zero window, tool-change position, chuck max RPM (`DIN 6350` / `ISO 3442`), and LinuxCNC `.ini` / `.tbl` import (`intuicam-tooling::linuxcnc`, `intuicam-nc::limits`, CLI `--machine-ini`): verified differentially against LinuxCNC `bin/inivar` (upstream `configs/sim/axis/lathe.ini` and `sim/linuxcnc/*.ini`) and live headless `uspace` virtual lathe simulation across all four built-in machines (`bench-linuxcnc`, `modulathe-v2`, `haas-desktop-lathe`, `generic-fanuc`) plus pass/fail soft-limit oracle cases (3D turret/chuck envelopes remain in step 3 / phase 2) |
+| 5–7 | planned |
+| 8 Dimensional verification | done (`intuicam-cam::dimension`, `Job::dimensions`): exact 2D scan-line measurement of remaining material vs ISO 286-1/2 fits, ISO 2768-1 general tolerances, and ISO 14253-1:2017 decision zones (conformance, indeterminate, non-conformance) |
+| Phase 2: Spindle torque–speed envelope | done (`SpindleEnvelope`, `MachineProfile::available_power_kw`, `cutting::recommend`): constant torque below base RPM and constant power above via `P = 2π·n·M` (ISO 80000-4) |
+| Phase 2: Dynamic cycle time | done (`MachineDynamics`, `LinuxCncIni::axis_dynamics_mm`, `intuicam-nc::timing`): trapezoidal/triangular acceleration limits, circular centripetal cap `√(a·R)`, exact `G96` CSS integral, and spindle ramp; verified differentially against live LinuxCNC `motmod` (1–20 ms agreement across triangular, trapezoidal+arc, and CSS facing cases) |
+| Phase 2: Probing (`G38.2`–`G38.5`) | done (`intuicam-nc::probe`: `ProbeKind`, `ProbeSurface`/`ProbeWorld`, `ProbeState`, `simulate_probe`, `WorkpieceZProbe`, `WorkpieceOdProbe`, `ToolSetterProbe`, `evaluate_repeatability`): RS274NGC `G38.2`–`G38.5` contact/loss-of-contact/already-in-state semantics, `#5061`/`#5063`/`#5070` parameter updates in active `G54`/tool offsets (`G7` radial `#5061`), stopping overtravel safety check, and ISO 230-10:2022 `2·s` repeatability; verified differentially against live headless LinuxCNC `uspace` + HAL `comp` probe input across all `G38.2`–`G38.5` outcome combinations |
 
 ## Backlog (the next session starts here)
 
