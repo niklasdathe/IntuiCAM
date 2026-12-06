@@ -119,7 +119,9 @@ pub fn tool_outline(tool: &Tool) -> Option<Vec<Zr>> {
             max_depth,
             ..
         } => blade_outline(*width, *corner_radius, max_depth + 5.0),
-        ToolKind::Parting { width, max_depth } => blade_outline(*width, 0.1, max_depth + 5.0),
+        ToolKind::Parting {
+            width, max_depth, ..
+        } => blade_outline(*width, 0.1, max_depth + 5.0),
         ToolKind::Drill {
             diameter,
             point_angle_deg,

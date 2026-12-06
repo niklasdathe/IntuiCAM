@@ -7,11 +7,11 @@
 //! part mesh ──analyze──▶ PartAnalysis ──edges──▶ finished profile ──plan──▶ Plan ──post──▶ Program (G-code)
 //! ```
 //!
-//! The `edges` step applies the chamfers asked for and the ISO 13715 edge break
-//! ([`intuicam_analysis::edges`]) to the analysed profile; the planner plans that.
-//!
 //! lazily, and keeps each stage until something it depends on changes: a new roughness
 //! target re-plans without re-analysing, a new dialect re-posts without re-planning.
+//!
+//! The `edges` step applies the chamfers asked for and the ISO 13715 edge break
+//! ([`intuicam_analysis::edges`]) to the analysed profile; the planner plans that.
 //!
 //! [`Project`] is what is saved: the settings and the part, as JSON. No I/O happens
 //! here; front ends read and write the bytes.
@@ -20,8 +20,11 @@ pub use intuicam_analysis::edges::{ChamferRequest, EdgeFinish, FinishedProfile};
 use intuicam_analysis::{
     analyze, finish_edges, recognize_features, AnalysisError, AnalysisOptions, PartAnalysis,
 };
-use intuicam_cam::{plan, Finding, Plan, PlanError, PlanRequest};
-pub use intuicam_cam::{FitRequest, ThreadRequest};
+use intuicam_cam::{plan, verify_plan_dimensions, Finding, Plan, PlanError, PlanRequest};
+pub use intuicam_cam::{
+    Decision, DimensionCheck, DimensionKind, DimensionOptions, DimensionalReport, FitRequest,
+    ThreadRequest, ToleranceSource, ToleranceZone,
+};
 use intuicam_geom::mesh::TriMesh;
 pub use intuicam_nc::CheckReport;
 use intuicam_nc::ToolTableEntry;
@@ -188,7 +191,22 @@ pub fn read_back(
             orientation: t.orientation,
         })
         .collect();
-    intuicam_nc::check(plan, &program.text, dialect, machine, &table, deviation)
+    let mut report = intuicam_nc::check(plan, &program.text, dialect, machine, &table, deviation);
+    if let Ok(nc) = intuicam_nc::read(&program.text, dialect) {
+        let limits = intuicam_nc::check_limits(&nc, machine, None);
+        for f in limits.findings {
+            // Avoid duplicating a stroke finding already emitted by `intuicam_nc::check`.
+            let dup_stroke = f.message.contains("the slide strokes")
+                && report
+                    .findings
+                    .iter()
+                    .any(|g| g.message.contains("the slide strokes"));
+            if !dup_stroke && !report.findings.contains(&f) {
+                report.findings.push(f);
+            }
+        }
+    }
+    report
 }
 
 /// One line on what the edge finish did, for the plan's findings and the program's
@@ -436,6 +454,34 @@ impl Job {
     /// Those of [`Job::program`].
     pub fn readback(&mut self) -> Result<&CheckReport, JobError> {
         self.posted().map(|p| &p.readback)
+    }
+
+    /// Checks every smooth diameter, groove, shoulder position, and overall length on the
+    /// simulated finished part against ISO 286 / ISO 2768 limits using ISO 14253-1
+    /// decision rules ([`verify_plan_dimensions`]).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Job::plan`].
+    pub fn dimensions(&mut self, options: DimensionOptions) -> Result<DimensionalReport, JobError> {
+        self.plan()?;
+        let a = self
+            .analysis
+            .as_ref()
+            .and_then(|c| c.value.as_ref().ok())
+            .expect("analysed above");
+        let p = self
+            .plan
+            .as_ref()
+            .and_then(|c| c.value.as_ref().ok())
+            .expect("planned above");
+        Ok(verify_plan_dimensions(
+            p,
+            &a.features,
+            &self.settings.fits,
+            self.settings.quality,
+            options,
+        ))
     }
 
     fn posted(&mut self) -> Result<&Posted, JobError> {

@@ -28,6 +28,8 @@ cargo run --release -p intuicam-app
 cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step -o part.nc
 cargo run --release -p intuicam-cli -- plan part.step --machine bench-linuxcnc --ra 0.8 \
     -o part.ngc --tool-table tool.tbl
+cargo run --release -p intuicam-cli -- plan part.step \
+    --machine-ini sim/linuxcnc/bench-linuxcnc.ini -o part.ngc --tool-table tool.tbl
 cargo run --release -p intuicam-cli -- plan part.step --thread M20x1.5 -o part.nc
 cargo run --release -p intuicam-cli -- plan assets/models/threaded_sleeve.step \
     --thread M24x1.5-6H -o sleeve.nc
@@ -127,6 +129,23 @@ system, with the outside reference each step is verified against.
 says which tables are still **unverified**. [`docs/standards.md`](docs/standards.md)
 maps the standards that IntuiCAM follows: ISO 841 axes, ISO 3002-1 tool angles,
 ISO 13399 symbols, ISO 6983 G-code, ISO 14649 features and others.
+
+## Ecosystem
+
+IntuiCAM is part of a four-repository modular architecture:
+
+- **IntuiCAM** (this repo, `MIT OR Apache-2.0`, pure Rust): host-independent CAM core,
+  2D/3D turning simulation, G-code post and readback; free of heavy non-Rust simulator
+  baggage.
+- **IntuiGUI** (being rewritten in Rust): shares IntuiCAM's 3D viewport and kinematic
+  crates and connects to LinuxCNC strictly over a thin local IPC/HAL bridge.
+- **Standalone virtual LinuxCNC repo** (community-usable): owns the full virtual
+  ModuLathe v2 and 6-station desktop turret lathe machines, modular HAL simulation,
+  Vismach 3D models, standard `AXIS`/`QtDragon`/`Gmoccapy` configs, and headless CI
+  runners compatible with standard LinuxCNC setups.
+- **[IntuiDATHE](https://github.com/niklasdathe/IntuiDATHE)**: umbrella repository
+  composing IntuiCAM, IntuiGUI, and the standalone virtual LinuxCNC repo as submodules
+  for end-to-end CAM → GUI → LinuxCNC integration and testing.
 
 ## Licence
 
