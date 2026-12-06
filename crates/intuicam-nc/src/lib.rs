@@ -21,7 +21,8 @@ pub mod timing;
 
 pub use check::{check, CheckReport, ToolTableEntry};
 pub use limits::{
-    arc_bounds, check_limits, tool_envelopes, LimitsReport, MachineSetup, ToolEnvelope, ToolOffset,
+    arc_bounds, check_limits, check_program_3d_clearance, tool_envelopes, LimitsReport,
+    MachineSetup, ToolEnvelope, ToolOffset,
 };
 pub use probe::{
     evaluate_repeatability, simulate_probe, ProbeError, ProbeKind, ProbePerformance, ProbeState,

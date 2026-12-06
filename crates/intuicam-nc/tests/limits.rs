@@ -281,3 +281,90 @@ M2
         report.findings
     );
 }
+
+#[test]
+fn nc_program_3d_turret_index_and_clearance_checks() {
+    use intuicam_geom::{mesh::cylinder, DVec3};
+    use intuicam_nc::check_program_3d_clearance;
+    use intuicam_tooling::MachineAssembly;
+
+    let mut haas = MachineAssembly::from_profile(&MachineProfile::haas_desktop_lathe(), 8.0, None);
+    // Station 1 OD turning tool (at 0 rad), Station 2 long boring bar (at PI rad).
+    haas.add_station_tool_box(
+        1,
+        0.0,
+        DVec3::new(-haas.turret_pivot_local.x, -4.0, -4.0),
+        DVec3::new(-49.8, 4.0, 4.0),
+    );
+    haas.add_station_tool_box(
+        2,
+        std::f64::consts::PI,
+        DVec3::new(-95.0, -3.0, -3.0),
+        DVec3::new(-49.8, 3.0, 3.0),
+    );
+
+    let workpiece = cylinder(0.0, 40.0, 10.0, 32);
+    let setup = MachineSetup {
+        work_zero: Zr::new(0.0, 0.0),
+        tool_offsets: vec![],
+    };
+
+    // 1. Unsafe index: T1 cuts down to X30 (r = 15 mm) and switches to T2 without retracting X.
+    // Pivot X = 15 + 65 = 80 mm -> swinging 95 mm bar sweeps to X = -15 mm < workpiece R = 10 mm!
+    let unsafe_gcode = "\
+G21 G18 G90 G7 G95
+T1 M6
+G97 S1200 M3
+G0 X30.0 Z25.0
+G1 Z10.0 F0.1
+T2 M6
+G0 X110.0 Z25.0
+M5
+M2
+";
+    let unsafe_nc = read(unsafe_gcode, Dialect::LinuxCnc).unwrap();
+    let unsafe_findings =
+        check_program_3d_clearance(&unsafe_nc, &haas, &setup, Some(&workpiece), 2.0, 36);
+    assert!(
+        unsafe_findings
+            .iter()
+            .any(|f| f.is_critical() && f.contains("unsafe turret index T1 -> T2")),
+        "{unsafe_findings:?}"
+    );
+
+    // 2. Safe retract before index: retracts to X110 (r = 55 mm -> pivot 120 mm, min gap 15 mm).
+    let safe_gcode = "\
+G21 G18 G90 G7 G95
+T1 M6
+G97 S1200 M3
+G0 X110.0 Z25.0
+G0 X30.0 Z25.0
+G1 Z10.0 F0.1
+G0 X110.0 Z25.0
+T2 M6
+G0 X110.0 Z25.0
+M5
+M2
+";
+    let safe_nc = read(safe_gcode, Dialect::LinuxCnc).unwrap();
+    let safe_findings =
+        check_program_3d_clearance(&safe_nc, &haas, &setup, Some(&workpiece), 2.0, 36);
+    assert!(safe_findings.is_empty(), "{safe_findings:?}");
+
+    // 3. Rapid move straight into the 3-jaw chuck jaws (Z = -2.0, X = 24.0 diam / r = 12.0 mm).
+    let jaw_crash_gcode = "\
+G21 G18 G90 G7 G95
+T1 M6
+G0 X24.0 Z-2.0
+M2
+";
+    let jaw_nc = read(jaw_crash_gcode, Dialect::LinuxCnc).unwrap();
+    let jaw_findings =
+        check_program_3d_clearance(&jaw_nc, &haas, &setup, Some(&workpiece), 1.0, 24);
+    assert!(
+        jaw_findings
+            .iter()
+            .any(|f| f.is_critical() && f.contains("chuck jaw")),
+        "{jaw_findings:?}"
+    );
+}
