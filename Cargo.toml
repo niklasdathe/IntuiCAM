@@ -1,7 +1,16 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
-default-members = ["crates/*"]
+default-members = [
+    "crates/intuicam-geom",
+    "crates/intuicam-tooling",
+    "crates/intuicam-analysis",
+    "crates/intuicam-cam",
+    "crates/intuicam-nc",
+    "crates/intuicam-post",
+    "crates/intuicam-project",
+    "crates/intuicam-plugin",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -53,10 +62,35 @@ wasm-bindgen = "0.2"
 
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
 
-# The B-rep kernel is numerically heavy: keep dependencies optimised even in debug builds.
+# Keep third-party dependencies optimised (fast 2D booleans in geo/i_overlay, fast
+# STEP parsing and tessellation in solidcore-step/tess) while stripping debuginfo so
+# rlibs stay compact and linking is fast.
 [profile.dev.package."*"]
 opt-level = 2
+debug = 0
+
+# The largest solidcore crates (~1.55M LOC combined) dominate cold compile time
+# (>20 min) and RAM (>6 GB) when optimised; solidcore-blend and solidcore-offset are
+# unused by IntuiCAM, and solidcore-ops is a thin dispatch wrapper. Keeping these five
+# at opt-level = 0 cuts cold builds to ~5 min and keeps RAM low while solidcore-step,
+# solidcore-tess, solidcore-record, and geo/i_overlay stay optimised.
+[profile.dev.package.solidcore-kernel]
+opt-level = 0
+debug = 0
+[profile.dev.package.solidcore-blend]
+opt-level = 0
+debug = 0
+[profile.dev.package.solidcore-offset]
+opt-level = 0
+debug = 0
+[profile.dev.package.solidcore-ops]
+opt-level = 0
+debug = 0
+[profile.dev.package.solidcore-sweep]
+opt-level = 0
+debug = 0
 
 [profile.release]
 opt-level = 3

@@ -12,6 +12,9 @@
 //!   certified simulator here), only round trips are tested; Fanuc readback is
 //!   **unverified** against a real control.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+
 use intuicam_analysis::{analyze, AnalysisOptions};
 use intuicam_cam::samples::{collar_shaft_mesh, threaded_sleeve_mesh};
 use intuicam_cam::{plan, Plan, PlanRequest, Severity, ThreadRequest};
@@ -106,6 +109,7 @@ fn variants() -> Vec<(intuicam_post::Dialect, PostOptions)> {
 #[test]
 fn clean_programs_read_back_clean() {
     // ModuLathe v2: a toolpost changed by hand, every tool change stops (M05, M00)
+    let mut pairs = Vec::new();
     for machine in [
         MachineProfile::bench_linuxcnc(),
         MachineProfile::generic_fanuc(),
@@ -117,13 +121,34 @@ fn clean_programs_read_back_clean() {
                 "{:?}",
                 p.warnings
             );
-            for (d, opts) in variants() {
-                let prog = post(&p, &machine, d, &opts);
+            pairs.push((machine.clone(), p));
+        }
+    }
+    let vars = variants();
+    let mut tasks = Vec::with_capacity(pairs.len() * vars.len());
+    for pair_idx in 0..pairs.len() {
+        for (d, opts) in &vars {
+            tasks.push((pair_idx, *d, opts.clone()));
+        }
+    }
+    let workers = thread::available_parallelism()
+        .map_or(2, usize::from)
+        .min(tasks.len());
+    let next = AtomicUsize::new(0);
+    thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                let idx = next.fetch_add(1, Ordering::Relaxed);
+                let Some((pair_idx, d, opts)) = tasks.get(idx) else {
+                    break;
+                };
+                let (machine, p) = &pairs[*pair_idx];
+                let prog = post(p, machine, *d, opts);
                 let r = check(
-                    &p,
+                    p,
                     &prog.text,
-                    dialect(d),
-                    &machine,
+                    dialect(*d),
+                    machine,
                     &table(&prog),
                     opts.deviation(),
                 );
@@ -137,9 +162,9 @@ fn clean_programs_read_back_clean() {
                     p.verification.leftover_area
                 );
                 assert!(r.motions > 50);
-            }
+            });
         }
-    }
+    });
 }
 
 /// The program with line `i` (0-based, of the whole text) replaced.
@@ -373,8 +398,8 @@ fn the_reader_survives_garbage() {
     let base = prog.text.as_bytes().to_vec();
     let mut rng = Lcg(0x9e37_79b9_7f4a_7c15);
     let alphabet = b"GXZIKFSTMNDPQRJHEL0123456789.-+ ()%;\n\rY/";
-    let mut accepted = 0;
-    for k in 0..3000 {
+    let mut samples = Vec::with_capacity(3000);
+    for _ in 0..3000 {
         let mut bytes = base.clone();
         let edits = 1 + rng.below(4);
         for _ in 0..edits {
@@ -388,25 +413,37 @@ fn the_reader_survives_garbage() {
                 _ => bytes[i] = (rng.next() & 0xff) as u8,
             }
         }
-        let text = String::from_utf8_lossy(&bytes);
-        for d in [Dialect::LinuxCnc, Dialect::Fanuc] {
-            if let Ok(prog) = read(&text, d) {
-                accepted += 1;
-                for m in &prog.motions {
-                    assert!(m.to.z.is_finite() && m.to.r.is_finite(), "{k}");
-                }
-            }
-        }
-        // the whole check must not panic either
-        let _ = check(
-            &p,
-            &text,
-            Dialect::LinuxCnc,
-            &machine,
-            &table(&prog),
-            PostOptions::default().deviation(),
-        );
+        samples.push(bytes);
     }
+    let tbl = table(&prog);
+    let dev = PostOptions::default().deviation();
+    let accepted = AtomicUsize::new(0);
+    let next = AtomicUsize::new(0);
+    let workers = thread::available_parallelism()
+        .map_or(2, usize::from)
+        .min(samples.len());
+    thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                let k = next.fetch_add(1, Ordering::Relaxed);
+                let Some(bytes) = samples.get(k) else {
+                    break;
+                };
+                let text = String::from_utf8_lossy(bytes);
+                for d in [Dialect::LinuxCnc, Dialect::Fanuc] {
+                    if let Ok(prog) = read(&text, d) {
+                        accepted.fetch_add(1, Ordering::Relaxed);
+                        for m in &prog.motions {
+                            assert!(m.to.z.is_finite() && m.to.r.is_finite(), "{k}");
+                        }
+                    }
+                }
+                // the whole check must not panic either
+                let _ = check(&p, &text, Dialect::LinuxCnc, &machine, &tbl, dev);
+            });
+        }
+    });
+    let accepted = accepted.load(Ordering::Relaxed);
     // most single edits land in comments or digits and leave a valid program
     assert!(accepted > 100, "{accepted}");
 }
