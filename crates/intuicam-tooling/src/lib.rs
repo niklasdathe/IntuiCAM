@@ -16,6 +16,7 @@
 
 pub mod assembly;
 pub mod cutting;
+pub mod drill_holder;
 pub mod fits;
 pub mod holder;
 pub mod iso;
@@ -33,6 +34,10 @@ pub use assembly::{
     MachinePose, TailstockConfig, TurretStation3d,
 };
 pub use cutting::{recommend, CuttingData, CuttingRequest, OperationClass, Quality};
+pub use drill_holder::{
+    AdapterKind, AxialSegment, DrillHolder, DrillHolderKind, ErColletSize, ErColletSpec, ErNutType,
+    MorseTaper, MorseTaperSpec, StationMountKind,
+};
 pub use fits::ToleranceClass;
 pub use holder::HolderBody;
 pub use library::ToolLibrary;

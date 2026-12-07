@@ -127,7 +127,7 @@ check. Not before phases 1–2 are verified on a real lathe.
 |------|--------|
 | 1 Release gate | done |
 | 2 Program readback | done: `intuicam-nc` reads every program back and simulates it; 6000 mutated programs, none accepted that LinuxCNC refuses, every one both accept moving alike |
-| 3 Tool assemblies with holders | in progress: holder codes per ISO 5608:2012 Tables 3, 5, 6; holder bodies (ISO 5610 symbols) from the code, or measured (Paulimot set, on the seller's photo); their convex parts swept in the simulation and in the readback against the standing material, and every sweep against the chuck; both critical. All nine Paulimot tools measured on the photo as straight-edged plan views with steps (parting, threading and boring bars included), with ISO 1832 insert outlines placed by the ISO 5608 κr. The planner keeps the holder off the part and off the material standing behind the tool (its shadow at the holder's trailing clearance), and enters pockets behind a collar on a ramp; what the roughing holder cannot reach there, the finishing tool roughs first (rest roughing), so the finishing cut stays at the allowance. Open: drills with their holders, adapters and stations; back turning of holder-shadowed pockets with a left-hand tool |
+| 3 Tool assemblies with holders | in progress: holder codes per ISO 5608:2012 Tables 3, 5, 6; holder bodies (ISO 5610 symbols) from the code, or measured (Paulimot set, on the seller's photo); drills with their holders (DIN 228-1 / ISO 296 MT0–MT6 chucks & arbors, ISO 15488 / DIN 6499 ER11–ER40 collet holders, turret sleeves & toolpost blocks, `intuicam-tooling::drill_holder`); their convex parts swept in the simulation and in the readback against the standing material, and every sweep against the chuck; both critical. All nine Paulimot tools measured on the photo as straight-edged plan views with steps (parting, threading and boring bars included), with ISO 1832 insert outlines placed by the ISO 5608 κr. The planner keeps the holder off the part and off the material standing behind the tool (its shadow at the holder's trailing clearance), and enters pockets behind a collar on a ramp; what the roughing holder cannot reach there, the finishing tool roughs first (rest roughing), so the finishing cut stays at the allowance. Open: back turning of holder-shadowed pockets with a left-hand tool |
 | 4 Machine limits | done for travel, soft limits, `G54` work-zero window, tool-change position, chuck max RPM (`DIN 6350` / `ISO 3442`), LinuxCNC `.ini` / `.tbl` import (`intuicam-tooling::linuxcnc`, `intuicam-nc::limits`, CLI `--machine-ini` with `#INCLUDE` resolution), and 3D turret-index swing / chuck / tailstock clearance (`intuicam-nc::check_program_3d_clearance`): verified differentially against LinuxCNC `bin/inivar`, live headless `uspace` simulation, and independent 3D distance oracles |
 | 5–7 | planned (`#6` B-rep analytic interrogation done in `intuicam-io::step::AnalyticFace`) |
 | 8 Dimensional verification | done (`intuicam-cam::dimension`, `Job::dimensions`): exact 2D scan-line measurement of remaining material vs ISO 286-1/2 fits, ISO 2768-1 general tolerances, and ISO 14253-1:2017 decision zones (conformance, indeterminate, non-conformance) |
@@ -150,10 +150,12 @@ In order; each item names its reference, as in the phase tables above.
    (`intuicam-analysis::edges`). Verified by closed-form areas and Pappus volumes and
    on the collar shaft's drawing (including fit checks on chamfered and edge-broken
    threaded cylinders).
-3. **Drills with their holders** (Paulimot drills in an MK2 chuck, ER collet holder
-   in the tool post): radial projection of a body of revolution about the drill axis
-   on the spindle axis is its half section. Reference: DIN 228 (Morse taper), ISO
-   15488 (ER collets).
+3. ~~Drills with their holders~~ (Paulimot drills in an MK2 chuck, ER collet holder
+   in the tool post and turret): done. `DrillHolder`, `MorseTaper` (DIN 228-1),
+   `ErColletSize` (ISO 15488), `AdapterKind`, and `StationMountKind` in
+   `intuicam-tooling::drill_holder`; swept in drilling `ConfigSpace`, `verify_with`,
+   `intuicam-nc::check`, and the 2D lathe view; verified against DIN 228-1, ISO 15488,
+   and a dense 3D surface-sampling oracle.
 4. **Machines**: the Haas drum turret's geometry from its STEP model (offline, the
    model is not in the repository); the ModuLathe v2 chuck jaws from its FreeCAD
    assembly; chucks as STEP models with realistic clamping and the shortest bar per

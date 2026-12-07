@@ -300,6 +300,31 @@ fn bore_is_plain(profile: &TurnProfile) -> bool {
     walls.windows(2).all(|w| (w[0] - w[1]).abs() < MODEL_TOL)
 }
 
+/// `true` when the bore is a single cylindrical wall `r_bore`, optionally preceded by a
+/// single front-face lead-in chamfer or ISO 13715 edge break at the bore mouth.
+fn bore_is_plain_with_mouth_chamfer(profile: &TurnProfile, r_bore: f64) -> bool {
+    let walls: Vec<Zr> = profile
+        .inner
+        .iter()
+        .copied()
+        .filter(|p| p.r > 1e-6)
+        .collect();
+    if walls.is_empty() {
+        return false;
+    }
+    let body = if walls.len() >= 2
+        && walls[0].z.abs() < MODEL_TOL
+        && walls[0].r > r_bore + MODEL_TOL
+        && (walls[1].r - r_bore).abs() < MODEL_TOL
+        && walls[1].z.abs() <= (walls[0].r - r_bore) * 2.0 + 0.5
+    {
+        &walls[1..]
+    } else {
+        &walls[..]
+    };
+    !body.is_empty() && body.iter().all(|p| (p.r - r_bore).abs() < MODEL_TOL)
+}
+
 /// How closely sizes read from a model agree with what they stand for (mm): a mesh, or
 /// an axis fitted to one, puts a 5 mm radius anywhere within a few µm of 5.
 const MODEL_TOL: f64 = 1e-3;
@@ -611,6 +636,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     // 2. drilling, and the boring bars that fit the drilled hole (or pre-bored tube ID)
     let internal = turning_tools(req.tools, true);
     let mut bore_from: Option<f64> = None; // starting bore radius for rough/finish boring
+    let mut bore_z_limit: Option<f64> = None; // axial limit when pilot drill stops short
     if let Some(r_bore) = min_bore_radius(req.profile) {
         let tube_r = wp.stock_inner_radius;
         let tube_admits_bar =
@@ -642,21 +668,46 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 .collect();
             drills.sort_by(|a, b| b.1.total_cmp(&a.1));
             // a drill of the bore's own diameter finishes a plain hole; otherwise the
-            // largest drill that leaves at least 0.5 mm a side and admits a boring bar
-            let exact = drills
+            // largest drill that leaves at least 0.5 mm a side and admits a boring bar;
+            // if no boring bar fits, accept a plain bore with a front mouth chamfer/edge break
+            let exact_plain = drills
                 .iter()
                 .find(|(_, d)| plain && (d - 2.0 * r_bore).abs() <= tol);
             let for_boring = drills.iter().find(|(_, d)| {
                 *d <= 2.0 * r_bore - 1.0 + MODEL_TOL
                     && internal.iter().any(|b| b.min_bore <= *d + 1e-9)
             });
-            if let Some(&(tool, d)) = exact.or(for_boring) {
+            let exact_chamfered = drills.iter().find(|(_, d)| {
+                bore_is_plain_with_mouth_chamfer(req.profile, r_bore)
+                    && (d - 2.0 * r_bore).abs() <= tol
+            });
+            let is_exact =
+                exact_plain.is_some() || (for_boring.is_none() && exact_chamfered.is_some());
+            if let Some(&(tool, d)) = exact_plain.or(for_boring).or(exact_chamfered) {
                 let ToolKind::Drill {
-                    point_angle_deg, ..
+                    point_angle_deg,
+                    flute_length,
+                    ref holder,
+                    ..
                 } = tool.kind
                 else {
                     unreachable!()
                 };
+                if let Some(dh) = holder {
+                    if !dh.can_clamp(d) {
+                        let range = dh
+                            .clamping_range()
+                            .map(|(lo, hi)| format!(" (holds Ø{lo:.1}–Ø{hi:.1} mm)"))
+                            .unwrap_or_default();
+                        warnings.push(Finding::critical(format!(
+                            "{}: drill Ø{d:.1} mm does not fit its holder{range}",
+                            tool.name
+                        )));
+                    }
+                }
+                let stickout = holder
+                    .as_ref()
+                    .map_or(flute_length, |h| h.effective_stickout(flute_length));
                 let cone = d / 2.0 / (point_angle_deg.to_radians() / 2.0).tan();
                 let target = if req.profile.through_bore {
                     -wp.length - cone - 1.0
@@ -664,17 +715,32 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                     f64::NEG_INFINITY
                 };
                 let k = tool_outline(tool).expect("drill outline");
-                let cs = if exact.is_some() {
-                    let ToolKind::Drill { flute_length, .. } = tool.kind else {
-                        unreachable!()
-                    };
+                let fit_outline = if is_exact {
                     let fit = d.min(2.0 * r_bore) - 2e-6;
-                    ConfigSpace::new(
-                        &wp.protected_for_drilling(),
-                        &crate::shape::drill_outline(fit, point_angle_deg, flute_length),
-                    )
+                    crate::shape::drill_outline(fit, point_angle_deg, stickout)
                 } else {
-                    ConfigSpace::new(&wp.protected_for_drilling(), &k)
+                    k.clone()
+                };
+                let cs_drill_only = ConfigSpace::new(&wp.protected_for_drilling(), &fit_outline);
+                let holder_parts = tool.holder_parts();
+                let cs = if holder_parts.is_empty() {
+                    cs_drill_only.clone()
+                } else {
+                    let bar_standing =
+                        wp.stock()
+                            .intersection(&MultiPolygon(vec![crate::config::rect(
+                                wp.stock_back() - 1.0,
+                                0.0,
+                                0.0,
+                                wp.stock_radius + 1.0,
+                            )]));
+                    let holder_obstacle = wp.protected_for_drilling().union(&bar_standing);
+                    ConfigSpace::with_holder_obstacle(
+                        &wp.protected_for_drilling(),
+                        &holder_obstacle,
+                        &fit_outline,
+                        &holder_parts,
+                    )
                 };
                 let depth_hint = if req.profile.through_bore {
                     wp.length + cone
@@ -691,6 +757,45 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 let c = data(OperationClass::Drilling, tool, d);
                 let rpm = req.machine.rpm_for(c.cutting_speed, d);
                 let path = ops::drill(&cs, 0.0, wp.chuck_face, target, peck, c.feed_per_rev);
+                let mut drill_cleared_any = true;
+                if !holder_parts.is_empty() {
+                    let min_cut_z = |p: &Toolpath| {
+                        p.moves
+                            .iter()
+                            .filter(|m| m.kind.cuts())
+                            .map(|m| m.to.z)
+                            .reduce(f64::min)
+                    };
+                    let drill_only_path = ops::drill(
+                        &cs_drill_only,
+                        0.0,
+                        wp.chuck_face,
+                        target,
+                        peck,
+                        c.feed_per_rev,
+                    );
+                    match (min_cut_z(&drill_only_path), min_cut_z(&path)) {
+                        (Some(z_full), Some(z_actual)) if z_actual > z_full + 0.05 => {
+                            if !is_exact {
+                                bore_z_limit = Some((z_actual + cone).min(0.0));
+                            }
+                            warnings.push(Finding::incomplete(format!(
+                                "{}: drill holder limits hole depth to {:.2} mm (full depth needs \
+                                 {:.2} mm)",
+                                tool.name, -z_actual, -z_full
+                            )));
+                        }
+                        (Some(z_full), None) => {
+                            drill_cleared_any = false;
+                            warnings.push(Finding::incomplete(format!(
+                                "{}: drill holder clears 0.00 mm (full depth needs {:.2} mm)",
+                                tool.name, -z_full
+                            )));
+                        }
+                        _ => {}
+                    }
+                }
+                let drilled = !path.moves.is_empty();
                 push(
                     OperationKind::Drilling,
                     tool,
@@ -700,7 +805,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                     path,
                     k,
                     0.0,
-                    if exact.is_some() {
+                    if is_exact {
                         format!("Ø{d} drill makes the Ø{:.3} hole directly", 2.0 * r_bore)
                     } else {
                         format!(
@@ -709,7 +814,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                         )
                     },
                 );
-                if exact.is_none() {
+                if drilled && !is_exact && drill_cleared_any {
                     bore_from = Some(d / 2.0);
                 }
             } else {
@@ -878,6 +983,18 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             (bf.tool, bf.geometry.clone()),
         ))
     });
+    let boring_obstacle = |allow: f64| {
+        let mut obs = wp.protected_for_boring(allow);
+        if let Some(z_lim) = bore_z_limit {
+            obs = obs.union(&MultiPolygon(vec![crate::config::rect(
+                wp.stock_back() - 1.0,
+                z_lim,
+                -wp.stock_radius - 1.0,
+                wp.stock_radius + 1.0,
+            )]));
+        }
+        obs
+    };
     let mut bore_finish = None;
     if let Some((r0, (br_tool, gbr), (bf_tool, gbf))) = bar_pair {
         let d_bore = 2.0 * min_bore_radius(req.profile).unwrap_or(r0);
@@ -885,12 +1002,13 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         let bf_data = data(OperationClass::Finishing, bf_tool, d_bore);
         let b_allow = bf_data.depth_of_cut.min(br_data.depth_of_cut / 2.0);
         let kbr = turning_outline(&gbr);
-        let cs = ConfigSpace::new(&wp.protected_for_boring(b_allow), &kbr);
+        let cs = ConfigSpace::new(&boring_obstacle(b_allow), &kbr);
+        let z_bore_back = bore_z_limit.map_or(wp.remnant_start(), |z| wp.remnant_start().max(z));
         let mut path = ops::rough_turn(
             &cs,
             -r0,
             0.0,
-            wp.remnant_start(),
+            z_bore_back,
             gbr.nose_radius,
             -1e3,
             br_data.depth_of_cut,
@@ -900,11 +1018,12 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         let rb = wp.front_bore_radius;
         let face = (wp.front_outer_radius - rb).max(0.0);
         let r_start = -(rb + face.min(2.0) / 2.0);
-        let (z_end, r_stop) = if req.profile.through_bore {
+        let (raw_z_end, r_stop) = if req.profile.through_bore {
             (-wp.length - gbr.nose_radius - 0.5, f64::INFINITY)
         } else {
             (wp.remnant_start(), -0.3)
         };
+        let z_end = bore_z_limit.map_or(raw_z_end, |z| raw_z_end.max(z));
         if let Some(chain) = ops::contour_chain_until(&cs, r_start, z_end, r_stop) {
             path.append(&ops::contour_pass(&cs, &chain, br_data.feed_per_rev, bhome));
         }
@@ -963,7 +1082,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     // 6. finish boring
     if let Some((tool, g, c, r_start, z_end, r_stop, r0)) = bore_finish {
         let k = turning_outline(&g);
-        let cs = ConfigSpace::new(&wp.protected_for_boring(0.0), &k);
+        let cs = ConfigSpace::new(&boring_obstacle(0.0), &k);
         if let Some(chain) = ops::contour_chain_until(&cs, r_start, z_end, r_stop) {
             let bhome = Zr::new(home.z, -r0 + g.nose_radius + CLEARANCE);
             let path = ops::contour_pass(&cs, &chain, c.feed_per_rev, bhome);

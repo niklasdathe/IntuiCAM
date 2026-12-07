@@ -5,6 +5,7 @@
 //! (`+r` side) and its main edge faces `-z`, the usual direction of feed. Internal tools
 //! (boring bars) are the same picture mirrored in `r`: their body is towards the axis.
 
+use crate::drill_holder::{DrillHolder, StationMountKind};
 use crate::holder::HolderBody;
 use crate::iso::{Hand, HolderSpec, InsertSpec, IsoError};
 use intuicam_geom::Zr;
@@ -75,6 +76,9 @@ pub enum ToolKind {
         point_angle_deg: f64,
         /// Usable flute length (mm).
         flute_length: f64,
+        /// Chuck, collet holder, or Morse taper mounting the drill.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        holder: Option<DrillHolder>,
     },
 }
 
@@ -97,6 +101,8 @@ enum Holder {
     Turning(HolderBody, CuttingGeometry, Hand),
     /// A measured holder kept whole (parting blade, threading tool).
     Measured(HolderBody),
+    /// An axial drill chuck, ER collet holder, or Morse taper at `stickout`.
+    Drill(DrillHolder, f64),
 }
 
 /// The planning-relevant geometry of a tool, decoded from its [`ToolKind`].
@@ -212,30 +218,33 @@ impl Tool {
         })
     }
 
-    /// Radial projection of an external tool's holder about the nose centre: for a
+    /// Radial projection of a tool's holder about its reference point: for an external
     /// turning tool from its measured body or else its ISO 5608 code (see
     /// [`HolderBody::outline`]); for a parting or threading tool from its measured plan
     /// ([`HolderBody::plan_outline`], kept whole: the photographed holder there excludes
-    /// the insert). `None` for boring bars (a bar's radial projection depends on its
-    /// height; [`ToolKind::Turning::min_bore_diameter`] bounds it), drills, and tools
-    /// without a known body.
+    /// the insert); for a drill from its [`DrillHolder`] (chuck, ER collet holder, or
+    /// Morse taper). `None` for boring bars (a bar's radial projection depends on its
+    /// height; [`ToolKind::Turning::min_bore_diameter`] bounds it) and tools without a
+    /// known body.
     #[must_use]
     pub fn holder_outline(&self) -> Option<Vec<Zr>> {
         let p = match self.holder()? {
             Holder::Turning(body, g, hand) => body.outline(&g, hand),
             Holder::Measured(body) => body.plan_outline(None),
+            Holder::Drill(dh, stickout) => dh.outline(stickout),
         };
         (p.len() >= 3).then_some(p)
     }
 
-    /// [`Tool::holder_outline`] in convex parts (see [`HolderBody::parts`] and
-    /// [`HolderBody::plan_parts`]), for sweeping along a toolpath; empty where there is
-    /// no holder outline.
+    /// [`Tool::holder_outline`] in convex parts (see [`HolderBody::parts`],
+    /// [`HolderBody::plan_parts`], and [`DrillHolder::parts`]), for sweeping along a
+    /// toolpath; empty where there is no holder outline.
     #[must_use]
     pub fn holder_parts(&self) -> Vec<Vec<Zr>> {
         match self.holder() {
             Some(Holder::Turning(body, g, hand)) => body.parts(&g, hand),
             Some(Holder::Measured(body)) => body.plan_parts(None),
+            Some(Holder::Drill(dh, stickout)) => dh.parts(stickout),
             None => Vec::new(),
         }
     }
@@ -272,6 +281,30 @@ impl Tool {
         }
     }
 
+    /// The drill holder, when configured on a [`ToolKind::Drill`].
+    #[must_use]
+    pub fn drill_holder(&self) -> Option<&DrillHolder> {
+        match &self.kind {
+            ToolKind::Drill { holder, .. } => holder.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Station mounting type for this tool (axial or radial turret, toolpost, etc.).
+    #[must_use]
+    pub fn station_mount(&self) -> StationMountKind {
+        match &self.kind {
+            ToolKind::Drill {
+                holder: Some(h), ..
+            } => h.mount,
+            ToolKind::Drill { holder: None, .. } => StationMountKind::TurretAxial,
+            ToolKind::Turning { internal: true, .. }
+            | ToolKind::Grooving { internal: true, .. }
+            | ToolKind::Threading { internal: true, .. } => StationMountKind::TurretAxial,
+            _ => StationMountKind::TurretRadial,
+        }
+    }
+
     fn holder(&self) -> Option<Holder> {
         match &self.kind {
             ToolKind::Turning {
@@ -294,6 +327,14 @@ impl Tool {
                 body: Some(b),
                 ..
             } if !b.plan.is_empty() => Some(Holder::Measured(b.clone())),
+            ToolKind::Drill {
+                flute_length,
+                holder: Some(dh),
+                ..
+            } => Some(Holder::Drill(
+                dh.clone(),
+                dh.effective_stickout(*flute_length),
+            )),
             _ => None,
         }
     }

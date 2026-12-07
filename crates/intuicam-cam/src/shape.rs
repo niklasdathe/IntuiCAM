@@ -126,7 +126,13 @@ pub fn tool_outline(tool: &Tool) -> Option<Vec<Zr>> {
             diameter,
             point_angle_deg,
             flute_length,
-        } => drill_outline(*diameter, *point_angle_deg, *flute_length),
+            holder,
+        } => {
+            let stickout = holder
+                .as_ref()
+                .map_or(*flute_length, |h| h.effective_stickout(*flute_length));
+            drill_outline(*diameter, *point_angle_deg, stickout)
+        }
     })
 }
 
