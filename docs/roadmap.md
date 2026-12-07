@@ -148,8 +148,8 @@ In order; each item names its reference, as in the phase tables above.
    an edge or a conical face a chamfer; every other sharp edge gets a 0.2 mm break
    (ISO 13715 `−0.1 / −0.3`, switchable), applied to the profile before planning
    (`intuicam-analysis::edges`). Verified by closed-form areas and Pappus volumes and
-   on the collar shaft's drawing. Open: the plan's check for a fit on a threaded
-   cylinder (`plan.rs`) misses a cylinder whose ends are chamfered or broken.
+   on the collar shaft's drawing (including fit checks on chamfered and edge-broken
+   threaded cylinders).
 3. **Drills with their holders** (Paulimot drills in an MK2 chuck, ER collet holder
    in the tool post): radial projection of a body of revolution about the drill axis
    on the spindle axis is its half section. Reference: DIN 228 (Morse taper), ISO
