@@ -10,6 +10,8 @@ Which standard governs which part of IntuiCAM. ✔ = followed in code, ○ = pla
 | Indexable insert designation | ISO 1832 | `iso.rs` | ✔ |
 | Toolholder designation | ISO 5608 | `iso.rs` | ✔ |
 | Boring bar designation | ISO 6261 | `iso.rs` | ○ |
+| Morse taper toolholders & arbors | DIN 228-1 / ISO 296 | `drill_holder.rs` | ✔ MT0–MT6 dimensions & taper ratios |
+| ER collet chucks & Form D clamping nuts | ISO 15488:2003 / DIN 6499 | `drill_holder.rs`, `library.rs` | ✔ ER11–ER40 collets & nut ODs; ○ nut axial lengths unverified |
 | Workpiece material groups | ISO 513 (main groups), VDI 3323 (groups 1–41) | `material.rs` | ✔ |
 | Material names / numbers | EN 10027-1/-2, EN 573-3 (Al), EN 1982/12164 (Cu) | `material.rs` | ✔ |
 | Bar stock sizes | EN 10060 (hot rolled), EN 10278 (bright), tubes | `stock.rs`, `workholding.rs` | ✔ partly verified; ✔ hex swept/inscribed & tube ID geometry |
