@@ -121,45 +121,13 @@ impl IntuiCamApp {
     }
 
     fn load(&mut self, name: &str, bytes: &[u8]) {
-        let result = if name.to_ascii_lowercase().ends_with(".intuicam") {
-            std::str::from_utf8(bytes)
-                .map_err(|e| e.to_string())
-                .and_then(|t| Project::from_json(t).map_err(|e| e.to_string()))
-                .map(|p| {
-                    self.job = Job::from_project(p);
-                    Vec::new()
-                })
-        } else {
-            intuicam_io::read_model(name, bytes)
-                .map_err(|e| e.to_string())
-                .map(|m| {
-                    let stem = name.rsplit(['/', '\\']).next().unwrap_or(name);
-                    let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s).to_string();
-                    self.job.set_part(stem, m.merged());
-                    // chamfers are picked on a part's edges: a new part has none
-                    self.job.settings.edges.chamfers.clear();
-                    // the part's own ISO 286 classes (STEP semantic PMI)
-                    let (fits, left_out) = FitRequest::from_callouts(
-                        m.callouts
-                            .iter()
-                            .map(|c| (c.size.as_str(), c.nominal, c.letter.as_str(), c.grade)),
-                    );
-                    self.job.settings.fits = fits;
-                    let mut warnings = m.warnings;
-                    warnings.extend(
-                        left_out
-                            .into_iter()
-                            .map(|w| format!("tolerance class in the file not used: {w}")),
-                    );
-                    warnings
-                })
-        };
-        match result {
+        match load_bytes(&mut self.job, name, bytes) {
             Ok(warnings) => {
                 self.part_view = None;
                 self.selection = None;
                 self.hovered = None;
                 self.selected = None;
+                self.thread_choice = None;
                 self.view2.fitted = false;
                 self.plan_key = None;
                 self.message = (!warnings.is_empty()).then(|| (warnings.join("\n"), false));
@@ -1359,5 +1327,87 @@ fn tool_changer_ui(ui: &mut Ui, tc: &mut intuicam_tooling::ToolChanger) {
     };
     if new != *tc {
         *tc = new;
+    }
+}
+
+/// Loads a STEP/STL model or a saved `.intuicam` project into `job`.
+///
+/// A new CAD part clears part-specific selections (chamfers and threads) and adopts any
+/// semantic PMI fits from the file; a `.intuicam` project restores everything it saved.
+fn load_bytes(job: &mut Job, name: &str, bytes: &[u8]) -> Result<Vec<String>, String> {
+    if name.to_ascii_lowercase().ends_with(".intuicam") {
+        return std::str::from_utf8(bytes)
+            .map_err(|e| e.to_string())
+            .and_then(|t| Project::from_json(t).map_err(|e| e.to_string()))
+            .map(|p| {
+                *job = Job::from_project(p);
+                Vec::new()
+            });
+    }
+    let m = intuicam_io::read_model(name, bytes).map_err(|e| e.to_string())?;
+    let stem = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s).to_string();
+    job.set_part(stem, m.merged());
+    // chamfers and threads are picked on one part's edges/cylinders: a new part has none
+    job.settings.edges.chamfers.clear();
+    job.settings.threads.clear();
+    // the part's own ISO 286 classes (STEP semantic PMI)
+    let (fits, left_out) = FitRequest::from_callouts(
+        m.callouts
+            .iter()
+            .map(|c| (c.size.as_str(), c.nominal, c.letter.as_str(), c.grade)),
+    );
+    job.settings.fits = fits;
+    let mut warnings = m.warnings;
+    warnings.extend(
+        left_out
+            .into_iter()
+            .map(|w| format!("tolerance class in the file not used: {w}")),
+    );
+    Ok(warnings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use intuicam_tooling::MetricThread;
+
+    // Reference: GitHub issue #185 — threads are picked on one part's cylinders, so
+    // loading a new STEP/STL part must clear them just as it clears chamfers, while
+    // loading an .intuicam project restores the project's saved threads.
+    #[test]
+    fn loading_new_part_clears_previous_threads_and_project_restores_them() {
+        let mut job = Job::new(Settings::default());
+        load_bytes(&mut job, SAMPLES[0].0, SAMPLES[0].1).unwrap();
+        job.settings.threads.push(ThreadRequest {
+            thread: MetricThread::parse("M30x1.5-6g", false).unwrap(),
+            length: None,
+        });
+        job.settings.edges.chamfers.push(ChamferRequest {
+            corner: Zr::new(-30.0, 15.0),
+            size: 0.5,
+        });
+
+        load_bytes(&mut job, SAMPLES[1].0, SAMPLES[1].1).unwrap();
+        assert!(job.settings.threads.is_empty());
+        assert!(job.settings.edges.chamfers.is_empty());
+        let plan = job.plan().unwrap();
+        assert!(
+            plan.warnings
+                .iter()
+                .all(|w| !w.message.contains("M30x1.5-6g")),
+            "{:?}",
+            plan.warnings
+        );
+
+        job.settings.threads.push(ThreadRequest {
+            thread: MetricThread::parse("M24x1.5-6H", true).unwrap(),
+            length: None,
+        });
+        let saved = job.to_project().to_json();
+        job.settings.threads.clear();
+        load_bytes(&mut job, "sleeve.intuicam", saved.as_bytes()).unwrap();
+        assert_eq!(job.settings.threads.len(), 1);
+        assert_eq!(job.settings.threads[0].thread.designation(), "M24x1.5-6H");
     }
 }

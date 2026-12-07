@@ -170,3 +170,107 @@ fn a_chamfer_asked_for_replaces_the_break() {
     let back = intuicam_project::Project::from_json(&j.to_project().to_json()).expect("project");
     assert_eq!(back.settings.edges, j.settings.edges);
 }
+
+// Reference: ISO 965-1 (M20x1.5-6g crest d + es = 19.968 mm) vs DIN EN ISO 286-2:2019-09
+// Table 22 (Ø20 h6: 0/−13 µm, midpoint 19.9935 mm) and ISO 13715 edge break on the
+// groove rim. The front Ø20 cylinder (chamfered in front, broken behind) carries the
+// thread and keeps its thread crest while emitting the overlap warning; the rear
+// unthreaded Ø20 cylinder behind the groove still receives the Ø20 h6 fit.
+#[test]
+fn fit_check_recognises_chamfered_and_broken_threaded_cylinder() {
+    let mut j = job();
+    j.settings.threads.push(ThreadRequest {
+        thread: MetricThread::new(20.0, 1.5, false),
+        length: None,
+    });
+    j.settings
+        .fits
+        .push(intuicam_cam::FitRequest::parse("Ø20 h6").unwrap());
+    let plan = j.plan().unwrap().clone();
+    assert!(
+        plan.warnings.iter().any(|w| w
+            .message
+            .contains("carries a thread, which sets its diameter")),
+        "{:?}",
+        plan.warnings
+    );
+    let fin = plan
+        .operations
+        .iter()
+        .find(|o| o.kind == intuicam_cam::OperationKind::FinishTurning)
+        .expect("finish turning");
+    let turned_r = |z0: f64, z1: f64| {
+        fin.path
+            .segments()
+            .find(|(a, m)| a.z >= z0 && m.to.z <= z1 && (a.r - m.to.r).abs() < 1e-12)
+            .map(|(a, _)| a.r - fin.nose_radius)
+            .expect("longitudinal finishing pass")
+    };
+    let front_crest = turned_r(-2.0, -20.0);
+    let rear_fit = turned_r(-24.5, -29.5);
+    assert!(
+        (front_crest - 19.968 / 2.0).abs() < 1e-3,
+        "threaded front Ø20 should stay at crest 9.984, got {front_crest}"
+    );
+    assert!(
+        (rear_fit - 19.9935 / 2.0).abs() < 1e-3,
+        "unthreaded rear Ø20 should hit Ø20 h6 midpoint 9.99675, got {rear_fit}"
+    );
+    // Circumscribed nose polygon offset cancels out in the difference:
+    // (19.9935 - 19.968) / 2 = 0.01275 mm exact.
+    assert!(
+        ((rear_fit - front_crest) - 0.01275).abs() < 1e-6,
+        "radial difference should be 0.01275, got {}",
+        rear_fit - front_crest
+    );
+}
+
+// Reference: ISO 68-1 / ISO 965-1 (M24x1.5-6H minor D1 = 22.37628 mm) vs ISO 286-2
+// Table 6 (Ø22.376 H7: 0/+21 µm, midpoint 22.3865 mm) on the countersunk/edge-broken
+// threaded sleeve bore.
+#[test]
+fn fit_check_recognises_chamfered_internal_threaded_bore() {
+    let mut j = Job::new(Settings {
+        tools: ToolLibrary::builtin_by_id("generic-25mm").expect("built-in library"),
+        ..Settings::default()
+    });
+    j.set_part(
+        "threaded sleeve",
+        intuicam_cam::samples::threaded_sleeve_mesh(),
+    );
+    j.settings.threads.push(ThreadRequest {
+        thread: MetricThread::new(24.0, 1.5, true),
+        length: None,
+    });
+    j.settings.fits.push(
+        intuicam_cam::FitRequest::new(
+            22.376,
+            intuicam_tooling::fits::ToleranceClass::parse("H7").unwrap(),
+        )
+        .unwrap(),
+    );
+    let plan = j.plan().unwrap().clone();
+    assert!(
+        plan.warnings.iter().any(|w| w
+            .message
+            .contains("carries a thread, which sets its diameter")),
+        "{:?}",
+        plan.warnings
+    );
+    let fin = plan
+        .operations
+        .iter()
+        .find(|o| o.kind == intuicam_cam::OperationKind::FinishBoring)
+        .expect("finish boring");
+    let bore_r = fin
+        .path
+        .segments()
+        .find(|(a, m)| a.z >= -3.0 && m.to.z <= -14.0 && (a.r - m.to.r).abs() < 1e-12)
+        .map(|(a, _)| a.r + fin.nose_radius)
+        .expect("finish boring cut along tapped bore");
+    let expected_crest_r = (24.0 - 1.25 * 3f64.sqrt() / 2.0 * 1.5) / 2.0;
+    assert!(
+        (bore_r - expected_crest_r).abs() < 1e-3,
+        "tapped bore should stay at D1/2 = {expected_crest_r:.4}, got {bore_r:.4}"
+    );
+}
