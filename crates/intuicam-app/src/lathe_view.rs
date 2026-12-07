@@ -219,6 +219,16 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
             painter.line_segment([to(from), to(m.to)], Stroke::new(width, col));
         }
         if let Some(p) = point_along(&op.path, scene.scrub) {
+            for part in &op.holder {
+                let mut pts: Vec<Pos2> = part.iter().map(|q| to(*q + p)).collect();
+                if let Some(f) = pts.first().copied() {
+                    pts.push(f);
+                }
+                painter.add(Shape::line(
+                    pts,
+                    Stroke::new(1.2, Color32::from_rgb(95, 105, 120)),
+                ));
+            }
             let mut outline: Vec<Pos2> = op.outline.iter().map(|q| to(*q + p)).collect();
             if let Some(f) = outline.first().copied() {
                 outline.push(f);
