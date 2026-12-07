@@ -451,8 +451,9 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         for f in &cylinders {
             let threaded = placed.iter().any(|(t, p)| {
                 t.thread.internal == fit.class.is_hole()
-                    && p.front <= f.z_front + 1e-3
-                    && p.back >= f.z_back - 1e-3
+                    && (f.d_front / 2.0 - p.model_radius).abs() < 1e-3
+                    && f.z_front <= p.front + 1e-3
+                    && f.z_back >= p.back - 1e-3
             });
             if threaded {
                 warnings.push(Finding::quality(format!(
