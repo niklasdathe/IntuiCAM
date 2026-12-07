@@ -46,11 +46,30 @@ pub fn rect(z0: f64, z1: f64, r0: f64, r1: f64) -> Polygon<f64> {
     ])
 }
 
+/// Translates every vertex of `poly` (exterior and interiors) by `delta`.
+fn translate_poly(poly: &Polygon<f64>, delta: Coord<f64>) -> Polygon<f64> {
+    let shift_ring = |ring: &LineString<f64>| -> LineString<f64> {
+        LineString::from(ring.0.iter().map(|c| *c + delta).collect::<Vec<_>>())
+    };
+    Polygon::new(
+        shift_ring(poly.exterior()),
+        poly.interiors().iter().map(shift_ring).collect(),
+    )
+}
+
 /// Minkowski sum `material ⊕ (−outline)` for a convex outline.
 #[must_use]
 pub fn minkowski(material: &MultiPolygon<f64>, outline: &[Zr]) -> MultiPolygon<f64> {
+    if outline.is_empty() {
+        return MultiPolygon(vec![]);
+    }
     let neg: Vec<Coord<f64>> = outline.iter().map(|p| Coord { x: -p.z, y: -p.r }).collect();
-    let mut pieces: Vec<Polygon<f64>> = material.0.clone();
+    let shift = neg[0];
+    let mut pieces: Vec<Polygon<f64>> = material
+        .0
+        .iter()
+        .map(|p| translate_poly(p, shift))
+        .collect();
     for poly in &material.0 {
         for ring in std::iter::once(poly.exterior()).chain(poly.interiors()) {
             for w in ring.0.windows(2) {
@@ -176,6 +195,35 @@ impl ConfigSpace {
             for part in parts {
                 obstacle = obstacle.union(&minkowski(&behind, part));
             }
+        }
+        Self::from_obstacle(obstacle)
+    }
+
+    /// Builds the configuration space of an axial tool (such as a twist drill) whose
+    /// convex holder `parts` must clear `material` directly, without a turning
+    /// trailing-edge shadow.
+    #[must_use]
+    pub fn with_axial_holder(
+        material: &MultiPolygon<f64>,
+        outline: &[Zr],
+        parts: &[Vec<Zr>],
+    ) -> Self {
+        Self::with_holder_obstacle(material, material, outline, parts)
+    }
+
+    /// Like [`Self::with_axial_holder`], when the holder must also clear a separate
+    /// obstacle `holder_material` (e.g. un-turned bar stock standing at the front face
+    /// while the drill itself enters the bore).
+    #[must_use]
+    pub fn with_holder_obstacle(
+        cutting_material: &MultiPolygon<f64>,
+        holder_material: &MultiPolygon<f64>,
+        outline: &[Zr],
+        parts: &[Vec<Zr>],
+    ) -> Self {
+        let mut obstacle = minkowski(cutting_material, outline);
+        for part in parts.iter().filter(|p| p.len() >= 3) {
+            obstacle = obstacle.union(&minkowski(holder_material, part));
         }
         Self::from_obstacle(obstacle)
     }
@@ -395,5 +443,26 @@ mod tests {
             a >= steiner - 1e-6 && a - steiner < 80.0 * 1e-4,
             "{a} vs {steiner}"
         );
+    }
+
+    // Reference: closed form — [0, 4] × [0, 2] ⊕ (-[10, 12] × [5, 8]) = [-12, -6] × [-8, -3], area 30.
+    #[test]
+    fn minkowski_of_offset_rectangle() {
+        let m = MultiPolygon(vec![rect(0.0, 4.0, 0.0, 2.0)]);
+        let k = [
+            Zr::new(10.0, 5.0),
+            Zr::new(12.0, 5.0),
+            Zr::new(12.0, 8.0),
+            Zr::new(10.0, 8.0),
+        ];
+        let s = minkowski(&m, &k);
+        assert!(
+            (s.unsigned_area() - 30.0).abs() < 1e-9,
+            "{}",
+            s.unsigned_area()
+        );
+        let cs = ConfigSpace::from_obstacle(s);
+        assert!(cs.contains(Zr::new(-9.0, -5.0)));
+        assert!(!cs.contains(Zr::new(2.0, 1.0)));
     }
 }

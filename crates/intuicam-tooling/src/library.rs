@@ -1,5 +1,6 @@
 //! Tool libraries.
 
+use crate::drill_holder::{DrillHolder, ErColletSize};
 use crate::holder::HolderBody;
 use crate::tool::{Tool, ToolKind};
 use serde::{Deserialize, Serialize};
@@ -44,7 +45,11 @@ impl ToolLibrary {
     /// The built-in libraries, the first offered first.
     #[must_use]
     pub fn builtin() -> Vec<Self> {
-        vec![Self::paulimot_12mm(), Self::default_lathe()]
+        vec![
+            Self::paulimot_12mm(),
+            Self::default_lathe(),
+            Self::paulimot_12mm_with_drills(),
+        ]
     }
 
     /// The built-in library with this id.
@@ -380,14 +385,15 @@ impl ToolLibrary {
                     body: None,
                 },
             };
-        let drill = |number, d: f64| Tool {
+        let drill = |number, d: f64, flute_length: f64, collet: ErColletSize| Tool {
             id: format!("drill-{d}"),
-            name: format!("Drill Ø{d}"),
+            name: format!("Drill Ø{d} ({collet})"),
             number,
             kind: ToolKind::Drill {
                 diameter: d,
                 point_angle_deg: 118.0,
-                flute_length: (d * 5.0).max(30.0),
+                flute_length,
+                holder: Some(DrillHolder::er_collet_turret(collet)),
             },
         };
         Self {
@@ -492,12 +498,53 @@ impl ToolLibrary {
                         internal: true,
                     },
                 },
-                drill(8, 5.0),
-                drill(9, 8.5),
-                drill(10, 10.0),
-                drill(11, 14.0),
-                drill(12, 20.0),
+                // Typical DIN 340 long-series / DIN 1869-1 extra-long flute lengths
+                // for production turret work (unverified).
+                drill(8, 5.0, 85.0, ErColletSize::Er16),
+                drill(9, 8.5, 110.0, ErColletSize::Er16),
+                drill(10, 10.0, 180.0, ErColletSize::Er16),
+                drill(11, 14.0, 180.0, ErColletSize::Er25),
+                drill(12, 20.0, 210.0, ErColletSize::Er32),
             ],
+        }
+    }
+
+    /// The Paulimot 12 mm turning set (tools 1–9) extended with twist drills held in a
+    /// DIN 228-1 MT2 (MK2) keyless drill chuck and an ISO 15488 ER20 toolpost collet block.
+    #[must_use]
+    pub fn paulimot_12mm_with_drills() -> Self {
+        let mut tools = Self::paulimot_12mm().tools;
+        // Typical DIN 338 jobber-series flute lengths (unverified).
+        let mk2_drill = |number, d: f64, flute_length: f64| Tool {
+            id: format!("drill-{d}-mk2"),
+            name: format!("Drill Ø{d} (MK2 chuck)"),
+            number,
+            kind: ToolKind::Drill {
+                diameter: d,
+                point_angle_deg: 118.0,
+                flute_length,
+                holder: Some(DrillHolder::mk2_chuck_13mm()),
+            },
+        };
+        tools.push(mk2_drill(10, 5.0, 52.0));
+        tools.push(mk2_drill(11, 8.5, 75.0));
+        tools.push(mk2_drill(12, 10.0, 87.0));
+        tools.push(mk2_drill(13, 12.0, 101.0));
+        tools.push(Tool {
+            id: "drill-13-er20".into(),
+            name: "Drill Ø13 (ER20 toolpost)".into(),
+            number: 14,
+            kind: ToolKind::Drill {
+                diameter: 13.0,
+                point_angle_deg: 118.0,
+                flute_length: 101.0,
+                holder: Some(DrillHolder::er_collet_toolpost(ErColletSize::Er20, 12.0)),
+            },
+        });
+        Self {
+            id: "paulimot-12mm-drills".into(),
+            name: "Paulimot 12 mm set + MK2/ER drills".into(),
+            tools,
         }
     }
 }

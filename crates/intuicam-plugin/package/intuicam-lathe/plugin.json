@@ -63,7 +63,8 @@
               "title": "Tool library",
               "enum": [
                 "paulimot-12mm",
-                "generic-25mm"
+                "generic-25mm",
+                "paulimot-12mm-drills"
               ],
               "default": "paulimot-12mm"
             },
@@ -171,7 +172,8 @@
               "title": "Tool library",
               "enum": [
                 "paulimot-12mm",
-                "generic-25mm"
+                "generic-25mm",
+                "paulimot-12mm-drills"
               ],
               "default": "paulimot-12mm"
             },
