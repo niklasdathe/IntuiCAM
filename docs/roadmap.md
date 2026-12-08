@@ -77,7 +77,7 @@ Changed:
 | 4 | **Machine limits in the plan**: X/Z travel, tool-change position, chuck and turret envelopes, max rpm per chuck. | **LinuxCNC `sim` lathe configs** (`configs/sim/axis/lathe.ini`): limits read from the INI must equal what LinuxCNC's own INI reader reports; a program that passes must also run in the sim without a soft-limit error, and one that fails must fail there too. |
 | 5 | **Editable operations and overrides** (tool, feeds, allowances, strategy per operation), re-verified after every edit. | The same simulation and readback; LinuxCNC G71/G70 for edited roughing on the same profile. |
 | 6 | **Exact geometry kept**: B-rep and PMI stored in the project; sections from analytic edges where the faces are planes, cylinders, cones, tori. | **NIST MBE PMI test models** (AP242) for PMI; Open CASCADE's reader on the same STEP for the edges; Pappus volume. |
-| 7 | **Rest machining** and **back turning** (left-hand tools). | Closed-form corner areas; LinuxCNC G71 type II on pocketed profiles. |
+| 7 | **Rest machining**, **stepped-bore planning** (multi-diameter drilling, depth-dependent boring-bar access and internal rest machining) and **back turning** (left-hand tools). Prioritise stepped bores immediately after step 3's drill assemblies; see backlog 3a. | Closed-form corner areas and stepped-cylinder/conical-tip volumes; manufacturer minimum-bore and reach data; posted-program readback and LinuxCNC differential motion checks; LinuxCNC G71 type II on pocketed profiles. |
 | 8 | **Dimensional verification**: the simulated part against the tolerance zones of ISO 286 / ISO 2768. | ISO 286-2 tables (already used); ISO 14253-1 decision rules. |
 
 ### Phase 2: the real machine
@@ -129,7 +129,7 @@ check. Not before phases 1–2 are verified on a real lathe.
 | 2 Program readback | done: `intuicam-nc` reads every program back and simulates it; 6000 mutated programs, none accepted that LinuxCNC refuses, every one both accept moving alike |
 | 3 Tool assemblies with holders | in progress: holder codes per ISO 5608:2012 Tables 3, 5, 6; holder bodies (ISO 5610 symbols) from the code, or measured (Paulimot set, on the seller's photo); drills with their holders (DIN 228-1 / ISO 296 MT0–MT6 chucks & arbors, ISO 15488 / DIN 6499 ER11–ER40 collet holders, turret sleeves & toolpost blocks, `intuicam-tooling::drill_holder`); their convex parts swept in the simulation and in the readback against the standing material, and every sweep against the chuck; both critical. All nine Paulimot tools measured on the photo as straight-edged plan views with steps (parting, threading and boring bars included), with ISO 1832 insert outlines placed by the ISO 5608 κr. The planner keeps the holder off the part and off the material standing behind the tool (its shadow at the holder's trailing clearance), and enters pockets behind a collar on a ramp; what the roughing holder cannot reach there, the finishing tool roughs first (rest roughing), so the finishing cut stays at the allowance. Open: back turning of holder-shadowed pockets with a left-hand tool |
 | 4 Machine limits | done for travel, soft limits, `G54` work-zero window, tool-change position, chuck max RPM (`DIN 6350` / `ISO 3442`), LinuxCNC `.ini` / `.tbl` import (`intuicam-tooling::linuxcnc`, `intuicam-nc::limits`, CLI `--machine-ini` with `#INCLUDE` resolution), and 3D turret-index swing / chuck / tailstock clearance (`intuicam-nc::check_program_3d_clearance`): verified differentially against LinuxCNC `bin/inivar`, live headless `uspace` simulation, and independent 3D distance oracles |
-| 5–7 | planned (`#6` B-rep analytic interrogation done in `intuicam-io::step::AnalyticFace`) |
+| 5–7 | planned (`#6` B-rep analytic interrogation done in `intuicam-io::step::AnalyticFace`); stepped-bore planning is the next internal-machining priority (backlog 3a), with existing external rest roughing retained |
 | 8 Dimensional verification | done (`intuicam-cam::dimension`, `Job::dimensions`): exact 2D scan-line measurement of remaining material vs ISO 286-1/2 fits, ISO 2768-1 general tolerances, and ISO 14253-1:2017 decision zones (conformance, indeterminate, non-conformance) |
 | Phase 2: Spindle torque–speed envelope | done (`SpindleEnvelope`, `MachineProfile::available_power_kw`, `cutting::recommend`): constant torque below base RPM and constant power above via `P = 2π·n·M` (ISO 80000-4) |
 | Phase 2: Dynamic cycle time | done (`MachineDynamics`, `LinuxCncIni::axis_dynamics_mm`, `intuicam-nc::timing`): trapezoidal/triangular acceleration limits, circular centripetal cap `√(a·R)`, exact `G96` CSS integral, and spindle ramp; verified differentially against live LinuxCNC `motmod` (1–20 ms agreement across triangular, trapezoidal+arc, and CSS facing cases) |
@@ -156,6 +156,11 @@ In order; each item names its reference, as in the phase tables above.
    `intuicam-tooling::drill_holder`; swept in drilling `ConfigSpace`, `verify_with`,
    `intuicam-nc::check`, and the 2D lathe view; verified against DIN 228-1, ISO 15488,
    and a dense 3D surface-sampling oracle.
+3a. **Stepped bores and internal rest machining** (phase 1 steps 3, 4, 7 and 8):
+   next priority after drill assemblies, before the machine geometry work below.
+   The DIN 1897 drills are already in the library; this is a planner/access and
+   verification task, not just another tool catalogue entry. See the implementation
+   plan and acceptance criteria below.
 4. **Machines**: the Haas drum turret's geometry from its STEP model (offline, the
    model is not in the repository); the ModuLathe v2 chuck jaws from its FreeCAD
    assembly; chucks as STEP models with realistic clamping and the shortest bar per
@@ -168,6 +173,146 @@ In order; each item names its reference, as in the phase tables above.
 7. **Releases**: a native build offered for download (Windows, macOS, Linux) beside
    the web build; CI green on every push (`fmt`, `clippy -D warnings`, tests, wasm
    build).
+
+### Backlog 3a — Stepped bores and internal rest machining
+
+**Observed failure and root cause.** In the web app with the extended Paulimot
+library (`paulimot-12mm-drills`), Sample 1 (`collar_shaft`) now selects the
+Ø12 DIN 1897 drill and its holder; the screenshot reports about 0.067 mm² of
+material left, but parting remains incomplete. Sample 2 (`threaded_sleeve`)
+reports that no drill opens the Ø16 bore, no internal grooving blade fits the
+3 mm groove at z = −16, and no parting tool reaches the centre. This is despite
+having Ø16 and Ø18 drill assemblies in the library.
+
+The sample's nominal analytic section (`intuicam-cam::samples::threaded_sleeve_section`)
+has a Ø36 outer diameter, a Ø16 through bore, a larger front bore of
+(D_1 = 24 - 1.25\sqrt{3}/2 \cdot 1.5 \approx 22.376 mm for M24×1.5,
+and a Ø24.5 relief groove from z = −16 to −19 mm; overall length is 30 mm.
+The actual planning profile may also have edge breaks and fit allowances.
+In `intuicam-cam::plan`, `min_bore_radius` collapses the entire bore to a
+single diameter; the drill selector accepts an exact diameter only for a
+plain or mouth-chamfered bore, or a smaller drill leaving at least 0.5 mm
+radially and admitting a boring bar. It records only one `bore_from` radius
+and one optional axial limit. The Ø16 through section is therefore rejected
+for this stepped part even though a matching drill exists, and the Ø18 drill
+cannot be used locally. The SWUCR1012J06 (Paulimot article 2285, WCMT06T304)
+requires a minimum Ø17 entry bore, not the previously assumed Ø14. Never
+relax that minimum to make a plan succeed. Also, the planner currently sets
+the holder parts to an empty vector for internal operations, so a minimum-bore
+test alone does not establish full boring-bar clearance.
+
+**Reference implementation sequence for Sample 2 (candidate, not a released
+machining program):**
+
+1. Face and establish the front datum. Drill Ø16 through the intended part
+   length, including only the breakthrough needed for the full cutting diameter,
+   while respecting remnant stock, chuck, grip and axial travel.
+2. Enlarge the front section with the Ø18 DIN 1897 drill, stopping at a
+   depth derived from the actual protected profile and the 118° drill-point
+   envelope. Never drill Ø18 through the rear Ø16 passage. A cone may extend
+   into already removed material, but the cutting envelope must not gouge
+   the shoulder or the protected Ø16 wall.
+3. Rough and finish bore the larger front section with the existing
+   SWUCR1012J06, leaving the requested finishing allowance and preserving the
+   Ø16 section. Enter and retract only through the cleared Ø18 region; validate
+   the full bar/insert envelope at every position. No smaller boring bar is
+   needed merely to enlarge this accessible front section. A smaller bar is
+   still needed where the final geometry/tolerance requires turning inside a
+   bore smaller than Ø17.
+4. Cut the internal relief with a verified internal grooving tool that reaches
+   the 3 mm width, depth and axial location. Add the thread if the user requests
+   it and a suitable threading tool fits; do not infer a thread from a sample
+   name alone. Check parting separately against the actual remaining annular
+   wall and blade reach (a through bore does not require cutting solid material
+   to the spindle centre). If tooling or reach is insufficient, report the
+   precise unfinished feature; never silently mark the part complete.
+
+The drill-first sequence is a candidate for this geometry, not a universal rule:
+check the drill manufacturer's guidance for enlarging an existing hole,
+centering, chip evacuation, feed and required rigidity. A large twist drill
+following a nearly full-size pilot can grab or chatter; allow alternative
+order (larger shallow hole first, then smaller through drill where safe) or
+a suitable smaller boring bar/counterbore tool. The planner must select a
+verified feasible sequence, not assume a particular drill order is safe.
+
+**Implementation order and dependencies.**
+
+- **3a.1 — Feature and stock representation:** derive axial bore intervals and
+  shoulders from the protected profile (including chamfers, blind bottoms,
+  through holes and grooves). Track evolving internal stock as a section or
+  interval-dependent cleared radius, not one global `bore_from`. Reuse the
+  existing two-axis geometry/configuration-space machinery; do not require
+  B-rep or full 3D simulation for ordinary axisymmetric cutting.
+- **3a.2 — Tool assemblies/access (step 3):** retain DIN 1897 Ø16 × 58 mm flute
+  and Ø18 × 62 mm flute, 118° point, in the ER32 axial holder with the correct
+  individual collets (ISO 15488 / DIN 6499). Distinguish cutting diameter,
+  shank diameter, flute length, installed gauge length/stickout and actual
+  maximum drilling depth; catalogue flute length is not automatically
+  measured stickout. Model the entire internal bar, relief, insert and
+  adapter; sweep their conservative radial projections with the actual tool
+  orientation and offsets. Manufacturer minimum bore, reach and holder
+  dimensions are hard constraints. Correctly distinguish tailstock-quill
+  drills from indexable turret tools. Tool-library IDs/catalogue numbers
+  must not be mistaken for physical station assignments: the expanded
+  library already exceeds the generic 12-station turret, so map only mounted
+  tools to valid stations and reject incompatible assignments (step 4).
+- **3a.3 — Planning (step 7):** enumerate safe drilling depths for each
+  candidate diameter using the full cutting and holder envelopes, actual
+  in-process stock and protected part; plan multiple drills when needed.
+  Choose boring bars by local access along the entire approach, cutting and
+  retract paths, not just the minimum final bore. Carry remaining material
+  from each operation to the next; rough and finish only reachable sections,
+  and rest-machine shoulders with an appropriate tool. Support pre-bored
+  tube, blind, through and reverse/second-setup cases without regressing
+  single-diameter drilling. Rank feasible sequences by tool changes and
+  cycle time only after safety and dimensional constraints pass.
+- **3a.4 — Verification and reporting (steps 1, 2, 8):** check each operation
+  and independently read back the posted NC against carried stock, part,
+  chuck, holders, actual station and machine limits. Report residual stock
+  by bore interval, depth and diameter; distinguish no matching drill,
+  inadequate clearance, insufficient reach, missing groove/parting tool
+  and unsupported strategy. A known collision or gouge is critical; an
+  unmachined feature remains explicitly incomplete and cannot be presented
+  as a conforming finished part. Assess actual drilling tolerance rather than
+  treating nominal tool diameter as proof of physical hole conformance.
+
+**Acceptance tests and outside references (CLAUDE.md rule 1).**
+
+- DIN 1897 manufacturer catalogue dimensions (PTG 218971600, ATORN 11051266),
+  Paulimot 2285 minimum entry Ø17, ISO 15488 ER32 clamping range and actual
+  holder drawings/measurements. The nut/body split and installed gauge
+  lengths in the present ER32 model remain unverified; verify on hardware
+  before claiming machine-ready results. Third-party drawings stay out of
+  the repository.
+- Analytic drill-point height `h = (D/2)/tan(118°/2)`, cylindrical/annular
+  removal `V = π·(R² − r²)·L`, cone volume `π·R²·h/3`, and Pappus
+  volume for the stepped section. Test safe stop at a shoulder including
+  the cone, and reject an over-deep Ø18 plunge into the Ø16 passage.
+- Run Sample 2 with the actual Paulimot library and a valid machine/station
+  configuration: produce Ø16 and locally bounded Ø18 drilling operations,
+  then rough/finish boring with the Ø17-minimum bar (or a separately justified
+  feasible alternative); verify the two bore regions and shoulder against
+  the analytic section and ISO 14253-1 decision rules. With appropriate
+  grooving and parting tools installed, verify the remaining features too.
+  Without them, the exact residual features must still be reported.
+- Negative cases: Ø18 through the Ø16 section; bar entering an undersized
+  hole; blocked entry to a larger cavity behind a narrow mouth; insufficient
+  stickout/flute length; chuck and rear stock collision; an invalid station;
+  a tight-tolerance bore with no finishing tool. Test that unsafe paths are
+  refused and incomplete paths are not claimed as complete.
+- Preserve Sample 1's Ø12 drilling, existing holder collision tests and
+  exact/plain blind-bore results; add independent posted NC tests against
+  LinuxCNC `rs274` canonical motions (motion agreement is not proof of
+  material removal). Compare geometric simulation with the analytic stock
+  and the independent radial/3D holder oracle. Run native, WASM and lint CI.
+  Verify physical cutting behaviour only once the real machine and tool
+  manufacturer's limits are available.
+
+**Definition of done:** both simple and stepped bores plan from the same
+library without special-casing sample names or lowering tool clearances; every
+operation is independently verified against evolving stock and real machine
+constraints, bore dimensions and residuals are reported, and CI is green.
+Hardware cutting validation remains a separate measured milestone in phase 4.
 
 ## Validation machines
 
