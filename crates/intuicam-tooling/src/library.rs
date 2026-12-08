@@ -1,6 +1,8 @@
 //! Tool libraries.
 
-use crate::drill_holder::{AdapterKind, DrillHolder, DrillHolderKind, ErColletSize, ErNutType, StationMountKind};
+use crate::drill_holder::{
+    AdapterKind, DrillHolder, DrillHolderKind, ErColletSize, ErNutType, StationMountKind,
+};
 use crate::holder::HolderBody;
 use crate::tool::{Tool, ToolKind};
 use serde::{Deserialize, Serialize};
@@ -711,17 +713,27 @@ mod tests {
     fn paulimot_boring_pilot_has_compatible_axial_holder() {
         let lib = ToolLibrary::paulimot_12mm_with_drills();
         let bar = lib.get("swucr-1012").unwrap();
-        let ToolKind::Turning { min_bore_diameter, .. } = &bar.kind else {
+        let ToolKind::Turning {
+            min_bore_diameter, ..
+        } = &bar.kind
+        else {
             panic!("expected boring bar");
         };
         assert_eq!(*min_bore_diameter, 17.0);
         let drill = lib.get("drill-18-er32").unwrap();
-        let ToolKind::Drill { diameter, point_angle_deg, flute_length, holder: Some(holder) } =
-            &drill.kind
+        let ToolKind::Drill {
+            diameter,
+            point_angle_deg,
+            flute_length,
+            holder: Some(holder),
+        } = &drill.kind
         else {
             panic!("expected drill assembly");
         };
-        assert_eq!((*diameter, *point_angle_deg, *flute_length), (18.0, 118.0, 62.0));
+        assert_eq!(
+            (*diameter, *point_angle_deg, *flute_length),
+            (18.0, 118.0, 62.0)
+        );
         assert!(*diameter > *min_bore_diameter);
         assert!(holder.can_clamp(*diameter));
         assert_eq!(drill.station_mount(), StationMountKind::TurretAxial);
