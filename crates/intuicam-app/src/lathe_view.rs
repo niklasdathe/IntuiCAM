@@ -8,7 +8,7 @@ use egui::epaint::Mesh;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 use geo::{MultiPolygon, TriangulateEarcut};
 use intuicam_cam::simulate::remove;
-use intuicam_cam::{MoveKind, Plan};
+use intuicam_cam::{MoveKind, OperationKind, Plan};
 use intuicam_geom::lathe::Zr;
 
 /// Pan and zoom.
@@ -94,6 +94,23 @@ fn fit(view: &mut View2, plan: &Plan, rect: Rect) {
         (f64::from(rect.width()) / (z1 - z0)).min(f64::from(rect.height()) / (r1 - r0)) * 0.95;
     view.centre = Zr::new((z0 + z1) / 2.0, (r0 + r1) / 2.0);
     view.fitted = true;
+}
+
+/// Display edges of a holder's radial projection. For an axial drill the
+/// positive-radius collision envelope is also reflected across the tool axis.
+/// Omit edges lying on that axis: they are internal to the full silhouette.
+fn holder_display_edges(part: &[Zr], mirror: bool) -> Vec<[Zr; 2]> {
+    let mut edges = Vec::new();
+    for (&a, &b) in part.iter().zip(part.iter().cycle().skip(1)) {
+        if mirror && a.r == 0.0 && b.r == 0.0 {
+            continue;
+        }
+        edges.push([a, b]);
+        if mirror {
+            edges.push([Zr::new(a.z, -a.r), Zr::new(b.z, -b.r)]);
+        }
+    }
+    edges
 }
 
 /// Draws the scene.
@@ -220,14 +237,23 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
         }
         if let Some(p) = point_along(&op.path, scene.scrub) {
             for part in &op.holder {
-                let mut pts: Vec<Pos2> = part.iter().map(|q| to(*q + p)).collect();
-                if let Some(f) = pts.first().copied() {
-                    pts.push(f);
+                if op.kind == OperationKind::Drilling {
+                    for [a, b] in holder_display_edges(part, true) {
+                        painter.line_segment(
+                            [to(a + p), to(b + p)],
+                            Stroke::new(1.2, Color32::from_rgb(95, 105, 120)),
+                        );
+                    }
+                } else {
+                    let mut pts: Vec<Pos2> = part.iter().map(|q| to(*q + p)).collect();
+                    if let Some(f) = pts.first().copied() {
+                        pts.push(f);
+                    }
+                    painter.add(Shape::line(
+                        pts,
+                        Stroke::new(1.2, Color32::from_rgb(95, 105, 120)),
+                    ));
                 }
-                painter.add(Shape::line(
-                    pts,
-                    Stroke::new(1.2, Color32::from_rgb(95, 105, 120)),
-                ));
             }
             let mut outline: Vec<Pos2> = op.outline.iter().map(|q| to(*q + p)).collect();
             if let Some(f) = outline.first().copied() {
@@ -276,6 +302,26 @@ fn point_along(path: &intuicam_cam::Toolpath, t: f64) -> Option<Zr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Reference: a cylinder of radius R has an axial silhouette of height 2R,
+    // symmetric under (z, r) -> (z, -r); its axis is not a silhouette edge.
+    #[test]
+    fn drill_holder_display_is_symmetric() {
+        let part = [
+            Zr::new(10.0, 0.0),
+            Zr::new(20.0, 0.0),
+            Zr::new(20.0, 8.0),
+            Zr::new(10.0, 8.0),
+        ];
+        let edges = holder_display_edges(&part, true);
+        assert_eq!(edges.len(), 6);
+        for [a, b] in &edges {
+            assert!(a.r != 0.0 || b.r != 0.0);
+            let reflected = [Zr::new(a.z, -a.r), Zr::new(b.z, -b.r)];
+            assert!(edges.contains(&reflected));
+        }
+        assert_eq!(holder_display_edges(&part, false).len(), 4);
+    }
 
     // Reference: arc length along a polyline (closed form): an L of legs 6 and 4 is 10
     // long, so 0.3 of it is 3 along the first leg and 0.8 is 2 along the second.
