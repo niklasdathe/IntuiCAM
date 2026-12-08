@@ -1,6 +1,6 @@
 //! Tool libraries.
 
-use crate::drill_holder::{DrillHolder, ErColletSize};
+use crate::drill_holder::{AdapterKind, DrillHolder, DrillHolderKind, ErColletSize, ErNutType, StationMountKind};
 use crate::holder::HolderBody;
 use crate::tool::{Tool, ToolKind};
 use serde::{Deserialize, Serialize};
@@ -236,8 +236,9 @@ impl ToolLibrary {
                         insert: "WCMT06T304".into(),
                         holder: "SWUCR1012J06".into(),
                         internal: true,
-                        // a 12 mm wide bar (photo) and a size 06 trigon: unverified
-                        min_bore_diameter: 14.0,
+                        // Paulimot article 2285, SWUCR1012J06: minimum bore Ø17 mm.
+                        // https://www.paulimot.de/drehmeissel/swucr1012j06
+                        min_bore_diameter: 17.0,
                         // the plan along the bar: s is z, c is −r (the insert's corner
                         // stands out 3.5 mm beyond the bar's side towards the bore wall)
                         body: Some(HolderBody {
@@ -510,7 +511,8 @@ impl ToolLibrary {
     }
 
     /// The Paulimot 12 mm turning set (tools 1–9) extended with twist drills held in a
-    /// DIN 228-1 MT2 (MK2) keyless drill chuck and an ISO 15488 ER20 toolpost collet block.
+    /// DIN 228-1 MT2 (MK2) keyless drill chuck, an ISO 15488 ER20 toolpost collet block,
+    /// and an Ø18 mm stub drill in an axial ER32 holder for pre-drilling before boring.
     #[must_use]
     pub fn paulimot_12mm_with_drills() -> Self {
         let mut tools = Self::paulimot_12mm().tools;
@@ -539,6 +541,43 @@ impl ToolLibrary {
                 point_angle_deg: 118.0,
                 flute_length: 101.0,
                 holder: Some(DrillHolder::er_collet_toolpost(ErColletSize::Er20, 12.0)),
+            },
+        });
+        // ATORN 11051266, DIN 1897: Ø18 x 123 overall, 62 mm flute, 118° point.
+        // https://www.hahn-kolb.de/ATORN-Twist-drill-bit-HSS-type-N-DIN-1897-180-mm-x-123-mm-x-62-mm-118/11051266.sku/en/US/EUR/
+        // Santool 13-7812-25-32-50: Ø25 x 50 shank, Ø50 x 50 head envelope.
+        // https://www.shop.santool.de/en/collet-chuck-er-32-cyl-o-25-x-50.html
+        // Paulimot 11038: ER32 collet Ø17–18 mm.
+        // https://www.paulimot.de/fraesen/spannzangen/er-spannzangen/er32/656/er32-spannzange-spannbereich-17-bis-18-mm
+        // The cylindrical head is a conservative envelope; the nut/body split is
+        // estimated (24 + 26 mm). Stickout assumes the 61 mm unfluted shank can
+        // be inserted fully; verify available insertion depth and actual gauge
+        // length on the installed assembly before using the model on a machine.
+        tools.push(Tool {
+            id: "drill-18-er32".into(),
+            name: "ATORN stub drill Ø18 (ER32 axial, Ø25 shank)".into(),
+            number: 15,
+            kind: ToolKind::Drill {
+                diameter: 18.0,
+                point_angle_deg: 118.0,
+                flute_length: 62.0,
+                holder: Some(DrillHolder {
+                    kind: DrillHolderKind::ErColletChuck {
+                        collet: ErColletSize::Er32,
+                        nut: ErNutType::Standard,
+                        body_diameter: 50.0,
+                        body_length: 26.0,
+                        adapter: Some(AdapterKind::TurretSleeve {
+                            outer_diameter: 25.0,
+                            length: 50.0,
+                            flange_diameter: None,
+                            flange_length: 0.0,
+                        }),
+                    },
+                    stickout: Some(62.0),
+                    mount: StationMountKind::TurretAxial,
+                    source: "Santool 13-7812-25-32-50 (Ø50 x 50 head, Ø25 x 50 shank); Paulimot 11038 ER32 Ø17–18; nut/body split and installed stickout unverified".into(),
+                }),
             },
         });
         Self {
@@ -663,6 +702,41 @@ mod tests {
         }
         assert_eq!(ToolLibrary::builtin()[0].id, "paulimot-12mm");
         assert!(ToolLibrary::builtin_by_id("generic-25mm").is_some());
+    }
+
+    // References: Paulimot 2285 (Ø17 minimum bore), 11038 (Ø17–18 collet),
+    // ATORN 11051266 (DIN 1897 Ø18, 62 mm flute, 118° point), and
+    // Santool 13-7812-25-32-50 (Ø50 head, Ø25 x 50 shank).
+    #[test]
+    fn paulimot_boring_pilot_has_compatible_axial_holder() {
+        let lib = ToolLibrary::paulimot_12mm_with_drills();
+        let bar = lib.get("swucr-1012").unwrap();
+        let ToolKind::Turning { min_bore_diameter, .. } = &bar.kind else {
+            panic!("expected boring bar");
+        };
+        assert_eq!(*min_bore_diameter, 17.0);
+        let drill = lib.get("drill-18-er32").unwrap();
+        let ToolKind::Drill { diameter, point_angle_deg, flute_length, holder: Some(holder) } =
+            &drill.kind
+        else {
+            panic!("expected drill assembly");
+        };
+        assert_eq!((*diameter, *point_angle_deg, *flute_length), (18.0, 118.0, 62.0));
+        assert!(*diameter > *min_bore_diameter);
+        assert!(holder.can_clamp(*diameter));
+        assert_eq!(drill.station_mount(), StationMountKind::TurretAxial);
+        let segments = holder.axial_segments(holder.effective_stickout(*flute_length));
+        assert_eq!(segments.len(), 3);
+        assert_eq!(segments[0].r0 * 2.0, 50.0);
+        assert_eq!(segments[2].r0 * 2.0, 25.0);
+        assert_eq!(segments[2].z1 - segments[2].z0, 50.0);
+        assert_eq!(segments[1].z1 - segments[0].z0, 50.0);
+        assert!(!drill.holder_parts().is_empty());
+        assert!(drill.geometry().is_ok());
+        let mut numbers: Vec<_> = lib.tools.iter().map(|t| t.number).collect();
+        numbers.sort_unstable();
+        numbers.dedup();
+        assert_eq!(numbers.len(), lib.tools.len());
     }
 
     #[test]
