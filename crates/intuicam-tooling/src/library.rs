@@ -514,14 +514,15 @@ impl ToolLibrary {
 
     /// The Paulimot 12 mm turning set (tools 1–9) extended with twist drills held in a
     /// DIN 228-1 MT2 (MK2) keyless drill chuck, an ISO 15488 ER20 toolpost collet block,
-    /// and an Ø18 mm stub drill in an axial ER32 holder for pre-drilling before boring.
+    /// and Ø16/18 mm DIN 1897 stub drills in an axial ER32 holder.
     #[must_use]
     pub fn paulimot_12mm_with_drills() -> Self {
         let mut tools = Self::paulimot_12mm().tools;
-        // Typical DIN 338 jobber-series flute lengths (unverified).
+        // DIN 1897 HSS type N, 118°: PTG catalogue table (d, l1, l2).
+        // https://www.bachgmbh.de/Spiralbohrer-HSS-DIN-1897-Typ-N-blank-1600-mm
         let mk2_drill = |number, d: f64, flute_length: f64| Tool {
             id: format!("drill-{d}-mk2"),
-            name: format!("Drill Ø{d} (MK2 chuck)"),
+            name: format!("DIN 1897 stub drill Ø{d} (MK2 chuck)"),
             number,
             kind: ToolKind::Drill {
                 diameter: d,
@@ -530,18 +531,18 @@ impl ToolLibrary {
                 holder: Some(DrillHolder::mk2_chuck_13mm()),
             },
         };
-        tools.push(mk2_drill(10, 5.0, 52.0));
-        tools.push(mk2_drill(11, 8.5, 75.0));
-        tools.push(mk2_drill(12, 10.0, 87.0));
-        tools.push(mk2_drill(13, 12.0, 101.0));
+        tools.push(mk2_drill(10, 5.0, 26.0));
+        tools.push(mk2_drill(11, 8.5, 37.0));
+        tools.push(mk2_drill(12, 10.0, 43.0));
+        tools.push(mk2_drill(13, 12.0, 51.0));
         tools.push(Tool {
             id: "drill-13-er20".into(),
-            name: "Drill Ø13 (ER20 toolpost)".into(),
+            name: "DIN 1897 stub drill Ø13 (ER20 toolpost)".into(),
             number: 14,
             kind: ToolKind::Drill {
                 diameter: 13.0,
                 point_angle_deg: 118.0,
-                flute_length: 101.0,
+                flute_length: 51.0,
                 holder: Some(DrillHolder::er_collet_toolpost(ErColletSize::Er20, 12.0)),
             },
         });
@@ -580,6 +581,27 @@ impl ToolLibrary {
                     mount: StationMountKind::TurretAxial,
                     source: "Santool 13-7812-25-32-50 (Ø50 x 50 head, Ø25 x 50 shank); Paulimot 11038 ER32 Ø17–18; nut/body split and installed stickout unverified".into(),
                 }),
+            },
+        });
+        // PTG 218971600: DIN 1897 Ø16 x 115 overall, 58 mm flute, 118°.
+        // Reuse the ER32 axial holder with a matching Ø16 collet, not the Ø18 collet.
+        let mut holder = tools
+            .last()
+            .expect("ER32 drill")
+            .drill_holder()
+            .expect("ER32 holder")
+            .clone();
+        holder.stickout = Some(58.0);
+        holder.source = "Santool 13-7812-25-32-50; ER32 Ø16 collet; nut/body split and installed stickout unverified".into();
+        tools.push(Tool {
+            id: "drill-16-er32".into(),
+            name: "DIN 1897 stub drill Ø16 (ER32 axial, Ø25 shank)".into(),
+            number: 16,
+            kind: ToolKind::Drill {
+                diameter: 16.0,
+                point_angle_deg: 118.0,
+                flute_length: 58.0,
+                holder: Some(holder),
             },
         });
         Self {
@@ -749,6 +771,36 @@ mod tests {
         numbers.sort_unstable();
         numbers.dedup();
         assert_eq!(numbers.len(), lib.tools.len());
+    }
+
+    // Reference: PTG DIN 1897 HSS type N catalogue (d, l1, l2), 118°;
+    // ATORN 11051266 for Ø18. ISO 15488 ER32 accepts a Ø16 straight shank.
+    #[test]
+    fn paulimot_stub_drill_dimensions() {
+        let lib = ToolLibrary::paulimot_12mm_with_drills();
+        for (id, d, l2) in [
+            ("drill-5-mk2", 5.0, 26.0),
+            ("drill-8.5-mk2", 8.5, 37.0),
+            ("drill-10-mk2", 10.0, 43.0),
+            ("drill-12-mk2", 12.0, 51.0),
+            ("drill-13-er20", 13.0, 51.0),
+            ("drill-16-er32", 16.0, 58.0),
+            ("drill-18-er32", 18.0, 62.0),
+        ] {
+            let tool = lib.get(id).unwrap();
+            let ToolKind::Drill {
+                diameter,
+                point_angle_deg,
+                flute_length,
+                holder: Some(holder),
+            } = &tool.kind
+            else {
+                panic!("{id}: expected drill assembly");
+            };
+            assert_eq!((*diameter, *point_angle_deg, *flute_length), (d, 118.0, l2));
+            assert!(holder.can_clamp(d), "{id}");
+            assert_eq!(holder.effective_stickout(l2), l2, "{id}");
+        }
     }
 
     #[test]
