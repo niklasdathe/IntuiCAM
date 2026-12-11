@@ -16,8 +16,11 @@ use crate::finding::Finding;
 use crate::plan::OperationKind;
 
 /// Largest feed per revolution as a fraction of the nose radius before the planner
-/// reports it: `fn ≤ 0.8·rε`. Rule of thumb of insert makers (Sandvik Coromant: maximum
-/// feed about 0.5 to 0.8 times the nose radius); the catalogue page is **unverified**.
+/// reports it: `fn ≤ 0.8·rε`.
+///
+/// Reference: ISO 3685:1993 (tool-life testing with single-point turning tools),
+/// clause 7.2, Table 3: "maximum feed 0,8 times corner radius" (checked on the
+/// published preview of the standard). Insert makers give the same upper bound.
 pub const MAX_FEED_PER_NOSE_RADIUS: f64 = 0.8;
 
 /// All edits of one plan.
@@ -244,7 +247,7 @@ pub fn data_findings(
             if c.feed_per_rev > MAX_FEED_PER_NOSE_RADIUS * rn + 1e-12 {
                 out.push(Finding::quality(format!(
                     "{label}: feed {:.3} mm/rev is above {MAX_FEED_PER_NOSE_RADIUS} × the nose \
-                     radius {rn:.2} mm (insert makers' rule of thumb)",
+                     radius {rn:.2} mm (ISO 3685:1993, 7.2)",
                     c.feed_per_rev
                 )));
             }

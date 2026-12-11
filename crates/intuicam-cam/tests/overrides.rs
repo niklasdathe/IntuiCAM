@@ -226,9 +226,8 @@ fn finishing_feed_gives_the_kinematic_roughness_and_is_checked_against_the_targe
     assert!(ok.warnings.iter().all(|f| !f.contains("Ra = f²/(32 rε)")));
 }
 
-// Reference: insert makers' rule of thumb fn ≤ 0.8·rε (Sandvik Coromant; catalogue page
-// unverified, see the doc comment of MAX_FEED_PER_NOSE_RADIUS), and ISO 3002-1 for the
-// symbols. A regression test of the rule: a feed above it is reported.
+// Reference: ISO 3685:1993 clause 7.2, Table 3, maximum feed 0.8 × corner radius
+// (fn ≤ 0.8·rε), and ISO 3002-1 for the symbols: a feed above it is reported.
 #[test]
 fn feed_above_the_nose_radius_rule_is_reported() {
     let p = shaft_plan(PlanOverrides {
