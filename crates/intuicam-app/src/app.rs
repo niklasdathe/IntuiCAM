@@ -639,7 +639,7 @@ impl IntuiCamApp {
                     OperationKind::RoughBoring | OperationKind::FinishBoring => {
                         t.category() == "boring"
                     }
-                    OperationKind::RestBoring => false,
+                    OperationKind::RestBoring | OperationKind::BackTurning => false,
                 };
                 let current = self
                     .job
