@@ -71,6 +71,9 @@ pub enum OperationKind {
     FinishTurning,
     /// Finishing the bore contour.
     FinishBoring,
+    /// Cutting what the finishing bar's nose radius left in the corners of a bore, with a
+    /// bar of smaller nose radius.
+    RestBoring,
     /// Plunging grooves.
     Grooving,
     /// Single-point thread cutting.
@@ -89,7 +92,7 @@ impl OperationKind {
             Self::Facing => "facing_rough",
             Self::Drilling => "drilling",
             Self::RoughTurning | Self::RoughBoring => "contouring_rough",
-            Self::FinishTurning | Self::FinishBoring => "contouring_finish",
+            Self::FinishTurning | Self::FinishBoring | Self::RestBoring => "contouring_finish",
             Self::Grooving => "grooving_finish",
             Self::Threading => "threading_finish",
             Self::PartingOff => "cutting_in",
@@ -106,6 +109,7 @@ impl OperationKind {
             Self::RoughBoring => "Rough boring",
             Self::FinishTurning => "Finish turning",
             Self::FinishBoring => "Finish boring",
+            Self::RestBoring => "Rest boring",
             Self::Grooving => "Grooving",
             Self::Threading => "Threading",
             Self::PartingOff => "Parting off",
@@ -119,7 +123,9 @@ impl OperationKind {
             Self::Facing => OperationClass::Facing,
             Self::Drilling => OperationClass::Drilling,
             Self::RoughTurning | Self::RoughBoring => OperationClass::Roughing,
-            Self::FinishTurning | Self::FinishBoring => OperationClass::Finishing,
+            Self::FinishTurning | Self::FinishBoring | Self::RestBoring => {
+                OperationClass::Finishing
+            }
             Self::Grooving => OperationClass::Grooving,
             Self::Threading => OperationClass::Threading,
             Self::PartingOff => OperationClass::Parting,
@@ -599,17 +605,18 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     // tool change point: clear of the bar for every tool outline (they extend at
     // most CLEARANCE + their length behind or above the reference point)
     let tool_change = Zr::new(wp.stock_front + 10.0, wp.stock_radius + 10.0);
-    let mut push = |kind: OperationKind,
-                    tool: &Tool,
-                    internal: bool,
-                    cutting: CuttingData,
-                    spindle: Spindle,
-                    path: Toolpath,
-                    outline: Vec<Zr>,
-                    nose_radius: f64,
-                    reason: String| {
+    let make = |kind: OperationKind,
+                tool: &Tool,
+                internal: bool,
+                cutting: CuttingData,
+                spindle: Spindle,
+                path: Toolpath,
+                outline: Vec<Zr>,
+                nose_radius: f64,
+                reason: String|
+     -> Option<Operation> {
         if path.moves.is_empty() {
-            return;
+            return None;
         }
         // approach: Z at the safe X, then X; retract: X, then Z
         let mut full = Toolpath::new(tool_change);
@@ -620,7 +627,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         full.rapid(tool_change);
         let path = full;
         let time_s = path.time_s(&spindle, rapid);
-        operations.push(Operation {
+        Some(Operation {
             kind,
             tool_id: tool.id.clone(),
             tool_name: tool.name.clone(),
@@ -639,7 +646,30 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             reason,
             time_s,
             thread: None,
-        });
+        })
+    };
+    let mut push = |kind: OperationKind,
+                    tool: &Tool,
+                    internal: bool,
+                    cutting: CuttingData,
+                    spindle: Spindle,
+                    path: Toolpath,
+                    outline: Vec<Zr>,
+                    nose_radius: f64,
+                    reason: String| {
+        if let Some(op) = make(
+            kind,
+            tool,
+            internal,
+            cutting,
+            spindle,
+            path,
+            outline,
+            nose_radius,
+            reason,
+        ) {
+            operations.push(op);
+        }
     };
 
     // 1. facing
@@ -1377,7 +1407,28 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     );
 
     // 6. finish boring
+    // the bar for rest boring: among the bars that pass the minimum bore and clear every
+    // wall, one of smaller nose radius than the finishing bar's (and reaching a square
+    // shoulder if that one does), the smallest; it cuts what the nose radius left in the
+    // corners, only if the simulation finds any
+    type RestBar<'t> = (&'t Tool, intuicam_tooling::CuttingGeometry);
+    let mut rest_bar: Option<RestBar<'_>> = None;
+    if let Some((ft, g, ..)) = &bore_finish {
+        let main_square = g.entering_angle_deg >= 90.0 - 1e-9;
+        rest_bar = bars
+            .iter()
+            .filter(|b| {
+                b.tool.id != ft.id
+                    && b.geometry.nose_radius < g.nose_radius - 1e-6
+                    && (squares_shoulders(b) || !main_square)
+            })
+            .min_by(|a, b| a.geometry.nose_radius.total_cmp(&b.geometry.nose_radius))
+            .map(|b| (b.tool, b.geometry.clone()));
+    }
+    let main_bore_nose = bore_finish.as_ref().map(|b| b.1.nose_radius);
+    let mut rest_geometry = None;
     if let Some((tool, g, c, r_start, z_end, r_stop, r0)) = bore_finish {
+        rest_geometry = Some((r_start, z_end, r_stop, r0, c));
         let k = turning_outline(&g);
         let cs = ConfigSpace::new(&boring_obstacle(0.0), &k);
         if let Some(chain) = ops::contour_chain_until(&cs, r_start, z_end, r_stop) {
@@ -1831,14 +1882,13 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     {
         op.thread = Some(c);
     }
-    let (verification, standing) = verify_with(
+    let (mut verification, mut standing) = verify_with(
         &wp.stock(),
         &protected_part(&wp, &thread_zones),
         &wp.keep_after_turning(),
         &wp.fixture(),
         &cuts,
     );
-    warnings.extend(simulation_findings(&verification, "simulation"));
     // per bore interval: what the plan left standing, and why
     let sections = bore_sections(&profile);
     let inner_grooves: Vec<(f64, f64)> = req
@@ -1847,6 +1897,67 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         .filter(|f| f.kind == FeatureKind::Groove && f.side == Side::Inner)
         .map(|f| (f.z_back, f.z_front))
         .collect();
+    // 6b. internal rest boring: what the finishing bar's nose radius left in the corners
+    // of the bore (a thin leftover, within the finishing allowance), cut with the bar of
+    // smaller nose radius, only along those corners
+    if let (Some((rtool, rg)), Some((r_start, z_end, r_stop, r0, c)), Some(main_nose)) =
+        (rest_bar, rest_geometry, main_bore_nose)
+    {
+        let boxes = crate::bore::corner_residuals(
+            &standing,
+            &sections,
+            &inner_grooves,
+            &wp.keep_after_turning(),
+            0.5,
+        );
+        let at = operations
+            .iter()
+            .position(|o| o.kind == OperationKind::FinishBoring);
+        if let (false, Some(at)) = (boxes.is_empty(), at) {
+            let k = turning_outline(&rg);
+            let cs = ConfigSpace::new(&boring_obstacle(0.0), &k);
+            if let Some(chain) = ops::contour_chain_until(&cs, r_start, z_end, r_stop) {
+                let bhome = Zr::new(home.z, -r0 + rg.nose_radius + CLEARANCE);
+                let d_bore = 2.0 * min_bore_radius(req.profile).unwrap_or(r0);
+                let rc = data(OperationClass::Finishing, rtool, d_bore);
+                let path = crate::bore::rest_pass(
+                    &cs,
+                    &chain,
+                    &boxes,
+                    main_nose + rg.nose_radius + 1.0,
+                    c.feed_per_rev.min(rc.feed_per_rev),
+                    bhome,
+                );
+                let note = format!(
+                    "rest boring: the corners the finishing bar's nose radius {main_nose:.1} \
+                     left (r²(1 − π/4) each at a square shoulder), cut with rε {:.1}",
+                    rg.nose_radius
+                );
+                if let Some(op) = make(
+                    OperationKind::RestBoring,
+                    rtool,
+                    true,
+                    rc,
+                    constant_speed(&rc),
+                    mirror_path(&path),
+                    mirror_outline(&k),
+                    rg.nose_radius,
+                    note,
+                ) {
+                    operations.insert(at + 1, op);
+                    let cuts: Vec<Cut> = operations.iter().map(Operation::cut).collect();
+                    (verification, standing) = verify_with(
+                        &wp.stock(),
+                        &protected_part(&wp, &thread_zones),
+                        &wp.keep_after_turning(),
+                        &wp.fixture(),
+                        &cuts,
+                    );
+                }
+            }
+        }
+    }
+    warnings.extend(simulation_findings(&verification, "simulation"));
     let open_d = holes
         .iter()
         .filter(|h| h.cleared)
@@ -1927,7 +2038,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     let bored = operations.iter().any(|o| {
         matches!(
             o.kind,
-            OperationKind::RoughBoring | OperationKind::FinishBoring
+            OperationKind::RoughBoring | OperationKind::FinishBoring | OperationKind::RestBoring
         )
     });
     // library drills are HSS (DIN 1897); the tool does not record its material

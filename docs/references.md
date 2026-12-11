@@ -117,3 +117,4 @@ Agreeing secondary sources (web-search snippets, not checked):
 ## Open items
 
 - Photo-measured Paulimot holder and SWUCR1012J06 boring-bar head dimensions and the ER32 installed stickout are marked `TODO(measure)` in `crates/intuicam-tooling/src/library.rs`; replace with the owner's caliper measurements. Ø17 stays the minimum bore until then.
+- Internal rest boring (`crates/intuicam-cam/tests/internal_rest.rs`): the corner area `r²(1 − π/4)` is closed-form geometry and is checked; no outside implementation (LinuxCNC has no rest-boring cycle) or handbook value for the rest-pass path (which stretches of the contour are fed) exists, so that part is a regression test. Whether a bar of smaller nose radius needs a minimum edge angle beyond κr ≥ 90° at a square shoulder is **unverified** (ISO 3002-1 gives the angles, not the rule).
