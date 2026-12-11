@@ -8,6 +8,7 @@ use intuicam_tooling::ToolLibrary;
 use crate::case::{part_summary, random_motion, CaseOptions, CaseReport, CaseRun};
 use crate::check::CheckResult;
 use crate::generate::GeneratedPart;
+use crate::unmakeable::Unmakeable;
 
 /// How the workflow ended on an unmakeable part.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,8 +20,8 @@ pub enum Outcome {
         /// What it said.
         message: String,
     },
-    /// A program was released, with what the plan warned of.
-    Released(Vec<String>),
+    /// A program was released, with what the plan warned of and the program's text.
+    Released(Vec<String>, String),
 }
 
 /// Runs `job` as far as it goes and says how it ended.
@@ -45,7 +46,7 @@ pub fn outcome(job: &mut Job) -> Outcome {
         }
     };
     match job.program() {
-        Ok(_) => Outcome::Released(warnings),
+        Ok(p) => Outcome::Released(warnings, p.text.clone()),
         Err(e) => Outcome::Refused {
             stage: "program",
             message: e.to_string(),
@@ -130,31 +131,77 @@ pub fn run(seed: u64, opts: &CaseOptions, part: GeneratedPart) -> CaseRun {
     }
     let mut job = Job::new(settings);
     job.set_part(name, mesh);
-    let result = match outcome(&mut job) {
-        Outcome::Refused { stage, message } => CheckResult::outcome(
-            "refusal",
-            REFERENCE,
-            !message.trim().is_empty(),
-            format!("refused at {stage}: {message}"),
-        ),
-        Outcome::Released(w) => CheckResult::outcome(
-            "refusal",
-            REFERENCE,
-            false,
-            format!(
-                "a program was released for the {kind} part; plan findings: {}",
-                if w.is_empty() {
-                    "none".to_string()
-                } else {
-                    w.join(" | ")
-                }
+    let result =
+        match outcome(&mut job) {
+            Outcome::Refused { stage, message } => CheckResult::outcome(
+                "refusal",
+                REFERENCE,
+                !message.trim().is_empty(),
+                format!("refused at {stage}: {message}"),
             ),
-        ),
-    };
+            // Decided on #208: a groove no blade in the library fits is released with the
+            // groove left uncut and an Incomplete finding naming it, in the plan and in the
+            // program's header, so the operator sees it before the first move.
+            Outcome::Released(w, text) if part.unmakeable == Some(Unmakeable::NarrowGroove) => {
+                let finding = w
+                    .iter()
+                    .find(|f| f.starts_with("Incomplete:") && f.contains("grooving blade fits"));
+                // the header's comments, unwrapped: the post wraps them and the Fanuc
+                // dialect writes them in capitals
+                let words = |t: &str| {
+                    t.split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .to_ascii_uppercase()
+                };
+                let header = words(
+                    &text
+                        .lines()
+                        .filter_map(|l| l.trim().strip_prefix('(')?.strip_suffix(')'))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                );
+                let in_header = finding.is_some_and(|f| {
+                    let message = words(f.trim_start_matches("Incomplete: "));
+                    header.contains(&format!("INCOMPLETE: {message}"))
+                });
+                CheckResult::outcome(
+                    "incomplete-release",
+                    INCOMPLETE_REFERENCE,
+                    in_header,
+                    match finding {
+                        Some(f) if in_header => {
+                            format!("released, marked in the plan and the program header: {f}")
+                        }
+                        Some(f) => format!("the plan says \"{f}\" but the program header does not"),
+                        None => format!(
+                        "released without an Incomplete finding for the groove; plan findings: {}",
+                        if w.is_empty() { "none".to_string() } else { w.join(" | ") }
+                    ),
+                    },
+                )
+            }
+            Outcome::Released(w, _) => CheckResult::outcome(
+                "refusal",
+                REFERENCE,
+                false,
+                format!(
+                    "a program was released for the {kind} part; plan findings: {}",
+                    if w.is_empty() {
+                        "none".to_string()
+                    } else {
+                        w.join(" | ")
+                    }
+                ),
+            ),
+        };
     report.checks.push(result);
     run.plan = job.plan().ok().cloned();
     finish(run, report)
 }
+
+/// What the release of a groove no blade fits is held to (#208).
+const INCOMPLETE_REFERENCE: &str = "owner's decision on #208: a groove no blade in the library fits is released, left uncut, with an Incomplete finding naming it in the plan and as a comment in the program header (ISO 6983-1 comment)";
 
 /// What a refusal is held to.
 const REFERENCE: &str = "construction: the part breaks a limit of the machine profile (chuck range, swing, travel) or of the tool library (narrowest blade) or a shop rule (wall, slenderness); a job must refuse it with a message and release no program";
