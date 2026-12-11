@@ -168,8 +168,24 @@ In order; each item names its reference, as in the phase tables above.
    model is not in the repository); the ModuLathe v2 chuck jaws from its FreeCAD
    assembly; chucks as STEP models with realistic clamping and the shortest bar per
    chuck (step 4 of phase 1).
-5. **Threads** checked against ISO 261, ISO 965-1 and ISO 965-2 tolerance tables
-   (task open: values from the owner's licensed copies, not committed).
+5. **Threads as real geometry** (helical B-rep, simulated pass by pass, fits dialled
+   in): plan in [`docs/plans/brep-threads.md`](plans/brep-threads.md), phases P0–P8.
+   Threads are profile features today; the plan builds the threaded solid once per
+   thread (stock − solidcore `screw_sweep` of the groove section), simulates every
+   `G76`/`G33` pass exactly in 2D in the helical section `(r, ζ = z − P·θ/2π)`, and
+   models only the run-in and run-out ends in 3D. Phases: **P0** kernel gate and
+   wrapper (**blocked by issue #220**: the cut leaves part of the rod's `z = 0` end
+   face, 3.25 mm³ short of the helical Pappus volume); **P1** nominal threaded solids
+   (ISO 68-1, DIN 13-1 root, ISO 965 deviations); **P2** threads from STEP, modelled
+   and cosmetic (CAx-IF recommended practices); **P3** pass-by-pass simulation (checked
+   against LinuxCNC's recorded `G76` expansions); **P4** in-process B-rep with thread
+   ends; **P5** fit targets and offsets (per-thread `d2` target, `Δd2 = 2·Δr` posted
+   through `G76 K`, three-wire `M = d2 − 0.866025·P + 3·w` with `w = 0.57735·P`,
+   per-thread override key and measurement history); **P6** ISO 261 / ISO 965-1 /
+   ISO 965-2 tolerance check with the owner's licensed values (values only, not
+   committed); **P7** rendering; **P8** bench checks (`thread-brep-valid`, `thread-d2`,
+   `thread-end`, `thread-mate`). Order: P0 → P1 → P3 → P4 → P5 → P8; P2 beside P3; P6
+   after P1; P7 after P4. Every phase names its outside reference in the plan.
 6. **Bench**: P1 seed corpus and CI subset **done** (`tests/reference/bench/corpus.json`:
    generic, Paulimot and unmakeable profiles, ISO 261 threads with DIN 76-1 undercuts;
    the CI profiles are a ratchet whose known failures are listed in every report, as CI
@@ -182,6 +198,10 @@ In order; each item names its reference, as in the phase tables above.
 7. **Releases**: a native build offered for download (Windows, macOS, Linux) beside
    the web build; CI green on every push (`fmt`, `clippy -D warnings`, tests, wasm
    build).
+
+8. **Performance**: the whole application feels fast and responsive and handles large
+   and complex inputs. A measured, methodical programme, not ad-hoc tuning; see
+   backlog 8 below.
 
 ### Backlog 3a — Stepped bores and internal rest machining
 
@@ -338,6 +358,62 @@ library without special-casing sample names or lowering tool clearances; every
 operation is independently verified against evolving stock and real machine
 constraints, bore dimensions and residuals are reported, and CI is green.
 Hardware cutting validation remains a separate measured milestone in phase 4.
+
+### Backlog 8 — Performance
+
+**Goal.** Every interaction in the app answers within a budget a person does not
+notice, long work never freezes the UI, and large or complex parts (long shafts, many
+features, big STEP assemblies, fine threads) are handled without falling over. Each
+speed-up is proven by a measurement before and after; a change that cannot show one
+is not a performance change.
+
+**Method** (measure, budget, profile, fix, guard):
+
+1. **Instrument.** Timing spans around every pipeline stage: STEP read, tessellation,
+   analysis (profile, features, exact faces), planning per operation, simulation,
+   post, readback, 3D clearance, rendering per frame. The core stays host-independent
+   (no clocks in `intuicam-*` core crates, CLAUDE.md architecture): the front end
+   supplies the clock through a small trait or the `tracing` span API, so the same
+   spans work native and in wasm (`performance.now()`). The CLI and bench print a stage
+   breakdown (`--timings`); the app shows it in a debug panel.
+2. **Benchmark corpus.** Reuse the bench corpus (`tests/reference/bench/corpus.json`)
+   plus a *scale* set: the samples, the ModuLathe and Haas models, long and slender
+   shafts, parts with many grooves and threads, large multi-body STEP files, and
+   generated stress cases (profiles with 10³–10⁵ segments). Micro-benchmarks with
+   `criterion` for hot kernels (`geo` booleans, BVH distance, G76 expansion,
+   tessellation). Fixed inputs and seeds, release builds, median of N runs with spread.
+3. **Budgets.** Interactive latency targets taken from published human-factors limits
+   (cite the source when filled in; Nielsen's 0.1 s / 1 s / 10 s response-time limits
+   are the candidate, marked **unverified** until the source is checked):
+   UI frame and viewport orbit within one frame at 60 Hz (≈ 16 ms); an edit in the
+   operation panel re-plans, re-simulates and re-posts within 100 ms for the samples
+   and within 1 s for the scale set, with progress shown above that; opening a STEP
+   file shows the part within 1 s and finishes analysis in the background. Budgets
+   per stage are written into the bench as numbers, native and wasm separately.
+4. **Profile, then fix.** `cargo flamegraph`/`perf` natively, the browser profiler for
+   wasm, allocation counts (`dhat`). Fix the largest measured cost first. Expected
+   candidates, to be confirmed by measurement: work that runs on the UI thread (move
+   planning and simulation off it: a worker in native, a Web Worker in wasm, results
+   applied when ready and stale results dropped); incremental re-planning (cache per
+   operation by a hash of its inputs, so an override re-runs only what it affects);
+   spatial indices instead of O(N·M) loops; level of detail and mesh caching in the
+   viewport; avoiding repeated tessellation and boolean work (threads: one B-rep
+   boolean per thread, see backlog 5 and the plan's §5 budget).
+5. **Regression tracking.** The bench records stage timings per case in its JSON
+   report; CI compares them against a stored baseline with a tolerance (timing noise on
+   shared runners is large, so the gate uses deterministic counts where possible, such
+   as operation counts, allocations and boolean calls, and wall time only with a wide
+   margin) and prints the trend in the job summary. Budget breaches are listed as known
+   failures, visible in every report, never hidden. A periodic run on a fixed machine
+   gives trustworthy absolute numbers.
+6. **Correctness unchanged.** Every optimisation keeps the existing references green
+   (LinuxCNC comparisons, closed forms, bench); caches are checked against a cold run.
+
+**Order.** 1 → 2 → 3 first (no optimisation before the numbers exist), then 4 and 5
+together, largest measured cost first. **Reference:** there is no standard for
+application latency; the budgets rest on the cited human-factors source above, and
+every speed-up is checked differentially against the unoptimised result on the same
+input (rule 1, known working implementation: the previous version).
 
 ## Validation machines
 
