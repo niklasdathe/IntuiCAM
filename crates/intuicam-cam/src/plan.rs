@@ -1499,7 +1499,18 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         let path = if inside {
             // mirrored: the bore wall below the axis, the blade entering from the front
             let cs = ConfigSpace::new(&wp.protected_for_boring(0.0), &k_plan);
-            let top = -rim + rc + CLEARANCE;
+            // The blade waits, and runs in along z, inside the narrowest bore it meets:
+            // in front of the groove (`rim`) and at its back wall. A drill's point cone
+            // left in the groove at that wall (r above the smaller bore behind) is
+            // not cleared yet: the blade stays below it and cuts it on the way out, by
+            // feed, instead of rapiding through it.
+            let r_back = profile
+                .inner
+                .iter()
+                .filter(|q| (q.z - f.z_back).abs() <= 0.05)
+                .map(|q| q.r)
+                .fold(rim, f64::min);
+            let top = -((rim - CLEARANCE).min(r_back - 0.1) - rc);
             let mut path = Toolpath::new(Zr::new(home.z, top));
             let plunges = ops::plunges(&cs, &pos, top, c.feed_per_rev);
             if plunges.moves.is_empty() {
