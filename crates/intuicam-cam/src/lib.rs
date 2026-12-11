@@ -12,6 +12,7 @@ pub mod finding;
 pub mod fit;
 pub mod multi_setup;
 pub mod ops;
+pub mod overrides;
 pub mod path;
 pub mod plan;
 pub mod render;
@@ -32,6 +33,7 @@ pub use multi_setup::{
     needs_second_setup, plan_multi_setup, AxialDatum, DatumTransfer, MultiSetupOptions,
     MultiSetupPlan, SetupPlan, SetupStrategy, WorkOffset,
 };
+pub use overrides::{OperationOverride, PlanOverrides};
 pub use path::{Move, MoveKind, Spindle, Toolpath};
 pub use plan::{
     plan, plan_setup, workholding_findings, Operation, OperationKind, Plan, PlanError, PlanRequest,

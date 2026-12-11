@@ -26,8 +26,9 @@ use intuicam_cam::{
 };
 pub use intuicam_cam::{
     AxialDatum, DatumTransfer, Decision, DimensionCheck, DimensionKind, DimensionOptions,
-    DimensionalReport, FitRequest, MultiSetupOptions, MultiSetupPlan, SetupPlan, SetupStrategy,
-    StepNcProject, ThreadRequest, ToleranceSource, ToleranceZone, WorkOffset,
+    DimensionalReport, FitRequest, MultiSetupOptions, MultiSetupPlan, OperationOverride,
+    PlanOverrides, SetupPlan, SetupStrategy, StepNcProject, ThreadRequest, ToleranceSource,
+    ToleranceZone, WorkOffset,
 };
 use intuicam_geom::mesh::TriMesh;
 pub use intuicam_nc::CheckReport;
@@ -64,6 +65,9 @@ pub struct Settings {
     /// Chamfers on single edges, and the edge break on every other sharp edge
     /// (ISO 13715); on by default.
     pub edges: EdgeFinish,
+    /// Edits of the planner's choices: operations left out, other tools, other cutting
+    /// data. Absent in project files written before they existed.
+    pub overrides: PlanOverrides,
     /// Write the program even when the simulation found something critical (a gouge, a
     /// rapid through material). Off by default: such a program is not released. When
     /// on, the program still names the problems in its header and stops with `M00`
@@ -86,6 +90,7 @@ impl Default for Settings {
             threads: Vec::new(),
             fits: Vec::new(),
             edges: EdgeFinish::default(),
+            overrides: PlanOverrides::default(),
             release_unverified: false,
         }
     }
@@ -269,6 +274,7 @@ type PlanKey = (
     Vec<ThreadRequest>,
     Vec<FitRequest>,
     EdgeFinish,
+    PlanOverrides,
 );
 type PostKey = (Dialect, PostOptions, MachineProfile, bool);
 
@@ -396,6 +402,7 @@ impl Job {
             s.threads.clone(),
             s.fits.clone(),
             s.edges.clone(),
+            s.overrides.clone(),
         );
         if self.plan.as_ref().is_none_or(|c| c.key != key) {
             let a = self
@@ -420,6 +427,7 @@ impl Job {
                 },
                 &SetupPlanOptions {
                     stock_form: self.settings.analysis.stock.form,
+                    overrides: key.7.clone(),
                     ..SetupPlanOptions::default()
                 },
             )

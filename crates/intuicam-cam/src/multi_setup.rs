@@ -558,6 +558,7 @@ pub fn plan_multi_setup(
             workholding: Some(op2_wh),
             custom_chuck: Some(datum.op2_chuck.clone()),
             grip_radius: Some(datum.radial_datum_diameter_mm * 0.5),
+            overrides: crate::PlanOverrides::default(),
         },
     )?;
     let clamp2 =
