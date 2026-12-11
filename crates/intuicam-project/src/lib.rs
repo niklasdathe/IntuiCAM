@@ -76,6 +76,11 @@ pub struct Settings {
     /// on, the program still names the problems in its header and stops with `M00`
     /// before its first move.
     pub release_unverified: bool,
+    /// When no parting blade reaches the centre (or the drilled bore wall), plunge with
+    /// the longest-reaching blade only as deep as it reaches and leave a web to be cut
+    /// off by hand (the plan carries an incomplete finding). On by default; old project
+    /// files without the field load with it on.
+    pub partial_parting: bool,
 }
 
 impl Default for Settings {
@@ -96,6 +101,7 @@ impl Default for Settings {
             overrides: PlanOverrides::default(),
             op2_overrides: PlanOverrides::default(),
             release_unverified: false,
+            partial_parting: true,
         }
     }
 }
@@ -279,6 +285,7 @@ type PlanKey = (
     Vec<FitRequest>,
     EdgeFinish,
     PlanOverrides,
+    bool,
 );
 type PostKey = (Dialect, PostOptions, MachineProfile, bool);
 
@@ -407,6 +414,7 @@ impl Job {
             s.fits.clone(),
             s.edges.clone(),
             s.overrides.clone(),
+            s.partial_parting,
         );
         if self.plan.as_ref().is_none_or(|c| c.key != key) {
             let a = self
@@ -432,6 +440,7 @@ impl Job {
                 &SetupPlanOptions {
                     stock_form: self.settings.analysis.stock.form,
                     overrides: key.7.clone(),
+                    partial_parting: key.8,
                     ..SetupPlanOptions::default()
                 },
             )
@@ -481,6 +490,7 @@ impl Job {
             } else {
                 options.stock_form
             },
+            partial_parting: options.partial_parting && s.partial_parting,
             ..options
         };
         plan_multi_setup_with(

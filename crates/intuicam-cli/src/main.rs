@@ -157,6 +157,11 @@ struct PlanArgs {
     /// then names the problems in its header and stops with M00 before its first move.
     #[arg(long)]
     release_unverified: bool,
+    /// Do not part off partway when no blade reaches the centre: leave the bar uncut
+    /// (the plan says so) instead of plunging as deep as the longest blade reaches and
+    /// leaving a web to cut off by hand.
+    #[arg(long)]
+    no_partial_parting: bool,
 }
 
 /// `z<Z>:d<DIAMETER>:<SIZE>` (mm): a chamfer of `SIZE` × 45° on the edge at `Z`, `Ø D`.
@@ -363,6 +368,7 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
     };
     s.post.linuxcnc_g76 |= a.g76;
     s.release_unverified = a.release_unverified;
+    s.partial_parting = !a.no_partial_parting;
     if let Some(t) = a.arc_tolerance {
         if !(t >= 0.0 && t.is_finite()) {
             return Err(format!("--arc-tolerance: {t} is not a length of 0 or more"));
@@ -648,6 +654,12 @@ fn print_plan_table(p: &Plan) {
     println!("cycle time {:.0} s", p.cycle_time_s);
     for w in &p.warnings {
         println!("{:<10} {w}", w.severity.label().to_lowercase());
+    }
+    if let Some(pp) = &p.partial_parting {
+        println!(
+            "!!! PARTIAL PARTING: web \u{d8}{:.1} mm remains at z {:.2} (T{} {}); cut it off by hand",
+            pp.web_diameter, pp.cut_z, p.operations.iter().find(|o| o.tool_id == pp.tool_id).map_or(0, |o| o.tool_number), pp.tool_id
+        );
     }
 }
 

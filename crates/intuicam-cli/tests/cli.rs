@@ -22,7 +22,7 @@ fn out_dir() -> PathBuf {
 }
 
 // Reference: the seller's table of set 2133 lists no drill and a parting tool for small
-// bars, so by default the Ø12 bore is not opened and the Ø32 bar is not cut off.
+// bars, so by default the Ø12 bore is not opened and the Ø32 bar is only parted partway.
 #[test]
 fn the_first_tool_library_is_the_default() {
     let step = root().join("assets/models/collar_shaft.step");
@@ -494,4 +494,31 @@ fn plans_multi_setup_two_and_exports_g54_g55_and_step_nc() {
         "{p21}"
     );
     assert!(json.exists());
+}
+
+// Reference: none outside (a flag of this program); regression. The sample's Ø32 bar is
+// deeper than the Paulimot blade reaches: by default it is parted partway and says so,
+// with --no-partial-parting the old "not cut off" refusal returns.
+#[test]
+fn partial_parting_can_be_turned_off() {
+    let step = root().join("assets/models/collar_shaft.step");
+    let run = |extra: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+            .args(["plan", step.to_str().unwrap()])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    let on = run(&[]);
+    assert!(on.contains("PARTIAL PARTING"), "{on}");
+    let json = out_dir().join("partial.json");
+    run(&["--json", json.to_str().unwrap()]);
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&json).unwrap()).unwrap();
+    assert!(v["partial_parting"]["web_diameter"].is_number());
+    let off = run(&["--no-partial-parting"]);
+    assert!(!off.contains("PARTIAL PARTING"), "{off}");
+    assert!(off.contains("the part is not cut off"), "{off}");
 }

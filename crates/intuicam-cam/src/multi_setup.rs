@@ -132,6 +132,13 @@ pub struct MultiSetupOptions {
     pub op2_workholding: Option<WorkholdingSpec>,
     /// Stock form on Op1 (default `RoundBar`).
     pub stock_form: StockForm,
+    /// Partial parting off on Op1 when the blade is too short ([`SetupPlanOptions::partial_parting`]).
+    #[serde(default = "default_true")]
+    pub partial_parting: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for MultiSetupOptions {
@@ -143,6 +150,7 @@ impl Default for MultiSetupOptions {
             workholding: None,
             op2_workholding: None,
             stock_form: StockForm::RoundBar,
+            partial_parting: true,
         }
     }
 }
@@ -447,6 +455,7 @@ pub fn plan_multi_setup_with(
                 stock_form: opts.stock_form,
                 workholding: opts.workholding,
                 overrides: op1.clone(),
+                partial_parting: opts.partial_parting,
                 ..SetupPlanOptions::default()
             },
         )?;
@@ -504,6 +513,7 @@ pub fn plan_multi_setup_with(
             stock_form: op1_stock.form,
             workholding: opts.workholding,
             overrides: op1.clone(),
+            partial_parting: opts.partial_parting,
             ..SetupPlanOptions::default()
         },
     )?;
@@ -578,6 +588,7 @@ pub fn plan_multi_setup_with(
             custom_chuck: Some(datum.op2_chuck.clone()),
             grip_radius: Some(datum.radial_datum_diameter_mm * 0.5),
             overrides: op2.clone(),
+            partial_parting: false, // Op2 does not part off
         },
     )?;
     let clamp2 =
