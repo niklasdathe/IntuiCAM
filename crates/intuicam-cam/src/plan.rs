@@ -75,6 +75,10 @@ pub enum OperationKind {
     /// Cutting what the finishing bar's nose radius left in the corners of a bore, with a
     /// bar of smaller nose radius.
     RestBoring,
+    /// Turning towards the tailstock with a left-hand tool (ISO 5608 hand `L`) what the
+    /// right-hand tools could not reach: the back face of a collar and the shaft behind
+    /// it.
+    BackTurning,
     /// Plunging grooves.
     Grooving,
     /// Single-point thread cutting.
@@ -93,7 +97,11 @@ impl OperationKind {
             Self::Facing => "facing_rough",
             Self::Drilling => "drilling",
             Self::RoughTurning | Self::RoughBoring => "contouring_rough",
-            Self::FinishTurning | Self::FinishBoring | Self::RestBoring => "contouring_finish",
+            // unverified: ISO 14649-121 has no entity for turning towards the tailstock;
+            // it is a contouring finish with the feed direction reversed
+            Self::FinishTurning | Self::FinishBoring | Self::RestBoring | Self::BackTurning => {
+                "contouring_finish"
+            }
             Self::Grooving => "grooving_finish",
             Self::Threading => "threading_finish",
             Self::PartingOff => "cutting_in",
@@ -111,6 +119,7 @@ impl OperationKind {
             Self::FinishTurning => "Finish turning",
             Self::FinishBoring => "Finish boring",
             Self::RestBoring => "Rest boring",
+            Self::BackTurning => "Back turning",
             Self::Grooving => "Grooving",
             Self::Threading => "Threading",
             Self::PartingOff => "Parting off",
@@ -124,7 +133,7 @@ impl OperationKind {
             Self::Facing => OperationClass::Facing,
             Self::Drilling => OperationClass::Drilling,
             Self::RoughTurning | Self::RoughBoring => OperationClass::Roughing,
-            Self::FinishTurning | Self::FinishBoring | Self::RestBoring => {
+            Self::FinishTurning | Self::FinishBoring | Self::RestBoring | Self::BackTurning => {
                 OperationClass::Finishing
             }
             Self::Grooving => OperationClass::Grooving,
@@ -407,7 +416,7 @@ fn bore_is_plain_with_mouth_chamfer(profile: &TurnProfile, r_bore: f64) -> bool 
 /// an axis fitted to one, puts a 5 mm radius anywhere within a few µm of 5.
 const MODEL_TOL: f64 = 1e-3;
 
-fn constant_speed(c: &CuttingData) -> Spindle {
+pub(crate) fn constant_speed(c: &CuttingData) -> Spindle {
     Spindle::ConstantSurfaceSpeed {
         vc: c.cutting_speed,
         max_rpm: c.max_rpm,
@@ -2370,6 +2379,22 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             }
         }
     }
+    // 5b. back turning: what right-hand tools could not reach, with a left-hand tool
+    crate::back::apply(
+        &crate::back::Context {
+            req,
+            wp: &wp,
+            outer: &profile.outer,
+            thread_zones: &thread_zones,
+            tool_change,
+            finish_nose: gf.nose_radius,
+            data: &data,
+        },
+        &mut operations,
+        &mut verification,
+        &mut standing,
+        &mut warnings,
+    );
     warnings.extend(simulation_findings(&verification, "simulation"));
     warnings.extend(axis_findings(&operations));
     // what an operation left out by an override would have removed stays on the part
@@ -2608,7 +2633,7 @@ pub fn workholding_findings(
 }
 
 /// The part less the zones threads cut into (the model draws a thread as its cylinder).
-fn protected_part(wp: &Workpiece, zones: &[[f64; 4]]) -> MultiPolygon<f64> {
+pub(crate) fn protected_part(wp: &Workpiece, zones: &[[f64; 4]]) -> MultiPolygon<f64> {
     let zones: Vec<_> = zones
         .iter()
         .map(|b| crate::config::rect(b[0], b[1], b[2], b[3]))
