@@ -92,7 +92,7 @@ pub struct CaseRun {
     pub report: CaseReport,
 }
 
-fn describe(p: &GeneratedPart) -> String {
+pub(crate) fn describe(p: &GeneratedPart) -> String {
     use intuicam_analysis::FeatureKind as K;
     let count = |k| p.features.iter().filter(|f| f.kind == k).count();
     let bore = match (p.inner.is_empty(), p.through_bore) {
@@ -100,8 +100,12 @@ fn describe(p: &GeneratedPart) -> String {
         (false, true) => format!(", through bore Ø{:.1}", 2.0 * p.inner[0].r),
         (false, false) => format!(", blind hole Ø{:.1}", 2.0 * p.inner[0].r),
     };
+    let thread = p
+        .thread
+        .as_ref()
+        .map_or(String::new(), |t| format!(", thread {}", t.designation()));
     format!(
-        "Ø{:.1} × {:.1}: {} diameters, {} grooves, {} tapers, {} chamfers, {} fillets{bore}",
+        "Ø{:.1} × {:.1}: {} diameters, {} grooves, {} tapers, {} chamfers, {} fillets{bore}{thread}",
         p.max_diameter,
         p.length,
         p.features
@@ -116,7 +120,7 @@ fn describe(p: &GeneratedPart) -> String {
 }
 
 /// A rigid motion drawn from `seed`: a rotation about a random axis and a shift.
-fn random_motion(seed: u64) -> DMat4 {
+pub(crate) fn random_motion(seed: u64) -> DMat4 {
     let mut rng = Rng::new(seed ^ 0x005E_ED0F_7117);
     let axis = loop {
         let v = DVec3::new(
@@ -170,6 +174,9 @@ pub fn leftover_bound(section: &[Zr], r: f64) -> f64 {
 #[allow(clippy::too_many_lines)]
 pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
     let part = generate(seed, &opts.generator);
+    if part.unmakeable.is_some() {
+        return crate::refusal::run(seed, opts, part);
+    }
     let tilted = opts.tilt && seed % 2 == 1;
     let mut report = CaseReport {
         seed,
@@ -254,6 +261,8 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
         }
     }
     let mut job = Job::new(settings);
+    crate::threads::request(&part, &mut job);
+    let thread_requested = !job.settings.threads.is_empty();
     job.set_part(name.clone(), mesh);
     let analysis = match job.analysis() {
         Ok(a) => a.clone(),
@@ -468,6 +477,9 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
             false,
             e.to_string(),
         )),
+    }
+    if let Some(c) = crate::threads::check(&mut job, thread_requested, part.thread.as_ref()) {
+        report.checks.push(c);
     }
     run.plan = Some(plan);
     finish(run, report)

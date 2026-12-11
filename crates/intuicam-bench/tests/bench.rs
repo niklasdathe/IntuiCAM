@@ -1,54 +1,37 @@
-//! A fixed range of bench parts, every check of every part passing: the ground truth
-//! of each check is named in `intuicam_bench::case` (Pappus volume, the constructed
-//! section and ISO 14649-12 features, the closed-form corner leftover). The range is
-//! the first seeds, taken as they come, half of them moved off the world axes.
+//! The corpus ratchet: the CI profiles of `tests/reference/bench/corpus.json` (generic
+//! library, Paulimot library, unmakeable parts, threaded parts among them), every check
+//! of every case compared with its outside reference (named in
+//! `intuicam_bench::case`, `::threads` and `::unmakeable`: Pappus volume, the constructed
+//! section and ISO 14649-12 features, the closed-form corner leftover, ISO 261 pitch).
+//!
+//! A case that fails a check that is not a listed known failure fails the test; so does
+//! a listed known failure that now passes (remove it from the list: the list only
+//! shrinks).
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
-
-use intuicam_bench::{run_case, BenchReport, CaseOptions};
+use intuicam_bench::corpus::{run_profile, Corpus};
 
 #[test]
-fn every_part_of_the_fixed_range_passes() {
-    let opts = CaseOptions::default();
-    let total = 60usize;
-    let workers = thread::available_parallelism()
-        .map_or(2, usize::from)
-        .min(total);
-    let next = AtomicUsize::new(0);
-    let mut seeded: Vec<(usize, _)> = thread::scope(|s| {
-        let handles: Vec<_> = (0..workers)
-            .map(|_| {
-                s.spawn(|| {
-                    let worker_opts = CaseOptions::default();
-                    let mut local = Vec::new();
-                    loop {
-                        let seed = next.fetch_add(1, Ordering::Relaxed);
-                        if seed >= total {
-                            break;
-                        }
-                        local.push((
-                            seed,
-                            run_case(u64::try_from(seed).expect("seed fits in u64"), &worker_opts)
-                                .report,
-                        ));
-                    }
-                    local
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .flat_map(|h| h.join().expect("bench worker panicked"))
-            .collect()
-    });
-    seeded.sort_by_key(|(seed, _)| *seed);
-    let cases: Vec<_> = seeded.into_iter().map(|(_, report)| report).collect();
-    let report = BenchReport::new(opts, cases);
-    assert_eq!(
-        report.passed(),
-        report.cases.len(),
-        "{}",
-        report.text(report.cases.len())
+fn the_ci_profiles_pass_except_for_their_known_failures() {
+    let corpus = Corpus::builtin();
+    let ci: Vec<_> = corpus.profiles.iter().filter(|p| p.ci).collect();
+    assert!(ci.len() >= 3, "the manifest needs its CI profiles");
+    let mut problems = String::new();
+    let mut threaded = 0;
+    for p in ci {
+        let r = run_profile(p);
+        threaded += r
+            .report
+            .cases
+            .iter()
+            .filter(|c| c.part.contains("thread M"))
+            .count();
+        if !r.ok() {
+            problems += &r.text(0);
+        }
+    }
+    assert!(problems.is_empty(), "\n{problems}");
+    assert!(
+        threaded >= 5,
+        "only {threaded} threaded parts in the CI profiles"
     );
 }

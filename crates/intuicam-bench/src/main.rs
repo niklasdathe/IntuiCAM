@@ -66,6 +66,24 @@ enum Command {
         #[arg(long)]
         verbose: bool,
     },
+    /// Runs the profiles of the corpus manifest and holds them to their known failures.
+    Corpus {
+        /// Only this profile (default: every profile).
+        #[arg(long)]
+        profile: Option<String>,
+        /// Only the profiles the CI test runs.
+        #[arg(long)]
+        ci: bool,
+        /// A manifest to read instead of the one shipped.
+        #[arg(long)]
+        manifest: Option<PathBuf>,
+        /// Write the results as JSON here.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Failed cases to list per profile.
+        #[arg(long, default_value_t = 10)]
+        failures: usize,
+    },
     /// Writes one case's part (STEP) and drawing (SVG).
     Part {
         /// The seed.
@@ -154,6 +172,19 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         }
+        Command::Corpus {
+            profile,
+            ci,
+            manifest,
+            out,
+            failures,
+        } => run_corpus(
+            profile.as_deref(),
+            ci,
+            manifest.as_deref(),
+            out.as_deref(),
+            failures,
+        ),
         Command::Show { report, failures } => {
             let text = match std::fs::read_to_string(&report) {
                 Ok(t) => t,
@@ -197,5 +228,56 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         }
+    }
+}
+
+fn run_corpus(
+    profile: Option<&str>,
+    ci: bool,
+    manifest: Option<&std::path::Path>,
+    out: Option<&std::path::Path>,
+    failures: usize,
+) -> ExitCode {
+    use intuicam_bench::corpus::{run_profile, Corpus};
+    let corpus = match manifest {
+        Some(path) => match std::fs::read_to_string(path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))
+            .and_then(|t| Corpus::parse(&t))
+        {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::FAILURE;
+            }
+        },
+        None => Corpus::builtin(),
+    };
+    let chosen: Vec<_> = corpus
+        .profiles
+        .iter()
+        .filter(|p| profile.is_none_or(|n| p.name == n) && (!ci || p.ci))
+        .collect();
+    if chosen.is_empty() {
+        eprintln!("no such profile");
+        return ExitCode::FAILURE;
+    }
+    let results: Vec<_> = chosen.into_iter().map(run_profile).collect();
+    for r in &results {
+        print!("{}", r.text(failures));
+    }
+    if let Some(out) = out {
+        let json = serde_json::to_string_pretty(&results).expect("results serialise");
+        if let Err(e) = std::fs::write(out, json) {
+            eprintln!("cannot write {}: {e}", out.display());
+            return ExitCode::FAILURE;
+        }
+    }
+    if results
+        .iter()
+        .all(intuicam_bench::corpus::ProfileResult::ok)
+    {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
