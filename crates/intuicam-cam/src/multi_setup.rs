@@ -415,6 +415,23 @@ pub fn plan_multi_setup(
     req: &PlanRequest<'_>,
     opts: &MultiSetupOptions,
 ) -> Result<MultiSetupPlan, PlanError> {
+    let none = crate::PlanOverrides::default();
+    plan_multi_setup_with(req, opts, &none, &none)
+}
+
+/// [`plan_multi_setup`] with the user's edits of each setup's operations: `op1` for the
+/// first setup (`G54`, or the only one), `op2` for the flipped second setup (`G55`).
+/// Each setup is planned and verified with its own edits only.
+///
+/// # Errors
+///
+/// Those of [`plan_multi_setup`].
+pub fn plan_multi_setup_with(
+    req: &PlanRequest<'_>,
+    opts: &MultiSetupOptions,
+    op1: &crate::PlanOverrides,
+    op2: &crate::PlanOverrides,
+) -> Result<MultiSetupPlan, PlanError> {
     let two_setup = match opts.strategy {
         SetupStrategy::Auto => needs_second_setup(req.profile, req.features).is_some(),
         SetupStrategy::SingleSetup => false,
@@ -429,6 +446,7 @@ pub fn plan_multi_setup(
             &SetupPlanOptions {
                 stock_form: opts.stock_form,
                 workholding: opts.workholding,
+                overrides: op1.clone(),
                 ..SetupPlanOptions::default()
             },
         )?;
@@ -485,6 +503,7 @@ pub fn plan_multi_setup(
             back_face_allowance: allow,
             stock_form: op1_stock.form,
             workholding: opts.workholding,
+            overrides: op1.clone(),
             ..SetupPlanOptions::default()
         },
     )?;
@@ -558,6 +577,7 @@ pub fn plan_multi_setup(
             workholding: Some(op2_wh),
             custom_chuck: Some(datum.op2_chuck.clone()),
             grip_radius: Some(datum.radial_datum_diameter_mm * 0.5),
+            overrides: op2.clone(),
         },
     )?;
     let clamp2 =
@@ -748,6 +768,76 @@ mod tests {
             multi.op1.clamping
         );
         assert!(op2.clamping.clamping_ok, "op2 clamping: {:?}", op2.clamping);
+    }
+
+    // Reference: kinematic roughness `Ra = f²/(32·rε)` (closed form, ISO 21920-2 Ra) of the
+    // finishing feed set for one setup only: Op1's and Op2's finishing cuts each carry
+    // the Ra of their own feed, and an edit of one setup leaves the other's feed alone.
+    #[test]
+    fn overrides_apply_to_their_own_setup_only() {
+        use crate::plan::OperationKind;
+        use crate::{OperationOverride, PlanOverrides};
+        let prof = double_ended_shaft_profile();
+        let feats = recognize_features(&prof);
+        let machine = MachineProfile::generic_fanuc();
+        let stock = intuicam_analysis::size_stock(&prof, &machine.chuck, &Default::default());
+        let mat = builtin_material("c45").unwrap();
+        let lib = ToolLibrary::default_lathe();
+        let req = PlanRequest {
+            profile: &prof,
+            features: &feats,
+            stock: &stock,
+            material: &mat,
+            machine: &machine,
+            tools: &lib,
+            quality: Quality::default(),
+            threads: &[],
+            fits: &[],
+        };
+        let finish_feed = |f: f64| PlanOverrides {
+            operations: vec![OperationOverride {
+                kind: OperationKind::FinishTurning,
+                feed_per_rev: Some(f),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let finishing = |p: &crate::Plan| {
+            p.operations
+                .iter()
+                .find(|o| o.kind == OperationKind::FinishTurning)
+                .cloned()
+                .expect("finish turning")
+        };
+        let plain = plan_multi_setup(&req, &MultiSetupOptions::default()).unwrap();
+        let plain_op2 = finishing(&plain.op2.as_ref().unwrap().plan);
+        let (f1, f2) = (0.05, 0.12);
+        let multi = plan_multi_setup_with(
+            &req,
+            &MultiSetupOptions::default(),
+            &finish_feed(f1),
+            &finish_feed(f2),
+        )
+        .unwrap();
+        let op1 = finishing(&multi.op1.plan);
+        let op2 = finishing(&multi.op2.as_ref().expect("Op2").plan);
+        for (op, f) in [(&op1, f1), (&op2, f2)] {
+            assert!(op.edited);
+            assert!((op.cutting.feed_per_rev - f).abs() < 1e-12);
+            let ra = f * f / (32.0 * op.nose_radius) * 1000.0;
+            assert!((op.cutting.expected_ra_um.unwrap() - ra).abs() < 1e-9);
+        }
+        // Op1 edited alone: Op2 keeps the planner's feed
+        let only1 = plan_multi_setup_with(
+            &req,
+            &MultiSetupOptions::default(),
+            &finish_feed(f1),
+            &PlanOverrides::default(),
+        )
+        .unwrap();
+        let op2_kept = finishing(&only1.op2.as_ref().unwrap().plan);
+        assert!(!op2_kept.edited);
+        assert!((op2_kept.cutting.feed_per_rev - plain_op2.cutting.feed_per_rev).abs() < 1e-12);
     }
 
     // Reference: collar_shaft is monotonic towards the chuck (except a 3 mm groove) so
