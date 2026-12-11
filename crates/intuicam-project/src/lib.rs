@@ -443,6 +443,7 @@ impl Job {
             self.runs.plan += 1;
             let finished = finish_edges(&a.profile, &key.6);
             let features = recognize_features(&finished.profile);
+            let fits = resolve_fits(&key.5, a);
             let value = plan_setup(
                 &PlanRequest {
                     profile: &finished.profile,
@@ -452,7 +453,7 @@ impl Job {
                     machine: &key.1,
                     tools: &key.2,
                     quality: key.3,
-                    fits: &key.5,
+                    fits: &fits,
                     threads: &key.4,
                 },
                 &SetupPlanOptions {
@@ -508,6 +509,7 @@ impl Job {
             },
             ..options
         };
+        let fits = resolve_fits(&s.fits, a);
         plan_multi_setup(
             &PlanRequest {
                 profile: &a.profile,
@@ -517,7 +519,7 @@ impl Job {
                 machine: &s.machine,
                 tools: &s.tools,
                 quality: s.quality,
-                fits: &s.fits,
+                fits: &fits,
                 threads: &s.threads,
             },
             &opts,
@@ -595,10 +597,11 @@ impl Job {
             .as_ref()
             .and_then(|c| c.value.as_ref().ok())
             .expect("planned above");
+        let fits = resolve_fits(&self.settings.fits, a);
         Ok(verify_plan_dimensions(
             p,
             &a.features,
-            &self.settings.fits,
+            &fits,
             self.settings.quality,
             options,
         ))
@@ -716,4 +719,10 @@ impl Project {
         }
         Ok(p)
     }
+}
+
+/// The fits with the axial ranges of the faces their PMI callouts name, from the exact
+/// section of the analysis (see [`FitRequest::resolved`]).
+fn resolve_fits(fits: &[FitRequest], a: &intuicam_analysis::PartAnalysis) -> Vec<FitRequest> {
+    fits.iter().map(|f| f.resolved(a.exact.as_ref())).collect()
 }

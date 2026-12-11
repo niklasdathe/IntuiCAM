@@ -365,7 +365,7 @@ fn piece(cx: &Ctx, f: &ExactFace) -> Option<SectionShape> {
 
 /// A size with an ISO 286 class in a STEP file's semantic PMI (ISO 10303-242), such as
 /// `Ø20 h6`. Lives here so projects can store it without depending on the STEP reader.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ToleranceCallout {
     /// The size's name in the file (`diameter`, `radius`, ...).
     pub size: String,
@@ -378,4 +378,13 @@ pub struct ToleranceCallout {
     pub grade: u8,
     /// Lower and upper limit deviations (mm) the file also gives, if any.
     pub limits: Option<(f64, f64)>,
+    /// STEP entity ids of the `ADVANCED_FACE`s the size is attached to (semantic PMI
+    /// linkage, CAx-IF Recommended Practices for Representation and Presentation of PMI
+    /// (AP242)); empty when the file does not say.
+    #[serde(default)]
+    pub faces: Vec<u64>,
+    /// `face_index` ([`ExactFace`]) of those of `faces` found in the body's B-rep, set
+    /// by the STEP reader for a file with one body; empty when not resolved.
+    #[serde(default)]
+    pub face_indices: Vec<usize>,
 }
