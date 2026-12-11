@@ -1679,6 +1679,12 @@ pub fn machine_findings(wp: &Workpiece, machine: &MachineProfile) -> Vec<Finding
             machine.chuck.max_grip_diameter
         )));
     }
+    if wp.length > machine.max_turning_length + 1e-9 {
+        out.push(Finding::critical(format!(
+            "the {:.1} mm part is longer than the {}'s longest turning length, {:.1} mm",
+            wp.length, machine.name, machine.max_turning_length
+        )));
+    }
     out
 }
 
@@ -1794,5 +1800,56 @@ impl Plan {
     #[must_use]
     pub fn remaining_material(&self) -> MultiPolygon<f64> {
         self.simulate_material(&self.cuts()).1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use intuicam_analysis::stock::StockForm;
+
+    fn bar(length: f64) -> Workpiece {
+        let zr = |z, r| Zr { z, r };
+        let profile = TurnProfile {
+            outer: vec![
+                zr(0.0, 0.0),
+                zr(0.0, 10.0),
+                zr(-length, 10.0),
+                zr(-length, 0.0),
+            ],
+            inner: Vec::new(),
+            length,
+            max_radius: 10.0,
+            through_bore: false,
+            warnings: Vec::new(),
+        };
+        let stock = StockSpec {
+            form: StockForm::RoundBar,
+            diameter: 22.0,
+            length: length + 10.0,
+            front_allowance: 1.0,
+            chuck_face_z: -length,
+            parting_z: -length,
+            fits_chuck: true,
+            reason: String::new(),
+        };
+        Workpiece::new(&profile, &stock, 3.0)
+    }
+
+    /// Reference: the machine profile's own limit, `max_turning_length` (500 mm for the
+    /// generic Fanuc-style lathe; a profile value, not a standard). A part of exactly
+    /// that length is released, one 0.1 mm longer is a critical refusal.
+    #[test]
+    fn part_longer_than_the_machines_turning_length_is_refused() {
+        let m = MachineProfile::generic_fanuc();
+        let limit = m.max_turning_length;
+        assert!((limit - 500.0).abs() < 1e-9);
+        let critical = |l: f64| {
+            machine_findings(&bar(l), &m)
+                .iter()
+                .any(|f| format!("{f:?}").contains("longest turning length"))
+        };
+        assert!(!critical(limit));
+        assert!(critical(limit + 0.1));
     }
 }
