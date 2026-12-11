@@ -19,14 +19,16 @@ pub mod render;
 pub mod samples;
 pub mod shape;
 pub mod simulate;
+pub mod stations;
 pub mod stepnc;
 pub mod thread;
 pub mod workpiece;
 
 pub use bore::{bore_sections, drill_point_height, drill_reach_z, BoreSection};
 pub use dimension::{
-    verify_dimensions, verify_plan_dimensions, Decision, DimensionCheck, DimensionKind,
-    DimensionOptions, DimensionalReport, ToleranceSource, ToleranceZone,
+    apply_drilling_capability, drilled_bores, verify_dimensions, verify_plan_dimensions, Decision,
+    DimensionCheck, DimensionKind, DimensionOptions, DimensionalReport, DrilledBore,
+    ToleranceSource, ToleranceZone,
 };
 pub use finding::{Finding, Severity};
 pub use fit::FitRequest;

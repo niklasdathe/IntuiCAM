@@ -78,6 +78,9 @@ impl ToolLibrary {
         // steps from head to shank, and the heads relieved behind the inserts; b, f and
         // l2 only describe it. The 12 mm offset holders measure f = 16.8–17.1, a little
         // more than the 16 of ISO 5610 holders (Hoffmann Group data sheets).
+        // TODO(measure): every photo-measured dimension below (b, f, l1, l2 and each
+        // `plan` row, ±0.5 mm) awaits the owner's caliper measurement of the real set;
+        // replace them and record the measurement in tests/reference/tooling/.
         const PHOTO: &str = "measured on the seller's photo of set 2133 (±0.5 mm)";
         let body = |b: f64, f: f64, l2: f64, plan: &[[f64; 3]]| HolderBody {
             h: 12.0,
@@ -240,6 +243,10 @@ impl ToolLibrary {
                         internal: true,
                         // Paulimot article 2285, SWUCR1012J06: minimum bore Ø17 mm.
                         // https://www.paulimot.de/drehmeissel/swucr1012j06
+                        // TODO(measure): the head's width, height (h = 10 is from the
+                        // code) and tip height above the shank underside. On the photo
+                        // the far corner stands 0.063 mm beyond the Ø17 wall, within
+                        // ±0.5 mm; until measured, Paulimot's Ø17 stays the limit.
                         min_bore_diameter: 17.0,
                         // the plan along the bar: s is z, c is −r (the insert's corner
                         // stands out 3.5 mm beyond the bar's side towards the bore wall)
@@ -518,7 +525,8 @@ impl ToolLibrary {
     #[must_use]
     pub fn paulimot_12mm_with_drills() -> Self {
         let mut tools = Self::paulimot_12mm().tools;
-        // DIN 1897 HSS type N, 118°: PTG catalogue table (d, l1, l2).
+        // DIN 1897 HSS type N, 118°: l2 per diameter range from DIN 1897:2006-11 Table 1
+        // (checked against the owner's copy); the PTG catalogue table agrees.
         // https://www.bachgmbh.de/Spiralbohrer-HSS-DIN-1897-Typ-N-blank-1600-mm
         let mk2_drill = |number, d: f64, flute_length: f64| Tool {
             id: format!("drill-{d}-mk2"),
@@ -577,6 +585,8 @@ impl ToolLibrary {
                             flange_length: 0.0,
                         }),
                     },
+                    // TODO(measure): the ER32 nut/body split and the installed
+                    // stickout of both drills, from the owner's assembly.
                     stickout: Some(62.0),
                     mount: StationMountKind::TurretAxial,
                     source: "Santool 13-7812-25-32-50 (Ø50 x 50 head, Ø25 x 50 shank); Paulimot 11038 ER32 Ø17–18; nut/body split and installed stickout unverified".into(),
@@ -773,8 +783,11 @@ mod tests {
         assert_eq!(numbers.len(), lib.tools.len());
     }
 
-    // Reference: PTG DIN 1897 HSS type N catalogue (d, l1, l2), 118°;
-    // ATORN 11051266 for Ø18. ISO 15488 ER32 accepts a Ø16 straight shank.
+    // Reference: DIN 1897:2006-11 Table 1, flute length l2 per diameter range (over 4.75
+    // to 5.3: 26; 7.5–8.5: 37; 9.5–10.6: 43; 11.8–13.2: 51; 15–16: 58; 17–18: 62); the
+    // 118° point is DIN 1414-1:2006-11 §6.11.2: σ = 118° for application group N, tolerance ±3°
+    // (verified 2026-12-11 against the owner's copy). ISO 15488 ER32
+    // accepts a Ø16 straight shank.
     #[test]
     fn paulimot_stub_drill_dimensions() {
         let lib = ToolLibrary::paulimot_12mm_with_drills();

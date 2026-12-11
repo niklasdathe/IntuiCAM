@@ -17,6 +17,7 @@
 pub mod assembly;
 pub mod cutting;
 pub mod drill_holder;
+pub mod drilling;
 pub mod fits;
 pub mod holder;
 pub mod iso;
@@ -24,6 +25,7 @@ pub mod library;
 pub mod linuxcnc;
 pub mod machine;
 pub mod material;
+pub mod station;
 pub mod thread;
 pub mod tolerance;
 pub mod tool;
@@ -38,6 +40,7 @@ pub use drill_holder::{
     AdapterKind, AxialSegment, DrillHolder, DrillHolderKind, ErColletSize, ErColletSpec, ErNutType,
     MorseTaper, MorseTaperSpec, StationMountKind,
 };
+pub use drilling::{drill_diameter_tolerance, drilled_hole_range, DrillMaterial, DrilledHoleRange};
 pub use fits::ToleranceClass;
 pub use holder::HolderBody;
 pub use library::ToolLibrary;
@@ -52,6 +55,9 @@ pub use machine::{
 pub use material::{
     builtin_material, builtin_materials, material_group, IsoGroup, Material, MaterialGroup,
     MATERIAL_GROUPS,
+};
+pub use station::{
+    DerivedStations, StationAssignment, StationIssue, StationKind, StationLayout, ToolStationMap,
 };
 pub use thread::MetricThread;
 pub use tolerance::GeneralTolerance;
