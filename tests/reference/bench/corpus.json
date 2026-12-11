@@ -11,38 +11,7 @@
       "generator": {
         "thread_probability": 0.3
       },
-      "known_failures": [
-        {
-          "seed": 5,
-          "check": "thread",
-          "reason": "the planner shortens the thread run-out when the insert would touch the shoulder behind the undercut (it reports this as a Quality finding), so the thread stops short of the end of its cylinder; measured: thread ends at z -23.750, wanted ≤ -24.000",
-          "waits_on": "backlog 5 (threads)"
-        },
-        {
-          "seed": 15,
-          "check": "thread",
-          "reason": "the planner shortens the thread run-out when the insert would touch the shoulder behind the undercut (it reports this as a Quality finding), so the thread stops short of the end of its cylinder; measured: thread ends at z -13.450, wanted ≤ -13.600",
-          "waits_on": "backlog 5 (threads)"
-        },
-        {
-          "seed": 37,
-          "check": "thread",
-          "reason": "the planner shortens the thread run-out when the insert would touch the shoulder behind the undercut (it reports this as a Quality finding), so the thread stops short of the end of its cylinder; measured: thread ends at z -17.100, wanted ≤ -17.300",
-          "waits_on": "backlog 5 (threads)"
-        },
-        {
-          "seed": 47,
-          "check": "thread",
-          "reason": "the planner shortens the thread run-out when the insert would touch the shoulder behind the undercut (it reports this as a Quality finding), so the thread stops short of the end of its cylinder; measured: thread ends at z -13.600, wanted ≤ -13.800",
-          "waits_on": "backlog 5 (threads)"
-        },
-        {
-          "seed": 59,
-          "check": "thread",
-          "reason": "the planner shortens the thread run-out when the insert would touch the shoulder behind the undercut (it reports this as a Quality finding), so the thread stops short of the end of its cylinder; measured: thread ends at z -18.850, wanted ≤ -19.000",
-          "waits_on": "backlog 5 (threads)"
-        }
-      ]
+      "known_failures": []
     },
     {
       "name": "paulimot-ci",
@@ -283,18 +252,6 @@
       "count": 200,
       "known_failures": [
         {
-          "seed": 5,
-          "check": "thread",
-          "reason": "the planner shortens the thread run-out when the insert would touch the shoulder behind the undercut (it reports this as a Quality finding), so the thread stops short of the end of its cylinder; measured: thread ends at z -23.750, wanted ≤ -24.000",
-          "waits_on": "backlog 5 (threads)"
-        },
-        {
-          "seed": 15,
-          "check": "thread",
-          "reason": "the planner shortens the thread run-out when the insert would touch the shoulder behind the undercut (it reports this as a Quality finding), so the thread stops short of the end of its cylinder; measured: thread ends at z -13.450, wanted ≤ -13.600",
-          "waits_on": "backlog 5 (threads)"
-        },
-        {
           "seed": 73,
           "check": "leftover",
           "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
@@ -319,22 +276,10 @@
           "waits_on": "unscheduled: needs analysis"
         },
         {
-          "seed": 131,
-          "check": "thread",
-          "reason": "the planner shortens the thread run-out when the insert would touch the shoulder behind the undercut (it reports this as a Quality finding), so the thread stops short of the end of its cylinder; measured: thread ends at z -19.350, wanted ≤ -19.700",
-          "waits_on": "backlog 5 (threads)"
-        },
-        {
           "seed": 133,
           "check": "leftover",
           "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
           "waits_on": "unscheduled: needs analysis"
-        },
-        {
-          "seed": 157,
-          "check": "thread",
-          "reason": "the planner shortens the thread run-out when the insert would touch the shoulder behind the undercut (it reports this as a Quality finding), so the thread stops short of the end of its cylinder; measured: thread ends at z -28.550, wanted ≤ -29.000",
-          "waits_on": "backlog 5 (threads)"
         },
         {
           "seed": 159,
