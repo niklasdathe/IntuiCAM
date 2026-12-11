@@ -109,4 +109,9 @@ Agreeing secondary sources (web-search snippets, not checked):
 - h8: Hoffmann Group <https://www.hoffmann-group.com/US/en/hus/p/113265-10>, Cromwell <https://www.cromwell.co.uk/shop/cutting-tools/stub-drills/hss-straight-shank-stub-drills-bright-finish-metric/f/133> (shank f11; DIN 1414-1 gives h11, f11 for tapered drills), Dormer Pramet <https://dormerpramet.com/br/en/p/5966691>.
 - Solid carbide: Mapal MicroDrills IT9 <https://shop.mapal.com/medias/sys_master/root/h98/h23/8915439779870/MicroDrills_EN/MicroDrills-EN.pdf>; Sandvik CoroDrill 860 "H8–H9" <https://www.sandvik.coromant.com/en-us/tools/drilling-tools/solid-carbide-drills/corodrill-860/how-to-use-corodrill-860>; Dormer Pramet "up to H8" <https://dormerpramet.com/br/en/holemaking-offer>.
 - HSS: IT11–IT13 and IT9–IT12 on secondary sites; Machinery's Handbook, 31st ed., "Oversize Diameters in Drilling" (p. 962 per the snippet), oversize "about 1 % of the drill diameter" as quoted by a secondary source. Above about Ø20 that rule exceeds IT12; Gühring's examples are 0.45 % and 0.77 %. Open item: an HSS hole grade above Ø20.
+- Point-angle tolerance: DIN 1414-1 §6.11.2 gives ±3° on σ = 118°, so two drills both nominally 118° may differ by up to 6°. The step-drilling rule "smaller drill's point angle ≤ larger's" cannot be proven from nominal angles alone.
 - No ISO standard gives the achievable IT grade of a process; ISO 286 and ISO 14253-1 give only the zones and the decision rule.
+
+## Open items
+
+- Photo-measured Paulimot holder and SWUCR1012J06 boring-bar head dimensions and the ER32 installed stickout are marked `TODO(measure)` in `crates/intuicam-tooling/src/library.rs`; replace with the owner's caliper measurements. Ø17 stays the minimum bore until then.
