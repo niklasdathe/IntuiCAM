@@ -111,8 +111,15 @@ jobs:
           PATH=/usr/sbin:/usr/bin:/sbin:/bin ./configure --with-realtime=uspace --disable-gtk --disable-gui --without-libusb-1.0 \
             --disable-check-runtime-deps --disable-build-documentation
           make -j"$(nproc)"
+      - name: Fetch the virtual lathes (niklasdathe/linuxcnc-lathe-sim, pinned)
+        run: |
+          # the virtual LinuxCNC machines and the run_sim.py / read_ini.py harness live in
+          # their own repo; bump this commit to pick up sim changes
+          git init lathe-sim && cd lathe-sim
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 3b2c458a9c587770e3b01e37be621b640733cb66
+          git checkout FETCH_HEAD
       - name: Posted programs and machine limits match LinuxCNC
         run: |
           printf '#!/bin/sh\nLD_LIBRARY_PATH=%s/lcnc/lib exec %s/lcnc/bin/rs274 "$@"\n' "$PWD" "$PWD" > rs274.sh
           chmod +x rs274.sh
-          LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_RS274="$PWD/rs274.sh" cargo test -p intuicam-tooling -p intuicam-nc -p intuicam-post --locked
+          LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim" LINUXCNC_RS274="$PWD/rs274.sh" cargo test -p intuicam-tooling -p intuicam-nc -p intuicam-post --locked
