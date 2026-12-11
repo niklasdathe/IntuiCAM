@@ -1,5 +1,5 @@
 //! Live differential verification against LinuxCNC (`bin/inivar` and headless `uspace`
-//! controller simulation via `sim/linuxcnc/`).
+//! controller simulation via the standalone `niklasdathe/linuxcnc-lathe-sim` repo).
 //!
 //! References:
 //! * LinuxCNC Configuration documentation (`inivar`, `[TRAJ]`, `[AXIS_X]`/`[AXIS_Z]`,
@@ -8,10 +8,10 @@
 //! * ISO 31-1 / NIST SP 811 (`1 inch = 25.4 mm` exact).
 //! * Closed forms for arc cardinal bounding boxes and feasible `G54` work-zero windows.
 //!
-//! Set `LINUXCNC_DIR` to a built LinuxCNC checkout (see `sim/linuxcnc/README.md` and
-//! `docs/references.md`) to run the live controller and `inivar` checks; without it,
-//! the live tests report that they were skipped while the checked-in INI drift test
-//! always runs.
+//! Set `LINUXCNC_DIR` to a built LinuxCNC checkout and `LINUXCNC_LATHE_SIM_DIR` to a
+//! checkout of `linuxcnc-lathe-sim` (CI pins its commit; see `docs/references.md`) to
+//! run the profile drift, live controller and `inivar` checks; without them, each
+//! test reports that it was skipped.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -34,15 +34,6 @@ use serde::Deserialize;
 
 static SIM_LOCK: Mutex<()> = Mutex::new(());
 
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("crates dir")
-        .parent()
-        .expect("repo root")
-        .to_path_buf()
-}
-
 fn linuxcnc_dir() -> Option<PathBuf> {
     let p = std::env::var_os("LINUXCNC_DIR")?;
     let path = PathBuf::from(p);
@@ -51,6 +42,45 @@ fn linuxcnc_dir() -> Option<PathBuf> {
     } else {
         panic!("LINUXCNC_DIR={path:?} does not contain a built LinuxCNC tree");
     }
+}
+
+/// Checkout of `niklasdathe/linuxcnc-lathe-sim`, which owns the virtual machines and
+/// the `runner/run_sim.py` / `runner/read_ini.py` harness.
+fn sim_repo_dir() -> Option<PathBuf> {
+    let p = std::env::var_os("LINUXCNC_LATHE_SIM_DIR")?;
+    let path = PathBuf::from(p);
+    if path.join("machines.json").exists() && path.join("runner/run_sim.py").exists() {
+        Some(path)
+    } else {
+        panic!("LINUXCNC_LATHE_SIM_DIR={path:?} is not a linuxcnc-lathe-sim checkout");
+    }
+}
+
+/// Both external trees needed by the live tests, or `None` to skip.
+fn live_env() -> Option<(PathBuf, PathBuf)> {
+    Some((linuxcnc_dir()?, sim_repo_dir()?))
+}
+
+/// Headless INI of an IntuiCAM machine profile id, from the sim repo's `machines.json`.
+fn sim_ini_path(sim: &Path, machine_id: &str) -> PathBuf {
+    let index: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(sim.join("machines.json")).unwrap())
+            .expect("parse machines.json");
+    let rel = index["machines"][machine_id]["ini"]
+        .as_str()
+        .unwrap_or_else(|| panic!("machines.json has no headless ini for {machine_id}"));
+    sim.join(rel)
+}
+
+/// Parses an INI, expanding `#INCLUDE` relative to the including file's directory.
+fn parse_ini_file(path: &Path) -> LinuxCncIni {
+    let base = path.parent().unwrap().to_path_buf();
+    let text =
+        std::fs::read_to_string(path).unwrap_or_else(|e| panic!("missing {}: {e}", path.display()));
+    LinuxCncIni::parse_with_includes(&text, |inc| {
+        std::fs::read_to_string(base.join(inc)).map_err(|e| e.to_string())
+    })
+    .unwrap_or_else(|e| panic!("{}: {e:?}", path.display()))
 }
 
 #[derive(Debug, Deserialize)]
@@ -102,8 +132,8 @@ struct SimResult {
     probed_position_mm: Option<[f64; 2]>,
 }
 
-fn read_ini_with_inivar(lcnc: &Path, ini_path: &Path) -> IniJson {
-    let script = repo_root().join("sim/linuxcnc/read_ini.py");
+fn read_ini_with_inivar(lcnc: &Path, sim: &Path, ini_path: &Path) -> IniJson {
+    let script = sim.join("runner/read_ini.py");
     let out = Command::new("python3")
         .arg(&script)
         .arg("--linuxcnc-dir")
@@ -111,7 +141,7 @@ fn read_ini_with_inivar(lcnc: &Path, ini_path: &Path) -> IniJson {
         .arg("--ini")
         .arg(ini_path)
         .output()
-        .expect("run sim/linuxcnc/read_ini.py");
+        .expect("run linuxcnc-lathe-sim runner/read_ini.py");
     assert!(
         out.status.success(),
         "read_ini.py failed on {}:\n{}",
@@ -161,7 +191,9 @@ fn run_virtual_sim_with_args(
         p
     });
 
-    let script = repo_root().join("sim/linuxcnc/run_sim.py");
+    let script = sim_repo_dir()
+        .expect("LINUXCNC_LATHE_SIM_DIR")
+        .join("runner/run_sim.py");
     let mut cmd = Command::new("python3");
     cmd.arg(&script)
         .arg("--linuxcnc-dir")
@@ -184,7 +216,9 @@ fn run_virtual_sim_with_args(
     for a in extra_args {
         cmd.arg(a);
     }
-    let out = cmd.output().expect("run sim/linuxcnc/run_sim.py");
+    let out = cmd
+        .output()
+        .expect("run linuxcnc-lathe-sim runner/run_sim.py");
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
         out.status.success(),
@@ -246,20 +280,50 @@ fn plan_part(
 }
 
 // Reference: LinuxCNC's own `bin/inivar` on upstream `configs/sim/axis/lathe.ini` and
-// all four virtual example-lathe INI files, plus exact drift check against
-// `generate_sim_ini`.
+// the four virtual example-lathe INI files of `linuxcnc-lathe-sim` (`#INCLUDE`
+// composed), plus a drift check of each one's machine values against
+// `generate_sim_ini` for the matching built-in `MachineProfile`.
 #[test]
 fn inivar_agrees_with_rust_ini_reader() {
-    let sim_dir = repo_root().join("sim/linuxcnc");
+    let Some(sim) = sim_repo_dir() else {
+        eprintln!("skipped sim-repo drift and inivar checks: set LINUXCNC_LATHE_SIM_DIR");
+        return;
+    };
     for m in MachineProfile::builtin() {
-        let ini_path = sim_dir.join(format!("{}.ini", m.id));
-        let disk = std::fs::read_to_string(&ini_path)
-            .unwrap_or_else(|e| panic!("missing {}: {e}", ini_path.display()));
-        let generated = generate_sim_ini(&m, &SimIniOptions::default());
+        let ini_path = sim_ini_path(&sim, &m.id);
+        let disk = parse_ini_file(&ini_path)
+            .to_machine_profile(&m.id, None)
+            .unwrap();
+        let generated = LinuxCncIni::parse(&generate_sim_ini(&m, &SimIniOptions::default()))
+            .unwrap()
+            .to_machine_profile(&m.id, None)
+            .unwrap();
+        let (dt, gt) = (disk.travel.unwrap(), generated.travel.unwrap());
+        for (what, a, b) in [
+            ("X min", dt.x_limits.unwrap().min, gt.x_limits.unwrap().min),
+            ("X max", dt.x_limits.unwrap().max, gt.x_limits.unwrap().max),
+            ("Z min", dt.z_limits.unwrap().min, gt.z_limits.unwrap().min),
+            ("Z max", dt.z_limits.unwrap().max, gt.z_limits.unwrap().max),
+            ("rapid rate", disk.rapid_rate, generated.rapid_rate),
+            (
+                "max rpm",
+                disk.effective_max_rpm(),
+                generated.effective_max_rpm(),
+            ),
+        ] {
+            assert!(
+                (a - b).abs() < 1e-3,
+                "{}: {what} {a} drifted from generate_sim_ini {b}",
+                ini_path.display()
+            );
+        }
         assert_eq!(
-            disk,
-            generated,
-            "{} drifted from generate_sim_ini",
+            disk.dynamics
+                .map(|d| (d.x_max_accel_mm_s2, d.z_max_accel_mm_s2)),
+            generated
+                .dynamics
+                .map(|d| (d.x_max_accel_mm_s2, d.z_max_accel_mm_s2)),
+            "{}: axis accelerations drifted from generate_sim_ini",
             ini_path.display()
         );
     }
@@ -271,15 +335,14 @@ fn inivar_agrees_with_rust_ini_reader() {
 
     let mut ini_paths: Vec<PathBuf> = MachineProfile::builtin()
         .into_iter()
-        .map(|m| sim_dir.join(format!("{}.ini", m.id)))
+        .map(|m| sim_ini_path(&sim, &m.id))
         .collect();
     ini_paths.push(lcnc.join("configs/sim/axis/lathe.ini"));
 
     for path in ini_paths {
-        let text = std::fs::read_to_string(&path).unwrap();
-        let parsed = LinuxCncIni::parse(&text).unwrap();
+        let parsed = parse_ini_file(&path);
         let profile = parsed.to_machine_profile("test", None).unwrap();
-        let ref_json = read_ini_with_inivar(&lcnc, &path);
+        let ref_json = read_ini_with_inivar(&lcnc, &sim, &path);
 
         assert!(
             (parsed.linear_unit_mm().unwrap() - ref_json.linear_unit_mm).abs() < 1e-9,
@@ -383,12 +446,11 @@ fn inivar_agrees_with_rust_ini_reader() {
 // built-in IntuiCAM lathe configuration.
 #[test]
 fn example_lathes_run_clean_in_virtual_linuxcnc() {
-    let Some(lcnc) = linuxcnc_dir() else {
-        eprintln!("skipped live virtual sim test: set LINUXCNC_DIR");
+    let Some((lcnc, sim)) = live_env() else {
+        eprintln!("skipped live virtual sim test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
         return;
     };
     let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let sim_dir = repo_root().join("sim/linuxcnc");
 
     let run_case = |machine_id: &str,
                     base_machine: MachineProfile,
@@ -397,9 +459,8 @@ fn example_lathes_run_clean_in_virtual_linuxcnc() {
                     threads: &[&str],
                     linuxcnc_g76: bool,
                     expected_m00: Option<usize>| {
-        let ini_path = sim_dir.join(format!("{machine_id}.ini"));
-        let ini_text = std::fs::read_to_string(&ini_path).unwrap();
-        let ini = LinuxCncIni::parse(&ini_text).unwrap();
+        let ini_path = sim_ini_path(&sim, machine_id);
+        let ini = parse_ini_file(&ini_path);
         let ini_profile = ini.to_machine_profile(machine_id, None).unwrap();
 
         // Keep the built-in chuck/tool-changer definition while inheriting exact INI travel limits.
@@ -560,14 +621,16 @@ fn example_lathes_run_clean_in_virtual_linuxcnc() {
 // `configs` / `motmod`) compared differentially against `intuicam_nc::check_limits`.
 #[test]
 fn soft_limit_pass_and_fail_agree_with_live_linuxcnc_sim() {
-    let Some(lcnc) = linuxcnc_dir() else {
-        eprintln!("skipped live soft-limit oracle test: set LINUXCNC_DIR");
+    let Some((lcnc, sim)) = live_env() else {
+        eprintln!(
+            "skipped live soft-limit oracle test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"
+        );
         return;
     };
     let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
-    let ini_path = repo_root().join("sim/linuxcnc/bench-linuxcnc.ini");
-    let ini = LinuxCncIni::parse(&std::fs::read_to_string(&ini_path).unwrap()).unwrap();
+    let ini_path = sim_ini_path(&sim, "bench-linuxcnc");
+    let ini = parse_ini_file(&ini_path);
     // bench-linuxcnc.ini has X in [-5, 100], Z in [-300, 30]
     let machine = ini.to_machine_profile("bench-linuxcnc", None).unwrap();
 
@@ -708,13 +771,15 @@ M2
 // reversals, G2 circular arc, and G96 constant surface speed across spindle RPM clamp).
 #[test]
 fn dynamic_cycle_time_matches_live_linuxcnc_trajectory_planner() {
-    let Some(lcnc) = linuxcnc_dir() else {
-        eprintln!("skipped live trajectory timing test: set LINUXCNC_DIR");
+    let Some((lcnc, sim)) = live_env() else {
+        eprintln!(
+            "skipped live trajectory timing test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"
+        );
         return;
     };
     let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let ini_path = repo_root().join("sim/linuxcnc/bench-linuxcnc.ini");
-    let ini = LinuxCncIni::parse(&std::fs::read_to_string(&ini_path).unwrap()).unwrap();
+    let ini_path = sim_ini_path(&sim, "bench-linuxcnc");
+    let ini = parse_ini_file(&ini_path);
     let mut machine = ini.to_machine_profile("bench-linuxcnc", None).unwrap();
     machine.tool_change_time = 0.0;
 
@@ -846,13 +911,13 @@ fn parse_probe_debug(messages: &[String]) -> Option<(f64, f64, f64)> {
 // `s.probed_position`, and workpiece Z/OD touch-off cycles in `G7` diameter mode.
 #[test]
 fn probing_g38_semantics_and_params_match_live_linuxcnc() {
-    let Some(lcnc) = linuxcnc_dir() else {
-        eprintln!("skipped live HAL probe test: set LINUXCNC_DIR");
+    let Some((lcnc, sim)) = live_env() else {
+        eprintln!("skipped live HAL probe test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
         return;
     };
     let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let ini_path = repo_root().join("sim/linuxcnc/bench-linuxcnc.ini");
-    let ini = LinuxCncIni::parse(&std::fs::read_to_string(&ini_path).unwrap()).unwrap();
+    let ini_path = sim_ini_path(&sim, "bench-linuxcnc");
+    let ini = parse_ini_file(&ini_path);
     let machine = ini.to_machine_profile("bench-linuxcnc", None).unwrap();
 
     // 1. Two-touch WorkpieceZProbe (G54 Z = -50.0, machine surface Z <= -60.0 -> work Z = -10.0).
