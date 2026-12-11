@@ -58,7 +58,7 @@ M20×1.5 groove (ISO 68-1 basic, flat root `P/4`) cut into a Ø20 × 20 rod:
   with the closed form. The rod's `z = 0` end face keeps material over about 150° where
   the groove should leave it; the `z = 3 = 2P` face is right (286.26 mm² against
   286.41 closed form; `z = 0` gives 300.14). Faces `2P` apart must be congruent.
-  Render: `docs/images/thread-brep/spike_end_faces.png`. Filed as an IntuiCAM issue to
+  Render: `docs/images/thread-brep/spike_end_faces.png`. Filed as issue #220, to
   carry upstream.
 
 Conclusions: one B-rep boolean per thread is affordable (about 2 s native); one per pass
@@ -99,7 +99,7 @@ test names its outside reference (CLAUDE.md rule 1).
 - `intuicam-io::thread_brep` (host-independent; solidcore already builds for wasm): build
   a groove section, sweep, subtract, with guards: valid solid, volume against the
   closed form, end faces congruent.
-- Track the end-face bug above; bump the solidcore pin once fixed upstream. Until then
+- Track the end-face bug above (#220); bump the solidcore pin once fixed upstream. Until then
   the guard reports it as a known failure (never hidden).
 - **Acceptance:** helical Pappus volume `V = (L/P)·2π·∫ r dA` of a rod with a through
   groove to 1e-6 relative at lengths that are and are not whole pitches; faces `kP`
