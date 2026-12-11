@@ -1490,18 +1490,16 @@ fn load_bytes(job: &mut Job, name: &str, bytes: &[u8]) -> Result<Vec<String>, St
     let m = intuicam_io::read_model(name, bytes).map_err(|e| e.to_string())?;
     let stem = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s).to_string();
-    job.set_part(stem, m.merged());
+    job.set_part_with_faces(stem, m.merged(), m.faces.clone());
+    job.set_callouts(m.callouts.clone());
     // chamfers and threads are picked on one part's edges/cylinders: a new part has none
     job.settings.edges.chamfers.clear();
     job.settings.threads.clear();
     // the part's own ISO 286 classes (STEP semantic PMI)
-    let (fits, left_out) = FitRequest::from_callouts(
-        m.callouts
-            .iter()
-            .map(|c| (c.size.as_str(), c.nominal, c.letter.as_str(), c.grade)),
-    );
+    let (fits, left_out, notes) = FitRequest::from_linked_callouts(&m.callouts, &m.faces);
     job.settings.fits = fits;
     let mut warnings = m.warnings;
+    warnings.extend(notes);
     warnings.extend(
         left_out
             .into_iter()

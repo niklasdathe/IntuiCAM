@@ -4,6 +4,7 @@
 //!
 //! - [`Aabb`]: axis-aligned bounding boxes,
 //! - [`arc_fit`]: circular arcs fitted to polylines (for `G02`/`G03` output),
+//! - [`exact`]: the exact turning section of a part from its analytic B-rep faces,
 //! - [`Frame`]: rigid placements (origin + orthonormal axes),
 //! - [`TriMesh`]: indexed triangle meshes used for display and analysis,
 //! - [`lathe`]: the 2D half-plane (`z`, `r`) world in which turning happens,
@@ -15,6 +16,7 @@
 pub mod aabb;
 pub mod arc_fit;
 pub mod distance;
+pub mod exact;
 pub mod frame;
 pub mod lathe;
 pub mod mesh;
