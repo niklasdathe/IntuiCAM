@@ -9,10 +9,17 @@
 //! - LinuxCNC User Manual, "Tool Table" (`T` tool number, `P` pocket number; on a
 //!   non-random-toolchanger machine the two are equal, on a random one they differ).
 //!   See also [`crate::linuxcnc::LinuxCncToolEntry`].
-//! - ISO 10889 (VDI/DIN 69880 interfaces for turret tool holders; axial and radial
-//!   holders). The text is paywalled and was not available: the use of "axial" and
-//!   "radial" below follows its title and common usage, and every clause-level
-//!   statement is **unverified**.
+//! - DIN ISO 10889-1:2023-09 (ISO 10889-1:2004), checked against the owner's copy:
+//!   §1 covers tool holders with a cylindrical shank for machine tools with
+//!   non-rotating tools, preferably lathes, and fixes the shank and location bore for
+//!   interchangeability (Tables 1 and 2: d1 = 16, 20, 25, 30, 40, 50, 60, 80 mm; shank
+//!   h6, bore H6). Part 1 defines no station kinds: a location bore takes any holder
+//!   with its d1. Axial or radial is the holder's form, named in the titles of the other
+//!   parts (national foreword): Part 3 form B with a square cross mount (radial), Part 4
+//!   form C with a square lengthwise mount (axial), Part 6 form E with a cylindrical
+//!   mount (boring bars, drills). Those parts were not read; their clauses are
+//!   **unverified**. Treating a generic turret as an ISO 10889 turret with one d1 in
+//!   every station, hence [`StationKind::Universal`], is **unverified**.
 //! - Haas Desktop Lathe: six-station drum turret with three OD and three ID stations
 //!   (see [`crate::MachineProfile::haas_desktop_lathe`]); which station numbers are OD
 //!   and which ID is **unverified**.
@@ -34,12 +41,15 @@ pub enum StationKind {
     Od,
     /// Internal (ID) tools only: axial-mount holders (boring bars, drills; towards `-Z`).
     Id,
-    /// Axial holder bore of a turret (ISO 10889 axial holder).
+    /// A station restricted to axial holders (e.g. ISO 10889-4 form C, ISO 10889-6
+    /// form E; parts not read, **unverified**).
     Axial,
-    /// Radial holder bore of a turret (ISO 10889 radial holder).
+    /// A station restricted to radial holders (e.g. ISO 10889-3 form B; part not read,
+    /// **unverified**).
     Radial,
-    /// A turret station that takes either an axial or a radial holder (a VDI/DIN 69880
-    /// disc station with both holder types available; unverified for the generic profile).
+    /// A turret station that takes either an axial or a radial holder: an ISO 10889-1
+    /// location bore (Table 2) takes any holder form with its d1. Whether the generic
+    /// profile is such a turret is **unverified**.
     Universal,
     /// Toolpost block: radial tools, or an axial holder clamped in a block
     /// (acceptance of axial holders is unverified).

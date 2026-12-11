@@ -31,7 +31,7 @@ fn map(pairs: &[(u32, u32)]) -> ToolStationMap {
 }
 
 /// Reference: Haas Desktop Lathe profile, six-station drum with three OD and three ID
-/// stations (`MachineProfile::haas_desktop_lathe`); ISO 10889 axial vs radial holders.
+/// stations (`MachineProfile::haas_desktop_lathe`); ISO 10889-1 location bore (any holder form) vs axial/radial holder forms (ISO 10889-3/-4/-6 titles, unverified).
 #[test]
 fn haas_layout_matches_the_machine_profile() {
     let m = MachineProfile::haas_desktop_lathe();
@@ -43,7 +43,7 @@ fn haas_layout_matches_the_machine_profile() {
 }
 
 /// Reference: Haas profile (OD stations take radial external holders only; ID stations
-/// take axial holders); ISO 10889 axial vs radial holders.
+/// take axial holders); ISO 10889-1 location bore (any holder form) vs axial/radial holder forms (ISO 10889-3/-4/-6 titles, unverified).
 #[test]
 fn boring_bar_in_an_od_station_is_critical() {
     let (ext, bar) = (external(), boring_bar());
@@ -180,7 +180,7 @@ fn default_map_respects_od_and_id_stations() {
 /// Reference: LinuxCNC tool table `T` vs `P`: the built-in Paulimot library numbers 16
 /// tools (more than 12 pockets), but the four Morse-taper drills sit in the tailstock
 /// and take no pocket; the toolpost-block ER20 drill (T14) cannot enter a turret
-/// station (ISO 10889 turret holders), so the other 11 are placed and T14 is reported.
+/// station (ISO 10889-1 turret holders), so the other 11 are placed and T14 is reported.
 #[test]
 fn library_exceeds_the_turret_but_mounted_tools_fit() {
     let tools = lib();
