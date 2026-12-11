@@ -271,6 +271,17 @@ fn sabotage_is_caught() {
         with_line(t, cut, &deeper),
         "cut from the part",
     ));
+    // the same finishing move sent 20 mm past the spindle axis (X-40, a diameter): the
+    // stray feed line of issue #190, here outside
+    cases.push((
+        "past the axis",
+        with_line(
+            t,
+            cut,
+            &lines[cut].replacen(&format!("X{}", fmt(x)), "X-40.", 1),
+        ),
+        "crosses the spindle axis",
+    ));
     // a roughing feed turned into a rapid: it runs through the bar
     let rough = (find(&|l| l.contains("Rough turning"))..lines.len())
         .find(|&i| lines[i].starts_with("G01 Z"))
