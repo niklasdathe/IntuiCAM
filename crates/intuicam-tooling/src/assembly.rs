@@ -353,29 +353,32 @@ impl MachineAssembly {
             }
         };
 
-        // 6. Carriage & cross-slide ride on the bed ways well below the headstock/chuck envelope.
-        let way_top = -((chuck_r_outer + 20.0).max(56.0));
+        // 6. Carriage & cross-slide ride on the bed ways well below the headstock/chuck
+        // envelope. Below is +Y: the frame is right-handed with Y = Z × X (ISO 841:2001
+        // §5, DIN 66217), so with Z towards the tailstock and X towards the tool, +Y points
+        // down to the bed (as the upstream ModuLathe v2 assembly has its bed at +Y).
+        let way_top = (chuck_r_outer + 20.0).max(56.0);
         let cross_slide = box_mesh(
             DVec3::new(
                 turret_pivot_local.x - 32.0,
-                way_top - 22.0,
+                way_top,
                 turret_pivot_local.z - 25.0,
             ),
             DVec3::new(
                 turret_pivot_local.x + 80.0,
-                way_top,
+                way_top + 22.0,
                 turret_pivot_local.z + 35.0,
             ),
         );
         let carriage = box_mesh(
             DVec3::new(
                 turret_pivot_local.x - 10.0,
-                way_top - 65.0,
+                way_top + 25.0,
                 turret_pivot_local.z - 25.0,
             ),
             DVec3::new(
                 turret_pivot_local.x + 120.0,
-                way_top - 25.0,
+                way_top + 65.0,
                 turret_pivot_local.z + 45.0,
             ),
         );

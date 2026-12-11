@@ -125,7 +125,13 @@ fn finishing_path_around_the_fillet_is_the_offset_circle() {
     assert!(n >= 3, "{n} feed points on the offset arc");
     // posted program, read back
     let g = j.program().unwrap().clone();
-    let nc = read(&g.text, Dialect::Fanuc).expect("read back");
+    // read back in the dialect the machine posts (the default ModuLathe v2: LinuxCNC)
+    let dialect = if j.settings.machine.post == "linuxcnc" {
+        Dialect::LinuxCnc
+    } else {
+        Dialect::Fanuc
+    };
+    let nc = read(&g.text, dialect).expect("read back");
     // The program carries the imaginary tool tip, at (-rε, -rε) from the nose centre for an
     // external tool (intuicam-post docs, LinuxCNC lathe tool orientation 2), so the arc is the
     // offset circle translated by that vector. The post fits arcs to the polyline within
