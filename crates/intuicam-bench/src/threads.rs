@@ -171,7 +171,7 @@ pub(crate) fn choose(
         return None;
     }
     let (index, diameter, pitch, offset) = rng.pick(&eligible);
-    let mut c = Chosen {
+    let c = Chosen {
         index,
         diameter,
         pitch,
@@ -179,10 +179,10 @@ pub(crate) fn choose(
         undercut_width: undercut_width(pitch),
         length: None,
     };
-    if rng.chance(0.5) {
-        let room = c.min_land() - c.undercut_width;
-        c.length = Some(((rng.range(4.0 * pitch, room)) / 0.5).round() * 0.5);
-    }
+    // No shorter thread length: a DIN 76-1 undercut is the run-out of the thread that
+    // ends at it, so a thread with an undercut runs the whole cylinder up to it. A
+    // shorter thread would end in an incomplete run-out instead (ISO 4755 / DIN 76-1 x1),
+    // which the generator does not draw yet.
     Some(c)
 }
 
@@ -277,10 +277,11 @@ pub fn judge(nc: &NcProgram, t: &TrueThread) -> CheckResult {
         .fold(0.0, f64::max);
     // the words carry four decimals
     let lead_ok = worst <= 1e-4;
-    // covered: the thread reaches the requested length, or the end of the cylinder, and
-    // runs no further than the end of the undercut
+    // covered: DIN 76-1: the undercut is the thread's run-out, so the full thread reaches
+    // the undercut (the end of the cylinder) whatever length was requested, and runs no
+    // further than the end of the undercut
     let wanted = match t.length {
-        Some(l) => t.z_front - l,
+        Some(l) => (t.z_front - l).min(t.z_rim),
         None => t.z_rim,
     };
     let covered = z_min <= wanted + 1e-3;
