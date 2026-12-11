@@ -83,6 +83,25 @@ enum Command {
         /// Failed cases to list per profile.
         #[arg(long, default_value_t = 10)]
         failures: usize,
+        /// Also print GitHub Actions annotations and append a table of every failing
+        /// check to `$GITHUB_STEP_SUMMARY`.
+        #[arg(long)]
+        github: bool,
+    },
+    /// Draws one case: chuck, holders and the deepest collision of the program read back.
+    Render {
+        /// The seed.
+        #[arg(long)]
+        seed: u64,
+        /// Tool library id.
+        #[arg(long, default_value = "generic-25mm")]
+        tools: String,
+        /// Analyse the part where it was built.
+        #[arg(long)]
+        no_tilt: bool,
+        /// The SVG file to write.
+        #[arg(long)]
+        out: PathBuf,
     },
     /// Writes one case's part (STEP) and drawing (SVG).
     Part {
@@ -181,12 +200,14 @@ fn main() -> ExitCode {
             manifest,
             out,
             failures,
+            github,
         } => run_corpus(
             profile.as_deref(),
             ci,
             manifest.as_deref(),
             out.as_deref(),
             failures,
+            github,
         ),
         Command::Show { report, failures } => {
             let text = match std::fs::read_to_string(&report) {
@@ -206,6 +227,25 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             }
+        }
+        Command::Render {
+            seed,
+            tools,
+            no_tilt,
+            out,
+        } => {
+            let opts = CaseOptions {
+                tools,
+                tilt: !no_tilt,
+                ..CaseOptions::default()
+            };
+            let run = run_case(seed, &opts);
+            if let Err(e) = std::fs::write(&out, intuicam_bench::svg::render(&run)) {
+                eprintln!("cannot write {}: {e}", out.display());
+                return ExitCode::FAILURE;
+            }
+            print!("{}", BenchReport::new(opts, vec![run.report]).text(1));
+            ExitCode::SUCCESS
         }
         Command::Part {
             seed,
@@ -248,6 +288,7 @@ fn run_corpus(
     manifest: Option<&std::path::Path>,
     out: Option<&std::path::Path>,
     failures: usize,
+    github: bool,
 ) -> ExitCode {
     use intuicam_bench::corpus::{run_profile, Corpus};
     let corpus = match manifest {
@@ -275,6 +316,23 @@ fn run_corpus(
     let results: Vec<_> = chosen.into_iter().map(run_profile).collect();
     for r in &results {
         print!("{}", r.text(failures));
+    }
+    if github {
+        for r in &results {
+            print!("{}", r.github_annotations());
+        }
+        if let Ok(path) = std::env::var("GITHUB_STEP_SUMMARY") {
+            use std::io::Write as _;
+            let table: String = results.iter().map(|r| r.markdown()).collect();
+            let written = std::fs::OpenOptions::new()
+                .append(true)
+                .create(true)
+                .open(&path)
+                .and_then(|mut f| f.write_all(format!("## Bench corpus\n\n{table}").as_bytes()));
+            if let Err(e) = written {
+                eprintln!("cannot write the job summary {path}: {e}");
+            }
+        }
     }
     if let Some(out) = out {
         let json = serde_json::to_string_pretty(&results).expect("results serialise");

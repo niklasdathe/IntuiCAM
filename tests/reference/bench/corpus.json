@@ -58,8 +58,32 @@
       "known_failures": [
         {
           "seed": 0,
+          "check": "holder-collision-fanuc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 0,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 0,
           "check": "program",
           "reason": "a tool holder runs through the material beside a small thread cylinder (M8/M10 with the Paulimot set) in the simulation: critical, so the program is correctly not released; the parts of these seeds without the thread are not affected (cause in the holder planning not analysed further)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 3,
+          "check": "holder-collision-fanuc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 3,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
           "waits_on": "backlog 3 (tool assemblies with holders)"
         },
         {
@@ -76,8 +100,32 @@
         },
         {
           "seed": 12,
+          "check": "holder-collision-fanuc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 12,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 12,
           "check": "program",
           "reason": "a tool holder runs through the material beside a small thread cylinder (M8/M10 with the Paulimot set) in the simulation: critical, so the program is correctly not released; the parts of these seeds without the thread are not affected (cause in the holder planning not analysed further)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 15,
+          "check": "holder-collision-fanuc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 15,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
           "waits_on": "backlog 3 (tool assemblies with holders)"
         },
         {
@@ -100,8 +148,32 @@
         },
         {
           "seed": 22,
+          "check": "holder-collision-fanuc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 22,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 22,
           "check": "program",
           "reason": "a tool holder runs through the material beside a small thread cylinder (M8/M10 with the Paulimot set) in the simulation: critical, so the program is correctly not released; the parts of these seeds without the thread are not affected (cause in the holder planning not analysed further)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 23,
+          "check": "holder-collision-fanuc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 23,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
           "waits_on": "backlog 3 (tool assemblies with holders)"
         },
         {
@@ -112,8 +184,32 @@
         },
         {
           "seed": 28,
+          "check": "holder-collision-fanuc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 28,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 28,
           "check": "program",
           "reason": "a tool holder runs through the material beside a small thread cylinder (M8/M10 with the Paulimot set) in the simulation: critical, so the program is correctly not released; the parts of these seeds without the thread are not affected (cause in the holder planning not analysed further)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 29,
+          "check": "holder-collision-fanuc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 29,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
           "waits_on": "backlog 3 (tool assemblies with holders)"
         },
         {

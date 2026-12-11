@@ -70,6 +70,7 @@ pub fn run(seed: u64, opts: &CaseOptions, part: GeneratedPart) -> CaseRun {
         step: None,
         analysis: None,
         plan: None,
+        readbacks: Vec::new(),
         report: report.clone(),
     };
     let finish = |mut run: CaseRun, report: CaseReport| {
@@ -109,7 +110,12 @@ pub fn run(seed: u64, opts: &CaseOptions, part: GeneratedPart) -> CaseRun {
     } else {
         DMat4::IDENTITY
     });
-    let mut settings = Settings::default();
+    // The bench is pinned to the generic Fanuc lathe, so that a change of the app's
+    // default machine does not move every case.
+    let mut settings = Settings {
+        machine: intuicam_tooling::MachineProfile::generic_fanuc(),
+        ..Settings::default()
+    };
     match ToolLibrary::builtin_by_id(&opts.tools) {
         Some(lib) => settings.tools = lib,
         None => {
