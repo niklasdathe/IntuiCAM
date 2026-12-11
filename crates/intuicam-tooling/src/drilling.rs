@@ -14,21 +14,19 @@
 //!
 //! # Sources (accessed 2026-12-11; each is recorded in `docs/references.md`)
 //!
-//! - Drill diameter tolerance **h8** of HSS stub drills: DIN 1897:2006-11 Table 1
-//!   (the `d` column is headed h8), checked against the owner's copy. For DIN 338 and
-//!   DIN 1414-1 it is as quoted by Hoffmann Group, Cromwell and Dormer Pramet
-//!   (**unverified** against those texts). The h8 limits themselves are ISO 286-1/-2.
-//!   DIN 1897 sets the drill's diameter only, not the drilled hole's.
-//! - Solid carbide hole grade **IT9 or finer**: Mapal MicroDrills "IT9", Sandvik
-//!   Coromant CoroDrill 860 "achievable hole tolerance H8–H9" (two manufacturers agree),
-//!   Dormer Pramet "up to H8". **Unverified**: reported by search-result snippets
-//!   because the manufacturers' sites are not reachable from the build session.
-//! - HSS twist-drill hole grade **IT12** (reported band IT11–IT13, IT9–IT12 for
-//!   conventional twist drilling) and the rule of thumb "oversize about 1 % of D" are
-//!   from secondary sites and Machinery's Handbook (tests on over 2800 holes, table
-//!   "Oversize Diameters in Drilling"), not from a manufacturer handbook or a
-//!   standard. **Unverified**; the open item in `docs/references.md` asks for a
-//!   Gühring / Sandvik / Dormer table.
+//! - Drill diameter tolerance **h8**: DIN 338:2006-11 and DIN 1897:2006-11 Table 1 (the
+//!   `d` column is headed h8); DIN 1414-1:2006-11 §6.1.1 refers the cutting diameter to
+//!   those dimension standards. All three checked against the owner's copies. The h8
+//!   limits themselves are ISO 286-1/-2. The standards set the drill's diameter, not
+//!   the drilled hole's.
+//! - Hole grades: Gühring, *Technical Section: Machining tools and applications*
+//!   (2024), "Drill hole qualities", p. 15, checked against the owner's copy. In
+//!   42CrMo4V at Ø14.5 and in GGG40 at Ø10 the HSS type N drill (Gühring no. 651) made
+//!   **IT12** holes (actual D 14.566 and 10.077); the solid carbide Ratio drills made
+//!   IT9 (RT 80) and IT8 (RT 100, RT 150 GG). The largest of the measured deviations
+//!   (run-out, axis shift) decides the class. Hence IT12 for HSS and the coarser
+//!   carbide result, **IT9**, for solid carbide. These are two measured examples, not a
+//!   guarantee for every material and machine.
 //!
 //! No ISO standard states an achievable IT grade for a process; the model is a
 //! conservative engineering estimate and not a guarantee.
@@ -38,7 +36,7 @@ use crate::tolerance::{it_tolerance, limit_deviations};
 /// Material of the drill, which decides the achievable hole grade.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DrillMaterial {
-    /// High-speed steel twist drill (DIN 338, DIN 1897, DIN 1414-1).
+    /// High-speed steel twist drill (DIN 338, DIN 1897, DIN 1414-1:2006-11).
     Hss,
     /// Solid carbide drill.
     SolidCarbide,
@@ -47,7 +45,8 @@ pub enum DrillMaterial {
 impl DrillMaterial {
     /// ISO 286 IT grade whose width bounds the drilled hole's diameter above the nominal.
     ///
-    /// HSS: IT12; solid carbide: IT9. Both **unverified** (see the module docs).
+    /// HSS: IT12; solid carbide: IT9 (Gühring technical section, "Drill hole
+    /// qualities", p. 15; see the module docs).
     #[must_use]
     pub fn achievable_it_grade(self) -> u8 {
         match self {
@@ -114,7 +113,8 @@ mod tests {
     }
 
     // Reference: ISO 286-1:2019 Table 1, IT12 = 180 µm and IT9 = 43 µm for 10..18 mm;
-    // the HSS IT12 / carbide IT9 grades are unverified manufacturer-snippet values.
+    // HSS IT12 and carbide IT9 from Gühring's technical section, "Drill hole qualities",
+    // p. 15 (HSS type N no. 651: IT12; Ratio RT 80: IT9).
     #[test]
     fn hole_range_spans_drill_tolerance_to_it_grade() {
         let hss = drilled_hole_range(DrillMaterial::Hss, 16.0).unwrap();
