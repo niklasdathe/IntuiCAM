@@ -9,7 +9,8 @@
 
 use intuicam_analysis::{StockForm, StockSpec, TurnProfile};
 use intuicam_cam::{
-    plan_setup, Finding, OperationKind, Plan, PlanRequest, SetupPlanOptions, Severity,
+    plan_setup, Finding, OperationKind, OperationOverride, Plan, PlanOverrides, PlanRequest,
+    SetupPlanOptions, Severity,
 };
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolKind, ToolLibrary};
@@ -171,4 +172,175 @@ fn bore_wall_beyond_reach_leaves_a_ring() {
     assert!((pp.web_depth() - 3.0).abs() < 1e-6);
     assert!((lowest_r(&p) - 10.5).abs() < 1e-6);
     assert!(has(&p, Severity::Incomplete, "a ring from"));
+}
+
+/// The Paulimot set plus a second, shorter parting blade (reach 6 mm), for overrides.
+fn lib_with_short_blade() -> ToolLibrary {
+    let mut lib = ToolLibrary::builtin().remove(0);
+    let mut short = lib.get("qa-1212").unwrap().clone();
+    short.id = "short-blade".into();
+    short.number = 10;
+    if let ToolKind::Parting {
+        max_depth, body, ..
+    } = &mut short.kind
+    {
+        *max_depth = 6.0;
+        *body = None;
+    }
+    lib.tools.push(short);
+    lib
+}
+
+fn plan_with_lib(bar_d: f64, lib: &ToolLibrary, opts: &SetupPlanOptions) -> Plan {
+    let machine = MachineProfile::generic_fanuc();
+    let prof = profile(10.0, None);
+    let stock = StockSpec {
+        form: StockForm::RoundBar,
+        diameter: bar_d,
+        length: 77.0,
+        front_allowance: 1.0,
+        chuck_face_z: -50.0,
+        parting_z: -40.0,
+        fits_chuck: true,
+        reason: String::new(),
+    };
+    plan_setup(
+        &PlanRequest {
+            profile: &prof,
+            features: &[],
+            stock: &stock,
+            material: &builtin_material("c45").unwrap(),
+            machine: &machine,
+            tools: lib,
+            quality: Quality::default(),
+            fits: &[],
+            threads: &[],
+        },
+        opts,
+    )
+    .expect("plan")
+}
+
+fn parting_override(id: &str) -> PlanOverrides {
+    PlanOverrides {
+        operations: vec![OperationOverride {
+            kind: OperationKind::PartingOff,
+            tool_id: Some(id.into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+// Reference: closed-form geometry, r_web = R - reach = 15 - 6 = 9 mm (web Ø18). Regression
+// otherwise (no outside reference): no blade reaches fully, so a parting-tool override
+// that reaches less is accepted as a partial cut with the web it implies.
+#[test]
+fn short_parting_override_is_accepted_as_partial() {
+    let lib = lib_with_short_blade();
+    // planner alone: the longest blade, reach 9.5
+    let base = plan_with_lib(30.0, &lib, &SetupPlanOptions::default());
+    assert!((base.partial_parting.as_ref().unwrap().reach - REACH).abs() < 1e-9);
+    let p = plan_with_lib(
+        30.0,
+        &lib,
+        &SetupPlanOptions {
+            overrides: parting_override("short-blade"),
+            ..SetupPlanOptions::default()
+        },
+    );
+    let pp = p.partial_parting.as_ref().expect("partial");
+    assert_eq!(pp.tool_id, "short-blade");
+    assert!((pp.reach - 6.0).abs() < 1e-9 && (pp.web_diameter - 18.0).abs() < 1e-6);
+    assert!((lowest_r(&p) - 9.0).abs() < 1e-6);
+    assert!(has(&p, Severity::Incomplete, "PARTIAL PARTING"));
+    assert!(!has(
+        &p,
+        Severity::Incomplete,
+        "the planner's choice is kept"
+    ));
+}
+
+// Regression (no outside reference): with partial parting off the short override is not
+// taken; the planner's choice stays and the refusal is reported.
+#[test]
+fn short_parting_override_is_refused_when_partial_is_off() {
+    let p = plan_with_lib(
+        30.0,
+        &lib_with_short_blade(),
+        &SetupPlanOptions {
+            overrides: parting_override("short-blade"),
+            partial_parting: false,
+            ..SetupPlanOptions::default()
+        },
+    );
+    assert!(p.partial_parting.is_none());
+    assert!(!p
+        .operations
+        .iter()
+        .any(|o| o.kind == OperationKind::PartingOff));
+}
+
+// Two setups, Op1 partial. Regression (no outside reference; geometry is closed form).
+// Op1 parts a Ø30 bar with the 9.5 mm blade and leaves a Ø11 web at z -41 (1 mm
+// back-face allowance); the web is sawn by hand before the flip, so Op2's blank is the
+// part with its allowance, and what the saw leaves behind is only the web's sliver
+// behind the allowance, r < 5.5 mm, which Op2's facing removes. Op2 must plan cleanly:
+// no partial parting of its own, no critical finding, no gouge, nothing left over.
+#[test]
+fn op1_partial_then_op2_flip() {
+    use intuicam_cam::{plan_multi_setup, MultiSetupOptions, SetupStrategy};
+    let lib = ToolLibrary::builtin().remove(0);
+    let machine = MachineProfile::generic_fanuc();
+    let prof = profile(10.0, None);
+    let stock = StockSpec {
+        form: StockForm::RoundBar,
+        diameter: 30.0,
+        length: 77.0,
+        front_allowance: 1.0,
+        chuck_face_z: -50.0,
+        parting_z: -40.0,
+        fits_chuck: true,
+        reason: String::new(),
+    };
+    let req = PlanRequest {
+        profile: &prof,
+        features: &[],
+        stock: &stock,
+        material: &builtin_material("c45").unwrap(),
+        machine: &machine,
+        tools: &lib,
+        quality: Quality::default(),
+        fits: &[],
+        threads: &[],
+    };
+    let m = plan_multi_setup(
+        &req,
+        &MultiSetupOptions {
+            strategy: SetupStrategy::TwoSetup,
+            ..Default::default()
+        },
+    )
+    .expect("two setups");
+    let pp = m.op1.plan.partial_parting.as_ref().expect("Op1 partial");
+    assert!((pp.web_diameter - 11.0).abs() < 1e-6);
+    let op2 = m.op2.as_ref().expect("Op2");
+    assert!(op2.plan.partial_parting.is_none());
+    assert!((pp.cut_z - (-41.0)).abs() < 1e-6, "{}", pp.cut_z);
+    assert!(!m.warnings.iter().any(|f| f.severity == Severity::Critical));
+    assert!(m.final_gouge_area < 1e-3 && m.final_leftover_area < 1e-6);
+    let kinds: Vec<_> = op2.plan.operations.iter().map(|o| o.kind).collect();
+    assert!(kinds.contains(&OperationKind::Facing), "{kinds:?}");
+    assert!(!kinds.contains(&OperationKind::PartingOff));
+    // the carried blank: anything behind the 1 mm allowance is web stub, r <= 5.5, thin
+    let behind: Vec<_> = m
+        .carried_stock_op2
+        .iter()
+        .flatten()
+        .filter(|q| q.z > 1.0 + 1e-3)
+        .collect();
+    assert!(
+        behind.iter().all(|q| q.r <= 5.5 + 1e-6 && q.z < 1.5),
+        "{behind:?}"
+    );
 }
