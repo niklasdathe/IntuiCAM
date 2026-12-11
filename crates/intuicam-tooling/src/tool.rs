@@ -678,6 +678,7 @@ mod tests {
     // (unverified). Closed form at the minimum bore: shank x ∈ [8.5 − 15.45, 8.5 − 3.45]
     // straddles the axis, so near = 0 and far = sqrt(6.95² + 5²) = 8.563 mm, 0.063 mm
     // beyond the bore wall of 8.5: inside the photo's ±0.5 mm. A Ø18 bore admits it.
+    // TODO(measure): re-derive with the owner's caliper measurement of the head.
     #[test]
     fn paulimot_bar_fits_its_minimum_bore() {
         let lib = crate::ToolLibrary::paulimot_12mm_with_drills();
