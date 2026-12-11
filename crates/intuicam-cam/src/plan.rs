@@ -1566,6 +1566,16 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             (wp.remnant_start(), -0.3)
         };
         let z_end = bore_z_limit.map_or(raw_z_end, |z| raw_z_end.max(z));
+        // Where the drill stopped short, the obstacle closes the bore with a wall across
+        // the whole diameter at the limit, and the contour cannot reach `z_end` past it:
+        // it ends where the wall meets the drilled hole (r0), below which the drill has
+        // cleared. Never past the axis in any case: a contour that ran on down the wall
+        // would cross it and trace the mirrored bore (issue #190).
+        let r_stop = if bore_z_limit.is_some_and(|z| z > raw_z_end) {
+            r_stop.min(-r0)
+        } else {
+            r_stop.min(-0.3)
+        };
         if let Some(chain) = ops::contour_chain_until(&cs, r_start, z_end, r_stop) {
             path.append(&ops::contour_pass(&cs, &chain, br_data.feed_per_rev, bhome));
         }
@@ -2238,6 +2248,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         }
     }
     warnings.extend(simulation_findings(&verification, "simulation"));
+    warnings.extend(axis_findings(&operations));
     // what an operation left out by an override would have removed stays on the part
     if !left_out.is_empty() && verification.leftover_area > 1e-3 {
         warnings.push(Finding::incomplete(format!(
@@ -2548,6 +2559,38 @@ pub fn tool_changer_findings(
     }
     out
 }
+
+/// Operations whose tool reference point goes past the spindle axis by more than its
+/// nose radius plus [`AXIS_OVERRUN`]. X is radial and positive away from the axis
+/// (ISO 841 / DIN 66217). Facing and parting run their edge a little past the centre on
+/// purpose, so that no pip stays; a point further past than that puts the cutting edge
+/// on the far side, which no planned operation does: such a path is a planning fault.
+#[must_use]
+pub fn axis_findings(operations: &[Operation]) -> Vec<Finding> {
+    operations
+        .iter()
+        .filter_map(|o| {
+            let low = o
+                .path
+                .segments()
+                .map(|(_, m)| m.to.r)
+                .fold(o.path.start.r, f64::min);
+            (low < -(o.nose_radius + AXIS_OVERRUN)).then(|| {
+                Finding::critical(format!(
+                    "{} ({}): the tool crosses the spindle axis, to X{:.3}",
+                    o.kind.label(),
+                    o.tool_id,
+                    2.0 * low
+                ))
+            })
+        })
+        .collect()
+}
+
+/// How far (mm) past the point where its edge reaches the axis a tool may run. No
+/// standard gives this; the planner's own overruns are 0.1 mm (facing) and 0.2 mm
+/// (parting off), and the fault this guards against (issue #190) ran 20 mm past.
+pub const AXIS_OVERRUN: f64 = 0.5;
 
 /// The critical findings of a simulation, the `source` naming what was simulated (the
 /// plan's toolpaths, the posted program read back).

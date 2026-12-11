@@ -612,3 +612,84 @@ fn a_boring_bar_override_below_its_minimum_bore_falls_back() {
         .iter()
         .any(|w| w.severity == Severity::Incomplete && w.contains("not a drill")));
 }
+
+// Reference: ISO 841 / DIN 66217 (X radial, positive away from the axis) and the DIN 1897
+// 118° point closed form h = (D/2)/tan 59°: the Ø18 drill (stopped short of the Ø16
+// shoulder at z = -19) is at full diameter down to z = -18.399, and below its radius
+// r0 = 9 it has cleared the bore. The bars bore from there out: no boring point may lie
+// below r0 at a depth the Ø18 drill cleared, and none past the axis anywhere. Issue
+// #190: the contour ran down the wall at z ≈ -18, through the axis and around the far
+// side of the bore (lowest point r = -20.4), with and without an ap override.
+#[test]
+fn boring_stops_at_the_drilled_hole_and_never_crosses_the_axis() {
+    let rough_ap = |ap: f64| OperationOverride {
+        depth_of_cut: Some(ap),
+        ..edit(OperationKind::RoughBoring)
+    };
+    let plans = [
+        (
+            "default",
+            sleeve_plan(
+                &ToolLibrary::paulimot_12mm_with_drills(),
+                PlanOverrides::default(),
+            ),
+        ),
+        ("rough boring ap 0.5", sleeve_with(rough_ap(0.5))),
+    ];
+    let r0 = 9.0;
+    let z_full = -18.399;
+    for (name, p) in &plans {
+        let bores: Vec<_> = p
+            .operations
+            .iter()
+            .filter(|o| {
+                matches!(
+                    o.kind,
+                    OperationKind::RoughBoring | OperationKind::FinishBoring
+                )
+            })
+            .collect();
+        assert_eq!(bores.len(), 2, "{name}: rough and finish boring");
+        for o in bores {
+            for (_, m) in o.path.segments() {
+                assert!(
+                    m.to.r >= 0.0,
+                    "{name}: {:?} past the axis at {:?}",
+                    o.kind,
+                    m.to
+                );
+                if m.kind.cuts() {
+                    // the nose edge (centre less rε) stays in the Ø18 drill's full
+                    // diameter, never deeper
+                    assert!(
+                        m.to.z - o.nose_radius >= z_full - 1e-3,
+                        "{name}: {:?} feeds past the Ø18 drill's depth at {:?}",
+                        o.kind,
+                        m.to
+                    );
+                }
+            }
+        }
+        // finish boring's contour ends where the wall in front of the Ø18 drill's
+        // cone meets the drilled hole, at the nose centre's depth z_full + rε
+        let fin = p
+            .operations
+            .iter()
+            .find(|o| o.kind == OperationKind::FinishBoring)
+            .unwrap();
+        assert!(
+            fin.path.segments().any(|(_, m)| m.kind.cuts()
+                && (m.to.r - r0).abs() < 1e-3
+                && (m.to.z - (z_full + fin.nose_radius)).abs() < 2e-3),
+            "{name}: finish boring does not end on the drilled hole at z {}",
+            z_full + fin.nose_radius
+        );
+        assert!(
+            p.warnings
+                .iter()
+                .all(|f| !f.message.contains("spindle axis")),
+            "{name}: {:?}",
+            p.warnings
+        );
+    }
+}
