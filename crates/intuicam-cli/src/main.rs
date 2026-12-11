@@ -252,14 +252,17 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
         }
         let mut job = Job::new(Settings::default());
         // ISO 286 classes the file's semantic PMI gives; --fit can replace them
-        let (fits, left_out) = FitRequest::from_callouts(
-            model
-                .callouts
-                .iter()
-                .map(|c| (c.size.as_str(), c.nominal, c.letter.as_str(), c.grade)),
-        );
+        let (fits, left_out, notes) =
+            FitRequest::from_linked_callouts(&model.callouts, &model.faces);
         for f in &fits {
-            println!("fit       {f} (from the file)");
+            if f.faces.is_empty() {
+                println!("fit       {f} (from the file)");
+            } else {
+                println!("fit       {f} (from the file) on its faces {:?}", f.faces);
+            }
+        }
+        for n in notes {
+            eprintln!("note: {n}");
         }
         for w in left_out {
             eprintln!("warning: tolerance class in the file not used: {w}");
@@ -269,7 +272,8 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
             .input
             .file_stem()
             .map_or(name.clone(), |s| s.to_string_lossy().to_string());
-        job.set_part(stem, model.merged());
+        job.set_part_with_faces(stem, model.merged(), model.faces.clone());
+        job.set_callouts(model.callouts.clone());
         job
     };
     let program_name = job.part_name().to_ascii_uppercase();
