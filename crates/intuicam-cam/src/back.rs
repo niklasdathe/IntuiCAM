@@ -40,6 +40,9 @@ const ROUGH_ALLOWANCE: f64 = 0.2;
 const SEARCH_STEP: f64 = 0.25;
 /// Tolerance (relative) on the area of an unavoidable corner fillet.
 const CORNER_TOL: f64 = 1.5;
+/// Half the thickness (mm) below which standing material is a rounding sliver, not a
+/// residual (see `significant_residual`).
+const SLIVER: f64 = 1e-3;
 
 /// Everything [`apply`] needs from the planner.
 pub struct Context<'a> {
@@ -161,6 +164,10 @@ pub fn significant_residual(ctx: &Context<'_>, standing: &MultiPolygon<f64>) -> 
         .intersection(&above)
         .difference(&wp.keep_after_turning())
         .difference(&MultiPolygon(excluded));
+    // A morphological opening drops slivers thinner than 2 µm (below the 1 µm resolution
+    // of a CNC axis, see `ops`): rounding along a finished face leaves them, and joined to
+    // a real residual they would stretch its span over faces that are already finished.
+    let left = left.buffer(-SLIVER).buffer(SLIVER).intersection(&left);
     let part = wp.part();
     let corner = CORNER_TOL * corner_fillet_area(ctx.finish_nose);
     let mut out: Vec<Residual> = left

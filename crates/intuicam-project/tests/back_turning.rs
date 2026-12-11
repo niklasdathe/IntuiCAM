@@ -76,3 +76,53 @@ fn back_turned_shaft_posts_and_reads_back_without_critical_findings() {
         rb.findings
     );
 }
+
+// Regression (no outside reference): the plan must not hinge on rounding. A mesh moved
+// by 1e-12 … 1e-6 mm (below the 1 µm resolution of a CNC axis) once left a sliver along
+// the finished collar that joined the wedge behind it, so back turning gave up; on CI a
+// newer libm's trigonometry was enough to move the mesh that much.
+#[test]
+fn back_turning_does_not_hinge_on_rounding() {
+    for eps in [1e-12, -1e-12, 1e-9, 1e-8, 1e-6, -1e-6] {
+        let p = |z: f64, r: f64| Zr::new(z + eps * (z * 0.37).sin(), r + eps * (r * 0.53).cos());
+        let section = [
+            p(0.0, 0.0),
+            p(0.0, 10.0),
+            p(-15.0, 10.0),
+            p(-15.0, 18.0),
+            p(-35.0, 18.0),
+            p(-35.0, 12.0),
+            p(-55.0, 12.0),
+            p(-55.0, 0.0),
+        ];
+        let mut tools = ToolLibrary::default_lathe();
+        let mut left = ToolLibrary::paulimot_12mm()
+            .get("sclcl-1212")
+            .unwrap()
+            .clone();
+        left.number = 20;
+        tools.tools.push(left);
+        let mut settings = Settings {
+            tools,
+            ..Settings::default()
+        };
+        settings.analysis.flip = true;
+        let mut job = Job::new(settings);
+        job.set_part("perturbed shaft", revolve(&section, 96, &Frame::WORLD));
+        let plan = job.plan().unwrap().clone();
+        assert!(
+            plan.operations
+                .iter()
+                .any(|o| o.kind == OperationKind::BackTurning),
+            "eps {eps}: {:?}",
+            plan.warnings
+        );
+        assert!(
+            plan.warnings
+                .iter()
+                .all(|w| w.severity < intuicam_cam::Severity::Incomplete),
+            "eps {eps}: {:?}",
+            plan.warnings
+        );
+    }
+}
