@@ -525,7 +525,8 @@ impl ToolLibrary {
     #[must_use]
     pub fn paulimot_12mm_with_drills() -> Self {
         let mut tools = Self::paulimot_12mm().tools;
-        // DIN 1897 HSS type N, 118°: PTG catalogue table (d, l1, l2).
+        // DIN 1897 HSS type N, 118°: l2 per diameter range from DIN 1897:2006-11 Table 1
+        // (checked against the owner's copy); the PTG catalogue table agrees.
         // https://www.bachgmbh.de/Spiralbohrer-HSS-DIN-1897-Typ-N-blank-1600-mm
         let mk2_drill = |number, d: f64, flute_length: f64| Tool {
             id: format!("drill-{d}-mk2"),
@@ -782,8 +783,10 @@ mod tests {
         assert_eq!(numbers.len(), lib.tools.len());
     }
 
-    // Reference: PTG DIN 1897 HSS type N catalogue (d, l1, l2), 118°;
-    // ATORN 11051266 for Ø18. ISO 15488 ER32 accepts a Ø16 straight shank.
+    // Reference: DIN 1897:2006-11 Table 1, flute length l2 per diameter range (over 4.75
+    // to 5.3: 26; 7.5–8.5: 37; 9.5–10.6: 43; 11.8–13.2: 51; 15–16: 58; 17–18: 62); the
+    // 118° point is the PTG/ATORN catalogues' (DIN 1414-1, unverified). ISO 15488 ER32
+    // accepts a Ø16 straight shank.
     #[test]
     fn paulimot_stub_drill_dimensions() {
         let lib = ToolLibrary::paulimot_12mm_with_drills();
