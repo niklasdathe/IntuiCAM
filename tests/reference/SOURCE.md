@@ -123,6 +123,56 @@ records where it came from and its licence.
   (2000 rpm), rapid and feed rates, and the Z stroke of 400 mm (rails 600 mm less a
   160 mm carriage gives at most 440 mm) are **unverified**.
 
+## `machines/modulathe_v2/assembly_occt.json`, `assembly_occt.py`, `chuck125_vevor_occt.json`
+
+- **What:** Open CASCADE's volume, area, centroid and box of the ModuLathe v2 parts that
+  the native B-rep machine model (`intuicam_io::machine_model`, `intuicam machine-model`)
+  stands for, in the FreeCAD assembly's frame: `Head`, `Bed780`, `MiddlePlate` (carriage),
+  `TopPlate` (cross slide), `Toolpost60`, `Spindle125_50_45`, `TailstockPlate`,
+  `Tailstock100`; the spindle's axial section (file `x` along the axis, front at 0) and
+  the head's section through `x = 0`. `chuck125_vevor_occt.json` holds the solids of the
+  owner's VEVOR 125 mm chuck STEP (`klauw 125 vevor v4.step`: body, three jaws, three
+  screws; the file is third-party and not in the repository, tests read it from
+  `INTUICAM_CHUCK125_STEP`), measured as for the Haas model (`occ_solids.py`).
+- **Source:** `github.com/kachurovskiy/modulathe`, `v2/freecad/*.FCStd`, commit
+  `12fb197bc0caeaf15062fc1c5869d2be6af981cf` (MIT, `modulathe_v2/LICENSE`); the FCStd
+  files are not in the repository. A link shows its body's shape moved by the link's
+  `Placement`; the body's own `Placement` (non-identity for MiddlePlate, TopPlate and
+  Toolpost60) is first undone. The assembly solver leaves up to 1e-4 mm of noise in
+  the placements (TopPlate y = -85.0001).
+- **Regenerate:** `python assembly_occt.py <dir with the FCStd files> > assembly_occt.json`
+  (OCP, `pip install cadquery-ocp`, outside the build).
+- **Frame:** the assembly has the spindle axis along its `z` through `(x, y) = (0, 15)`,
+  the tailstock towards `-z` and the bed below (`-y`). The model uses the proper rotation
+  `(x, y, z) -> (x, 15 - y, -115.5 - z)` into the ISO 841 machine-part frame, so `+Z` is
+  towards the tailstock, `+X` towards the cross slide, `z = 0` on the jaw front face:
+  spindle flange front (assembly `z = -32.2`) = chuck body back (`z = -83.3`), 57.3 mm
+  deep body, 26.0 mm proud jaws; the head's front face and the spindle's r 30 shoulder
+  are at `z = -115.5` (assembly `z = 0`), which agrees with the upstream assembly
+  independently of the chuck.
+- **Native solids (envelopes, volume at or above Open CASCADE's):**
+  - chuck body: revolve of Ø125 x 57.3 with the Ø30 bore and three 16 mm jaw slots (floor
+    at the jaws' back face, 19 mm deep): 618 830.4 mm^3 against OCCT's 612 757.5 (+0.99 %,
+    the outer groove, bolt holes and edge breaks left filled); jaws: prisms of
+    `modulathe_chuck_jaw()` x 16 mm, 32 342.4 mm^3 against OCCT's 27 817.1 (+16.3 %: no
+    serrations, screw pockets);
+  - spindle: revolve of the OCCT section without the Ø95 x 3 pilot (it sits in the chuck's
+    own recess, C202 D1 95 / h 4; the VEVOR body's back face is flat) and with the
+    flange's bolt slots filled: 240 154.0 mm^3; with the pilot 256 788.0, +1.97 % over
+    OCCT's 251 838.6;
+  - head, bed, carriage, cross slide, tool block, tailstock plate and body: OCCT boxes of
+    the placed parts (volumes 84 to 99 % of the boxes'); the head has the r 26 bore (its
+    smallest cavity radius in the section `x = 0`).
+  - The exported STEP read by Open CASCADE (OCP) gives the same 12 solids with the same
+    volumes and boxes.
+- **Unverified:** the tool's overhang from the tool block (20 mm, `MachineAssembly`'s
+  convention) and with it the slide pose at which the model stands (`model_pose`: x = -30,
+  z = -49.5; the upstream assembly's slides are at an arbitrary position, where the tool
+  block overlaps the chuck's envelope); the tailstock's position (it slides along the bed)
+  and its quill and live centre (not among the upstream parts); the head's bore at other
+  angles than the section `x = 0`; rails and bearing blocks (30 mm between bed top and
+  carriage) are not modelled; that the Sanou chuck is the VEVOR/C202 chuck (see above).
+
 ## `tooling/paulimot_holders_photo.json`, `tooling/paulimot_photo.py`
 
 Plan-view silhouettes of the five indexable turning holders of the Paulimot set 2133

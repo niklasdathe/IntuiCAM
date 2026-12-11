@@ -537,6 +537,36 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
     })
 }
 
+/// The welded triangle mesh of a B-rep record, its chords at most `chord` mm off the
+/// surfaces (`solidcore-tess`), as [`read_step`] meshes the solids it reads.
+///
+/// # Errors
+///
+/// The mesher's reason when the record cannot be meshed whole.
+pub fn mesh_brep(brep: &Brep, chord: f64) -> Result<TriMesh, String> {
+    let size = body_size(brep);
+    let (plan, stats) = solidcore_tess::plan(brep, &MeshTolerance::chord(chord), size)
+        .map_err(|e| e.to_string())?;
+    let (welded, mut refused) = plan.welded().map_err(|e| e.to_string())?;
+    refused.extend(stats.unmeshed);
+    refused.extend(stats.lenient);
+    if !refused.is_empty() {
+        return Err(refused
+            .iter()
+            .map(|r| format!("face {}: {}", r.face, r.reason))
+            .collect::<Vec<_>>()
+            .join("; "));
+    }
+    let mut m = TriMesh::new();
+    m.positions = welded
+        .positions
+        .iter()
+        .map(|p| DVec3::new(p.x, p.y, p.z))
+        .collect();
+    m.triangles = welded.triangles;
+    Ok(m)
+}
+
 fn frame_axis(frame: &Frame) -> DVec3 {
     DVec3::from_array(frame.x_axis)
         .cross(DVec3::from_array(frame.y_axis))

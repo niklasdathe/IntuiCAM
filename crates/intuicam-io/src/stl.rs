@@ -32,6 +32,32 @@ pub fn read_stl(bytes: &[u8]) -> Result<TriMesh, ImportError> {
     ascii(text)
 }
 
+/// Binary STL of `mesh` (80-byte header carrying `name`, `u32` count, 50 bytes per
+/// triangle: unit normal, three vertices as little-endian `f32`, zero attribute), in
+/// millimetres, triangles counter-clockwise seen from outside as the mesh holds them.
+#[must_use]
+pub fn write_stl(name: &str, mesh: &TriMesh) -> Vec<u8> {
+    let mut out = Vec::with_capacity(84 + 50 * mesh.triangles.len());
+    let mut head = [0u8; 80];
+    let label = format!("IntuiCAM {name}");
+    let n = label.len().min(80);
+    head[..n].copy_from_slice(&label.as_bytes()[..n]);
+    out.extend_from_slice(&head);
+    #[allow(clippy::cast_possible_truncation)]
+    out.extend_from_slice(&(mesh.triangles.len() as u32).to_le_bytes());
+    for [a, b, c] in mesh.triangle_points() {
+        let normal = (b - a).cross(c - a).normalize_or_zero();
+        #[allow(clippy::cast_possible_truncation)]
+        for v in [normal, a, b, c] {
+            for x in [v.x, v.y, v.z] {
+                out.extend_from_slice(&(x as f32).to_le_bytes());
+            }
+        }
+        out.extend_from_slice(&[0, 0]);
+    }
+    out
+}
+
 struct Builder {
     mesh: TriMesh,
     index: HashMap<[u64; 3], u32>,
