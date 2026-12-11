@@ -271,6 +271,17 @@ fn sabotage_is_caught() {
         with_line(t, cut, &deeper),
         "cut from the part",
     ));
+    // the same finishing move sent 20 mm past the spindle axis (X-40, a diameter): the
+    // stray feed line of issue #190, here outside
+    cases.push((
+        "past the axis",
+        with_line(
+            t,
+            cut,
+            &lines[cut].replacen(&format!("X{}", fmt(x)), "X-40.", 1),
+        ),
+        "crosses the spindle axis",
+    ));
     // a roughing feed turned into a rapid: it runs through the bar
     let rough = (find(&|l| l.contains("Rough turning"))..lines.len())
         .find(|&i| lines[i].starts_with("G01 Z"))
@@ -758,4 +769,139 @@ fn mutate_against_linuxcnc(
     }
     eprintln!("{n} mutants: {both_read} read alike, {both_refused} refused by both, {stricter} refused only by us");
     assert!(both_read > n / 10 && both_refused > n / 20);
+}
+
+/// Sample 2 (threaded sleeve) planned with the Paulimot library with drills: the stepped
+/// drill sequence (Ø18 to the shoulder, then Ø16 through) posted for LinuxCNC.
+fn sleeve_drilled(machine: &MachineProfile) -> Plan {
+    let a = analyze(
+        &threaded_sleeve_mesh(),
+        &machine.chuck,
+        &AnalysisOptions::default(),
+    )
+    .expect("analysis");
+    let threads = [ThreadRequest {
+        thread: MetricThread::parse("M24x1.5-6H", false).unwrap(),
+        length: None,
+    }];
+    plan(&PlanRequest {
+        profile: &a.profile,
+        features: &a.features,
+        stock: &a.stock,
+        material: &builtin_material("c45").unwrap(),
+        machine,
+        tools: &ToolLibrary::paulimot_12mm_with_drills(),
+        quality: Quality::default(),
+        fits: &[],
+        threads: &threads,
+    })
+    .expect("plan")
+}
+
+/// Drilling plunges of a posted program: `(tool number, Z)` for every `G01 Z..` feed
+/// without an X word made by a tool numbered 10 or above (the drills).
+fn drill_depths(text: &str) -> Vec<(u32, f64)> {
+    let mut out = Vec::new();
+    let mut tool = 0;
+    for l in text.lines() {
+        if l.starts_with('T') && l.contains("M06") {
+            tool = l[1..].split_whitespace().next().unwrap().parse().unwrap();
+        }
+        if l.starts_with("G01 Z") && !l.contains('X') && tool >= 10 {
+            let z: f64 = l[5..].split_whitespace().next().unwrap().parse().unwrap();
+            out.push((tool, z));
+        }
+    }
+    out
+}
+
+// Reference: closed form for the 118 deg drill point (DIN 1897 point angle sigma): cone
+// height h = (D/2)/tan(sigma/2), the tip lies h below the last point at full diameter.
+// D18: full diameter down to z = -18.399 (the Ø16 shoulder is at z = -19 in
+// `threaded_sleeve_section`; the cylinder must stop above it), tip
+// -18.399 - 9/tan 59 deg = -23.807. D16 goes through the 30 mm part with 1 mm
+// breakthrough: tip -31 - 8/tan 59 deg = -35.807. X is a diameter (G7, ISO 6983 /
+// DIN 66217): the reader's radius is half the posted X. LinuxCNC part: the interpreter
+// (`rs274`) must accept the program and command the same depths (skips without it).
+#[test]
+fn stepped_drilling_reads_back() {
+    let machine = MachineProfile::bench_linuxcnc();
+    let p = sleeve_drilled(&machine);
+    assert!(
+        p.warnings.iter().all(|f| !f.is_critical()),
+        "{:?}",
+        p.warnings
+    );
+    let prog = post(
+        &p,
+        &machine,
+        intuicam_post::Dialect::LinuxCnc,
+        &PostOptions::default(),
+    );
+    let h = |d: f64| d / 2.0 / 59f64.to_radians().tan();
+    let drills = drill_depths(&prog.text);
+    assert_eq!(drills.len(), 2, "{drills:?}");
+    let (t18, z18) = drills[0];
+    let (t16, z16) = drills[1];
+    assert!((z18 - (-18.399 - h(18.0))).abs() < 2e-3, "{z18}");
+    assert!((z18 - -23.807).abs() < 1e-3, "{z18}");
+    assert!(
+        z18 + h(18.0) > -19.0,
+        "the Ø18 cylinder reaches the shoulder"
+    );
+    assert!((z16 - (-31.0 - h(16.0))).abs() < 2e-3, "{z16}");
+    // larger drill first (the Sandvik Coromant advice cited in the program)
+    let line = |t: u32| {
+        prog.text
+            .lines()
+            .position(|l| l.starts_with(&format!("T{t} M06")))
+            .unwrap()
+    };
+    assert!(line(t18) < line(t16));
+
+    // the reader: the same depths on the axis, and a posted X read as half (diameter)
+    let m = ours(&prog.text);
+    for z in [z18, z16] {
+        assert!(
+            m.iter()
+                .any(|(k, (mz, r), _)| *k == 1 && (mz - z).abs() < 1e-9 && r.abs() < 1e-9),
+            "no feed to z {z} on the axis"
+        );
+    }
+    let bore_x: f64 = prog
+        .text
+        .lines()
+        .skip_while(|l| !l.contains("Rough boring"))
+        .find_map(|l| l.strip_prefix('X').and_then(|w| w.parse().ok()))
+        .unwrap();
+    assert!(m
+        .iter()
+        .any(|(_, (_, r), _)| (r - bore_x / 2.0).abs() < 1e-9));
+    let r = check(
+        &p,
+        &prog.text,
+        Dialect::LinuxCnc,
+        &machine,
+        &table(&prog),
+        PostOptions::default().deviation(),
+    );
+    assert!(
+        r.findings.iter().all(|f| f.severity != Severity::Critical),
+        "{:?}",
+        r.findings
+    );
+
+    let Some(lc) = rs274(&prog.text, &prog.linuxcnc_tool_table()) else {
+        eprintln!("skipped: set LINUXCNC_RS274");
+        return;
+    };
+    let lc = canon(&lc.expect("LinuxCNC reads the stepped drilling program"));
+    same(&m, &lc).unwrap();
+    for z in [z18, z16] {
+        assert!(
+            lc.iter()
+                .any(|(k, (mz, r), _)| *k == 1 && (mz - z).abs() < 1e-3 && r.abs() < 1e-3),
+            "LinuxCNC: no feed to z {z} on the axis"
+        );
+    }
 }

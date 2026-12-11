@@ -127,9 +127,11 @@ check. Not before phases 1–2 are verified on a real lathe.
 |------|--------|
 | 1 Release gate | done |
 | 2 Program readback | done: `intuicam-nc` reads every program back and simulates it; 6000 mutated programs, none accepted that LinuxCNC refuses, every one both accept moving alike |
-| 3 Tool assemblies with holders | in progress: holder codes per ISO 5608:2012 Tables 3, 5, 6; holder bodies (ISO 5610 symbols) from the code, or measured (Paulimot set, on the seller's photo); drills with their holders (DIN 228-1 / ISO 296 MT0–MT6 chucks & arbors, ISO 15488 / DIN 6499 ER11–ER40 collet holders, turret sleeves & toolpost blocks, `intuicam-tooling::drill_holder`); their convex parts swept in the simulation and in the readback against the standing material, and every sweep against the chuck; both critical. All nine Paulimot tools measured on the photo as straight-edged plan views with steps (parting, threading and boring bars included), with ISO 1832 insert outlines placed by the ISO 5608 κr. The planner keeps the holder off the part and off the material standing behind the tool (its shadow at the holder's trailing clearance), and enters pockets behind a collar on a ramp; what the roughing holder cannot reach there, the finishing tool roughs first (rest roughing), so the finishing cut stays at the allowance. Open: back turning of holder-shadowed pockets with a left-hand tool |
+| 3 Tool assemblies with holders | in progress: holder codes per ISO 5608:2012 Tables 3, 5, 6; holder bodies (ISO 5610 symbols) from the code, or measured (Paulimot set, on the seller's photo); drills with their holders (DIN 228-1 / ISO 296 MT0–MT6 chucks & arbors, ISO 15488 / DIN 6499 ER11–ER40 collet holders, turret sleeves & toolpost blocks, `intuicam-tooling::drill_holder`); their convex parts swept in the simulation and in the readback against the standing material, and every sweep against the chuck; both critical. All nine Paulimot tools measured on the photo as straight-edged plan views with steps (parting, threading and boring bars included), with ISO 1832 insert outlines placed by the ISO 5608 κr. The planner keeps the holder off the part and off the material standing behind the tool (its shadow at the holder's trailing clearance), and enters pockets behind a collar on a ramp; what the roughing holder cannot reach there, the finishing tool roughs first (rest roughing), so the finishing cut stays at the allowance. Back turning (`intuicam-cam::back`, `OperationKind::BackTurning`): what right-hand tools leave on faces towards the chuck (the trailing-edge wedge, or a pocket their holder cannot enter) is cut by the library's left-hand holder (ISO 5608 hand L) feeding towards the tailstock, down to the nose corner `r²(1 − π/4)`; what its holder cannot reach (it trails towards the bar left for the chuck) is reported as incomplete. LinuxCNC orientation 1 for its tip, per `latheorigin_x/z` in LinuxCNC's `interp_queue.cc` |
 | 4 Machine limits | done for travel, soft limits, `G54` work-zero window, tool-change position, chuck max RPM (`DIN 6350` / `ISO 3442`), LinuxCNC `.ini` / `.tbl` import (`intuicam-tooling::linuxcnc`, `intuicam-nc::limits`, CLI `--machine-ini` with `#INCLUDE` resolution), and 3D turret-index swing / chuck / tailstock clearance (`intuicam-nc::check_program_3d_clearance`): verified differentially against LinuxCNC `bin/inivar`, live headless `uspace` simulation, and independent 3D distance oracles |
-| 5–7 | planned (`#6` B-rep analytic interrogation done in `intuicam-io::step::AnalyticFace`); stepped-bore planning is the next internal-machining priority (backlog 3a), with existing external rest roughing retained |
+| 5 Editable operations | in progress: per-operation overrides of tool, vc, fn, ap, on/off and the finishing allowance for facing, turning, drilling, boring, grooving, threading and parting (`intuicam-cam::overrides`, `Settings::overrides`, app Edit panel); every edit re-plans, re-simulates, re-posts and reads the program back. Verified against LinuxCNC's recorded G71 cycle and `Ra = f²/(32·rε)`. Feed limit `fn ≤ 0.8·rε` per ISO 3685:1993 7.2 Table 3. Second setup has its own overrides (`Settings::op2_overrides`). Drilling and boring overrides sit on the stepped-bore planner: `vc`/`fn` apply to every drill of a stepped bore, a drill `tool_id` is preferred where the planner can choose (else an incomplete finding and the planner's drill), a boring bar must still pass the library's minimum bore and its envelope (else an incomplete finding and the planner's bar), drilling left out leaves the bore reported as not machined. Open: roughing strategy choice; app editor for the second setup |
+| 6 | partly done: exact geometry kept. `analyze_with_faces` builds the turning profile from the B-rep section (lines, true arcs; corners exactly at piece ends; mesh profile as fallback with a warning naming faces or disagreement beyond 2.5 µm); `PartAnalysis.exact` keeps pieces with their face indices; `Project` format 2 stores `exact_faces` and PMI `callouts` (format 1 still opens); CLI and app pass the faces; PMI callouts are linked to their `ADVANCED_FACE`s (`dimensional_size.applies_to` → `shape_aspect` ← `geometric_item_specific_usage`, composite aspects through `shape_aspect_relationship`), the STEP face found in the B-rep by its vertices (solidcore keeps no entity id per face), and a linked fit (`FitRequest::from_linked_callouts`) applies to that face's section piece z-range only, diameter matching staying the fallback for unlinked callouts (one-body files). Open: NIST MBE PMI test models (AP242), exact faces for multi-body files, freeform faces |
+| 7 | partly done: `#6` B-rep analytic interrogation in `intuicam-io::step::AnalyticFace`; backlog 3a increment 1 (`intuicam-cam::bore`, `plan.rs`): bore intervals, a larger-then-smaller drill sequence (Sandvik step-drilling rule incl. point angle), the bar limited to the enlarged hole's full-diameter depth, parting that reaches only the wall of a drilled-through bore, per-interval residual findings. Increment 2: per-section boring-bar envelopes, internal rest boring, station findings, drilled-hole capability, Sample 2 acceptance (see backlog 3a). Remaining: real grooving/parting tools, LinuxCNC differential run |
 | 8 Dimensional verification | done (`intuicam-cam::dimension`, `Job::dimensions`): exact 2D scan-line measurement of remaining material vs ISO 286-1/2 fits, ISO 2768-1 general tolerances, and ISO 14253-1:2017 decision zones (conformance, indeterminate, non-conformance) |
 | Phase 2: Spindle torque–speed envelope | done (`SpindleEnvelope`, `MachineProfile::available_power_kw`, `cutting::recommend`): constant torque below base RPM and constant power above via `P = 2π·n·M` (ISO 80000-4) |
 | Phase 2: Dynamic cycle time | done (`MachineDynamics`, `LinuxCncIni::axis_dynamics_mm`, `intuicam-nc::timing`): trapezoidal/triangular acceleration limits, circular centripetal cap `√(a·R)`, exact `G96` CSS integral, and spindle ramp; verified differentially against live LinuxCNC `motmod` (1–20 ms agreement across triangular, trapezoidal+arc, and CSS facing cases) |
@@ -137,6 +139,7 @@ check. Not before phases 1–2 are verified on a real lathe.
 | Phase 2: 3D machine assembly & clearance | done (`intuicam-geom::distance`: BVH exact 3D mesh distance & 17-axis SAT triangle intersection; `intuicam-tooling::assembly`: `MachineAssembly`, `MachinePose`, `TailstockConfig`, `check_pose`, `check_turret_index`, `min_safe_index_x`; `intuicam-nc::check_program_3d_clearance`): parametric + OCCT/STEP-compatible headstock, 3-jaw chuck phase, tailstock, carriage, cross-slide, and drum/toolpost turret swing checks; verified against closed forms, brute-force O(N·M), and dense barycentric 3D surface-sampling oracles on Haas & ModuLathe |
 | Phase 3: Workholding, Tube/Hex & Clamped Stock | done (`intuicam-tooling::workholding`, `intuicam-analysis::stock`, `Workpiece`, all 2D/3D renderers): clamped chuck material (`-grip_length..0`) in all sims & renders, DIN EN 1550 / VDI 3106 centrifugal clamping evaluation, bored soft-jaw profiles, `RoundBar`/`Tube`/`HexBar` (EN 10278) planning & 3D stock meshes |
 | Phase 3: Multi-setup (`G54` → `G55`) & STEP-NC | done (`intuicam-cam::multi_setup`, `stepnc.rs`, `intuicam-io::AnalyticFace`, CLI/Project wiring): automatic undercut detection, 180° Pappus-conserving carried in-process stock, bored soft-jaw datum transfer, verified ISO 14649-12:2005(E) & -121:2005(E) Part 21 workingsteps, exact STEP B-rep `AnalyticFace` extraction, and standalone `linuxcnc-lathe-sim` community repo |
+| Backlog 7: Releases | in progress: `ci.yml` runs fast checks (fmt, clippy `-D warnings`, Linux tests, wasm core) on every push and the full suite (tests on 3 OSes, web app, plugin, LinuxCNC) on main, pull requests and manual runs; `release.yml` builds native packages (Windows, macOS universal, Linux) for main, `v*` tags (published as a prerelease) and manual runs |
 
 ## Backlog (the next session starts here)
 
@@ -168,9 +171,15 @@ In order; each item names its reference, as in the phase tables above.
    chuck (step 4 of phase 1).
 5. **Threads** checked against ISO 261, ISO 965-1 and ISO 965-2 tolerance tables
    (task open: values from the owner's licensed copies, not committed).
-6. **Bench**: P1 seed corpus and CI subset; P2 back-simulated G-code with holders and
-   chuck; P3/P4 removal against tolerance, Ra from the simulation, forces; P5/P6
-   real-part corpus and operation order.
+6. **Bench**: P1 seed corpus and CI subset **done** (`tests/reference/bench/corpus.json`:
+   generic, Paulimot and unmakeable profiles, ISO 261 threads with DIN 76-1 undercuts;
+   the CI profiles are a ratchet whose known failures are listed in every report, as CI
+   warnings and in the job summary); P2 back-simulated G-code with holders and chuck
+   **done** (`readback-*`, `holder-collision-*`, `chuck-collision-*`, `travel-*` per
+   dialect, `intuicam-bench render`). Open from the known failures: a longer parting
+   blade for small thread undercuts (Paulimot), minimum-wall and slenderness guards, a
+   groove no blade fits refused; then P3/P4 removal against tolerance, Ra from the
+   simulation, forces; P5/P6 real-part corpus and operation order.
 7. **Releases**: a native build offered for download (Windows, macOS, Linux) beside
    the web build; CI green on every push (`fmt`, `clippy -D warnings`, tests, wasm
    build).
@@ -263,7 +272,7 @@ verified feasible sequence, not assume a particular drill order is safe.
   Choose boring bars by local access along the entire approach, cutting and
   retract paths, not just the minimum final bore. Carry remaining material
   from each operation to the next; rough and finish only reachable sections,
-  and rest-machine shoulders with an appropriate tool. Support pre-bored
+  and rest-machine shoulders with an appropriate tool. (increment: `OperationKind::RestBoring` cuts the nose-radius corner left at internal shoulders with a library bar of smaller nose radius that passes the minimum bore and the envelope check; thicker unreachable sections stay per-interval findings.) Support pre-bored
   tube, blind, through and reverse/second-setup cases without regressing
   single-diameter drilling. Rank feasible sequences by tool changes and
   cycle time only after safety and dimensional constraints pass.
@@ -276,6 +285,22 @@ verified feasible sequence, not assume a particular drill order is safe.
   unmachined feature remains explicitly incomplete and cannot be presented
   as a conforming finished part. Assess actual drilling tolerance rather than
   treating nominal tool diameter as proof of physical hole conformance.
+
+**Done so far.** Interval drilling (larger drill to the shoulder, then the
+through drill; Sandvik step-drilling rule); boring-bar envelope checked per bore
+section (`Tool::boring_bar_parts`, `bar_section_conflict`; Ø17 minimum kept);
+internal rest boring (`OperationKind::RestBoring`); internal grooving that travels
+only through cleared stock; turret station findings (`station_findings`, DIN ISO
+10889-1); drilled-only bores judged by drilled-hole capability
+(`apply_drilling_capability`, HSS assumed: IT12); Sample 2 acceptance test
+(`tests/sleeve_acceptance.rs`, grooving and parting tools as test fixtures);
+posted-program readback of the stepped drilling (LinuxCNC part skips without
+`LINUXCNC_RS274`).
+
+**Still open.** Real internal grooving and parting tools in the library; the
+cone ring left at a shoulder above a passage narrower than Ø17 (needs a smaller
+bar or counterbore); drill material recorded per tool; the LinuxCNC differential
+run; the owner's caliper measurements (TODO(measure)); back turning.
 
 **Acceptance tests and outside references (CLAUDE.md rule 1).**
 

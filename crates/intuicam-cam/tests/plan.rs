@@ -408,3 +408,52 @@ fn the_chuck_grips_the_bar() {
     assert!(inside(z0 - 30.0, 33.2));
     assert!(!inside(z0 - 30.0, 33.35));
 }
+
+// Reference: the tool's catalogue reach. Manufacturers state the parting depth of a blade
+// as the radial distance from its cutting edge to where the head widens (Sandvik
+// Coromant, CoroCut QD/QA blade "max cutting depth"; the Paulimot QA1212R-03 head
+// widens from 9.5 mm, measured on the photo). The edge must not go below
+// stock radius − reach, or the wider head runs into the bar beside the slot.
+#[test]
+fn parting_edge_stays_within_the_blades_reach() {
+    use intuicam_tooling::ToolKind;
+    let mesh = intuicam_cam::samples::collar_shaft_mesh();
+    let machine = MachineProfile::generic_fanuc();
+    let a = analyze(&mesh, &machine.chuck, &AnalysisOptions::default()).expect("analysis");
+    let material = builtin_material("c45").unwrap();
+    let mut tools = ToolLibrary::default_lathe();
+    let r_stock = a.stock.radius();
+    let reach = r_stock + 0.1;
+    for t in &mut tools.tools {
+        if let ToolKind::Parting { max_depth, .. } = &mut t.kind {
+            *max_depth = reach;
+        }
+    }
+    let p = plan(&PlanRequest {
+        profile: &a.profile,
+        features: &a.features,
+        stock: &a.stock,
+        material: &material,
+        machine: &machine,
+        tools: &tools,
+        quality: Quality::default(),
+        fits: &[],
+        threads: &[],
+    })
+    .expect("plan");
+    let op = p
+        .operations
+        .iter()
+        .find(|o| o.kind == OperationKind::PartingOff)
+        .expect("parting off");
+    let lowest = op
+        .path
+        .segments()
+        .map(|(a, m)| a.r.min(m.to.r))
+        .fold(f64::INFINITY, f64::min)
+        // the path is the centre of the blade's 0.1 mm corner (shape::tool_outline); the
+        // edge is that much below it
+        - 0.1;
+    assert!(lowest >= r_stock - reach - 1e-9, "{lowest}");
+    assert!((lowest - (r_stock - reach)).abs() < 1e-9, "{lowest}");
+}

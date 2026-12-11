@@ -18,17 +18,20 @@
 
 pub use intuicam_analysis::edges::{ChamferRequest, EdgeFinish, FinishedProfile};
 use intuicam_analysis::{
-    analyze, finish_edges, recognize_features, AnalysisError, AnalysisOptions, PartAnalysis,
+    analyze_with_faces, finish_edges, recognize_features, AnalysisError, AnalysisOptions,
+    PartAnalysis,
 };
 use intuicam_cam::{
-    plan_multi_setup, plan_setup, verify_plan_dimensions, Finding, Plan, PlanError, PlanRequest,
-    SetupPlanOptions,
+    plan_multi_setup_with, plan_setup, verify_plan_dimensions, Finding, Plan, PlanError,
+    PlanRequest, SetupPlanOptions,
 };
 pub use intuicam_cam::{
     AxialDatum, DatumTransfer, Decision, DimensionCheck, DimensionKind, DimensionOptions,
-    DimensionalReport, FitRequest, MultiSetupOptions, MultiSetupPlan, SetupPlan, SetupStrategy,
-    StepNcProject, ThreadRequest, ToleranceSource, ToleranceZone, WorkOffset,
+    DimensionalReport, FitRequest, MultiSetupOptions, MultiSetupPlan, OperationOverride,
+    PlanOverrides, SetupPlan, SetupStrategy, StepNcProject, ThreadRequest, ToleranceSource,
+    ToleranceZone, WorkOffset,
 };
+use intuicam_geom::exact::{ExactFace, ToleranceCallout};
 use intuicam_geom::mesh::TriMesh;
 pub use intuicam_nc::CheckReport;
 use intuicam_nc::ToolTableEntry;
@@ -37,7 +40,7 @@ use intuicam_tooling::{builtin_material, MachineProfile, Material, Quality, Tool
 use serde::{Deserialize, Serialize};
 
 /// Version of the project file format written by this build.
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 /// Everything a part is planned with.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -64,11 +67,22 @@ pub struct Settings {
     /// Chamfers on single edges, and the edge break on every other sharp edge
     /// (ISO 13715); on by default.
     pub edges: EdgeFinish,
+    /// Edits of the planner's choices: operations left out, other tools, other cutting
+    /// data. Absent in project files written before they existed.
+    pub overrides: PlanOverrides,
+    /// Edits of the second setup's operations (`G55`, part flipped) in
+    /// [`Job::multi_setup_plan`]; [`Settings::overrides`] applies to the first.
+    pub op2_overrides: PlanOverrides,
     /// Write the program even when the simulation found something critical (a gouge, a
     /// rapid through material). Off by default: such a program is not released. When
     /// on, the program still names the problems in its header and stops with `M00`
     /// before its first move.
     pub release_unverified: bool,
+    /// When no parting blade reaches the centre (or the drilled bore wall), plunge with
+    /// the longest-reaching blade only as deep as it reaches and leave a web to be cut
+    /// off by hand (the plan carries an incomplete finding). On by default; old project
+    /// files without the field load with it on.
+    pub partial_parting: bool,
 }
 
 impl Default for Settings {
@@ -86,7 +100,10 @@ impl Default for Settings {
             threads: Vec::new(),
             fits: Vec::new(),
             edges: EdgeFinish::default(),
+            overrides: PlanOverrides::default(),
+            op2_overrides: PlanOverrides::default(),
             release_unverified: false,
+            partial_parting: true,
         }
     }
 }
@@ -269,6 +286,8 @@ type PlanKey = (
     Vec<ThreadRequest>,
     Vec<FitRequest>,
     EdgeFinish,
+    PlanOverrides,
+    bool,
 );
 type PostKey = (Dialect, PostOptions, MachineProfile, bool);
 
@@ -297,6 +316,8 @@ pub struct Job {
     pub settings: Settings,
     part_name: String,
     part: Option<TriMesh>,
+    exact_faces: Vec<ExactFace>,
+    callouts: Vec<ToleranceCallout>,
     analysis: Option<Cached<AnalysisKey, PartAnalysis>>,
     plan: Option<Cached<PlanKey, Plan>>,
     program: Option<Cached<PostKey, Posted>>,
@@ -317,9 +338,41 @@ impl Job {
     pub fn set_part(&mut self, name: impl Into<String>, mesh: TriMesh) {
         self.part_name = name.into();
         self.part = Some(mesh);
+        self.exact_faces.clear();
         self.analysis = None;
         self.plan = None;
         self.program = None;
+    }
+
+    /// Loads a part with the exact analytic faces of its B-rep (same frame as the mesh);
+    /// the analysis builds the turning profile from them where they give a complete
+    /// section ([`intuicam_analysis::analyze_with_faces`]).
+    pub fn set_part_with_faces(
+        &mut self,
+        name: impl Into<String>,
+        mesh: TriMesh,
+        faces: Vec<ExactFace>,
+    ) {
+        self.set_part(name, mesh);
+        self.exact_faces = faces;
+    }
+
+    /// Sets the ISO 286 callouts read from the model's PMI (kept in the project file;
+    /// they do not change any stage by themselves).
+    pub fn set_callouts(&mut self, callouts: Vec<ToleranceCallout>) {
+        self.callouts = callouts;
+    }
+
+    /// The part's exact faces, empty for a mesh-only part.
+    #[must_use]
+    pub fn exact_faces(&self) -> &[ExactFace] {
+        &self.exact_faces
+    }
+
+    /// The model's tolerance callouts.
+    #[must_use]
+    pub fn callouts(&self) -> &[ToleranceCallout] {
+        &self.callouts
     }
 
     /// The part's name.
@@ -354,7 +407,8 @@ impl Job {
         if self.analysis.as_ref().is_none_or(|c| c.key != key) {
             let part = self.part.as_ref().ok_or(JobError::NoPart)?;
             self.runs.analysis += 1;
-            let value = analyze(part, &key.1, &key.0).map_err(JobError::from);
+            let value =
+                analyze_with_faces(part, &self.exact_faces, &key.1, &key.0).map_err(JobError::from);
             self.analysis = Some(Cached { key, value });
             self.plan = None;
         }
@@ -396,6 +450,8 @@ impl Job {
             s.threads.clone(),
             s.fits.clone(),
             s.edges.clone(),
+            s.overrides.clone(),
+            s.partial_parting,
         );
         if self.plan.as_ref().is_none_or(|c| c.key != key) {
             let a = self
@@ -406,6 +462,7 @@ impl Job {
             self.runs.plan += 1;
             let finished = finish_edges(&a.profile, &key.6);
             let features = recognize_features(&finished.profile);
+            let fits = resolve_fits(&key.5, a);
             let value = plan_setup(
                 &PlanRequest {
                     profile: &finished.profile,
@@ -415,11 +472,13 @@ impl Job {
                     machine: &key.1,
                     tools: &key.2,
                     quality: key.3,
-                    fits: &key.5,
+                    fits: &fits,
                     threads: &key.4,
                 },
                 &SetupPlanOptions {
                     stock_form: self.settings.analysis.stock.form,
+                    overrides: key.7.clone(),
+                    partial_parting: key.8,
                     ..SetupPlanOptions::default()
                 },
             )
@@ -448,7 +507,7 @@ impl Job {
     ///
     /// # Errors
     ///
-    /// Those of [`Job::analysis`] and of [`plan_multi_setup`].
+    /// Those of [`Job::analysis`] and of [`plan_multi_setup_with`].
     pub fn multi_setup_plan(
         &mut self,
         options: MultiSetupOptions,
@@ -469,9 +528,11 @@ impl Job {
             } else {
                 options.stock_form
             },
+            partial_parting: options.partial_parting && s.partial_parting,
             ..options
         };
-        plan_multi_setup(
+        let fits = resolve_fits(&s.fits, a);
+        plan_multi_setup_with(
             &PlanRequest {
                 profile: &a.profile,
                 features: &a.features,
@@ -480,10 +541,12 @@ impl Job {
                 machine: &s.machine,
                 tools: &s.tools,
                 quality: s.quality,
-                fits: &s.fits,
+                fits: &fits,
                 threads: &s.threads,
             },
             &opts,
+            &s.overrides,
+            &s.op2_overrides,
         )
         .map_err(JobError::from)
     }
@@ -558,10 +621,11 @@ impl Job {
             .as_ref()
             .and_then(|c| c.value.as_ref().ok())
             .expect("planned above");
+        let fits = resolve_fits(&self.settings.fits, a);
         Ok(verify_plan_dimensions(
             p,
             &a.features,
-            &self.settings.fits,
+            &fits,
             self.settings.quality,
             options,
         ))
@@ -608,6 +672,8 @@ impl Job {
             part_name: self.part_name.clone(),
             part: self.part.clone(),
             settings: self.settings.clone(),
+            exact_faces: self.exact_faces.clone(),
+            callouts: self.callouts.clone(),
         }
     }
 
@@ -616,8 +682,9 @@ impl Job {
     pub fn from_project(p: Project) -> Self {
         let mut job = Self::new(p.settings);
         if let Some(m) = p.part {
-            job.set_part(p.part_name, m);
+            job.set_part_with_faces(p.part_name, m, p.exact_faces);
         }
+        job.callouts = p.callouts;
         job
     }
 }
@@ -637,6 +704,13 @@ pub struct Project {
     /// The settings.
     #[serde(default)]
     pub settings: Settings,
+    /// The part's exact analytic faces (format 2; absent in format 1 files).
+    #[serde(default)]
+    pub exact_faces: Vec<ExactFace>,
+    /// ISO 286 callouts from the model's PMI (format 2; absent in format 1 files). Not yet
+    /// linked to faces.
+    #[serde(default)]
+    pub callouts: Vec<ToleranceCallout>,
 }
 
 /// Why a project could not be opened.
@@ -669,4 +743,10 @@ impl Project {
         }
         Ok(p)
     }
+}
+
+/// The fits with the axial ranges of the faces their PMI callouts name, from the exact
+/// section of the analysis (see [`FitRequest::resolved`]).
+fn resolve_fits(fits: &[FitRequest], a: &intuicam_analysis::PartAnalysis) -> Vec<FitRequest> {
+    fits.iter().map(|f| f.resolved(a.exact.as_ref())).collect()
 }

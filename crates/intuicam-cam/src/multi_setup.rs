@@ -132,6 +132,13 @@ pub struct MultiSetupOptions {
     pub op2_workholding: Option<WorkholdingSpec>,
     /// Stock form on Op1 (default `RoundBar`).
     pub stock_form: StockForm,
+    /// Partial parting off on Op1 when the blade is too short ([`SetupPlanOptions::partial_parting`]).
+    #[serde(default = "default_true")]
+    pub partial_parting: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for MultiSetupOptions {
@@ -143,6 +150,7 @@ impl Default for MultiSetupOptions {
             workholding: None,
             op2_workholding: None,
             stock_form: StockForm::RoundBar,
+            partial_parting: true,
         }
     }
 }
@@ -221,11 +229,22 @@ pub fn needs_second_setup(profile: &TurnProfile, features: &[Feature]) -> Option
 
 /// Reverses a `(z, r)` turning profile end-for-end for Setup 2 (`z_2 = -length - z_1`) and
 /// orders both outer and inner polylines front-to-back (`z_2 = 0` down to `-length`).
+///
+/// The inner profile is the bore reachable from the front ([`TurnProfile::inner`]). A
+/// through bore stays one after the flip; a blind bore Op1 made from its front opens at
+/// the back in Op2, out of reach from Op2's front, so Op2 gets none: Op1 has machined it
+/// and the carried stock already holds it. Reversed as it was, its polyline ran from the
+/// hole bottom to the back face, and the section closed it with a chord from the front
+/// face to the hole bottom, a wedge of part Op2 then drilled and bored (issue #196).
 #[must_use]
 pub fn reverse_turn_profile(profile: &TurnProfile) -> TurnProfile {
     let l = profile.length;
     let outer = reversed_profile(&profile.outer, l);
-    let inner = reversed_profile(&profile.inner, l);
+    let inner = if profile.through_bore {
+        reversed_profile(&profile.inner, l)
+    } else {
+        Vec::new()
+    };
     TurnProfile {
         outer,
         inner,
@@ -415,6 +434,23 @@ pub fn plan_multi_setup(
     req: &PlanRequest<'_>,
     opts: &MultiSetupOptions,
 ) -> Result<MultiSetupPlan, PlanError> {
+    let none = crate::PlanOverrides::default();
+    plan_multi_setup_with(req, opts, &none, &none)
+}
+
+/// [`plan_multi_setup`] with the user's edits of each setup's operations: `op1` for the
+/// first setup (`G54`, or the only one), `op2` for the flipped second setup (`G55`).
+/// Each setup is planned and verified with its own edits only.
+///
+/// # Errors
+///
+/// Those of [`plan_multi_setup`].
+pub fn plan_multi_setup_with(
+    req: &PlanRequest<'_>,
+    opts: &MultiSetupOptions,
+    op1: &crate::PlanOverrides,
+    op2: &crate::PlanOverrides,
+) -> Result<MultiSetupPlan, PlanError> {
     let two_setup = match opts.strategy {
         SetupStrategy::Auto => needs_second_setup(req.profile, req.features).is_some(),
         SetupStrategy::SingleSetup => false,
@@ -429,6 +465,8 @@ pub fn plan_multi_setup(
             &SetupPlanOptions {
                 stock_form: opts.stock_form,
                 workholding: opts.workholding,
+                overrides: op1.clone(),
+                partial_parting: opts.partial_parting,
                 ..SetupPlanOptions::default()
             },
         )?;
@@ -485,6 +523,8 @@ pub fn plan_multi_setup(
             back_face_allowance: allow,
             stock_form: op1_stock.form,
             workholding: opts.workholding,
+            overrides: op1.clone(),
+            partial_parting: opts.partial_parting,
             ..SetupPlanOptions::default()
         },
     )?;
@@ -558,6 +598,8 @@ pub fn plan_multi_setup(
             workholding: Some(op2_wh),
             custom_chuck: Some(datum.op2_chuck.clone()),
             grip_radius: Some(datum.radial_datum_diameter_mm * 0.5),
+            overrides: op2.clone(),
+            partial_parting: false, // Op2 does not part off
         },
     )?;
     let clamp2 =
@@ -748,6 +790,153 @@ mod tests {
             multi.op1.clamping
         );
         assert!(op2.clamping.clamping_ok, "op2 clamping: {:?}", op2.clamping);
+    }
+
+    // Reference: kinematic roughness `Ra = f²/(32·rε)` (closed form, ISO 21920-2 Ra) of the
+    // finishing feed set for one setup only: Op1's and Op2's finishing cuts each carry
+    // the Ra of their own feed, and an edit of one setup leaves the other's feed alone.
+    // Reference: a rigid 180° flip preserves areas. Setup 2 keeps Op1's blind bore as
+    // material it must not touch, so its part section is the sample's analytic section
+    // (shoelace over `samples::collar_shaft_section`, not over the planner's profile) with
+    // the Ø12 × 10 bore and its 118° point filled: 6·10 + ½·6·6/tan 59° mm². ISO 841 /
+    // DIN 66217 for X ≥ 0. Op1 drills and bores that bore from its front; after the flip
+    // it opens at the back, out of reach from Setup 2's front. Issue #196: the flipped
+    // bore closed the section with a chord from the front face to the hole bottom, and
+    // Setup 2 drilled and bored that wedge of part, its boring contour running to X-64.4.
+    #[test]
+    fn a_blind_bore_from_op1_is_not_machined_again_in_op2() {
+        let machine = MachineProfile::generic_fanuc();
+        let a = analyze(
+            &crate::samples::collar_shaft_mesh(),
+            &machine.chuck,
+            &AnalysisOptions::default(),
+        )
+        .expect("analysis");
+        assert!(!a.profile.through_bore && !a.profile.inner.is_empty());
+        let mat = builtin_material("c45").unwrap();
+        let lib = ToolLibrary::default_lathe();
+        let req = PlanRequest {
+            profile: &a.profile,
+            features: &a.features,
+            stock: &a.stock,
+            material: &mat,
+            machine: &machine,
+            tools: &lib,
+            quality: Quality::default(),
+            threads: &[],
+            fits: &[],
+        };
+        let m = plan_multi_setup(
+            &req,
+            &MultiSetupOptions {
+                strategy: SetupStrategy::TwoSetup,
+                ..MultiSetupOptions::default()
+            },
+        )
+        .expect("plan");
+        let op2 = &m.op2.as_ref().expect("second setup").plan;
+
+        let sec = crate::samples::collar_shaft_section();
+        let shoelace = sec
+            .iter()
+            .zip(sec.iter().cycle().skip(1))
+            .map(|(a, b)| a.z * b.r - b.z * a.r)
+            .sum::<f64>()
+            .abs()
+            / 2.0;
+        let bore = 6.0 * 10.0 + 0.5 * 6.0 * (6.0 / 59f64.to_radians().tan());
+        let filled = shoelace + bore;
+        let area = op2.workpiece.part().unsigned_area();
+        // the mesh is a 160-segment revolution: radii within its chord error
+        assert!(
+            (area - filled).abs() < 0.01 * filled,
+            "Setup 2 section {area:.3} mm² vs the analytic {filled:.3} mm²"
+        );
+        for o in &op2.operations {
+            assert!(
+                !matches!(
+                    o.kind,
+                    crate::OperationKind::Drilling
+                        | crate::OperationKind::RoughBoring
+                        | crate::OperationKind::FinishBoring
+                ),
+                "Setup 2 machines the bore again: {:?}",
+                o.kind
+            );
+        }
+        assert!(crate::axis_findings(&op2.operations).is_empty());
+        assert!(
+            op2.warnings.iter().all(|f| !f.is_critical()),
+            "{:?}",
+            op2.warnings
+        );
+    }
+
+    #[test]
+    fn overrides_apply_to_their_own_setup_only() {
+        use crate::plan::OperationKind;
+        use crate::{OperationOverride, PlanOverrides};
+        let prof = double_ended_shaft_profile();
+        let feats = recognize_features(&prof);
+        let machine = MachineProfile::generic_fanuc();
+        let stock = intuicam_analysis::size_stock(&prof, &machine.chuck, &Default::default());
+        let mat = builtin_material("c45").unwrap();
+        let lib = ToolLibrary::default_lathe();
+        let req = PlanRequest {
+            profile: &prof,
+            features: &feats,
+            stock: &stock,
+            material: &mat,
+            machine: &machine,
+            tools: &lib,
+            quality: Quality::default(),
+            threads: &[],
+            fits: &[],
+        };
+        let finish_feed = |f: f64| PlanOverrides {
+            operations: vec![OperationOverride {
+                kind: OperationKind::FinishTurning,
+                feed_per_rev: Some(f),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let finishing = |p: &crate::Plan| {
+            p.operations
+                .iter()
+                .find(|o| o.kind == OperationKind::FinishTurning)
+                .cloned()
+                .expect("finish turning")
+        };
+        let plain = plan_multi_setup(&req, &MultiSetupOptions::default()).unwrap();
+        let plain_op2 = finishing(&plain.op2.as_ref().unwrap().plan);
+        let (f1, f2) = (0.05, 0.12);
+        let multi = plan_multi_setup_with(
+            &req,
+            &MultiSetupOptions::default(),
+            &finish_feed(f1),
+            &finish_feed(f2),
+        )
+        .unwrap();
+        let op1 = finishing(&multi.op1.plan);
+        let op2 = finishing(&multi.op2.as_ref().expect("Op2").plan);
+        for (op, f) in [(&op1, f1), (&op2, f2)] {
+            assert!(op.edited);
+            assert!((op.cutting.feed_per_rev - f).abs() < 1e-12);
+            let ra = f * f / (32.0 * op.nose_radius) * 1000.0;
+            assert!((op.cutting.expected_ra_um.unwrap() - ra).abs() < 1e-9);
+        }
+        // Op1 edited alone: Op2 keeps the planner's feed
+        let only1 = plan_multi_setup_with(
+            &req,
+            &MultiSetupOptions::default(),
+            &finish_feed(f1),
+            &PlanOverrides::default(),
+        )
+        .unwrap();
+        let op2_kept = finishing(&only1.op2.as_ref().unwrap().plan);
+        assert!(!op2_kept.edited);
+        assert!((op2_kept.cutting.feed_per_rev - plain_op2.cutting.feed_per_rev).abs() < 1e-12);
     }
 
     // Reference: collar_shaft is monotonic towards the chuck (except a 3 mm groove) so

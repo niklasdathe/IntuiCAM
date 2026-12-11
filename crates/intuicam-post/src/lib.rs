@@ -188,6 +188,11 @@ pub fn orientation(op: &Operation, point: ProgrammedPoint) -> u8 {
         9
     } else if op.internal {
         3
+    } else if op.kind == OperationKind::BackTurning {
+        // a left-hand tool: its imaginary tip stands towards +z, the mirror of 2 in z
+        // (LinuxCNC `interp_queue.cc`, `latheorigin_x`/`_z`: orientation 1 is
+        // x − r, z + r from the nose centre)
+        1
     } else {
         2
     }
@@ -199,6 +204,7 @@ pub fn orientation(op: &Operation, point: ProgrammedPoint) -> u8 {
 pub fn control_point(op: &Operation, c: Zr, point: ProgrammedPoint) -> Zr {
     let rn = op.nose_radius;
     match orientation(op, point) {
+        1 => Zr::new(c.z + rn, c.r - rn),
         2 => Zr::new(c.z - rn, c.r - rn),
         3 => Zr::new(c.z - rn, c.r + rn),
         _ => c,
@@ -592,6 +598,13 @@ pub fn post_with_notes(
         }
         if machine.coolant {
             w.line("M08");
+        }
+        if let (OperationKind::PartingOff, Some(pp)) = (op.kind, &plan.partial_parting) {
+            // the blade is too short: say at the cut what is left (ISO 6983-1 comment)
+            w.comment(&format!(
+                "PARTIAL PARTING - WEB D{:.1} REMAINS AT Z{:.2} - CUT OFF BY HAND",
+                pp.web_diameter, pp.cut_z
+            ));
         }
         w.motion(0, control_point(op, op.path.start, point), None);
         // with G76, the moves the cycle makes are written as one line

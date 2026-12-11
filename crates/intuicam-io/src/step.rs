@@ -39,6 +39,9 @@ pub enum AnalyticFace {
         face_index: usize,
         origin: [f64; 3],
         normal: [f64; 3],
+        /// Positions of the `VERTEX_POINT`s on the face's boundary loops (world frame).
+        #[serde(default)]
+        vertices: Vec<[f64; 3]>,
     },
     /// Cylindrical face (`CYLINDRICAL_SURFACE`).
     Cylinder {
@@ -47,6 +50,9 @@ pub enum AnalyticFace {
         axis: [f64; 3],
         radius: f64,
         axial_range: [f64; 2],
+        /// Positions of the `VERTEX_POINT`s on the face's boundary loops (world frame).
+        #[serde(default)]
+        vertices: Vec<[f64; 3]>,
     },
     /// Conical face (`CONICAL_SURFACE`).
     Cone {
@@ -56,12 +62,21 @@ pub enum AnalyticFace {
         radius_at_origin: f64,
         half_angle_rad: f64,
         axial_range: [f64; 2],
+        /// Positions of the `VERTEX_POINT`s on the face's boundary loops (world frame).
+        #[serde(default)]
+        vertices: Vec<[f64; 3]>,
     },
     /// Spherical face (`SPHERICAL_SURFACE` / ball patch).
     Sphere {
         face_index: usize,
         center: [f64; 3],
         radius: f64,
+        /// Positions of the `VERTEX_POINT`s on the face's boundary loops (world frame).
+        #[serde(default)]
+        vertices: Vec<[f64; 3]>,
+        /// A point on the face at the middle of its parameter domain (world frame).
+        #[serde(default)]
+        interior: Option<[f64; 3]>,
     },
     /// Toroidal face (`TOROIDAL_SURFACE`).
     Torus {
@@ -70,6 +85,12 @@ pub enum AnalyticFace {
         axis: [f64; 3],
         major_radius: f64,
         minor_radius: f64,
+        /// Positions of the `VERTEX_POINT`s on the face's boundary loops (world frame).
+        #[serde(default)]
+        vertices: Vec<[f64; 3]>,
+        /// A point on the face at the middle of its parameter domain (world frame).
+        #[serde(default)]
+        interior: Option<[f64; 3]>,
     },
     /// Non-analytic / freeform surface (`B_SPLINE_SURFACE`, revolution, blend, sweep).
     Freeform {
@@ -484,6 +505,9 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
         .map(|f| format!("#{}: {}", f.item, f.message))
         .collect();
     let placements = placements(&ex, &mut failures);
+    let mut callouts = crate::pmi::tolerance_callouts(&ex);
+    let wanted: Vec<u64> = callouts.iter().flat_map(|c| c.faces.clone()).collect();
+    let mut links: Vec<(u64, usize)> = Vec::new();
     let mut bodies = Vec::new();
     for s in read.solids {
         let size = body_size(&s.brep);
@@ -507,6 +531,7 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
                     .map(|p| DVec3::new(p.x, p.y, p.z))
                     .collect();
                 m.triangles = welded.triangles;
+                links = link_faces(&ex, &s.brep, &wanted);
                 let body = Body {
                     name: s.name,
                     item: s.item,
@@ -530,10 +555,20 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
     if bodies.is_empty() {
         return Err(ImportError::NoBody(failures.join("; ")));
     }
+    // face indices are only meaningful for a file with one body (as `Model::faces`)
+    if bodies.len() == 1 {
+        for c in &mut callouts {
+            c.face_indices = c
+                .faces
+                .iter()
+                .filter_map(|id| links.iter().find(|l| l.0 == *id).map(|l| l.1))
+                .collect();
+        }
+    }
     Ok(StepModel {
         bodies,
         failures,
-        callouts: crate::pmi::tolerance_callouts(&ex),
+        callouts,
     })
 }
 
@@ -565,6 +600,44 @@ pub fn mesh_brep(brep: &Brep, chord: f64) -> Result<TriMesh, String> {
         .collect();
     m.triangles = welded.triangles;
     Ok(m)
+}
+
+/// Largest distance (file units) between a STEP vertex and the B-rep's for the faces to
+/// be the same: the 12 digits STEP writers print, with some room.
+const LINK_TOL: f64 = 1e-7;
+
+/// Which B-rep face each `ADVANCED_FACE` in `wanted` is, as `(entity id, face_index)`.
+///
+/// The solidcore reader does not keep the source entity id per B-rep face, so the face is
+/// found by geometry: the `VERTEX_POINT`s on its boundary loops must be the same point set
+/// as a face's of the B-rep (within [`LINK_TOL`]) and, for a `CYLINDRICAL_SURFACE`, the
+/// radius must be the same; a face with no unique such partner is left unlinked.
+fn link_faces(ex: &p21::Exchange, brep: &Brep, wanted: &[u64]) -> Vec<(u64, usize)> {
+    let near = |a: &[f64; 3], b: &[f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() <= LINK_TOL);
+    let same = |a: &[[f64; 3]], b: &[[f64; 3]]| {
+        !a.is_empty()
+            && a.iter().all(|p| b.iter().any(|q| near(p, q)))
+            && b.iter().all(|q| a.iter().any(|p| near(p, q)))
+    };
+    let mut out = Vec::new();
+    for &id in wanted {
+        if out.iter().any(|l: &(u64, usize)| l.0 == id) {
+            continue;
+        }
+        let (pts, radius) = crate::pmi::face_vertices(ex, id);
+        let mut hit = brep.faces.iter().enumerate().filter(|(_, f)| {
+            let radius_ok = match (radius, &f.surface) {
+                (Some(r), Surface::Cylinder { radius, .. }) => (r - radius).abs() <= LINK_TOL,
+                (Some(_), _) => false,
+                _ => true,
+            };
+            radius_ok && same(&pts, &face_vertex_points(brep, f))
+        });
+        if let (Some((i, _)), None) = (hit.next(), hit.next()) {
+            out.push((id, i));
+        }
+    }
+    out
 }
 
 fn frame_axis(frame: &Frame) -> DVec3 {
@@ -624,6 +697,40 @@ fn face_axial_range(
     }
 }
 
+/// `frame.origin + radius (cos v (cos u x + sin u y) + sin v z)` at the middle of `domain`
+/// (solidcore `Surface::Sphere`; ISO 10303-42 `spherical_surface`).
+fn sphere_point(frame: &Frame, radius: f64, domain: [[f64; 2]; 2]) -> Option<[f64; 3]> {
+    let u = 0.5 * (domain[0][0] + domain[0][1]);
+    let v = 0.5 * (domain[1][0] + domain[1][1]);
+    let c = radius * v.cos();
+    frame_point(frame, c * u.cos(), c * u.sin(), radius * v.sin())
+}
+
+/// `origin + (R + r cos w)(cos u x + sin u y) + r sin w z`, `w = v + tube_start`, at the
+/// middle of `domain` (ISO 10303-42 `toroidal_surface`).
+fn torus_point(
+    frame: &Frame,
+    major: f64,
+    minor: f64,
+    tube_start: f64,
+    domain: [[f64; 2]; 2],
+) -> Option<[f64; 3]> {
+    let u = 0.5 * (domain[0][0] + domain[0][1]);
+    let w = 0.5 * (domain[1][0] + domain[1][1]) + tube_start;
+    let c = major + minor * w.cos();
+    frame_point(frame, c * u.cos(), c * u.sin(), minor * w.sin())
+}
+
+fn frame_point(frame: &Frame, x: f64, y: f64, z: f64) -> Option<[f64; 3]> {
+    let (ex, ey) = (
+        DVec3::from_array(frame.x_axis),
+        DVec3::from_array(frame.y_axis),
+    );
+    let ez = ex.cross(ey).normalize_or_zero();
+    let p = DVec3::from_array(frame.origin) + ex * x + ey * y + ez * z;
+    p.is_finite().then(|| p.to_array())
+}
+
 fn extract_analytic_faces(brep: &Brep) -> Vec<AnalyticFace> {
     brep.faces
         .iter()
@@ -644,6 +751,7 @@ fn extract_analytic_faces(brep: &Brep) -> Vec<AnalyticFace> {
                         face_index,
                         origin: *origin,
                         normal,
+                        vertices: pts.clone(),
                     }
                 }
                 Surface::PlaneThrough {
@@ -660,6 +768,7 @@ fn extract_analytic_faces(brep: &Brep) -> Vec<AnalyticFace> {
                         face_index,
                         origin: *origin,
                         normal,
+                        vertices: pts.clone(),
                     }
                 }
                 Surface::Cylinder { frame, radius } => {
@@ -671,6 +780,7 @@ fn extract_analytic_faces(brep: &Brep) -> Vec<AnalyticFace> {
                         axis: axis.to_array(),
                         radius: *radius,
                         axial_range,
+                        vertices: pts.clone(),
                     }
                 }
                 Surface::Cone {
@@ -687,29 +797,50 @@ fn extract_analytic_faces(brep: &Brep) -> Vec<AnalyticFace> {
                         radius_at_origin: *radius_at_origin,
                         half_angle_rad: *half_angle,
                         axial_range,
+                        vertices: pts.clone(),
                     }
                 }
                 Surface::Sphere { frame, radius } => AnalyticFace::Sphere {
                     face_index,
                     center: frame.origin,
                     radius: *radius,
+                    vertices: pts.clone(),
+                    interior: if face.nurbs.is_none() {
+                        sphere_point(frame, *radius, face.domain)
+                    } else {
+                        None
+                    },
                 },
                 Surface::BallPatch { center, radius } => AnalyticFace::Sphere {
                     face_index,
                     center: *center,
                     radius: *radius,
+                    vertices: pts.clone(),
+                    interior: None,
                 },
                 Surface::Torus {
                     frame,
                     major_radius,
                     minor_radius,
-                    ..
+                    tube_start,
                 } => AnalyticFace::Torus {
                     face_index,
                     center: frame.origin,
                     axis: frame_axis(frame).to_array(),
                     major_radius: *major_radius,
                     minor_radius: *minor_radius,
+                    vertices: pts.clone(),
+                    interior: if face.nurbs.is_none() {
+                        torus_point(
+                            frame,
+                            *major_radius,
+                            *minor_radius,
+                            *tube_start,
+                            face.domain,
+                        )
+                    } else {
+                        None
+                    },
                 },
                 Surface::Spline { .. } => AnalyticFace::Freeform {
                     face_index,
@@ -779,6 +910,114 @@ fn transform_dir(d: [f64; 3], t: &Matrix4) -> [f64; 3] {
     .to_array()
 }
 
+fn move_points(points: &mut [[f64; 3]], t: &Matrix4) {
+    for p in points {
+        *p = transform_point(*p, t);
+    }
+}
+
+impl AnalyticFace {
+    /// The face as the host-independent [`intuicam_geom::exact::ExactFace`] of
+    /// `intuicam_geom::exact::exact_section`; `None` for a freeform face.
+    #[must_use]
+    pub fn to_exact(&self) -> Option<intuicam_geom::exact::ExactFace> {
+        use intuicam_geom::exact::{ExactFace, ExactSurface};
+        let (face_index, surface, vertices, interior) = match self {
+            AnalyticFace::Plane {
+                face_index,
+                origin,
+                normal,
+                vertices,
+            } => (
+                *face_index,
+                ExactSurface::Plane {
+                    origin: *origin,
+                    normal: *normal,
+                },
+                vertices,
+                None,
+            ),
+            AnalyticFace::Cylinder {
+                face_index,
+                origin,
+                axis,
+                radius,
+                vertices,
+                ..
+            } => (
+                *face_index,
+                ExactSurface::Cylinder {
+                    origin: *origin,
+                    axis: *axis,
+                    radius: *radius,
+                },
+                vertices,
+                None,
+            ),
+            AnalyticFace::Cone {
+                face_index,
+                origin,
+                axis,
+                radius_at_origin,
+                half_angle_rad,
+                vertices,
+                ..
+            } => (
+                *face_index,
+                ExactSurface::Cone {
+                    origin: *origin,
+                    axis: *axis,
+                    radius_at_origin: *radius_at_origin,
+                    half_angle_rad: *half_angle_rad,
+                },
+                vertices,
+                None,
+            ),
+            AnalyticFace::Sphere {
+                face_index,
+                center,
+                radius,
+                vertices,
+                interior,
+            } => (
+                *face_index,
+                ExactSurface::Sphere {
+                    center: *center,
+                    radius: *radius,
+                },
+                vertices,
+                *interior,
+            ),
+            AnalyticFace::Torus {
+                face_index,
+                center,
+                axis,
+                major_radius,
+                minor_radius,
+                vertices,
+                interior,
+            } => (
+                *face_index,
+                ExactSurface::Torus {
+                    center: *center,
+                    axis: *axis,
+                    major_radius: *major_radius,
+                    minor_radius: *minor_radius,
+                },
+                vertices,
+                *interior,
+            ),
+            AnalyticFace::Freeform { .. } => return None,
+        };
+        Some(ExactFace {
+            face_index,
+            surface,
+            vertices: vertices.clone(),
+            interior,
+        })
+    }
+}
+
 /// `body` moved by `t`; a mirroring placement turns its triangles so they still face out.
 fn placed(body: &Body, t: &Matrix4) -> Body {
     let mut b = body.clone();
@@ -794,17 +1033,25 @@ fn placed(body: &Body, t: &Matrix4) -> Body {
     };
     for face in &mut b.analytic_faces {
         match face {
-            AnalyticFace::Plane { origin, normal, .. } => {
+            AnalyticFace::Plane {
+                origin,
+                normal,
+                vertices,
+                ..
+            } => {
                 *origin = transform_point(*origin, t);
                 *normal = transform_dir(*normal, t);
+                move_points(vertices, t);
             }
             AnalyticFace::Cylinder {
                 origin,
                 axis,
                 radius,
                 axial_range,
+                vertices,
                 ..
             } => {
+                move_points(vertices, t);
                 *origin = transform_point(*origin, t);
                 *axis = transform_dir(*axis, t);
                 *radius *= s;
@@ -816,15 +1063,27 @@ fn placed(body: &Body, t: &Matrix4) -> Body {
                 axis,
                 radius_at_origin,
                 axial_range,
+                vertices,
                 ..
             } => {
+                move_points(vertices, t);
                 *origin = transform_point(*origin, t);
                 *axis = transform_dir(*axis, t);
                 *radius_at_origin *= s;
                 axial_range[0] *= s;
                 axial_range[1] *= s;
             }
-            AnalyticFace::Sphere { center, radius, .. } => {
+            AnalyticFace::Sphere {
+                center,
+                radius,
+                vertices,
+                interior,
+                ..
+            } => {
+                move_points(vertices, t);
+                if let Some(p) = interior {
+                    *p = transform_point(*p, t);
+                }
                 *center = transform_point(*center, t);
                 *radius *= s;
             }
@@ -833,8 +1092,14 @@ fn placed(body: &Body, t: &Matrix4) -> Body {
                 axis,
                 major_radius,
                 minor_radius,
+                vertices,
+                interior,
                 ..
             } => {
+                move_points(vertices, t);
+                if let Some(p) = interior {
+                    *p = transform_point(*p, t);
+                }
                 *center = transform_point(*center, t);
                 *axis = transform_dir(*axis, t);
                 *major_radius *= s;

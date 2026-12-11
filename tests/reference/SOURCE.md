@@ -186,3 +186,35 @@ shank cross-sections 12 × 12, 12 × 15 and 13 × 12 mm, overall lengths 100, 10
 110 mm (SWUCR1012J06: J = 110 in Table 6). Accuracy about ±0.5 mm, calibrated on the
 DCMT 070204 insert, whose width is known from ISO 1832 in closed form: the photo shows it
 up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_photo.rs`.
+
+## Sandvik Coromant, "Tips for step and chamfer drilling" (quoted, no file)
+
+- **What:** the rule behind the order of drills in a stepped bore
+  (`crates/intuicam-cam/tests/stepped_bore.rs`, `plan.rs`). No file is stored.
+- **Source:** https://www.sandvik.coromant.com/en-gb/knowledge/drilling/step-drilling-and-chamfer-drilling,
+  retrieved 2026-12-11, section "How to apply": "Stepped holes by drilling two holes: First
+  larger diameter, then smaller. Always start drilling the large diameter to assure centering
+  of drill point and avoid chipping of cutting edges. When drilling the small diameter make
+  sure that the drill point angle is equal to or smaller than the large drill to ensure that
+  the point hits the workpiece first." and "Stepped holes by drilling and boring: Start with
+  drilling then boring."
+- **Licence:** third-party page; only these sentences are quoted. The page and its saved
+  copy are not committed.
+- **Note:** the tips are given for solid carbide drills; they are applied here to DIN 1897
+  HSS twist drills.
+
+## `step/occt_section.py`, `step/*_section_occt.json`, `step/fillet_head_occt.step`, `step/write_fillet.py`
+
+- **What:** independent Open CASCADE meridian sections for `intuicam_geom::exact::exact_section`.
+  `collar_shaft_section_occt.json` (12 line edges) and `fillet_head_section_occt.json`
+  (3 lines and the R2 torus arc as a `circle`) hold every edge of the STEP solid cut by a
+  half-plane through its axis, as `(z, r)` endpoints plus centre and radius for circles; the axis
+  is recorded in each file (origin 0, direction +z). `fillet_head_occt.step` is a Ø20 x 20 mm
+  cylinder with a convex R2 front fillet (Ø16 flat face at z = 0), built with
+  `BRepPrimAPI_MakeRevol` by `write_fillet.py` and written with `STEPControl_Writer` (AP214).
+- **Source:** Open CASCADE 8.0 through `cadquery-ocp` 8.0.1.1 (PyPI), with the two scripts
+  written for IntuiCAM: `python occt_section.py <name>.step <name>_section_occt.json` on
+  `collar_shaft_fits_occt.step` and `fillet_head_occt.step`; the section uses `BRepAlgoAPI_Section`
+  with a bounded half-plane face turned 0.37 rad off the seam lines.
+- **Licence:** Open CASCADE is LGPL-2.1 with an exception; these files are its *output* for our
+  input (MIT OR Apache-2.0). No Open CASCADE code is used by IntuiCAM; offline reference only.
