@@ -1902,6 +1902,7 @@ dependencies = [
  "intuicam-cam",
  "intuicam-geom",
  "intuicam-io",
+ "intuicam-nc",
  "intuicam-post",
  "intuicam-project",
  "intuicam-tooling",
