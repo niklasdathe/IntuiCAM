@@ -20,7 +20,7 @@
 use intuicam_cam::samples::{collar_shaft_mesh, collar_shaft_section};
 use intuicam_cam::ThreadRequest;
 use intuicam_geom::lathe::{revolved_volume, Zr};
-use intuicam_project::{ChamferRequest, EdgeFinish, Job, Settings};
+use intuicam_project::{ChamferRequest, EdgeFinish, Job, RoundRequest, Settings};
 use intuicam_tooling::{MetricThread, ToolLibrary};
 use std::f64::consts::PI;
 
@@ -169,6 +169,88 @@ fn a_chamfer_asked_for_replaces_the_break() {
     // and a project keeps the edge finish
     let back = intuicam_project::Project::from_json(&j.to_project().to_json()).expect("project");
     assert_eq!(back.settings.edges, j.settings.edges);
+}
+
+/// Radii (`√(I² + K²)`) of the circular moves of a program.
+fn arc_radii(gcode: &str) -> Vec<f64> {
+    let word = |line: &str, c: char| {
+        line.split_whitespace()
+            .find_map(|w| w.strip_prefix(c).and_then(|v| v.parse::<f64>().ok()))
+    };
+    gcode
+        .lines()
+        .filter(|l| {
+            l.contains("G02") || l.contains("G03") || l.contains("G2 ") || l.contains("G3 ")
+        })
+        .filter_map(|l| Some(word(l, 'I')?.hypot(word(l, 'K')?)))
+        .collect()
+}
+
+// Reference: closed form. An R1 roundover on the Ø30 collar's edge takes the place of
+// its break: the spandrel A = 1 − π/4 at its centroid ȳ = (10 − 3π)/(12 − 3π) from the
+// corner (Pappus), less the 0.2 break's triangle. The finishing tool's centre follows
+// the roundover offset by its nose radius rε, so the program cuts it as one arc of
+// radius R + rε (ISO 6983-1 G02/G03, I and K radius-valued as LinuxCNC reads them).
+#[test]
+fn a_roundover_asked_for_replaces_the_break_and_is_cut_as_an_arc() {
+    let mut j = job();
+    let plain = j.finished().unwrap();
+    let corner = Zr::new(-30.0, 15.0);
+    j.settings.edges.rounds.push(RoundRequest {
+        corner,
+        radius: 1.0,
+    });
+    let f = j.finished().unwrap();
+    assert_eq!(f.changes.len(), SHARP.len());
+    let ch = f
+        .changes
+        .iter()
+        .find(|e| e.corner.distance(corner) < MESH_TOL)
+        .unwrap();
+    assert_eq!(ch.action, intuicam_analysis::edges::EdgeAction::Rounded);
+    assert!((ch.radius - 1.0).abs() < MESH_TOL, "{ch:?}");
+    let c = 0.2;
+    let a = 1.0 - PI / 4.0;
+    let ybar = (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI);
+    let more = revolved_volume(&plain.profile.section()) - revolved_volume(&f.profile.section());
+    let exact = 2.0 * PI * ((15.0 - ybar) * a - (15.0 - c / 3.0) * c * c / 2.0);
+    // the arc is written as chords up to ARC_SAGITTA inside the circle: they remove up
+    // to ⅔·s·L more (L = π/2·R), on top of the mesh's 1e-3 as for the chamfer
+    let chords = 2.0 * PI * 15.0 * (2.0 / 3.0 * intuicam_analysis::exact::ARC_SAGITTA * PI / 2.0);
+    assert!(
+        more >= exact - 1e-3 * exact && more <= exact + chords + 1e-3 * exact,
+        "{more} vs {exact}"
+    );
+    // the program is released (plan and readback found nothing critical), with the arc
+    let plan = j.plan().unwrap().clone();
+    let fin = plan
+        .operations
+        .iter()
+        .find(|o| o.kind == intuicam_cam::OperationKind::FinishTurning && !o.internal)
+        .expect("an outside finish");
+    let re = j.settings.tools.get(&fin.tool_id).unwrap().nose_radius();
+    let text = j.program().unwrap().text.clone();
+    let radii = arc_radii(&text);
+    assert!(
+        radii.iter().any(|r| (r - (1.0 + re)).abs() < 5e-3),
+        "no arc of R{} in {radii:?}",
+        1.0 + re
+    );
+    assert!(j
+        .readback()
+        .unwrap()
+        .findings
+        .iter()
+        .all(|f| !f.is_critical()));
+    // a project keeps the roundover
+    let back = intuicam_project::Project::from_json(&j.to_project().to_json()).expect("project");
+    assert_eq!(back.settings.edges, j.settings.edges);
+    // and an older project without roundovers still reads
+    let mut old: serde_json::Value = serde_json::from_str(&j.to_project().to_json()).unwrap();
+    let edges = old["settings"]["edges"].as_object_mut().expect("edges");
+    assert!(edges.remove("rounds").is_some());
+    let old = intuicam_project::Project::from_json(&old.to_string()).expect("old project");
+    assert!(old.settings.edges.rounds.is_empty());
 }
 
 // Reference: ISO 965-1 (M20x1.5-6g crest d + es = 19.968 mm) vs DIN EN ISO 286-2:2019-09

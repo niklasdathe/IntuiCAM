@@ -30,7 +30,7 @@ use intuicam_geom::TriMesh;
 use serde::{Deserialize, Serialize};
 
 pub use axis::{detect_axis, AxisFit};
-pub use edges::{finish_edges, ChamferRequest, EdgeFinish, FinishedProfile};
+pub use edges::{finish_edges, ChamferRequest, EdgeFinish, FinishedProfile, RoundRequest};
 pub use features::{recognize_features, Feature, FeatureKind};
 pub use profile::{extract_profile, TurnProfile};
 pub use setup::{LatheSetup, Orientation};
