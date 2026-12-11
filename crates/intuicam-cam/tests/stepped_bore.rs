@@ -272,15 +272,15 @@ fn parting_needs_only_the_wall_around_a_drilled_through_bore() {
         "{:?}",
         messages(&p)
     );
-    // without the drills the bore is not opened and the same blade does not do
+    // without the drills the bore is not opened and the same blade does not do: no blade
+    // reaches the centre, so (partial parting is on by default) the cut stops where the
+    // longest blade reaches and says so, instead of the old "not cut off" refusal
     let mut bare = ToolLibrary::paulimot_12mm();
     bare.tools.push(lib.get("parting-short").unwrap().clone());
     let (q, _) = sleeve_plan(&bare);
-    assert!(q
-        .operations
-        .iter()
-        .all(|o| o.kind != OperationKind::PartingOff));
-    assert!(messages(&q)
+    assert!(q.partial_parting.is_some(), "{:?}", messages(&q));
+    assert!(messages(&q).iter().any(|m| m.contains("PARTIAL PARTING")));
+    assert!(!messages(&q)
         .iter()
         .any(|m| m.contains("reaches the centre")));
 }
