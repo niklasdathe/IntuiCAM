@@ -17,6 +17,7 @@
 pub mod assembly;
 pub mod cutting;
 pub mod drill_holder;
+pub mod drilling;
 pub mod fits;
 pub mod holder;
 pub mod iso;
@@ -38,6 +39,7 @@ pub use drill_holder::{
     AdapterKind, AxialSegment, DrillHolder, DrillHolderKind, ErColletSize, ErColletSpec, ErNutType,
     MorseTaper, MorseTaperSpec, StationMountKind,
 };
+pub use drilling::{drill_diameter_tolerance, drilled_hole_range, DrillMaterial, DrilledHoleRange};
 pub use fits::ToleranceClass;
 pub use holder::HolderBody;
 pub use library::ToolLibrary;
