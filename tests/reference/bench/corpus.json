@@ -1,0 +1,887 @@
+{
+  "version": 1,
+  "profiles": [
+    {
+      "name": "generic-ci",
+      "description": "CI subset: generic-25mm library, parts of the default generator with threads on 30 % of the parts that can carry one",
+      "tools": "generic-25mm",
+      "seed_start": 0,
+      "count": 60,
+      "ci": true,
+      "generator": {
+        "thread_probability": 0.3
+      },
+      "known_failures": []
+    },
+    {
+      "name": "paulimot-ci",
+      "description": "CI subset: Paulimot 12 mm set with drills; threads limited to its threading tool's 1.5 mm pitch",
+      "tools": "paulimot-12mm-drills",
+      "seed_start": 0,
+      "count": 30,
+      "ci": true,
+      "generator": {
+        "thread_probability": 0.25,
+        "thread_max_pitch": 1.5
+      },
+      "known_failures": [
+        {
+          "seed": 0,
+          "check": "holder-collision-fanuc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 0,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 0,
+          "check": "program",
+          "reason": "a tool holder runs through the material beside a small thread cylinder (M8/M10 with the Paulimot set) in the simulation: critical, so the program is correctly not released; the parts of these seeds without the thread are not affected (cause in the holder planning not analysed further)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 7,
+          "check": "leftover",
+          "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
+          "waits_on": "backlog 3a (stepped bores and internal rest machining)"
+        },
+        {
+          "seed": 12,
+          "check": "holder-collision-fanuc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 12,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 12,
+          "check": "program",
+          "reason": "a tool holder runs through the material beside a small thread cylinder (M8/M10 with the Paulimot set) in the simulation: critical, so the program is correctly not released; the parts of these seeds without the thread are not affected (cause in the holder planning not analysed further)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 15,
+          "check": "holder-collision-fanuc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 15,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 15,
+          "check": "program",
+          "reason": "a tool holder runs through the material beside a small thread cylinder (M8/M10 with the Paulimot set) in the simulation: critical, so the program is correctly not released; the parts of these seeds without the thread are not affected (cause in the holder planning not analysed further)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 16,
+          "check": "leftover",
+          "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
+          "waits_on": "backlog 3a (stepped bores and internal rest machining)"
+        },
+        {
+          "seed": 17,
+          "check": "leftover",
+          "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
+          "waits_on": "backlog 3a (stepped bores and internal rest machining)"
+        },
+        {
+          "seed": 22,
+          "check": "holder-collision-fanuc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 22,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 22,
+          "check": "program",
+          "reason": "a tool holder runs through the material beside a small thread cylinder (M8/M10 with the Paulimot set) in the simulation: critical, so the program is correctly not released; the parts of these seeds without the thread are not affected (cause in the holder planning not analysed further)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 23,
+          "check": "holder-collision-fanuc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 23,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 23,
+          "check": "program",
+          "reason": "a tool holder runs through the material beside a small thread cylinder (M8/M10 with the Paulimot set) in the simulation: critical, so the program is correctly not released; the parts of these seeds without the thread are not affected (cause in the holder planning not analysed further)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 28,
+          "check": "holder-collision-fanuc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 28,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 28,
+          "check": "program",
+          "reason": "a tool holder runs through the material beside a small thread cylinder (M8/M10 with the Paulimot set) in the simulation: critical, so the program is correctly not released; the parts of these seeds without the thread are not affected (cause in the holder planning not analysed further)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 29,
+          "check": "holder-collision-fanuc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 29,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the read-back of the posted program confirms the planner's own finding: the parting tool T7's holder runs into the material (see the program known failure of this seed)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 29,
+          "check": "program",
+          "reason": "a tool holder runs through the material beside a small thread cylinder (M8/M10 with the Paulimot set) in the simulation: critical, so the program is correctly not released; the parts of these seeds without the thread are not affected (cause in the holder planning not analysed further)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        }
+      ]
+    },
+    {
+      "name": "unmakeable-ci",
+      "description": "CI subset: deliberately unmakeable parts, all five kinds by seed; the workflow must refuse each",
+      "tools": "generic-25mm",
+      "seed_start": 0,
+      "count": 10,
+      "ci": true,
+      "generator": {
+        "unmakeable": [
+          "oversize",
+          "overlong",
+          "narrow-groove",
+          "thin-wall",
+          "slender"
+        ]
+      },
+      "known_failures": [
+        {
+          "seed": 2,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 3,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 4,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 7,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 8,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 9,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        }
+      ]
+    },
+    {
+      "name": "generic-200",
+      "description": "Full generic-25mm range with the default generator (threads on 12 % of the parts)",
+      "tools": "generic-25mm",
+      "seed_start": 0,
+      "count": 200,
+      "known_failures": [
+        {
+          "seed": 73,
+          "check": "leftover",
+          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
+          "waits_on": "unscheduled: needs analysis"
+        },
+        {
+          "seed": 100,
+          "check": "leftover",
+          "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
+          "waits_on": "backlog 3a (stepped bores and internal rest machining)"
+        },
+        {
+          "seed": 123,
+          "check": "leftover",
+          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
+          "waits_on": "unscheduled: needs analysis"
+        },
+        {
+          "seed": 129,
+          "check": "leftover",
+          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
+          "waits_on": "unscheduled: needs analysis"
+        },
+        {
+          "seed": 133,
+          "check": "leftover",
+          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
+          "waits_on": "unscheduled: needs analysis"
+        },
+        {
+          "seed": 159,
+          "check": "leftover",
+          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
+          "waits_on": "unscheduled: needs analysis"
+        },
+        {
+          "seed": 165,
+          "check": "leftover",
+          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
+          "waits_on": "unscheduled: needs analysis"
+        },
+        {
+          "seed": 171,
+          "check": "leftover",
+          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
+          "waits_on": "unscheduled: needs analysis"
+        },
+        {
+          "seed": 189,
+          "check": "leftover",
+          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
+          "waits_on": "unscheduled: needs analysis"
+        },
+        {
+          "seed": 193,
+          "check": "leftover",
+          "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
+          "waits_on": "backlog 3a (stepped bores and internal rest machining)"
+        },
+        {
+          "seed": 199,
+          "check": "leftover",
+          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
+          "waits_on": "unscheduled: needs analysis"
+        }
+      ]
+    },
+    {
+      "name": "paulimot-100",
+      "description": "Full Paulimot range with the default generator, threads limited to 1.5 mm pitch",
+      "tools": "paulimot-12mm-drills",
+      "seed_start": 0,
+      "count": 100,
+      "generator": {
+        "thread_max_pitch": 1.5
+      },
+      "known_failures": [
+        {
+          "seed": 7,
+          "check": "leftover",
+          "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
+          "waits_on": "backlog 3a (stepped bores and internal rest machining)"
+        },
+        {
+          "seed": 15,
+          "check": "holder-collision-fanuc",
+          "reason": "the parting blade T7 plunges the undercut of a small (M8/M10) thread, and the thread cylinder behind it stands above the blade's 9.5 mm reach, so the widened holder head runs into it; requiring the reach leaves the undercut uncut. Needs a longer parting blade in the library",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 15,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the parting blade T7 plunges the undercut of a small (M8/M10) thread, and the thread cylinder behind it stands above the blade's 9.5 mm reach, so the widened holder head runs into it; requiring the reach leaves the undercut uncut. Needs a longer parting blade in the library",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 15,
+          "check": "program",
+          "reason": "a tool holder runs through the material beside a small thread cylinder (M8/M10 with the Paulimot set) in the simulation: critical, so the program is correctly not released; the parts of these seeds without the thread are not affected (cause in the holder planning not analysed further)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 16,
+          "check": "leftover",
+          "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
+          "waits_on": "backlog 3a (stepped bores and internal rest machining)"
+        },
+        {
+          "seed": 17,
+          "check": "leftover",
+          "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
+          "waits_on": "backlog 3a (stepped bores and internal rest machining)"
+        },
+        {
+          "seed": 28,
+          "check": "holder-collision-fanuc",
+          "reason": "the parting blade T7 plunges the undercut of a small (M8/M10) thread, and the thread cylinder behind it stands above the blade's 9.5 mm reach, so the widened holder head runs into it; requiring the reach leaves the undercut uncut. Needs a longer parting blade in the library",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 28,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the parting blade T7 plunges the undercut of a small (M8/M10) thread, and the thread cylinder behind it stands above the blade's 9.5 mm reach, so the widened holder head runs into it; requiring the reach leaves the undercut uncut. Needs a longer parting blade in the library",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 28,
+          "check": "program",
+          "reason": "a tool holder runs through the material beside a small thread cylinder (M8/M10 with the Paulimot set) in the simulation: critical, so the program is correctly not released; the parts of these seeds without the thread are not affected (cause in the holder planning not analysed further)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 33,
+          "check": "leftover",
+          "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
+          "waits_on": "backlog 3a (stepped bores and internal rest machining)"
+        },
+        {
+          "seed": 34,
+          "check": "holder-collision-fanuc",
+          "reason": "the parting blade T7 plunges the undercut of a small (M8/M10) thread, and the thread cylinder behind it stands above the blade's 9.5 mm reach, so the widened holder head runs into it; requiring the reach leaves the undercut uncut. Needs a longer parting blade in the library",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 34,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the parting blade T7 plunges the undercut of a small (M8/M10) thread, and the thread cylinder behind it stands above the blade's 9.5 mm reach, so the widened holder head runs into it; requiring the reach leaves the undercut uncut. Needs a longer parting blade in the library",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 34,
+          "check": "program",
+          "reason": "a tool holder runs through the material beside a small thread cylinder (M8/M10 with the Paulimot set) in the simulation: critical, so the program is correctly not released; the parts of these seeds without the thread are not affected (cause in the holder planning not analysed further)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 42,
+          "check": "leftover",
+          "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
+          "waits_on": "backlog 3a (stepped bores and internal rest machining)"
+        },
+        {
+          "seed": 47,
+          "check": "leftover",
+          "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
+          "waits_on": "backlog 3a (stepped bores and internal rest machining)"
+        },
+        {
+          "seed": 49,
+          "check": "leftover",
+          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.1136 mm thick at most); cause not yet analysed, present on main before the thread work",
+          "waits_on": "unscheduled: needs analysis"
+        },
+        {
+          "seed": 51,
+          "check": "leftover",
+          "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
+          "waits_on": "backlog 3a (stepped bores and internal rest machining)"
+        },
+        {
+          "seed": 53,
+          "check": "leftover",
+          "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
+          "waits_on": "backlog 3a (stepped bores and internal rest machining)"
+        },
+        {
+          "seed": 64,
+          "check": "leftover",
+          "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
+          "waits_on": "backlog 3a (stepped bores and internal rest machining)"
+        },
+        {
+          "seed": 80,
+          "check": "holder-collision-fanuc",
+          "reason": "the parting blade T7 plunges the undercut of a small (M8/M10) thread, and the thread cylinder behind it stands above the blade's 9.5 mm reach, so the widened holder head runs into it; requiring the reach leaves the undercut uncut. Needs a longer parting blade in the library",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 80,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the parting blade T7 plunges the undercut of a small (M8/M10) thread, and the thread cylinder behind it stands above the blade's 9.5 mm reach, so the widened holder head runs into it; requiring the reach leaves the undercut uncut. Needs a longer parting blade in the library",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 80,
+          "check": "program",
+          "reason": "a tool holder runs through the material beside a small thread cylinder (M8/M10 with the Paulimot set) in the simulation: critical, so the program is correctly not released; the parts of these seeds without the thread are not affected (cause in the holder planning not analysed further)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 87,
+          "check": "holder-collision-fanuc",
+          "reason": "the parting blade T7 plunges the undercut of a small (M8/M10) thread, and the thread cylinder behind it stands above the blade's 9.5 mm reach, so the widened holder head runs into it; requiring the reach leaves the undercut uncut. Needs a longer parting blade in the library",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 87,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the parting blade T7 plunges the undercut of a small (M8/M10) thread, and the thread cylinder behind it stands above the blade's 9.5 mm reach, so the widened holder head runs into it; requiring the reach leaves the undercut uncut. Needs a longer parting blade in the library",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 87,
+          "check": "program",
+          "reason": "a tool holder runs through the material beside a small thread cylinder (M8/M10 with the Paulimot set) in the simulation: critical, so the program is correctly not released; the parts of these seeds without the thread are not affected (cause in the holder planning not analysed further)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 88,
+          "check": "leftover",
+          "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
+          "waits_on": "backlog 3a (stepped bores and internal rest machining)"
+        },
+        {
+          "seed": 91,
+          "check": "leftover",
+          "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
+          "waits_on": "backlog 3a (stepped bores and internal rest machining)"
+        },
+        {
+          "seed": 93,
+          "check": "leftover",
+          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.1136 mm thick at most); cause not yet analysed, present on main before the thread work",
+          "waits_on": "unscheduled: needs analysis"
+        },
+        {
+          "seed": 98,
+          "check": "holder-collision-fanuc",
+          "reason": "the parting blade T7 plunges the undercut of a small (M8/M10) thread, and the thread cylinder behind it stands above the blade's 9.5 mm reach, so the widened holder head runs into it; requiring the reach leaves the undercut uncut. Needs a longer parting blade in the library",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 98,
+          "check": "holder-collision-linuxcnc",
+          "reason": "the parting blade T7 plunges the undercut of a small (M8/M10) thread, and the thread cylinder behind it stands above the blade's 9.5 mm reach, so the widened holder head runs into it; requiring the reach leaves the undercut uncut. Needs a longer parting blade in the library",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 98,
+          "check": "program",
+          "reason": "a tool holder runs through the material beside a small thread cylinder (M8/M10 with the Paulimot set) in the simulation: critical, so the program is correctly not released; the parts of these seeds without the thread are not affected (cause in the holder planning not analysed further)",
+          "waits_on": "backlog 3 (tool assemblies with holders)"
+        },
+        {
+          "seed": 99,
+          "check": "leftover",
+          "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
+          "waits_on": "backlog 3a (stepped bores and internal rest machining)"
+        }
+      ]
+    },
+    {
+      "name": "unmakeable-100",
+      "description": "100 unmakeable parts, all five kinds",
+      "tools": "generic-25mm",
+      "seed_start": 0,
+      "count": 100,
+      "generator": {
+        "unmakeable": [
+          "oversize",
+          "overlong",
+          "narrow-groove",
+          "thin-wall",
+          "slender"
+        ]
+      },
+      "known_failures": [
+        {
+          "seed": 2,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 3,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 4,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 7,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 8,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 9,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 12,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 13,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 14,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 17,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 18,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 19,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 22,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 23,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 24,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 27,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 28,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 29,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 32,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 33,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 34,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 37,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 38,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 39,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 42,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 43,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 44,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 47,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 48,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 49,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 52,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 53,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 54,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 57,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 58,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 59,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 62,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 63,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 64,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 67,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 68,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 69,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 72,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 73,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 74,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 77,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 78,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 79,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 82,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 83,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 84,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 87,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 88,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 89,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 92,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 93,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 94,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 97,
+          "check": "refusal",
+          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 98,
+          "check": "refusal",
+          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        },
+        {
+          "seed": 99,
+          "check": "refusal",
+          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
+          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
+        }
+      ]
+    }
+  ]
+}
