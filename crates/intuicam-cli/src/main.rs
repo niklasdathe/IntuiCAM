@@ -7,6 +7,7 @@
 //! intuicam plan part.step --fit "Ø20 h6" --fit "Ø12 H7" -o part.nc
 //! intuicam plan part.step --edge-break 0.3 --chamfer z0:d20:0.5 -o part.nc
 //! intuicam materials | machines | tools
+//! intuicam machine-model --machine modulathe-v2 --step out.step --stl-dir stl/
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -48,6 +49,28 @@ enum Command {
     Machines,
     /// List the built-in tool libraries and their tools.
     Tools,
+    /// Write a machine's native B-rep model as STEP (assembly) and STL (one file per
+    /// component), in the ISO 841 machine-part frame, millimetres.
+    MachineModel(MachineModelArgs),
+}
+
+#[derive(clap::Args)]
+struct MachineModelArgs {
+    /// Machine model to write (only `modulathe-v2` has a B-rep model so far).
+    #[arg(long, default_value = "modulathe-v2")]
+    machine: String,
+    /// Radius of the bar or part the chuck jaws grip, mm (default: the Ø30 chuck bore).
+    #[arg(long, default_value_t = 15.0)]
+    grip_radius: f64,
+    /// Write the assembly as STEP (ISO 10303-21, AP242) to this file.
+    #[arg(long)]
+    step: Option<PathBuf>,
+    /// Write one binary STL per component into this directory (created if missing).
+    #[arg(long)]
+    stl_dir: Option<PathBuf>,
+    /// Largest chord error of the STL tessellation, mm.
+    #[arg(long, default_value_t = 0.01)]
+    chord: f64,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -209,6 +232,7 @@ fn main() -> ExitCode {
             }
             Ok(())
         }
+        Command::MachineModel(a) => machine_model(&a),
         Command::Tools => {
             for (i, l) in ToolLibrary::builtin().into_iter().enumerate() {
                 if i > 0 {
@@ -229,6 +253,50 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn machine_model(a: &MachineModelArgs) -> Result<(), String> {
+    if a.step.is_none() && a.stl_dir.is_none() {
+        return Err("give --step FILE and/or --stl-dir DIR".into());
+    }
+    if !(a.chord.is_finite() && a.chord > 0.0) {
+        return Err("--chord must be positive".into());
+    }
+    if !(a.grip_radius.is_finite() && a.grip_radius > 0.0) {
+        return Err("--grip-radius must be positive".into());
+    }
+    let model = match a.machine.as_str() {
+        "modulathe-v2" => intuicam_io::machine_model::modulathe_v2(a.grip_radius),
+        other => {
+            return Err(format!(
+                "no B-rep model for machine '{other}' (available: modulathe-v2)"
+            ))
+        }
+    }
+    .map_err(|e| e.to_string())?;
+    if let Some(path) = &a.step {
+        let text = model.step().map_err(|e| e.to_string())?;
+        std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        eprintln!(
+            "wrote {} ({} solids)",
+            path.display(),
+            model.components.len()
+        );
+    }
+    if let Some(dir) = &a.stl_dir {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        for (name, mesh) in model.meshes(a.chord).map_err(|e| e.to_string())? {
+            let path = dir.join(format!("{name}.stl"));
+            std::fs::write(&path, intuicam_io::write_stl(&name, &mesh))
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            eprintln!(
+                "wrote {} ({} triangles)",
+                path.display(),
+                mesh.triangles.len()
+            );
+        }
+    }
+    Ok(())
 }
 
 fn read(path: &PathBuf) -> Result<Vec<u8>, String> {

@@ -634,6 +634,16 @@ impl MachineProfile {
         ])
     }
 
+    /// Radius of the ModuLathe v2 chuck's through bore (mm): D3 = Ø30 on the Hare & Forbes
+    /// C202 sheet, r = 15.0 measured on the owner's VEVOR 125 mm chuck STEP model with
+    /// Open CASCADE (`tests/reference/machines/modulathe_v2/chuck125_vevor_occt.json`).
+    pub const MODULATHE_CHUCK_BORE_RADIUS: f64 = 15.0;
+
+    /// Width of one ModuLathe v2 chuck jaw and of its slot in the body (mm): 16.0 on the
+    /// owner's VEVOR 125 mm chuck STEP model (Open CASCADE box of a jaw, same file as
+    /// [`Self::MODULATHE_CHUCK_BORE_RADIUS`]).
+    pub const MODULATHE_CHUCK_JAW_WIDTH: f64 = 16.0;
+
     /// The ModuLathe v2 chuck body (Ø125 K11-type three-jaw chuck), the radial
     /// projection with z = 0 at the jaws' front face: Ø125 from z = -26.0 back to
     /// z = -83.3 (a 57.3 mm deep body, jaws 26.0 mm proud).
@@ -648,6 +658,8 @@ impl MachineProfile {
     /// (r = 15): the consumers (the 3D revolve in `MachineAssembly`, the placed fixture
     /// in `Workpiece::place_chuck_at`) treat the body as a solid outline, and the bore is
     /// always filled by the bar or the gripped part, so it adds no collision information.
+    /// The native B-rep model (`intuicam_io::machine_model`) has the bore, at
+    /// [`Self::MODULATHE_CHUCK_BORE_RADIUS`], and the three jaw slots.
     #[must_use]
     pub fn modulathe_chuck_body() -> Vec<Zr> {
         poly(&[(-83.3, 0.0), (-26.0, 0.0), (-26.0, 62.5), (-83.3, 62.5)])
@@ -870,7 +882,10 @@ mod tests {
         // the sheet rounds to whole millimetres; the profile holds the VEVOR model's
         // 57.3 / 83.3 (checked against the STEP in intuicam-io's tests)
         assert!((zmax - zmin - 58.0).abs() <= 1.0, "H1");
-        assert!((-zmin - 84.0).abs() <= 1.0, "H: back of the body behind the jaw faces");
+        assert!(
+            (-zmin - 84.0).abs() <= 1.0,
+            "H: back of the body behind the jaw faces"
+        );
         assert_eq!(-zmax, 26.0, "jaws stand H - H1 proud");
         let (jmin, jmax, _) = ext(&m.chuck.jaw);
         assert_eq!(jmax, 0.0, "jaw front face at z = 0");

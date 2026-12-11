@@ -29,17 +29,7 @@ pub fn revolved_section_step(
     name: &str,
     description: &str,
 ) -> Result<String, WriteError> {
-    let n = section.len();
-    let curves: Vec<Curve> = (0..n)
-        .map(|i| (section[i], section[(i + 1) % n]))
-        .filter(|(a, b)| a.r > 0.0 || b.r > 0.0)
-        .map(|(a, b)| Curve::Line {
-            start: [a.r, 0.0, a.z],
-            end: [b.r, 0.0, b.z],
-        })
-        .collect();
-    let body = revolve(&curves, [0.0; 3], [0.0, 0.0, 1.0], 2.0 * PI, false)
-        .map_err(|e| WriteError::Revolve(format!("{e:?}")))?;
+    let body = revolve_section(section)?;
     let (record, _) = body
         .to_record()
         .map_err(|e| WriteError::Revolve(format!("{e:?}")))?;
@@ -60,4 +50,24 @@ pub fn revolved_section_step(
         },
     )
     .map_err(|e| WriteError::Step(format!("{e:?}")))
+}
+
+/// The solid made by revolving `section` (closed, in (z, r), mm) a full turn about the `z`
+/// axis. Edges on the axis are left out: they bound no face.
+///
+/// # Errors
+///
+/// [`WriteError::Revolve`] when the kernel cannot build the solid.
+pub fn revolve_section(section: &[Zr]) -> Result<solidcore_ops::Body, WriteError> {
+    let n = section.len();
+    let curves: Vec<Curve> = (0..n)
+        .map(|i| (section[i], section[(i + 1) % n]))
+        .filter(|(a, b)| a.r > 0.0 || b.r > 0.0)
+        .map(|(a, b)| Curve::Line {
+            start: [a.r, 0.0, a.z],
+            end: [b.r, 0.0, b.z],
+        })
+        .collect();
+    revolve(&curves, [0.0; 3], [0.0, 0.0, 1.0], 2.0 * PI, false)
+        .map_err(|e| WriteError::Revolve(format!("{e:?}")))
 }
