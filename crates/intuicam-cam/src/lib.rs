@@ -43,8 +43,8 @@ pub use multi_setup::{
 pub use overrides::{OperationOverride, PlanOverrides};
 pub use path::{Move, MoveKind, Spindle, Toolpath};
 pub use plan::{
-    plan, plan_setup, workholding_findings, Operation, OperationKind, Plan, PlanError, PlanRequest,
-    SetupPlanOptions,
+    axis_findings, plan, plan_setup, workholding_findings, Operation, OperationKind, Plan,
+    PlanError, PlanRequest, SetupPlanOptions, AXIS_OVERRUN,
 };
 pub use stepnc::{StepNcProject, StepNcRawpiece, StepNcSetup, StepNcTechnology, StepNcWorkingstep};
 pub use thread::{ThreadCycle, ThreadRequest};
