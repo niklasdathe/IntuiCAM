@@ -6,6 +6,7 @@
 //! the front face). Tools are planned in their configuration space ([`config`]), so no
 //! toolpath can gouge the part, whatever the tool's shape.
 
+pub mod back;
 pub mod bore;
 pub mod config;
 pub mod dimension;

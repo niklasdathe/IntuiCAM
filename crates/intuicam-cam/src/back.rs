@@ -1,0 +1,676 @@
+//! Back turning: cutting towards the tailstock with a left-hand tool what right-hand
+//! tools cannot reach (the back face of a collar and the shaft behind it).
+//!
+//! Hand and feed direction. A right-hand holder (ISO 5608 position 5, `R`) feeds towards
+//! the chuck, a left-hand one (`L`) towards the tailstock (ISO 5608:2012 / ISO 3002-1:
+//! the feed direction fixes which flank of the insert leads). So a left-hand tool is the
+//! mirror image of a right-hand one in `z`: planned in the frame `z' = −z`, it turns
+//! towards `−z'` like every other tool here, and the configuration-space and pass
+//! generators of [`crate::config`] and [`crate::ops`] apply unchanged. The path is
+//! mirrored back to the real frame; the operation keeps the real (left-hand) outline and
+//! holder, so the simulation sweeps what is on the machine.
+//!
+//! The obstacle is the finished part, the web and remnant bar behind it (which a
+//! left-hand holder, trailing towards the chuck, can meet), the chuck, and any material
+//! that a later operation (an outer groove) still has to cut.
+
+use geo::{Area, BooleanOps, BoundingRect, Buffer, MapCoords, MultiPolygon, Polygon};
+use intuicam_analysis::features::Side;
+use intuicam_analysis::FeatureKind;
+use intuicam_geom::lathe::Zr;
+use intuicam_tooling::iso::{Hand, HolderSpec};
+use intuicam_tooling::{CuttingData, OperationClass, Tool, ToolKind};
+
+use crate::config::{rect, ConfigSpace};
+use crate::finding::Finding;
+use crate::ops::{self, CLEARANCE, RETRACT};
+use crate::path::Toolpath;
+use crate::plan::{constant_speed, protected_part, Operation, OperationKind, PlanRequest};
+use crate::shape::turning_outline;
+use crate::simulate::{depth_into, verify_with, Cut, Verification};
+use crate::workpiece::Workpiece;
+
+/// Smallest leftover (mm²) worth a pass or a finding.
+pub const MIN_AREA: f64 = 0.05;
+/// Smallest depth (mm) of a leftover into the part worth a pass or a finding.
+pub const MIN_DEPTH: f64 = 0.01;
+/// Radial allowance (mm) the roughing passes leave for the contour pass, at most.
+const ROUGH_ALLOWANCE: f64 = 0.2;
+/// Step (mm) along a pass at which an entry or lift-off position is searched.
+const SEARCH_STEP: f64 = 0.25;
+/// Tolerance (relative) on the area of an unavoidable corner fillet.
+const CORNER_TOL: f64 = 1.5;
+/// Half the thickness (mm) below which standing material is a rounding sliver, not a
+/// residual (see `significant_residual`).
+const SLIVER: f64 = 1e-3;
+
+/// Everything [`apply`] needs from the planner.
+pub struct Context<'a> {
+    /// The plan's request.
+    pub req: &'a PlanRequest<'a>,
+    /// The workpiece the plan was made for.
+    pub wp: &'a Workpiece,
+    /// Outer profile of the part as planned (thread crests and fits applied).
+    pub outer: &'a [Zr],
+    /// Boxes `[z0, z1, r0, r1]` threads cut into.
+    pub thread_zones: &'a [[f64; 4]],
+    /// Where every tool starts and ends.
+    pub tool_change: Zr,
+    /// Nose radius (mm) of the right-hand finishing tool: the corner fillet it leaves in
+    /// a square inside corner no tool of that radius can remove.
+    pub finish_nose: f64,
+    /// Cutting data for a class, tool and diameter.
+    pub data: &'a dyn Fn(OperationClass, &Tool, f64) -> CuttingData,
+}
+
+/// External material that stands where a right-hand tool cannot reach it.
+#[derive(Debug, Clone)]
+pub struct Residual {
+    /// The region (real coordinates).
+    pub region: Polygon<f64>,
+    /// Area (mm²).
+    pub area: f64,
+    /// Largest and smallest z.
+    pub z_front: f64,
+    /// Smallest z.
+    pub z_back: f64,
+    /// Smallest radius.
+    pub r_min: f64,
+    /// Largest radius.
+    pub r_max: f64,
+    /// Deepest it reaches into the part (mm).
+    pub depth: f64,
+}
+
+impl Residual {
+    fn describe(&self) -> String {
+        format!(
+            "{:.2} mm² of material stands at z {:.2}…{:.2}, Ø{:.2}…Ø{:.2}, up to {:.2} mm \
+             deep",
+            self.area,
+            self.z_front,
+            self.z_back,
+            2.0 * self.r_min,
+            2.0 * self.r_max,
+            self.depth
+        )
+    }
+}
+
+/// Area (mm²) of the fillet a square inside corner keeps when cut with a tool of nose
+/// radius `rn`: `rn² (1 − π/4)`.
+///
+/// Reference: closed form, a quarter square less the inscribed quarter circle.
+#[must_use]
+pub fn corner_fillet_area(rn: f64) -> f64 {
+    rn * rn * (1.0 - std::f64::consts::FRAC_PI_4)
+}
+
+/// Mirrors a region in `z` (`z' = −z`).
+fn mirror_z(mp: &MultiPolygon<f64>) -> MultiPolygon<f64> {
+    mp.map_coords(|c| geo::Coord { x: -c.x, y: c.y })
+}
+
+/// Mirrors a toolpath in `z`: `z' = −z` and back.
+#[must_use]
+pub fn mirror_z_path(p: &Toolpath) -> Toolpath {
+    let f = |q: Zr| Zr::new(-q.z, q.r);
+    Toolpath {
+        start: f(p.start),
+        moves: p
+            .moves
+            .iter()
+            .map(|m| crate::path::Move {
+                kind: m.kind,
+                to: f(m.to),
+            })
+            .collect(),
+    }
+}
+
+/// Mirrors a convex outline in `z`, keeping it counter-clockwise.
+fn mirror_z_outline(k: &[Zr]) -> Vec<Zr> {
+    k.iter().rev().map(|q| Zr::new(-q.z, q.r)).collect()
+}
+
+/// The external material still standing in `standing` that is neither part, nor in a
+/// groove (± 1 mm, the blade cuts it later), a thread zone or behind the part, and that
+/// is more than the fillet a tool of nose radius `finish_nose` leaves in a square inside
+/// corner (which no tool of that radius removes).
+#[must_use]
+pub fn significant_residual(ctx: &Context<'_>, standing: &MultiPolygon<f64>) -> Vec<Residual> {
+    let wp = ctx.wp;
+    let (Some(first), Some(last)) = (ctx.outer.first(), ctx.outer.last()) else {
+        return Vec::new();
+    };
+    let top = wp.stock_radius + 1.0;
+    let mut pts: Vec<Zr> = ctx.outer.to_vec();
+    pts.push(Zr::new(last.z, top));
+    pts.push(Zr::new(first.z, top));
+    let above = MultiPolygon(vec![crate::config::polygon(&pts)]);
+    let mut excluded: Vec<Polygon<f64>> = ctx
+        .req
+        .features
+        .iter()
+        .filter(|f| f.kind == FeatureKind::Groove && f.side == Side::Outer)
+        .map(|f| rect(f.z_back - 1.0, f.z_front + 1.0, 0.0, top))
+        .collect();
+    excluded.extend(
+        ctx.thread_zones
+            .iter()
+            .map(|b| rect(b[0].min(b[1]), b[0].max(b[1]), 0.0, b[2].max(b[3]) + 0.5)),
+    );
+    let left = standing
+        .intersection(&above)
+        .difference(&wp.keep_after_turning())
+        .difference(&MultiPolygon(excluded));
+    // A morphological opening drops slivers thinner than 2 µm (below the 1 µm resolution
+    // of a CNC axis, see `ops`): rounding along a finished face leaves them, and joined to
+    // a real residual they would stretch its span over faces that are already finished.
+    let left = left.buffer(-SLIVER).buffer(SLIVER).intersection(&left);
+    let part = wp.part();
+    let corner = CORNER_TOL * corner_fillet_area(ctx.finish_nose);
+    let mut out: Vec<Residual> = left
+        .0
+        .iter()
+        .filter_map(|poly| {
+            let area = poly.unsigned_area();
+            if area <= MIN_AREA || area <= corner {
+                return None;
+            }
+            let region = MultiPolygon(vec![poly.clone()]);
+            let depth = depth_into(&region, &part);
+            if depth <= MIN_DEPTH {
+                return None;
+            }
+            let b = poly.bounding_rect()?;
+            Some(Residual {
+                region: poly.clone(),
+                area,
+                z_front: b.max().x,
+                z_back: b.min().x,
+                r_min: b.min().y,
+                r_max: b.max().y,
+                depth,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| b.z_front.total_cmp(&a.z_front));
+    out
+}
+
+/// The library's external turning tools of left hand (ISO 5608 position 5, `L`), with
+/// their geometry.
+fn left_hand_tools<'a>(ctx: &Context<'a>) -> Vec<(&'a Tool, intuicam_tooling::CuttingGeometry)> {
+    ctx.req
+        .tools
+        .tools
+        .iter()
+        .filter(|t| {
+            matches!(&t.kind, ToolKind::Turning { internal: false, holder, .. }
+                if HolderSpec::parse(holder).is_ok_and(|h| h.hand == Hand::Left))
+        })
+        .filter_map(|t| Some((t, t.geometry().ok()?)))
+        .collect()
+}
+
+/// The planned pass: the path of the nose centre in the real frame, without the approach
+/// from the tool change.
+struct Pass {
+    path: Toolpath,
+    cut_levels: usize,
+}
+
+/// What the configuration space of the tool lets it do about the residuals, planned in
+/// the mirrored frame `z' = −z`.
+///
+/// The configuration space is rebuilt from the material standing at each pass: the
+/// holder trails behind the nose over what the earlier passes have not yet cut, so that
+/// material is an obstacle to it (but not to the insert, which cuts it).
+struct Planner<'a> {
+    /// Obstacles to the insert and (for the part's shadow) the holder, grown by the
+    /// roughing allowance and not grown, without the standing material.
+    base_rough: MultiPolygon<f64>,
+    base_finish: MultiPolygon<f64>,
+    holder: &'a [Vec<Zr>],
+    rn: f64,
+    ap: f64,
+    feed: f64,
+    top: f64,
+    allowance: f64,
+    outline: &'a [Zr],
+}
+
+impl Planner<'_> {
+    /// The configuration space for the standing material `standing`, less `removed`
+    /// (what the insert cuts before the holder gets there): the holder trails behind the
+    /// nose over the rest.
+    fn space(
+        &self,
+        base: &MultiPolygon<f64>,
+        standing: &MultiPolygon<f64>,
+        removed: &MultiPolygon<f64>,
+    ) -> ConfigSpace {
+        let mut obstacle = base.clone();
+        let holder_material = standing.difference(removed);
+        for h in self.holder.iter().filter(|h| h.len() >= 3) {
+            obstacle = obstacle.union(&crate::config::minkowski(&holder_material, h));
+        }
+        ConfigSpace::from_obstacle(obstacle)
+    }
+
+    /// What the insert sweeps along level `rc` from `z_from` to `z_to`.
+    fn swept(&self, rc: f64, z_from: f64, z_to: f64) -> MultiPolygon<f64> {
+        MultiPolygon(vec![crate::simulate::sweep(
+            self.outline,
+            Zr::new(z_from, rc),
+            Zr::new(z_to, rc),
+        )])
+    }
+
+    /// Removes what the feed moves of `p` after index `from` sweep from `standing`.
+    fn cut(&self, standing: &mut MultiPolygon<f64>, p: &Toolpath, from: usize) {
+        let start = if from == 0 {
+            p.start
+        } else {
+            p.moves[from - 1].to
+        };
+        let done = Toolpath {
+            start,
+            moves: p.moves[from..].to_vec(),
+        };
+        *standing = crate::simulate::remove(standing, &[(self.outline.to_vec(), done)]);
+    }
+
+    /// Moves to `to` at the safe radius, only where that stays free.
+    fn traverse(&self, cs: &ConfigSpace, p: &mut Toolpath, to: Zr) -> bool {
+        let from = p.end();
+        let (a, b) = (Zr::new(from.z, self.top), Zr::new(to.z, self.top));
+        if from.r < self.top - 1e-9 && !cs.segment_is_free(from, a) {
+            return false;
+        }
+        if !cs.segment_is_free(a, b) {
+            return false;
+        }
+        p.rapid(a);
+        p.rapid(b);
+        true
+    }
+
+    /// Lifts off at the end of a feed pass: straight up where that is free, else back
+    /// along the pass (which is free, the tool has just cut it) to where it is.
+    fn leave(&self, cs: &ConfigSpace, p: &mut Toolpath, rc: f64, z_back_to: f64) -> bool {
+        let mut z = p.end().z;
+        while !cs.segment_is_free(Zr::new(z, rc), Zr::new(z, self.top)) {
+            z += SEARCH_STEP;
+            if z > z_back_to {
+                return false;
+            }
+            p.feed(Zr::new(z, rc), self.feed);
+        }
+        p.feed(Zr::new(z, rc + RETRACT), self.feed);
+        p.rapid(Zr::new(z, self.top));
+        true
+    }
+
+    /// Roughing passes over one residual (mirrored), level by level, each only over the
+    /// z-span the residual has in that level.
+    fn rough(
+        &self,
+        comp: &MultiPolygon<f64>,
+        standing: &mut MultiPolygon<f64>,
+        p: &mut Toolpath,
+    ) -> usize {
+        let Some(b) = comp.bounding_rect() else {
+            return 0;
+        };
+        let (r_lo, r_hi) = (b.min().y, b.max().y);
+        let floor = r_lo + self.allowance;
+        let mut n = 0;
+        for level in ops::levels(r_hi, floor, self.ap) {
+            let rc = level + self.rn;
+            let band = rect(b.min().x - 1.0, b.max().x + 1.0, level, level + self.ap);
+            let cut = standing.intersection(&MultiPolygon(vec![band.clone()]));
+            let Some(bb) = cut.bounding_rect() else {
+                continue;
+            };
+            let from = p.moves.len();
+            let start = bb.max().x + self.rn + 0.3;
+            let end_nominal = bb.min().x - self.rn - 0.3;
+            // where the tool may stand, the insert having cut its way (nominal)
+            let nominal = self.space(
+                &self.base_rough,
+                standing,
+                &self.swept(rc, start, end_nominal),
+            );
+            for (lo, hi) in nominal.free_intervals_at_r(rc, end_nominal - 5.0, start + 5.0) {
+                if hi <= end_nominal + 1e-3 || lo >= start - 1e-3 {
+                    continue;
+                }
+                let end = end_nominal.max(lo);
+                // the furthest start from which the pass, entered from above, is free
+                let mut z_in = start.min(hi - 1e-4);
+                let mut found = None;
+                while z_in > end + 1e-3 {
+                    let cs = self.space(&self.base_rough, standing, &self.swept(rc, z_in, end));
+                    if cs.segment_is_free(Zr::new(z_in, self.top), Zr::new(z_in, rc))
+                        && cs.segment_is_free(Zr::new(z_in, rc), Zr::new(end, rc))
+                    {
+                        found = Some(cs);
+                        break;
+                    }
+                    z_in -= SEARCH_STEP;
+                }
+                let Some(cs) = found else {
+                    continue;
+                };
+                if !self.traverse(&cs, p, Zr::new(z_in, rc)) {
+                    continue;
+                }
+                p.rapid(Zr::new(z_in, rc + RETRACT));
+                p.feed(Zr::new(z_in, rc), self.feed);
+                p.feed(Zr::new(end, rc), self.feed);
+                if self.leave(&cs, p, rc, z_in) {
+                    n += 1;
+                }
+            }
+            self.cut(standing, p, from);
+        }
+        n
+    }
+
+    /// The part of the free boundary of `cs` (the contour from the far end, over the top)
+    /// between `z_hi` and `z_lo`.
+    fn slice(&self, cs: &ConfigSpace, stock_radius: f64, z_hi: f64, z_lo: f64) -> Vec<Zr> {
+        let Some(chain) = ops::contour_chain(cs, stock_radius, z_lo) else {
+            return Vec::new();
+        };
+        let mut slice: Vec<Zr> = Vec::new();
+        for w in chain.windows(2) {
+            let (a, c) = (w[0], w[1]);
+            if a.z > z_hi && c.z <= z_hi && c.z < a.z {
+                slice.push(a.lerp(c, (a.z - z_hi) / (a.z - c.z)));
+            }
+            if a.z <= z_hi && a.z >= z_lo {
+                slice.push(a);
+            }
+            if a.z > z_lo && c.z <= z_lo && c.z < a.z && !slice.is_empty() {
+                slice.push(a.lerp(c, (a.z - z_lo) / (a.z - c.z)));
+                break;
+            }
+        }
+        slice.dedup_by(|a, b| a.distance(*b) < 1e-9);
+        slice
+    }
+
+    /// The contour pass at allowance 0 over one residual: the free boundary of the tool's
+    /// configuration space between the residual's ends, entered and left from above.
+    fn contour(
+        &self,
+        comp: &MultiPolygon<f64>,
+        stock_radius: f64,
+        standing: &mut MultiPolygon<f64>,
+        p: &mut Toolpath,
+    ) -> bool {
+        let Some(b) = comp.bounding_rect() else {
+            return false;
+        };
+        let margin = self.rn + 1.0;
+        let (z_hi, z_lo) = (b.max().x + margin, b.min().x - margin);
+        // The contour cuts what is left of the allowance and whatever the insert sweeps on
+        // its way, so that is no obstacle to the holder: start from no obstacle at all and
+        // refine twice with what the contour found sweeps.
+        let below = rect(-1e3, 1e3, -1e3, b.min().y + self.rn);
+        let mut removed = MultiPolygon(vec![rect(-1e3, 1e3, -1e3, 1e3)]);
+        let mut cs = self.space(&self.base_finish, standing, &removed);
+        let mut slice = self.slice(&cs, stock_radius, z_hi, z_lo);
+        for _ in 0..2 {
+            if slice.len() < 2 {
+                return false;
+            }
+            let swept: Vec<_> = slice
+                .windows(2)
+                .map(|w| crate::simulate::sweep(self.outline, w[0], w[1]))
+                .collect();
+            removed = crate::config::union_all(swept).union(&MultiPolygon(vec![below.clone()]));
+            cs = self.space(&self.base_finish, standing, &removed);
+            slice = self.slice(&cs, stock_radius, z_hi, z_lo);
+        }
+        let Some(&first) = slice.first() else {
+            return false;
+        };
+        if slice.len() < 2
+            || !self.traverse(&cs, p, first)
+            || !cs.segment_is_free(Zr::new(first.z, self.top), Zr::new(first.z, first.r))
+        {
+            return false;
+        }
+        let from = p.moves.len();
+        p.rapid(Zr::new(first.z, first.r + CLEARANCE));
+        p.feed(first, self.feed);
+        for q in &slice[1..] {
+            p.feed(*q, self.feed);
+        }
+        // up from the end, or back along the contour just cut to where that is free
+        let mut at = slice.len() - 1;
+        while at > 0
+            && !cs.segment_is_free(
+                Zr::new(slice[at].z, slice[at].r),
+                Zr::new(slice[at].z, self.top),
+            )
+        {
+            at -= 1;
+            p.feed(slice[at], self.feed);
+        }
+        let q = slice[at];
+        p.feed(Zr::new(q.z, q.r + RETRACT), self.feed);
+        p.rapid(Zr::new(q.z, self.top));
+        self.cut(standing, p, from);
+        true
+    }
+}
+
+/// Plans the back-turning pass over `comps` with the left-hand tool `tool`; `standing`
+/// is the material standing when it runs (real coordinates).
+fn plan_pass(
+    ctx: &Context<'_>,
+    tool: &Tool,
+    g: &intuicam_tooling::CuttingGeometry,
+    cutting: &CuttingData,
+    standing: &MultiPolygon<f64>,
+    comps: &[Residual],
+) -> Option<Pass> {
+    let wp = ctx.wp;
+    let rn = g.nose_radius;
+    let k_mirror = turning_outline(g);
+    let parts_mirror: Vec<Vec<Zr>> = tool
+        .holder_parts()
+        .iter()
+        .map(|p| mirror_z_outline(p))
+        .collect();
+    let allowance = ROUGH_ALLOWANCE.min(cutting.depth_of_cut / 2.0);
+    // The shadow of a holder trailing behind the nose (`config::shadow`) is cast by the
+    // material the tool has passed, the part: the web, remnant and chuck stand behind the
+    // tool in this frame and only keep the insert and holder off, as plain obstacles.
+    let base = |a: f64| {
+        let part = mirror_z(&if a > 0.0 {
+            wp.part().buffer(a)
+        } else {
+            wp.part()
+        });
+        let behind = mirror_z(&wp.protected(a));
+        let mut obstacle = ConfigSpace::with_holder(&part, &k_mirror, &parts_mirror, rn).obstacle;
+        obstacle = obstacle.union(&crate::config::minkowski(&behind, &k_mirror));
+        for h in parts_mirror.iter().filter(|h| h.len() >= 3) {
+            obstacle = obstacle.union(&crate::config::minkowski(&behind, h));
+        }
+        obstacle
+    };
+    let top = wp.stock_radius + rn + CLEARANCE;
+    let planner = Planner {
+        base_rough: base(allowance),
+        base_finish: base(0.0),
+        holder: &parts_mirror,
+        rn,
+        ap: cutting.depth_of_cut.max(0.05),
+        feed: cutting.feed_per_rev,
+        top,
+        allowance,
+        outline: &k_mirror,
+    };
+    let mut p = Toolpath::new(Zr::new(-(wp.stock_front + rn + CLEARANCE), top));
+    let mut cut_levels = 0;
+    let mut contoured = 0;
+    // the mirrored frame, from the chuck side (large z') towards the free end
+    let mut mirrored: Vec<MultiPolygon<f64>> = comps
+        .iter()
+        .map(|c| mirror_z(&MultiPolygon(vec![c.region.clone()])))
+        .collect();
+    mirrored.sort_by(|a, b| {
+        let key = |m: &MultiPolygon<f64>| m.bounding_rect().map_or(0.0, |r| r.max().x);
+        key(b).total_cmp(&key(a))
+    });
+    let mut standing = mirror_z(standing);
+    for m in &mirrored {
+        cut_levels += planner.rough(m, &mut standing, &mut p);
+    }
+    for m in &mirrored {
+        if planner.contour(m, wp.stock_radius, &mut standing, &mut p) {
+            contoured += 1;
+        }
+    }
+    if cut_levels == 0 && contoured == 0 {
+        return None;
+    }
+    p.rapid(Zr::new(p.end().z, top));
+    Some(Pass {
+        path: mirror_z_path(&p),
+        cut_levels,
+    })
+}
+
+fn simulate(ctx: &Context<'_>, operations: &[Operation]) -> (Verification, MultiPolygon<f64>) {
+    let cuts: Vec<Cut> = operations.iter().map(Operation::cut).collect();
+    verify_with(
+        &ctx.wp.stock(),
+        &protected_part(ctx.wp, ctx.thread_zones),
+        &ctx.wp.keep_after_turning(),
+        &ctx.wp.fixture(),
+        &cuts,
+    )
+}
+
+fn leftover_finding(r: &Residual, has_tool: bool) -> Finding {
+    if has_tool {
+        Finding::incomplete(format!(
+            "back turning leaves material behind a shoulder: {}; the left-hand tool's holder \
+             meets the bar behind the part or its insert does not reach it. A second setup \
+             would",
+            r.describe()
+        ))
+    } else {
+        Finding::incomplete(format!(
+            "material stays behind a shoulder: {}; right-hand tools cannot reach it. A \
+             left-hand tool (back turning) or a second setup would",
+            r.describe()
+        ))
+    }
+}
+
+/// Plans back turning after the finish-turning operation, where external material stands
+/// that right-hand tools could not reach: inserts a [`OperationKind::BackTurning`]
+/// operation after finish turning if the library has a left-hand external turning tool
+/// and re-simulates; reports what is still left, as an incomplete-class finding.
+///
+/// `standing` and `verification` are the simulation of `operations` as they come in; they
+/// are replaced by that of the operations including the back turning.
+pub fn apply(
+    ctx: &Context<'_>,
+    operations: &mut Vec<Operation>,
+    verification: &mut Verification,
+    standing: &mut MultiPolygon<f64>,
+    warnings: &mut Vec<Finding>,
+) {
+    let Some(fin_at) = operations
+        .iter()
+        .position(|o| o.kind == OperationKind::FinishTurning)
+    else {
+        return;
+    };
+    let comps = significant_residual(ctx, standing);
+    if comps.is_empty() {
+        return;
+    }
+    let tools = left_hand_tools(ctx);
+    // the left-hand tool of best access: a square shoulder, then the smallest εr, then
+    // the largest nose, as the finishing tool is picked
+    let best = tools.iter().min_by(|a, b| {
+        let key = |g: &intuicam_tooling::CuttingGeometry| {
+            (
+                g.entering_angle_deg < 90.0 - 1e-9,
+                g.included_angle_deg,
+                -g.nose_radius,
+            )
+        };
+        key(&a.1)
+            .partial_cmp(&key(&b.1))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let Some((tool, g)) = best else {
+        warnings.extend(comps.iter().map(|r| leftover_finding(r, false)));
+        return;
+    };
+    let cutting = (ctx.data)(OperationClass::Finishing, tool, 2.0 * ctx.wp.stock_radius);
+    // what stands when back turning runs, grooves still to be cut included: the holder
+    // trails over it
+    let before = simulate(ctx, &operations[..=fin_at]).1;
+    let Some(pass) = plan_pass(ctx, tool, g, &cutting, &before, &comps) else {
+        warnings.extend(comps.iter().map(|r| leftover_finding(r, true)));
+        return;
+    };
+    // approach and retract by way of the tool change, as every operation
+    let mut path = Toolpath::new(ctx.tool_change);
+    path.rapid(Zr::new(pass.path.start.z, ctx.tool_change.r));
+    path.rapid(pass.path.start);
+    path.moves.extend(pass.path.moves.iter().copied());
+    path.rapid(Zr::new(path.end().z, ctx.tool_change.r));
+    path.rapid(ctx.tool_change);
+    let spindle = constant_speed(&cutting);
+    let time_s = path.time_s(&spindle, ctx.req.machine.rapid_rate);
+    let outline = mirror_z_outline(&turning_outline(g));
+    let op = Operation {
+        kind: OperationKind::BackTurning,
+        tool_id: tool.id.clone(),
+        tool_name: tool.name.clone(),
+        tool_number: tool.number,
+        internal: false,
+        cutting,
+        spindle,
+        path,
+        outline,
+        holder: tool.holder_parts(),
+        edited: false,
+        nose_radius: g.nose_radius,
+        reason: format!(
+            "left-hand tool (feed towards the tailstock, ISO 5608 hand L) for {} mm² of \
+             material right-hand tools could not reach behind a shoulder; {} passes of ≤ \
+             {:.2} mm, then a contour pass",
+            comps
+                .iter()
+                .map(|r| format!("{:.1}", r.area))
+                .collect::<Vec<_>>()
+                .join(" + "),
+            pass.cut_levels,
+            cutting.depth_of_cut
+        ),
+        time_s,
+        thread: None,
+    };
+    operations.insert(fin_at + 1, op);
+    (*verification, *standing) = simulate(ctx, operations);
+    warnings.extend(
+        significant_residual(ctx, standing)
+            .iter()
+            .map(|r| leftover_finding(r, true)),
+    );
+}

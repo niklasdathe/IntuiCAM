@@ -378,6 +378,7 @@ fn reference(t: &ToolTableEntry) -> Option<impl Fn(Zr) -> Zr> {
     let r = t.nose_radius;
     let d = match t.orientation {
         0 | 9 => Zr::new(0.0, 0.0),
+        1 => Zr::new(-r, r),
         2 => Zr::new(r, r),
         3 => Zr::new(r, -r),
         _ => return None,
