@@ -11,7 +11,7 @@ use intuicam_cam::{
     SetupPlanOptions, Severity,
 };
 use intuicam_geom::lathe::Zr;
-use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary};
+use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolKind, ToolLibrary};
 
 const CANON: &str = include_str!("../../../tests/reference/linuxcnc/g71_stepped_shaft.canon");
 
@@ -368,17 +368,247 @@ fn a_tool_override_picks_the_tool_or_falls_back_with_a_finding() {
     }
 }
 
-// Reference: no outside reference (regression test). Drilling and boring are being
-// reworked: their overrides are ignored and said so.
+/// The threaded sleeve (Ø36 × 30, Ø22.376 front bore, Ø16 passage) planned with the
+/// Paulimot 12 mm set and its DIN 1897 drills, with `overrides`.
+fn sleeve_plan(tools: &ToolLibrary, overrides: PlanOverrides) -> Plan {
+    let machine = MachineProfile::generic_fanuc();
+    let a = intuicam_analysis::analyze(
+        &intuicam_cam::samples::threaded_sleeve_mesh(),
+        &machine.chuck,
+        &intuicam_analysis::AnalysisOptions::default(),
+    )
+    .expect("analysis");
+    plan_setup(
+        &PlanRequest {
+            profile: &a.profile,
+            features: &a.features,
+            stock: &a.stock,
+            material: &builtin_material("c45").unwrap(),
+            machine: &machine,
+            tools,
+            quality: Quality::default(),
+            threads: &[],
+            fits: &[],
+        },
+        &SetupPlanOptions {
+            overrides,
+            ..SetupPlanOptions::default()
+        },
+    )
+    .expect("plan")
+}
+
+fn sleeve_with(o: OperationOverride) -> Plan {
+    sleeve_plan(
+        &ToolLibrary::paulimot_12mm_with_drills(),
+        PlanOverrides {
+            operations: vec![o],
+            ..PlanOverrides::default()
+        },
+    )
+}
+
+// Reference: the kinematic roughness Ra = f²/(32·rε) (Sandvik Coromant turning formulas),
+// the same closed form as for external finishing; ISO 3685:1993 7.2 Table 3 for the feed
+// bound fn ≤ 0.8·rε. A feed on the finishing bar reaches the operation and its Ra.
 #[test]
-fn drilling_and_boring_overrides_are_ignored_with_a_note() {
-    let p = shaft_plan(PlanOverrides {
-        operations: vec![OperationOverride {
-            enabled: false,
-            ..edit(OperationKind::Drilling)
-        }],
-        ..PlanOverrides::default()
+fn boring_finishing_feed_gives_the_kinematic_roughness() {
+    let f = 0.06;
+    let p = sleeve_with(OperationOverride {
+        feed_per_rev: Some(f),
+        cutting_speed: Some(150.0),
+        ..edit(OperationKind::FinishBoring)
     });
-    assert!(p.warnings.iter().any(|f| f.severity == Severity::Info
-        && f.contains("overrides for drilling and boring are not supported yet")));
+    let op = p
+        .operations
+        .iter()
+        .find(|o| o.kind == OperationKind::FinishBoring)
+        .expect("finish boring");
+    assert!(op.edited);
+    assert!((op.cutting.feed_per_rev - f).abs() < 1e-12);
+    assert!((op.cutting.cutting_speed - 150.0).abs() < 1e-12);
+    let ra = f * f / (32.0 * op.nose_radius) * 1000.0;
+    assert!((op.cutting.expected_ra_um.unwrap() - ra).abs() < 1e-9);
+    assert!(f <= 0.8 * op.nose_radius);
+    // a feed above 0.8·rε is reported for boring as for turning
+    let big = 0.8 * op.nose_radius + 0.1;
+    let q = sleeve_with(OperationOverride {
+        feed_per_rev: Some(big),
+        ..edit(OperationKind::FinishBoring)
+    });
+    assert!(
+        q.warnings
+            .iter()
+            .any(|w| w.severity == Severity::Quality && w.contains("ISO 3685")),
+        "{:?}",
+        q.warnings
+    );
+    // rough boring takes a depth of cut
+    let r = sleeve_with(OperationOverride {
+        depth_of_cut: Some(0.3),
+        ..edit(OperationKind::RoughBoring)
+    });
+    let rb = r
+        .operations
+        .iter()
+        .find(|o| o.kind == OperationKind::RoughBoring)
+        .unwrap();
+    assert!((rb.cutting.depth_of_cut - 0.3).abs() < 1e-12 && rb.edited);
+}
+
+// Reference: no outside reference (regression test); the bore residual finding is the
+// planner's own report of material left. Drilling left out must not hide the bore: no
+// drill runs, no bar starts from a hole that was not made, and every bore interval is
+// reported as not machined, with the override as the reason.
+#[test]
+fn disabling_drilling_reports_the_bore_as_not_machined() {
+    let p = sleeve_with(OperationOverride {
+        enabled: false,
+        ..edit(OperationKind::Drilling)
+    });
+    assert!(p
+        .operations
+        .iter()
+        .all(|o| o.kind != OperationKind::Drilling));
+    assert!(p.operations.iter().all(|o| !matches!(
+        o.kind,
+        OperationKind::RoughBoring | OperationKind::FinishBoring
+    )));
+    for d in ["Ø22.376", "Ø16.000"] {
+        let f = p
+            .warnings
+            .iter()
+            .find(|w| w.message.contains(&format!("bore {d}")))
+            .unwrap_or_else(|| panic!("no finding for {d}: {:?}", p.warnings));
+        assert_eq!(f.severity, Severity::Incomplete);
+        assert!(f.contains("not machined"), "{f}");
+        assert!(f.contains("drilling left out by override"), "{f}");
+    }
+    assert!(p
+        .warnings
+        .iter()
+        .any(|w| w.severity == Severity::Info && w.contains("left out by override")));
+}
+
+// Reference: no outside reference (regression test): a drill override is cutting data
+// for every drill of the stepped bore (vc, fn), and a drill that matches no section is
+// not used, with a finding, while the planner's drills are kept.
+#[test]
+fn drilling_data_applies_to_every_drill_and_an_unusable_tool_falls_back() {
+    let base = sleeve_plan(
+        &ToolLibrary::paulimot_12mm_with_drills(),
+        PlanOverrides::default(),
+    );
+    let n = base
+        .operations
+        .iter()
+        .filter(|o| o.kind == OperationKind::Drilling)
+        .count();
+    assert!(n >= 2, "stepped bore: a sequence of drills");
+    let p = sleeve_with(OperationOverride {
+        feed_per_rev: Some(0.05),
+        cutting_speed: Some(20.0),
+        ..edit(OperationKind::Drilling)
+    });
+    let drills: Vec<_> = p
+        .operations
+        .iter()
+        .filter(|o| o.kind == OperationKind::Drilling)
+        .collect();
+    assert_eq!(drills.len(), n);
+    for d in &drills {
+        assert!(d.edited);
+        assert!((d.cutting.feed_per_rev - 0.05).abs() < 1e-12);
+        assert!((d.cutting.cutting_speed - 20.0).abs() < 1e-12);
+    }
+    assert!(p.warnings.iter().all(|w| !w.contains("not supported yet")));
+    // a depth of cut does not apply to a drill
+    let q = sleeve_with(OperationOverride {
+        depth_of_cut: Some(1.0),
+        ..edit(OperationKind::Drilling)
+    });
+    assert!(q
+        .warnings
+        .iter()
+        .any(|w| w.severity == Severity::Info
+            && w.contains("Drilling: depth-of-cut override ignored")));
+    // a drill of the library that fits no section (Ø5 leaves no boring allowance and
+    // matches nothing): reported, the planner's drills stay
+    let lib = ToolLibrary::paulimot_12mm_with_drills();
+    let small = lib
+        .drills()
+        .into_iter()
+        .find(
+            |t| matches!(t.kind, ToolKind::Drill { diameter, .. } if (diameter - 5.0).abs() < 1e-9),
+        )
+        .expect("a Ø5 drill")
+        .id
+        .clone();
+    let r = sleeve_with(OperationOverride {
+        tool_id: Some(small.clone()),
+        ..edit(OperationKind::Drilling)
+    });
+    assert!(r.warnings.iter().any(|w| w.severity == Severity::Incomplete
+        && w.contains(&format!("Drilling: tool {small} is not used"))));
+    let ids = |p: &Plan| -> Vec<String> {
+        p.operations
+            .iter()
+            .filter(|o| o.kind == OperationKind::Drilling)
+            .map(|o| o.tool_id.clone())
+            .collect()
+    };
+    assert_eq!(ids(&r), ids(&base));
+}
+
+// Reference: Paulimot article 2285 (SWUCR1012J06), minimum bore Ø17, a hard limit of the
+// library. A bar whose minimum bore exceeds the drilled hole cannot be chosen by an
+// override: incomplete finding, the planner's bar is kept.
+#[test]
+fn a_boring_bar_override_below_its_minimum_bore_falls_back() {
+    let mut lib = ToolLibrary::paulimot_12mm_with_drills();
+    let mut big = lib.get("swucr-1012").unwrap().clone();
+    big.id = "bar-min-40".into();
+    big.number = 99;
+    if let ToolKind::Turning {
+        min_bore_diameter, ..
+    } = &mut big.kind
+    {
+        *min_bore_diameter = 40.0;
+    }
+    lib.tools.push(big);
+    for kind in [OperationKind::RoughBoring, OperationKind::FinishBoring] {
+        let p = sleeve_plan(
+            &lib,
+            PlanOverrides {
+                operations: vec![OperationOverride {
+                    tool_id: Some("bar-min-40".into()),
+                    ..edit(kind)
+                }],
+                ..PlanOverrides::default()
+            },
+        );
+        let op = p
+            .operations
+            .iter()
+            .find(|o| o.kind == kind)
+            .unwrap_or_else(|| panic!("{kind:?} planned"));
+        assert_eq!(op.tool_id, "swucr-1012", "{kind:?}");
+        assert!(
+            p.warnings.iter().any(|w| w.severity == Severity::Incomplete
+                && w.contains("bar-min-40")
+                && w.contains("minimum bore Ø40.0")
+                && w.contains("planner's bar is kept")),
+            "{kind:?}: {:?}",
+            p.warnings
+        );
+    }
+    // an external tool is not an internal turning tool
+    let p = sleeve_with(OperationOverride {
+        tool_id: Some("swucr-1012".into()),
+        ..edit(OperationKind::Drilling)
+    });
+    assert!(p
+        .warnings
+        .iter()
+        .any(|w| w.severity == Severity::Incomplete && w.contains("not a drill")));
 }

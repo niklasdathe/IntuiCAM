@@ -63,7 +63,7 @@ pub struct OperationOverride {
     pub cutting_speed: Option<f64>,
     /// `fn`, mm/rev.
     pub feed_per_rev: Option<f64>,
-    /// `ap`, mm (radial depth per pass; roughing and facing only).
+    /// `ap`, mm (radial depth per pass; facing, roughing and rough boring only).
     pub depth_of_cut: Option<f64>,
 }
 
@@ -85,16 +85,6 @@ fn valid(v: Option<f64>) -> Option<f64> {
     v.filter(|x| x.is_finite() && *x > 0.0)
 }
 
-/// `true` for the kinds overrides are supported for. Drilling and boring are being
-/// reworked; their overrides are ignored with a note.
-#[must_use]
-pub fn is_overridable(kind: OperationKind) -> bool {
-    !matches!(
-        kind,
-        OperationKind::Drilling | OperationKind::RoughBoring | OperationKind::FinishBoring
-    )
-}
-
 impl OperationOverride {
     /// Valid cutting speed.
     #[must_use]
@@ -113,7 +103,7 @@ impl OperationOverride {
     pub fn ap(&self) -> Option<f64> {
         matches!(
             self.kind,
-            OperationKind::Facing | OperationKind::RoughTurning
+            OperationKind::Facing | OperationKind::RoughTurning | OperationKind::RoughBoring
         )
         .then(|| valid(self.depth_of_cut))
         .flatten()
@@ -122,7 +112,7 @@ impl OperationOverride {
     /// `true` when this edit changes cutting data the planner uses for its kind.
     #[must_use]
     pub fn changes_data(&self) -> bool {
-        if !self.enabled || !is_overridable(self.kind) {
+        if !self.enabled {
             return false;
         }
         let threading = self.kind == OperationKind::Threading;
@@ -136,12 +126,6 @@ impl OperationOverride {
     pub fn input_findings(&self) -> Vec<Finding> {
         let label = self.kind.label();
         let mut out = Vec::new();
-        if !is_overridable(self.kind) {
-            out.push(Finding::info(format!(
-                "{label}: overrides for drilling and boring are not supported yet"
-            )));
-            return out;
-        }
         for (name, v) in [
             ("cutting speed", self.cutting_speed),
             ("feed", self.feed_per_rev),
@@ -155,14 +139,10 @@ impl OperationOverride {
                 )));
             }
         }
-        if valid(self.depth_of_cut).is_some()
-            && !matches!(
-                self.kind,
-                OperationKind::Facing | OperationKind::RoughTurning
-            )
-        {
+        if valid(self.depth_of_cut).is_some() && self.ap().is_none() {
             out.push(Finding::info(format!(
-                "{label}: depth-of-cut override ignored (roughing and facing only)"
+                "{label}: depth-of-cut override ignored (facing, roughing and rough boring \
+                 only)"
             )));
         }
         if self.kind == OperationKind::Threading
@@ -184,7 +164,7 @@ impl OperationOverride {
     /// `vc·fn`.
     #[must_use]
     pub fn apply(&self, base: CuttingData, nose_radius: Option<f64>) -> CuttingData {
-        if !self.enabled || !is_overridable(self.kind) {
+        if !self.enabled {
             return base;
         }
         let mut c = base;
@@ -231,9 +211,17 @@ pub fn data_findings(
     let mut out = Vec::new();
     let turning = matches!(
         o.kind,
-        OperationKind::Facing | OperationKind::RoughTurning | OperationKind::FinishTurning
+        OperationKind::Facing
+            | OperationKind::RoughTurning
+            | OperationKind::FinishTurning
+            | OperationKind::RoughBoring
+            | OperationKind::FinishBoring
     );
-    if o.kind == OperationKind::FinishTurning && o.feed().is_some() {
+    if matches!(
+        o.kind,
+        OperationKind::FinishTurning | OperationKind::FinishBoring
+    ) && o.feed().is_some()
+    {
         if let Some(ra) = c.expected_ra_um.filter(|ra| *ra > ra_target_um + 1e-9) {
             out.push(Finding::quality(format!(
                 "{label}: feed {:.3} mm/rev gives Ra {ra:.2} µm, above the {ra_target_um:.2} µm \

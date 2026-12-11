@@ -459,3 +459,89 @@ fn overrides_round_trip_and_old_projects_load() {
     let p = Project::from_json(&j.to_project().to_json()).unwrap();
     assert_eq!(p.settings.overrides, j.settings.overrides);
 }
+
+// Reference: ISO 6983-1 for the words (G95 feed per revolution, F in mm/rev; G97 spindle
+// speed, S in rev/min) and ISO 3002-3 for the spindle speed of a drill, n = 1000·vc/(π·D).
+// A drilling override must reach the posted program and survive the readback.
+#[test]
+fn a_drilling_override_reaches_the_posted_program() {
+    use intuicam_cam::{OperationOverride, PlanOverrides};
+    use intuicam_tooling::ToolKind;
+
+    // the threaded sleeve (stepped bore) with the Paulimot set and its drills
+    let mut j = Job::new(Settings::default());
+    j.settings.tools = intuicam_tooling::ToolLibrary::paulimot_12mm_with_drills();
+    j.set_part("sleeve", intuicam_cam::samples::threaded_sleeve_mesh());
+    j.settings.dialect = Some(Dialect::LinuxCnc);
+    let (vc, fn_) = (31.0, 0.045);
+    j.settings.overrides = PlanOverrides {
+        operations: vec![OperationOverride {
+            kind: OperationKind::Drilling,
+            cutting_speed: Some(vc),
+            feed_per_rev: Some(fn_),
+            ..OperationOverride::default()
+        }],
+        ..PlanOverrides::default()
+    };
+    let report = j.readback().unwrap().clone();
+    assert!(report.findings.is_empty(), "{:?}", report.findings);
+    let plan = j.plan().unwrap().clone();
+    let drills: Vec<_> = plan
+        .operations
+        .iter()
+        .filter(|o| o.kind == OperationKind::Drilling)
+        .collect();
+    assert!(!drills.is_empty(), "the sleeve has a bore");
+    let text = j.program().unwrap().text.clone();
+    for op in drills {
+        assert!(op.edited);
+        let d = j
+            .settings
+            .tools
+            .tools
+            .iter()
+            .find_map(|t| match t.kind {
+                ToolKind::Drill { diameter, .. } if t.id == op.tool_id => Some(diameter),
+                _ => None,
+            })
+            .expect("drill");
+        let rpm = 1000.0 * vc / (std::f64::consts::PI * d);
+        let tool = format!("T{} M06", op.tool_number);
+        let block: Vec<&str> = text
+            .lines()
+            .skip_while(|l| !l.starts_with(&tool))
+            .skip(1)
+            .take_while(|l| !l.contains("M06"))
+            .collect();
+        // F is modal (ISO 6983-1): the feed in force at the block's first cutting move is
+        // the last F word written up to and including that move
+        let first_cut = text
+            .lines()
+            .skip_while(|l| !l.starts_with(&tool))
+            .position(|l| l.starts_with("G01"))
+            .map(|n| {
+                text.lines()
+                    .position(|l| l.starts_with(&tool))
+                    .expect("tool line")
+                    + n
+            })
+            .expect("a cutting move");
+        let feed = text
+            .lines()
+            .take(first_cut + 1)
+            .flat_map(|l| l.split_whitespace())
+            .filter_map(|w| w.strip_prefix('F').and_then(|n| n.parse::<f64>().ok()))
+            .last()
+            .expect("an F word");
+        assert!((feed - fn_).abs() < 1e-9, "F{feed} in force after {tool}");
+        let s_words: Vec<f64> = block
+            .iter()
+            .flat_map(|l| l.split_whitespace())
+            .filter_map(|w| w.strip_prefix('S').and_then(|n| n.parse().ok()))
+            .collect();
+        assert!(
+            s_words.iter().any(|s| (s - rpm).abs() <= 1.0),
+            "S{rpm:.0} expected in {block:?}"
+        );
+    }
+}

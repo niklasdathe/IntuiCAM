@@ -9,7 +9,6 @@ use egui::{Color32, RichText, Ui};
 use intuicam_analysis::edges::{cone_corner, EdgeAction};
 use intuicam_analysis::features::Side;
 use intuicam_analysis::{FeatureKind, LatheSetup, PartAnalysis};
-use intuicam_cam::overrides::is_overridable;
 use intuicam_cam::{FitRequest, OperationKind, OperationOverride, ThreadRequest};
 use intuicam_geom::lathe::Zr;
 use intuicam_post::{Dialect, PostOptions};
@@ -628,25 +627,19 @@ impl IntuiCamApp {
                 };
                 let kind = op.kind;
                 ui.label(RichText::new(kind.label()).strong());
-                if !is_overridable(kind) {
-                    ui.add_enabled(false, egui::Checkbox::new(&mut true, "Enabled"))
-                        .on_disabled_hover_text(
-                            "Overrides for drilling and boring are not supported yet",
-                        );
-                    return;
-                }
                 let tools = &self.job.settings.tools;
-                let fits_kind = |t: &intuicam_tooling::Tool| {
-                    !t.is_internal()
-                        && match kind {
-                            OperationKind::Facing
-                            | OperationKind::RoughTurning
-                            | OperationKind::FinishTurning => t.category() == "turning",
-                            OperationKind::Grooving => t.category() == "grooving",
-                            OperationKind::Threading => t.category() == "threading",
-                            OperationKind::PartingOff => t.category() == "parting",
-                            _ => false,
-                        }
+                let fits_kind = |t: &intuicam_tooling::Tool| match kind {
+                    OperationKind::Facing
+                    | OperationKind::RoughTurning
+                    | OperationKind::FinishTurning => !t.is_internal() && t.category() == "turning",
+                    OperationKind::Grooving => !t.is_internal() && t.category() == "grooving",
+                    OperationKind::Threading => !t.is_internal() && t.category() == "threading",
+                    OperationKind::PartingOff => t.category() == "parting",
+                    OperationKind::Drilling => t.category() == "drill",
+                    OperationKind::RoughBoring | OperationKind::FinishBoring => {
+                        t.category() == "boring"
+                    }
+                    OperationKind::RestBoring => false,
                 };
                 let current = self
                     .job
@@ -720,7 +713,12 @@ impl IntuiCamApp {
                             );
                         });
                     }
-                    if matches!(kind, OperationKind::Facing | OperationKind::RoughTurning) {
+                    if matches!(
+                        kind,
+                        OperationKind::Facing
+                            | OperationKind::RoughTurning
+                            | OperationKind::RoughBoring
+                    ) {
                         ui.horizontal(|ui| {
                             ui.label("ap");
                             opt_drag(
