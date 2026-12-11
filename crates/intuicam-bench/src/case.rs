@@ -240,7 +240,12 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
     mesh.transform(&motion);
 
     // 2. analysis
-    let mut settings = Settings::default();
+    // Pinned to the generic Fanuc machine, not the default (ModuLathe v2): the program
+    // check below looks for Fanuc's `M30`, while the LinuxCNC post ends with `M02`.
+    let mut settings = Settings {
+        machine: intuicam_tooling::MachineProfile::generic_fanuc(),
+        ..Settings::default()
+    };
     match ToolLibrary::builtin_by_id(&opts.tools) {
         Some(lib) => settings.tools = lib,
         None => {

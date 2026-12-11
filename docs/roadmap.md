@@ -162,8 +162,9 @@ In order; each item names its reference, as in the phase tables above.
    verification task, not just another tool catalogue entry. See the implementation
    plan and acceptance criteria below.
 4. **Machines**: the Haas drum turret's geometry from its STEP model (offline, the
-   model is not in the repository); the ModuLathe v2 chuck jaws from its FreeCAD
-   assembly; chucks as STEP models with realistic clamping and the shortest bar per
+   model is not in the repository); the ModuLathe v2 chuck body from the Machineryhouse C202 sheet
+   (done, with the jaw's step heights still an **unverified** placeholder to be replaced by
+   measured values); chucks as STEP models with realistic clamping and the shortest bar per
    chuck (step 4 of phase 1).
 5. **Threads** checked against ISO 261, ISO 965-1 and ISO 965-2 tolerance tables
    (task open: values from the owner's licensed copies, not committed).
@@ -328,5 +329,10 @@ Two real machines anchor the machine model until the user's own lathe is describ
 - **ModuLathe v2** (MIT): 125 mm chuck, MT5 spindle, 136 mm cross slide, a tool block
   holding one tool, changed by hand. Its README figures are checked against its own
   FreeCAD assembly (MT5 bore Ø44.40 against DIN 228-1's 44.399; 38 mm through hole).
+  The chuck is the Ø125 K11-type three-jaw chuck of Machineryhouse sheet C202 (H1 58,
+  H 84, bore 30, 3000 rpm, clamping 2.5-40 / 38-110), so the largest bar through the
+  spindle is Ø30. ModuLathe v2 is the default machine. Unverified: jaw step heights,
+  2000 rpm, feeds, the 400 mm Z stroke (at most 440 mm from the 600 mm rails and the
+  160 mm carriage).
 
 Open CASCADE is used only offline, as a reference, never in a shipped build.
