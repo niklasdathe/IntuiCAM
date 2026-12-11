@@ -206,6 +206,19 @@ In order; each item names its reference, as in the phase tables above.
    and complex inputs. A measured, methodical programme, not ad-hoc tuning; see
    backlog 8 below.
 
+9. **Closed-loop verified machining** (proposed): STEP in, plan, post, run the program
+   on the full ModuLathe v2 in the virtual LinuxCNC, record the servo-rate trajectory,
+   cut the part from it, check every collision against the full B-rep assembly (chuck,
+   toolpost, slides, tailstock), and compare the cut part with the B-rep and its PMI
+   tolerances, ending in one verdict that feeds the release gate. Plan in
+   [`docs/plans/closed-loop-verification.md`](plans/closed-loop-verification.md),
+   phases C0–C7 with a gate each: trace within LinuxCNC's canonical path and `G64 P`
+   (C0), twin poses equal to Vismach (C1), trace removal equal to the readback removal
+   and Pappus (C2), a sabotage corpus 100 % caught and Open CASCADE distances (C3), ISO
+   286-2 / ISO 14253-1 decisions on deliberate offsets (C4), CLI/bench/CI verdict (C5),
+   threads with backlog 5 (C6), the real machine with phase 5 (C7). About 15 sessions to
+   C5. Overlaps backlog 5 (C6) and backlog 8 (the loop is a main performance case).
+
 ### Backlog 3a — Stepped bores and internal rest machining
 
 **Observed failure and root cause.** In the web app with the extended Paulimot
