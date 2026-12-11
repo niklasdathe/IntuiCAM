@@ -227,7 +227,7 @@ pub fn needs_second_setup(profile: &TurnProfile, features: &[Feature]) -> Option
 /// the back in Op2, out of reach from Op2's front, so Op2 gets none: Op1 has machined it
 /// and the carried stock already holds it. Reversed as it was, its polyline ran from the
 /// hole bottom to the back face, and the section closed it with a chord from the front
-/// face to the hole bottom, a wedge of part Op2 then drilled and bored (issue #192).
+/// face to the hole bottom, a wedge of part Op2 then drilled and bored (issue #196).
 #[must_use]
 pub fn reverse_turn_profile(profile: &TurnProfile) -> TurnProfile {
     let l = profile.length;
@@ -789,7 +789,7 @@ mod tests {
     // (shoelace over `samples::collar_shaft_section`, not over the planner's profile) with
     // the Ø12 × 10 bore and its 118° point filled: 6·10 + ½·6·6/tan 59° mm². ISO 841 /
     // DIN 66217 for X ≥ 0. Op1 drills and bores that bore from its front; after the flip
-    // it opens at the back, out of reach from Setup 2's front. Issue #192: the flipped
+    // it opens at the back, out of reach from Setup 2's front. Issue #196: the flipped
     // bore closed the section with a chord from the front face to the hole bottom, and
     // Setup 2 drilled and bored that wedge of part, its boring contour running to X-64.4.
     #[test]
