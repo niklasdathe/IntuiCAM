@@ -9,6 +9,7 @@
 
 use intuicam_analysis::TurnProfile;
 use intuicam_geom::lathe::Zr;
+use intuicam_tooling::Tool;
 
 /// How closely sizes read from a model agree with what they stand for (mm).
 const MODEL_TOL: f64 = 1e-3;
@@ -75,6 +76,132 @@ pub fn wall_radius_at(inner: &[Zr], z: f64) -> Option<f64> {
             }
         })
         .reduce(f64::min)
+}
+
+/// Where a boring bar's envelope meets the bore wall.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BarConflict {
+    /// Tip (nose centre) position `z` at which it happens (mm).
+    pub z_tip: f64,
+    /// Position `z` of the contact along the bar (mm).
+    pub z_at: f64,
+    /// Radius of the bar's envelope there (mm).
+    pub bar_radius: f64,
+    /// Wall radius there (mm).
+    pub wall_radius: f64,
+}
+
+/// Largest radius of a bar part (`(z, r − r_tip)` polygon, as
+/// `intuicam_tooling::Tool::boring_bar_parts` returns it) at offset `dz` from the tip, as
+/// an absolute radius; `None` when `dz` is outside the part.
+fn part_radius_at(part: &[Zr], r_tip: f64, dz: f64) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    for i in 0..part.len() {
+        let (a, b) = (part[i], part[(i + 1) % part.len()]);
+        let (lo, hi) = (a.z.min(b.z), a.z.max(b.z));
+        if dz < lo - 1e-9 || dz > hi + 1e-9 {
+            continue;
+        }
+        let r = if (b.z - a.z).abs() < 1e-12 {
+            a.r.max(b.r)
+        } else {
+            a.r + (b.r - a.r) * (dz - a.z) / (b.z - a.z)
+        };
+        best = Some(best.map_or(r, |m| m.max(r)));
+    }
+    best.map(|r| r + r_tip)
+}
+
+/// First place where a bar's radial envelope `parts` (nose centre at radius `r_tip`,
+/// tip at `z_tip`; the polygons' `z` is measured from the tip) reaches beyond the bore
+/// wall `inner`: the envelope's radius, a piecewise linear function of `z`, is compared
+/// with the wall radius ([`wall_radius_at`], the narrower side at a shoulder) at every
+/// vertex of either, where the difference of the two has its extremes. `None` when the
+/// bar clears the wall, or lies outside the profile.
+#[must_use]
+pub fn bar_wall_conflict(
+    inner: &[Zr],
+    parts: &[Vec<Zr>],
+    r_tip: f64,
+    z_tip: f64,
+) -> Option<BarConflict> {
+    let mut worst: Option<(f64, BarConflict)> = None;
+    for part in parts.iter().filter(|p| p.len() >= 3) {
+        let (zmin, zmax) = part
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |m, p| {
+                (m.0.min(p.z), m.1.max(p.z))
+            });
+        let mut at: Vec<f64> = part.iter().map(|p| z_tip + p.z).collect();
+        at.extend(
+            inner
+                .iter()
+                .map(|q| q.z)
+                .filter(|&z| z > z_tip + zmin && z < z_tip + zmax),
+        );
+        for z in at {
+            let (Some(w), Some(bar)) = (
+                wall_radius_at(inner, z),
+                part_radius_at(part, r_tip, z - z_tip),
+            ) else {
+                continue;
+            };
+            let excess = bar - w;
+            if excess > 1e-9 && worst.is_none_or(|(e, _)| excess > e) {
+                worst = Some((
+                    excess,
+                    BarConflict {
+                        z_tip,
+                        z_at: z,
+                        bar_radius: bar,
+                        wall_radius: w,
+                    },
+                ));
+            }
+        }
+    }
+    worst.map(|(_, c)| c)
+}
+
+/// The first of `sections` (front to back) in which `bar`, finishing the wall with its
+/// nose centre a nose radius `nose_radius` inside it, would meet the wall of `inner`,
+/// with the conflict. The tip is tried along the section (0.5 mm steps, both ends
+/// 1 µm inside) down to `z_floor`; the bar's envelope is
+/// `intuicam_tooling::Tool::boring_bar_parts`, so a bar or head that stands out beyond
+/// the tip (the head's far corner is `hypot(x, h/2)`, not `x`) is caught where a
+/// narrower section or neck cannot take it. A tool without a known body has no
+/// envelope and is not rejected here: its limit is the library's minimum bore.
+#[must_use]
+pub fn bar_section_conflict(
+    bar: &Tool,
+    nose_radius: f64,
+    inner: &[Zr],
+    sections: &[BoreSection],
+    z_floor: f64,
+) -> Option<(BoreSection, BarConflict)> {
+    for s in sections {
+        let r_tip = s.radius - nose_radius;
+        let parts = bar.boring_bar_parts(r_tip);
+        if parts.is_empty() {
+            continue;
+        }
+        let z_back = s.z_back.max(z_floor) + 1e-6;
+        let z_front = s.z_front - 1e-6;
+        if z_back > z_front {
+            continue;
+        }
+        let mut z = z_front;
+        loop {
+            if let Some(c) = bar_wall_conflict(inner, &parts, r_tip, z) {
+                return Some((*s, c));
+            }
+            if z <= z_back {
+                break;
+            }
+            z = (z - 0.5).max(z_back);
+        }
+    }
+    None
 }
 
 /// Deepest tip `z` (≤ 0) a drill of `diameter` and `point_angle_deg` reaches along the
