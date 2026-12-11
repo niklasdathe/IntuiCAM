@@ -5,7 +5,7 @@
 //! intuicam plan part.step --machine bench-linuxcnc --ra 0.8 -o part.ngc --tool-table tool.tbl
 //! intuicam plan part.step --thread M20x1.5 -o part.nc
 //! intuicam plan part.step --fit "Ø20 h6" --fit "Ø12 H7" -o part.nc
-//! intuicam plan part.step --edge-break 0.3 --chamfer z0:d20:0.5 -o part.nc
+//! intuicam plan part.step --edge-break 0.3 --chamfer z0:d20:0.5 --round z-30:d30:1 -o part.nc
 //! intuicam materials | machines | tools
 //! intuicam machine-model --machine modulathe-v2 --step out.step --stl-dir stl/
 //! ```
@@ -156,6 +156,11 @@ struct PlanArgs {
     /// Ø20 (repeat for more edges).
     #[arg(long = "chamfer", value_name = "z<Z>:d<D>:<SIZE>")]
     chamfers: Vec<String>,
+    /// Round over one edge with a radius tangent to both faces, given by its place in
+    /// setup coordinates and its radius: `z<Z>:d<DIAMETER>:<RADIUS>`, e.g. `z0:d20:0.5`
+    /// for R0.5 on the front edge of Ø20 (ISO 129-1 radius; repeat for more edges).
+    #[arg(long = "round", value_name = "z<Z>:d<D>:<RADIUS>")]
+    rounds: Vec<String>,
     /// LinuxCNC: write each thread as one G76 cycle instead of its G33 passes.
     #[arg(long)]
     g76: bool,
@@ -203,6 +208,18 @@ struct PlanArgs {
 
 /// `z<Z>:d<DIAMETER>:<SIZE>` (mm): a chamfer of `SIZE` × 45° on the edge at `Z`, `Ø D`.
 fn parse_chamfer(text: &str) -> Option<intuicam_project::ChamferRequest> {
+    let (corner, size) = parse_edge(text)?;
+    Some(intuicam_project::ChamferRequest { corner, size })
+}
+
+/// `z<Z>:d<DIAMETER>:<RADIUS>` (mm): a roundover of `RADIUS` on the edge at `Z`, `Ø D`.
+fn parse_round(text: &str) -> Option<intuicam_project::RoundRequest> {
+    let (corner, radius) = parse_edge(text)?;
+    Some(intuicam_project::RoundRequest { corner, radius })
+}
+
+/// `z<Z>:d<DIAMETER>:<SIZE>` (mm): an edge and a positive size.
+fn parse_edge(text: &str) -> Option<(intuicam_geom::lathe::Zr, f64)> {
     let mut parts = text.split(':');
     let z: f64 = parts
         .next()?
@@ -223,10 +240,7 @@ fn parse_chamfer(text: &str) -> Option<intuicam_project::ChamferRequest> {
         && d > 0.0
         && size.is_finite()
         && size > 0.0;
-    ok.then(|| intuicam_project::ChamferRequest {
-        corner: intuicam_geom::lathe::Zr::new(z, d / 2.0),
-        size,
-    })
+    ok.then(|| (intuicam_geom::lathe::Zr::new(z, d / 2.0), size))
 }
 
 fn main() -> ExitCode {
@@ -579,6 +593,11 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
     for c in &a.chamfers {
         s.edges.chamfers.push(parse_chamfer(c).ok_or_else(|| {
             format!("--chamfer: {c:?} is not z<Z>:d<DIAMETER>:<SIZE>, such as z0:d20:0.5")
+        })?);
+    }
+    for c in &a.rounds {
+        s.edges.rounds.push(parse_round(c).ok_or_else(|| {
+            format!("--round: {c:?} is not z<Z>:d<DIAMETER>:<RADIUS>, such as z0:d20:0.5")
         })?);
     }
     for f in &a.fits {
@@ -943,5 +962,14 @@ mod tests {
         ] {
             assert!(parse_chamfer(bad).is_none(), "{bad}");
         }
+    }
+
+    // Reference: as above; R1 on the Ø30 collar's front edge.
+    #[test]
+    fn round_argument() {
+        let c = parse_round("z-30:d30:1").expect("valid");
+        assert_eq!((c.corner.z, c.corner.r, c.radius), (-30.0, 15.0, 1.0));
+        assert!(parse_round("z0:d20:0").is_none());
+        assert!(parse_round("z0:d20").is_none());
     }
 }

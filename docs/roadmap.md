@@ -152,7 +152,10 @@ In order; each item names its reference, as in the phase tables above.
    (ISO 13715 `−0.1 / −0.3`, switchable), applied to the profile before planning
    (`intuicam-analysis::edges`). Verified by closed-form areas and Pappus volumes and
    on the collar shaft's drawing (including fit checks on chamfered and edge-broken
-   threaded cylinders).
+   threaded cylinders). Roundovers next to chamfers: an edge or a conical face also
+   offers a radius `R` (ISO 129-1 notation; ISO 13715 counts a dimensioned radius as
+   a defined edge), an arc tangent to both faces, in the app, the CLI (`--round`)
+   and the project file; the finishing pass cuts it as one `G02`/`G03` of `R + rε`.
 3. ~~Drills with their holders~~ (Paulimot drills in an MK2 chuck, ER collet holder
    in the tool post and turret): done. `DrillHolder`, `MorseTaper` (DIN 228-1),
    `ErColletSize` (ISO 15488), `AdapterKind`, and `StationMountKind` in
