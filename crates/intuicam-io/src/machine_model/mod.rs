@@ -406,18 +406,14 @@ pub fn modulathe_v2(grip_radius: f64) -> Result<MachineModel, ModelError> {
     })
 }
 
-/// The ModuLathe v2 start pose: [`MachineProfile::modulathe_v2`]'s `tool_change_position`
-/// (tool tip `(z, r)` = ([`MachineProfile::MODULATHE_START_Z`],
+/// The ModuLathe v2 start pose in the part frame (z = 0 on the jaws' front face): tool tip `(z, r)` = ([`MachineProfile::MODULATHE_START_Z`],
 /// [`MachineProfile::MODULATHE_START_X`]); **unverified**, see there), the tool block clear
 /// of the chuck and jaws.
 #[must_use]
 pub fn modulathe_start_pose() -> MachinePose {
-    let tc = MachineProfile::modulathe_v2()
-        .tool_change_position
-        .expect("the ModuLathe v2 profile has a tool-change position");
     MachinePose {
-        x: tc.r,
-        z: tc.z,
+        x: MachineProfile::MODULATHE_START_X,
+        z: MachineProfile::MODULATHE_START_Z,
         ..MachinePose::default()
     }
 }

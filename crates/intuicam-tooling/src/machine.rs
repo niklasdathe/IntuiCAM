@@ -587,7 +587,10 @@ impl MachineProfile {
             },
             // C202 sheet: maximum speed 3000 rpm (above the 2000 rpm spindle figure)
             chuck_max_rpm: Some(3000.0),
-            tool_change_position: Some(Zr::new(Self::MODULATHE_START_Z, Self::MODULATHE_START_X)),
+            // `tool_change_position` is in machine coordinates (LinuxCNC
+            // `[EMCIO] TOOL_CHANGE_POSITION`), which depend on the owner's home switches:
+            // not known. The start pose in the part frame is `MODULATHE_START_Z/_X`.
+            tool_change_position: None,
             turret_envelope: None,
             spindle_envelope: None,
             dynamics: None,

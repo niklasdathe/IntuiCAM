@@ -64,7 +64,7 @@ struct MachineModelArgs {
     grip_radius: f64,
     /// Slide pose of the exported model: `zero` (tool-tip reference at X = 0, Z = 0),
     /// `model` (as the upstream assembly leaves it, with the tool block inside the chuck)
-    /// or `start` (the profile's tool-change position, tool block clear of the chuck).
+    /// or `start` (the ModuLathe start pose, tool block clear of the chuck).
     #[arg(long, default_value = "start")]
     pose: String,
     /// Write the complete ModuLathe v2 (every part of the upstream assembly) instead of the

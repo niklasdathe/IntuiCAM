@@ -563,7 +563,10 @@ fn start_pose_clears_chuck_and_jaws_over_the_gripping_range() {
     use intuicam_io::machine_model::{assembly_for, modulathe_start_pose};
     let start = modulathe_start_pose();
     let p = MachineProfile::modulathe_v2();
-    assert_eq!(start.x, p.tool_change_position.unwrap().r);
+    assert_eq!(start.x, MachineProfile::MODULATHE_START_X);
+    // the start pose is in the part frame, not machine coordinates: no tool-change
+    // position on the profile (the owner's LinuxCNC home is not known)
+    assert!(p.tool_change_position.is_none());
     // the assembly's cross slide top face is 80 mm from the axis
     let (_, lo, hi) = occt_part("TopPlate");
     let _ = hi;
