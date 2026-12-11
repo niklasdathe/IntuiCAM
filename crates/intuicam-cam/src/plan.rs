@@ -916,6 +916,10 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 } => point_angle_deg,
                 _ => 0.0,
             };
+            // Point angle: DIN 1414-1:2006-11 §6.11.2 gives 118° with a tolerance of ±3°
+            // (value from the owner's copy, not committed). Equal nominal angles therefore
+            // do not prove that the smaller drill's real angle is ≤ the larger's; this
+            // check compares nominal values only.
             let mut larger_first = true;
             if let (Some((et, ..)), Some((tt, _))) = (enlarging, through) {
                 if angle_of(tt) > angle_of(et) + 1e-9 {
@@ -1211,14 +1215,50 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     }
 
     // 4. rough boring, planned mirrored like external turning
-    let bars: Vec<&Turning<'_>> = bore_from
-        .map(|r| {
-            internal
-                .iter()
-                .filter(|b| b.min_bore <= 2.0 * r + 1e-9)
-                .collect()
-        })
-        .unwrap_or_default();
+    // a bar must pass the library's minimum bore (a hard limit) and, with its measured
+    // envelope, clear the wall of every section it has to bore
+    let mut bars: Vec<&Turning<'_>> = Vec::new();
+    if let Some(r0) = bore_from {
+        let to_bore: Vec<_> = bore_sections(req.profile)
+            .into_iter()
+            .filter(|s| s.radius > r0 + MODEL_TOL)
+            .collect();
+        let z_floor = bore_z_limit.unwrap_or(f64::NEG_INFINITY);
+        let mut rejected = Vec::new();
+        for b in internal.iter().filter(|b| b.min_bore <= 2.0 * r0 + 1e-9) {
+            match crate::bore::bar_section_conflict(
+                b.tool,
+                b.geometry.nose_radius,
+                &req.profile.inner,
+                &to_bore,
+                z_floor,
+            ) {
+                // a body derived from the ISO 5608 code alone is unverified (conservative
+                // and often wider than the real head): only the library's minimum bore
+                // applies to it
+                Some(_) if b.tool.body().is_none_or(|x| x.plan.is_empty()) => bars.push(b),
+                Some((s, c)) => rejected.push(format!(
+                    "{}: the bar's envelope reaches r {:.3} at z {:.2} (tip at z {:.2}), beyond                      the wall r {:.3} of the Ø{:.3} section (z {:.2} … {:.2}); not used for boring",
+                    b.tool.name,
+                    c.bar_radius,
+                    c.z_at,
+                    c.z_tip,
+                    c.wall_radius,
+                    s.diameter(),
+                    s.z_back,
+                    s.z_front
+                )),
+                None => bars.push(b),
+            }
+        }
+        for m in rejected {
+            warnings.push(if bars.is_empty() {
+                Finding::incomplete(m)
+            } else {
+                Finding::info(m)
+            });
+        }
+    }
     let bar_pair = bore_from.and_then(|r0| {
         let owned: Vec<Turning<'_>> = bars
             .iter()

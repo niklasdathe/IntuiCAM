@@ -24,7 +24,10 @@ pub mod stepnc;
 pub mod thread;
 pub mod workpiece;
 
-pub use bore::{bore_sections, drill_point_height, drill_reach_z, BoreSection};
+pub use bore::{
+    bar_section_conflict, bar_wall_conflict, bore_sections, drill_point_height, drill_reach_z,
+    BarConflict, BoreSection,
+};
 pub use dimension::{
     apply_drilling_capability, drilled_bores, verify_dimensions, verify_plan_dimensions, Decision,
     DimensionCheck, DimensionKind, DimensionOptions, DimensionalReport, DrilledBore,
