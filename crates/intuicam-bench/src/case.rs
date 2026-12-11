@@ -88,11 +88,13 @@ pub struct CaseRun {
     pub analysis: Option<PartAnalysis>,
     /// The plan.
     pub plan: Option<Plan>,
+    /// The posted programs read back, one per dialect.
+    pub readbacks: Vec<crate::readback::DialectReadback>,
     /// The checks.
     pub report: CaseReport,
 }
 
-fn describe(p: &GeneratedPart) -> String {
+pub(crate) fn describe(p: &GeneratedPart) -> String {
     use intuicam_analysis::FeatureKind as K;
     let count = |k| p.features.iter().filter(|f| f.kind == k).count();
     let bore = match (p.inner.is_empty(), p.through_bore) {
@@ -100,8 +102,12 @@ fn describe(p: &GeneratedPart) -> String {
         (false, true) => format!(", through bore Ø{:.1}", 2.0 * p.inner[0].r),
         (false, false) => format!(", blind hole Ø{:.1}", 2.0 * p.inner[0].r),
     };
+    let thread = p
+        .thread
+        .as_ref()
+        .map_or(String::new(), |t| format!(", thread {}", t.designation()));
     format!(
-        "Ø{:.1} × {:.1}: {} diameters, {} grooves, {} tapers, {} chamfers, {} fillets{bore}",
+        "Ø{:.1} × {:.1}: {} diameters, {} grooves, {} tapers, {} chamfers, {} fillets{bore}{thread}",
         p.max_diameter,
         p.length,
         p.features
@@ -116,7 +122,7 @@ fn describe(p: &GeneratedPart) -> String {
 }
 
 /// A rigid motion drawn from `seed`: a rotation about a random axis and a shift.
-fn random_motion(seed: u64) -> DMat4 {
+pub(crate) fn random_motion(seed: u64) -> DMat4 {
     let mut rng = Rng::new(seed ^ 0x005E_ED0F_7117);
     let axis = loop {
         let v = DVec3::new(
@@ -170,6 +176,9 @@ pub fn leftover_bound(section: &[Zr], r: f64) -> f64 {
 #[allow(clippy::too_many_lines)]
 pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
     let part = generate(seed, &opts.generator);
+    if part.unmakeable.is_some() {
+        return crate::refusal::run(seed, opts, part);
+    }
     let tilted = opts.tilt && seed % 2 == 1;
     let mut report = CaseReport {
         seed,
@@ -184,6 +193,7 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
         step: None,
         analysis: None,
         plan: None,
+        readbacks: Vec::new(),
         report: report.clone(),
     };
     let finish = |mut run: CaseRun, report: CaseReport| {
@@ -240,7 +250,12 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
     mesh.transform(&motion);
 
     // 2. analysis
-    let mut settings = Settings::default();
+    // The bench is pinned to the generic Fanuc lathe, so that a change of the app's
+    // default machine does not move every case.
+    let mut settings = Settings {
+        machine: intuicam_tooling::MachineProfile::generic_fanuc(),
+        ..Settings::default()
+    };
     match ToolLibrary::builtin_by_id(&opts.tools) {
         Some(lib) => settings.tools = lib,
         None => {
@@ -254,6 +269,8 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
         }
     }
     let mut job = Job::new(settings);
+    crate::threads::request(&part, &mut job);
+    let thread_requested = !job.settings.threads.is_empty();
     job.set_part(name.clone(), mesh);
     let analysis = match job.analysis() {
         Ok(a) => a.clone(),
@@ -458,8 +475,10 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
     match job.program() {
         Ok(p) => checks.push(CheckResult::outcome(
             "program",
-            "ISO 6983-1 program structure",
-            p.text.lines().any(|l| l.trim_start().starts_with("M30")),
+            "ISO 6983-1 program structure: ends with M02 or M30",
+            p.text
+                .lines()
+                .any(|l| matches!(l.trim_start().get(..3), Some("M30" | "M02"))),
             format!("{} lines", p.text.lines().count()),
         )),
         Err(e) => checks.push(CheckResult::outcome(
@@ -468,6 +487,19 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
             false,
             e.to_string(),
         )),
+    }
+    if let Some(c) = crate::threads::check(&mut job, thread_requested, part.thread.as_ref()) {
+        report.checks.push(c);
+    }
+    // 5. the program in both dialects, read back
+    let notes: Vec<String> = run
+        .analysis
+        .as_ref()
+        .map(|a| a.warnings.clone())
+        .unwrap_or_default();
+    run.readbacks = crate::readback::read_back_both(&plan, &job.settings, &notes);
+    for r in &run.readbacks {
+        report.checks.extend(r.checks());
     }
     run.plan = Some(plan);
     finish(run, report)
