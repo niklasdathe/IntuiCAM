@@ -134,3 +134,19 @@ up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_ph
   copy are not committed.
 - **Note:** the tips are given for solid carbide drills; they are applied here to DIN 1897
   HSS twist drills.
+
+## `step/occt_section.py`, `step/*_section_occt.json`, `step/fillet_head_occt.step`, `step/write_fillet.py`
+
+- **What:** independent Open CASCADE meridian sections for `intuicam_geom::exact::exact_section`.
+  `collar_shaft_section_occt.json` (12 line edges) and `fillet_head_section_occt.json`
+  (3 lines and the R2 torus arc as a `circle`) hold every edge of the STEP solid cut by a
+  half-plane through its axis, as `(z, r)` endpoints plus centre and radius for circles; the axis
+  is recorded in each file (origin 0, direction +z). `fillet_head_occt.step` is a Ø20 x 20 mm
+  cylinder with a convex R2 front fillet (Ø16 flat face at z = 0), built with
+  `BRepPrimAPI_MakeRevol` by `write_fillet.py` and written with `STEPControl_Writer` (AP214).
+- **Source:** Open CASCADE 8.0 through `cadquery-ocp` 8.0.1.1 (PyPI), with the two scripts
+  written for IntuiCAM: `python occt_section.py <name>.step <name>_section_occt.json` on
+  `collar_shaft_fits_occt.step` and `fillet_head_occt.step`; the section uses `BRepAlgoAPI_Section`
+  with a bounded half-plane face turned 0.37 rad off the seam lines.
+- **Licence:** Open CASCADE is LGPL-2.1 with an exception; these files are its *output* for our
+  input (MIT OR Apache-2.0). No Open CASCADE code is used by IntuiCAM; offline reference only.

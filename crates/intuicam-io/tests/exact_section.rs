@@ -387,3 +387,114 @@ fn flat_parallel_to_the_axis_is_not_of_revolution() {
     assert!(sec.pieces.is_empty());
     assert_eq!(sec.not_of_revolution, vec![7]);
 }
+
+/// One OCC section edge: kind, endpoints, and for circles centre and radius.
+struct OcctEdge {
+    circle: bool,
+    a: Zr,
+    b: Zr,
+    centre: Zr,
+    radius: f64,
+}
+
+fn zr_of(v: &serde_json::Value) -> Zr {
+    Zr::new(v[0].as_f64().unwrap(), v[1].as_f64().unwrap())
+}
+
+fn occt_edges(json: &str) -> Vec<OcctEdge> {
+    let j: serde_json::Value = serde_json::from_str(json).expect("json");
+    // the recorded frame is the one `Z_AXIS` names: origin 0, direction +z
+    assert_eq!(j["axis"]["origin"], serde_json::json!([0.0, 0.0, 0.0]));
+    assert_eq!(j["axis"]["direction"], serde_json::json!([0.0, 0.0, 1.0]));
+    j["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            let circle = e["kind"] == "circle";
+            OcctEdge {
+                circle,
+                a: zr_of(&e["a"]),
+                b: zr_of(&e["b"]),
+                centre: if circle {
+                    zr_of(&e["centre"])
+                } else {
+                    Zr::new(0.0, 0.0)
+                },
+                radius: e.get("radius").and_then(|r| r.as_f64()).unwrap_or(0.0),
+            }
+        })
+        .collect()
+}
+
+fn near(p: Zr, q: Zr) -> bool {
+    (p.z - q.z).abs() < 1e-6 && (p.r - q.r).abs() < 1e-6
+}
+
+fn occt_matches(e: &OcctEdge, s: &SectionShape) -> bool {
+    let (a, b) = ends(s);
+    let ends_ok = (near(a, e.a) && near(b, e.b)) || (near(a, e.b) && near(b, e.a));
+    match *s {
+        SectionShape::Line { .. } => !e.circle && ends_ok,
+        SectionShape::Arc { centre, radius, .. } => {
+            e.circle && ends_ok && near(centre, e.centre) && (radius - e.radius).abs() < 1e-6
+        }
+    }
+}
+
+/// Every Open CASCADE section edge has exactly one matching piece and vice versa. Edges and
+/// pieces lying on the axis (r = 0 at both ends) would be excluded from both sides; none of
+/// the recorded files has one (the drill cone ends at the axis in a point only).
+fn check_against_occt(step: &str, json: &str) {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/step");
+    let text = std::fs::read_to_string(root.join(step)).expect("step");
+    let json = std::fs::read_to_string(root.join(json)).expect("json");
+    let sec = exact_section(&read_faces(&text), Z_AXIS);
+    assert!(
+        sec.not_of_revolution.is_empty(),
+        "{:?}",
+        sec.not_of_revolution
+    );
+    let off_axis = |a: Zr, b: Zr| a.r.abs() > 1e-9 || b.r.abs() > 1e-9;
+    let edges: Vec<OcctEdge> = occt_edges(&json)
+        .into_iter()
+        .filter(|e| off_axis(e.a, e.b))
+        .collect();
+    let pieces: Vec<&SectionShape> = sec
+        .pieces
+        .iter()
+        .map(|p| &p.shape)
+        .filter(|s| {
+            let (a, b) = ends(s);
+            off_axis(a, b)
+        })
+        .collect();
+    assert_eq!(edges.len(), pieces.len(), "{pieces:?}");
+    for (i, e) in edges.iter().enumerate() {
+        let n = pieces.iter().filter(|s| occt_matches(e, s)).count();
+        assert_eq!(n, 1, "OCC edge {i}: {:?} -> {:?}", e.a, e.b);
+    }
+    for s in &pieces {
+        let n = edges.iter().filter(|e| occt_matches(e, s)).count();
+        assert_eq!(n, 1, "piece {s:?}");
+    }
+}
+
+// Reference: Open CASCADE 8.0 (cadquery-ocp 8.0.1.1) `BRepAlgoAPI_Section` of the STEP solid
+// with a half-plane through its axis, recorded by tests/reference/step/occt_section.py in
+// tests/reference/step/collar_shaft_section_occt.json (12 lines).
+#[test]
+fn collar_shaft_section_matches_open_cascade() {
+    check_against_occt(
+        "collar_shaft_fits_occt.step",
+        "collar_shaft_section_occt.json",
+    );
+}
+
+// Reference: as above, on an Open CASCADE-built fillet part (write_fillet.py): the torus arc
+// R2 about (z, r) = (-2, 8) is a `circle` edge, the rest lines;
+// tests/reference/step/fillet_head_section_occt.json.
+#[test]
+fn fillet_head_section_matches_open_cascade() {
+    check_against_occt("fillet_head_occt.step", "fillet_head_section_occt.json");
+}
