@@ -9,11 +9,16 @@
 
 pub mod case;
 pub mod check;
+pub mod corpus;
 pub mod generate;
+pub mod readback;
+pub mod refusal;
 pub mod report;
 pub mod rng;
 pub mod robust;
 pub mod svg;
+pub mod threads;
+pub mod unmakeable;
 
 pub use case::{run_case, CaseOptions, CaseReport, CaseRun};
 pub use check::{CheckResult, Status};
