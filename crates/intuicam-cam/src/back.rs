@@ -642,6 +642,7 @@ pub fn apply(
         path,
         outline,
         holder: tool.holder_parts(),
+        edited: false,
         nose_radius: g.nose_radius,
         reason: format!(
             "left-hand tool (feed towards the tailstock, ISO 5608 hand L) for {} mm² of \
