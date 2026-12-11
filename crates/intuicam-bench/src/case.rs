@@ -457,6 +457,19 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
     } else {
         (v.leftover_area, v.leftover_depth)
     };
+    // A blade shorter than the bar's radius parts partway and the plan says so (an
+    // incomplete finding, `Plan::partial_parting`): the web lies in the bar's remnant, so
+    // the leftover check does not see it. Stated here as a skipped check, not a pass.
+    if let Some(pp) = &plan.partial_parting {
+        checks.push(CheckResult::skipped(
+            "parting",
+            "the plan's own PARTIAL PARTING finding",
+            format!(
+                "blade {} reaches {:.1} mm of {:.1} mm: a web of D{:.1} is left to cut off by hand, as the plan says",
+                pp.tool_id, pp.reach, pp.needed, pp.web_diameter
+            ),
+        ));
+    }
     let mut left = CheckResult::measured(
         "leftover",
         "closed-form corner area r²(cot(β/2) − (π − β)/2) of the largest nose radius in each concave corner",

@@ -545,3 +545,37 @@ fn a_drilling_override_reaches_the_posted_program() {
         );
     }
 }
+
+// Reference: none outside (a setting of this program); regression. The setting is on by
+// default, old project files without it load with it on, it is part of the plan's cache
+// key, and the posted program carries the ISO 6983-1 comment at the cut (the sample's
+// Ø32 bar is deeper than the Paulimot blade's 9.5 mm reach).
+#[test]
+fn partial_parting_is_a_setting_that_replans_and_reaches_the_program() {
+    assert!(Settings::default().partial_parting);
+    let old = Project::from_json(r#"{"format":1}"#).unwrap();
+    assert!(old.settings.partial_parting);
+
+    let mut j = job();
+    let p = j.plan().unwrap().clone();
+    let pp = p.partial_parting.as_ref().expect("partial");
+    let text = j.program().unwrap().text.clone();
+    let want = format!(
+        "PARTIAL PARTING - WEB D{:.1} REMAINS AT Z{:.2} - CUT OFF BY HAND",
+        pp.web_diameter, pp.cut_z
+    );
+    assert!(text.contains(&want.to_uppercase()), "{text}");
+    assert!(
+        text.contains("INCOMPLETE: PARTIAL PARTING: TOOL"),
+        "header: {text}"
+    );
+
+    j.settings.partial_parting = false;
+    let p = j.plan().unwrap().clone();
+    assert!(p.partial_parting.is_none());
+    assert!(!p
+        .operations
+        .iter()
+        .any(|o| o.kind == OperationKind::PartingOff));
+    assert!(!j.program().unwrap().text.contains("PARTIAL PARTING -"));
+}
