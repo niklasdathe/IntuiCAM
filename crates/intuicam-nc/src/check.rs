@@ -95,6 +95,7 @@ pub fn check(
         holder: &'a [Vec<Zr>],
         max_feed: f64,
         leads: Vec<f64>,
+        nose: f64,
     }
     let planned = |n: u32| -> Option<Planned<'_>> {
         let ops: Vec<_> = plan
@@ -118,6 +119,7 @@ pub fn check(
             holder: &first.holder,
             max_feed,
             leads,
+            nose: first.nose_radius,
         })
     };
 
@@ -188,6 +190,13 @@ pub fn check(
             continue;
         };
         let from = to_ref(m.from);
+        // X is radial, positive away from the axis (ISO 841 / DIN 66217): past the
+        // axis by more than rε and the planner's overrun, the edge is on the far side
+        if to_ref(m.to).r < -(p.nose + intuicam_cam::AXIS_OVERRUN) {
+            say(Finding::critical(at(&format!(
+                "tool {n} crosses the spindle axis"
+            ))));
+        }
         if current
             .as_ref()
             .is_none_or(|(t, path)| *t != n || path.end().distance(from) > 1e-9)
@@ -369,6 +378,7 @@ fn reference(t: &ToolTableEntry) -> Option<impl Fn(Zr) -> Zr> {
     let r = t.nose_radius;
     let d = match t.orientation {
         0 | 9 => Zr::new(0.0, 0.0),
+        1 => Zr::new(-r, r),
         2 => Zr::new(r, r),
         3 => Zr::new(r, -r),
         _ => return None,

@@ -485,13 +485,82 @@ pub struct HolderSpec {
     pub length: Option<f64>,
 }
 
+/// A decoded ISO 5608 internal (boring bar) designation such as `S10K-SWUCR06`: a bar
+/// prefix (position 1 the bar type, position 2 the bar diameter, position 3 the length
+/// letter of Table 6) and, after the dash, the head as for an external holder
+/// (clamping, insert shape, style, clearance, hand, insert size).
+///
+/// The meaning of the three prefix positions is from ISO 5608:2012 §2.2 as commonly
+/// printed in manufacturer catalogues (Sandvik Coromant, Kennametal). The standard itself
+/// is paywalled, so the **bar type letter's** meaning (`S` steel, `A` steel with coolant
+/// supply, `E` carbide, ...) is **unverified** and kept as the letter; the diameter is
+/// taken as the plain round shank diameter `d`, and the length letter uses the same
+/// Table 6 as external holders ([`tool_length`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BarSpec {
+    /// The designation as given (normalised).
+    pub code: String,
+    /// Bar type letter (position 1), **unverified** meaning.
+    pub bar_type: char,
+    /// Bar (shank) diameter (mm), position 2.
+    pub diameter: f64,
+    /// Tool length `l1` (mm) from the letter of position 3; `None` for `X` or unknown.
+    pub length: Option<f64>,
+    /// The head part after the dash, decoded as an ISO 5608 holder (no shank size).
+    pub head: HolderSpec,
+}
+
+impl BarSpec {
+    /// Decodes a boring bar designation such as `S10K-SWUCR06`.
+    ///
+    /// # Errors
+    ///
+    /// [`IsoError::Invalid`] without the dash and a prefix of a letter, a diameter and a
+    /// length letter, or for an unknown head.
+    pub fn parse(code: &str) -> Result<Self, IsoError> {
+        let norm: String = code
+            .trim()
+            .to_ascii_uppercase()
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        let (prefix, tail) = norm
+            .split_once('-')
+            .ok_or_else(|| invalid(code, "a boring bar code has a prefix and a dash"))?;
+        let c: Vec<char> = prefix.chars().collect();
+        if c.len() < 3 || !c[0].is_ascii_alphabetic() || !c[c.len() - 1].is_ascii_alphabetic() {
+            return Err(invalid(code, "expected a type letter, diameter and length"));
+        }
+        let digits: String = c[1..c.len() - 1].iter().collect();
+        let diameter: f64 = digits
+            .parse()
+            .map_err(|_| invalid(code, "the bar diameter is not a number"))?;
+        if diameter <= 0.0 {
+            return Err(invalid(code, "the bar diameter must be positive"));
+        }
+        Ok(Self {
+            code: norm.clone(),
+            bar_type: c[0],
+            diameter,
+            length: tool_length(c[c.len() - 1]),
+            head: HolderSpec::parse(tail)?,
+        })
+    }
+}
+
 impl HolderSpec {
-    /// Decodes an ISO 5608 designation such as `PCLNR 2525M12` or `SVJBR2020K16`.
+    /// Decodes an ISO 5608 designation such as `PCLNR 2525M12` or `SVJBR2020K16`. A boring
+    /// bar designation (`S10K-SWUCR06`, see [`BarSpec`]) decodes to its head.
     ///
     /// # Errors
     ///
     /// [`IsoError::Invalid`] for unknown letters.
     pub fn parse(code: &str) -> Result<Self, IsoError> {
+        // `-` also stands for the length position (`SSSCR1215-09`): only a bar prefix
+        // (letter, diameter, length letter) before it makes a boring bar
+        if let Ok(bar) = BarSpec::parse(code) {
+            return Ok(bar.head);
+        }
         let norm = code.trim().to_ascii_uppercase();
         let c: Vec<char> = norm.chars().filter(|c| !c.is_whitespace()).collect();
         if c.len() < 5 {
@@ -804,5 +873,25 @@ mod tests {
     fn rejects_garbage() {
         assert!(InsertSpec::parse("XX").is_err());
         assert!(HolderSpec::parse("PZZZR").is_err());
+    }
+
+    // Reference: ISO 5608:2012 §2.2 internal designation as printed in manufacturer
+    // catalogues (Sandvik Coromant "S10K-SWUCR06": steel bar, Ø10, l1 125 mm by Table 6
+    // letter K; head SWUCR06 = screw clamp, W insert, style U κr 93°, right hand).
+    // The bar-type letter's meaning stays unverified.
+    #[test]
+    fn boring_bar_code_decodes() {
+        let b = BarSpec::parse("S10K-SWUCR06").unwrap();
+        assert_eq!((b.bar_type, b.diameter, b.length), ('S', 10.0, Some(125.0)));
+        assert_eq!(b.head.hand, Hand::Right);
+        assert!((b.head.entering_angle_deg - 93.0).abs() < 1e-12);
+        assert!(b.head.end_cutting && b.head.shank.is_none());
+        assert_eq!(HolderSpec::parse("S10K-SWUCR06").unwrap(), b.head);
+        let b = BarSpec::parse("S25T-SCLCL12").unwrap();
+        assert_eq!((b.diameter, b.length), (25.0, Some(300.0)));
+        assert_eq!(b.head.hand, Hand::Left);
+        assert!(BarSpec::parse("SWUCR1012J06").is_err());
+        assert!(BarSpec::parse("S1-SWUCR06").is_err());
+        assert!(BarSpec::parse("S10K-SWUCZ06").is_err());
     }
 }

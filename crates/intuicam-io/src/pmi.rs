@@ -11,28 +11,20 @@
 //! writers prefix it with `IT`. The nominal size is the `'nominal value'` measure of the
 //! `dimensional_characteristic_representation` of the same dimension.
 //!
+//! Linkage to faces follows the same recommended practice (semantic PMI linkage): the
+//! `dimensional_size.applies_to` is a `shape_aspect` (or a subtype such as
+//! `all_around_shape_aspect` or `composite_shape_aspect`), and a
+//! `geometric_item_specific_usage` with that aspect as `definition` names the
+//! `advanced_face`s as `identified_item`. A composite aspect reaches its members through
+//! `shape_aspect_relationship` (relating = the composite).
+//!
 //! Explicit limits (`tolerance_value`) on the same dimension are returned alongside, so a
 //! caller can compare them with ISO 286.
 
-use serde::{Deserialize, Serialize};
 use solidcore_step::p21::{Entity, Exchange, Param};
 use solidcore_step::units::{unit_factor, UnitKind};
 
-/// A size with an ISO 286 class in a STEP file.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ToleranceCallout {
-    /// The size's name in the file (`diameter`, `radius`, …).
-    pub size: String,
-    /// Nominal size (mm).
-    pub nominal: f64,
-    /// Fundamental deviation letter, upper case for holes, lower case for shafts
-    /// (`H`, `h`, `js`).
-    pub letter: String,
-    /// Standard tolerance grade (IT number).
-    pub grade: u8,
-    /// Lower and upper limit deviations (mm) the file also gives, if any.
-    pub limits: Option<(f64, f64)>,
-}
+pub use intuicam_geom::exact::ToleranceCallout;
 
 /// The ISO 286 classes on the sizes of an exchange structure, in file order. Classes
 /// whose size, letter or grade cannot be read are left out.
@@ -87,6 +79,8 @@ pub fn tolerance_callouts(ex: &Exchange) -> Vec<ToleranceCallout> {
             letter,
             grade,
             limits: explicit_limits(ex, dim),
+            faces: attached_faces(ex, dim),
+            face_indices: Vec::new(),
         });
     }
     out
@@ -160,4 +154,137 @@ fn explicit_limits(ex: &Exchange, dim: u64) -> Option<(f64, f64)> {
         let bound = |i: usize| measure(ex, ex.get(t.get(i)?.as_ref_id()?)?);
         Some((bound(0)?, bound(1)?))
     })
+}
+
+/// STEP ids of the `ADVANCED_FACE`s dimension `dim` applies to, in file order: those that
+/// `geometric_item_specific_usage` attaches to its `applies_to` shape aspect or, for a
+/// composite aspect, to its members.
+fn attached_faces(ex: &Exchange, dim: u64) -> Vec<u64> {
+    let Some(aspect) = ex
+        .get(dim)
+        .and_then(|d| d.record("DIMENSIONAL_SIZE"))
+        .and_then(|d| d.first())
+        .and_then(Param::as_ref_id)
+    else {
+        return Vec::new();
+    };
+    let mut aspects = vec![aspect];
+    let mut i = 0;
+    while i < aspects.len() && aspects.len() < 64 {
+        let a = aspects[i];
+        i += 1;
+        for e in ex.entities.values() {
+            if let Some(r) = e.record("SHAPE_ASPECT_RELATIONSHIP") {
+                if r.get(2).and_then(Param::as_ref_id) == Some(a) {
+                    if let Some(m) = r.get(3).and_then(Param::as_ref_id) {
+                        if !aspects.contains(&m) {
+                            aspects.push(m);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut faces = Vec::new();
+    for e in ex.entities.values() {
+        let Some(g) = e.record("GEOMETRIC_ITEM_SPECIFIC_USAGE") else {
+            continue;
+        };
+        if !g
+            .get(2)
+            .and_then(Param::as_ref_id)
+            .is_some_and(|d| aspects.contains(&d))
+        {
+            continue;
+        }
+        let items: Vec<u64> = match g.get(4) {
+            Some(Param::List(l)) => l.iter().filter_map(Param::as_ref_id).collect(),
+            Some(p) => p.as_ref_id().into_iter().collect(),
+            None => Vec::new(),
+        };
+        for id in items {
+            if ex.get(id).is_some_and(|f| f.has("ADVANCED_FACE")) && !faces.contains(&id) {
+                faces.push(id);
+            }
+        }
+    }
+    faces
+}
+
+/// The positions of the `VERTEX_POINT`s on the boundary loops of `ADVANCED_FACE` `face`,
+/// in file units, and the radius of its `CYLINDRICAL_SURFACE` if it has one.
+#[must_use]
+pub fn face_vertices(ex: &Exchange, face: u64) -> (Vec<[f64; 3]>, Option<f64>) {
+    let mut pts: Vec<[f64; 3]> = Vec::new();
+    let Some(f) = ex.get(face).and_then(|f| f.record("ADVANCED_FACE")) else {
+        return (pts, None);
+    };
+    let radius = f
+        .get(2)
+        .and_then(Param::as_ref_id)
+        .and_then(|s| ex.get(s))
+        .and_then(|s| s.record("CYLINDRICAL_SURFACE"))
+        .and_then(|s| s.get(2))
+        .and_then(Param::as_f64);
+    let vertex = |v: u64| -> Option<[f64; 3]> {
+        let cp = ex
+            .get(v)?
+            .record("VERTEX_POINT")?
+            .get(1)?
+            .as_ref_id()
+            .and_then(|c| ex.get(c))?;
+        let c = cp.record("CARTESIAN_POINT")?.get(1)?.as_list()?;
+        Some([
+            c.first()?.as_f64()?,
+            c.get(1)?.as_f64()?,
+            c.get(2)?.as_f64()?,
+        ])
+    };
+    for b in f.get(1).and_then(Param::as_list).unwrap_or(&[]) {
+        let Some(l) = b
+            .as_ref_id()
+            .and_then(|b| ex.get(b))
+            .and_then(|b| {
+                b.record("FACE_BOUND")
+                    .or_else(|| b.record("FACE_OUTER_BOUND"))
+            })
+            .and_then(|b| b.get(1))
+            .and_then(Param::as_ref_id)
+            .and_then(|l| ex.get(l))
+        else {
+            continue;
+        };
+        if let Some(edges) = l
+            .record("EDGE_LOOP")
+            .and_then(|l| l.get(1))
+            .and_then(Param::as_list)
+        {
+            for oe in edges {
+                let Some(ec) = oe
+                    .as_ref_id()
+                    .and_then(|o| ex.get(o))
+                    .and_then(|o| o.record("ORIENTED_EDGE"))
+                    .and_then(|o| o.get(3))
+                    .and_then(Param::as_ref_id)
+                    .and_then(|e| ex.get(e))
+                    .and_then(|e| e.record("EDGE_CURVE"))
+                else {
+                    continue;
+                };
+                for k in [1, 2] {
+                    if let Some(p) = ec.get(k).and_then(Param::as_ref_id).and_then(vertex) {
+                        pts.push(p);
+                    }
+                }
+            }
+        } else if let Some(v) = l
+            .record("VERTEX_LOOP")
+            .and_then(|l| l.get(1))
+            .and_then(Param::as_ref_id)
+            .and_then(vertex)
+        {
+            pts.push(v);
+        }
+    }
+    (pts, radius)
 }

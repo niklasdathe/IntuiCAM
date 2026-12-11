@@ -45,6 +45,16 @@ pub struct GeneratorOptions {
     pub fillets: bool,
     /// Drill diameters a blind hole may have (mm): a blind hole is drilled to size.
     pub drills: Vec<f64>,
+    /// ISO 261 coarse metric threads with a DIN 76-1 undercut on an outer cylinder.
+    pub threads: bool,
+    /// Chance that a part that can carry a thread gets one (most parts stay plain).
+    pub thread_probability: f64,
+    /// Largest pitch a thread may have (mm): the largest the library's threading tools
+    /// cut (3.0 for generic-25mm, 1.5 for the Paulimot sets).
+    pub thread_max_pitch: f64,
+    /// Deliberately unmakeable parts: when not empty, every part is one of these kinds
+    /// (picked by seed), and the workflow is expected to refuse it.
+    pub unmakeable: Vec<crate::unmakeable::Unmakeable>,
 }
 
 impl Default for GeneratorOptions {
@@ -59,6 +69,10 @@ impl Default for GeneratorOptions {
             tapers: true,
             fillets: true,
             drills: vec![10.0, 14.0, 20.0],
+            threads: true,
+            thread_probability: 0.12,
+            thread_max_pitch: 3.0,
+            unmakeable: Vec::new(),
         }
     }
 }
@@ -104,6 +118,12 @@ pub struct GeneratedPart {
     pub volume: f64,
     /// Every feature, outer first, each front to back.
     pub features: Vec<TrueFeature>,
+    /// The thread on an outer cylinder, with its undercut among the features.
+    #[serde(default)]
+    pub thread: Option<crate::threads::TrueThread>,
+    /// Set for a part that cannot be made: why, and the workflow must refuse it.
+    #[serde(default)]
+    pub unmakeable: Option<crate::unmakeable::Unmakeable>,
 }
 
 impl GeneratedPart {
@@ -147,6 +167,8 @@ impl GeneratedPart {
             inner: flip(&self.inner),
             section,
             features,
+            // the thread no longer runs into its undercut when the part is turned round
+            thread: None,
             ..self.clone()
         })
     }
@@ -169,14 +191,14 @@ enum Transition {
     Fillet(f64),
 }
 
-struct Builder {
-    side: Side,
-    points: Vec<Zr>,
-    features: Vec<TrueFeature>,
+pub(crate) struct Builder {
+    pub(crate) side: Side,
+    pub(crate) points: Vec<Zr>,
+    pub(crate) features: Vec<TrueFeature>,
 }
 
 impl Builder {
-    fn new(side: Side, start: Zr) -> Self {
+    pub(crate) fn new(side: Side, start: Zr) -> Self {
         Self {
             side,
             points: vec![start],
@@ -184,12 +206,12 @@ impl Builder {
         }
     }
 
-    fn last(&self) -> Zr {
+    pub(crate) fn last(&self) -> Zr {
         self.points[self.points.len() - 1]
     }
 
     /// Adds points and records them as one feature.
-    fn add(&mut self, kind: FeatureKind, pts: &[Zr], size: f64) {
+    pub(crate) fn add(&mut self, kind: FeatureKind, pts: &[Zr], size: f64) {
         let a = self.last();
         let b = pts[pts.len() - 1];
         self.points.extend_from_slice(pts);
@@ -204,7 +226,7 @@ impl Builder {
         });
     }
 
-    fn to(&mut self, kind: FeatureKind, z: f64, r: f64) {
+    pub(crate) fn to(&mut self, kind: FeatureKind, z: f64, r: f64) {
         self.add(kind, &[Zr::new(z, r)], 0.0);
     }
 }
@@ -213,6 +235,9 @@ impl Builder {
 #[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn generate(seed: u64, opts: &GeneratorOptions) -> GeneratedPart {
+    if !opts.unmakeable.is_empty() {
+        return crate::unmakeable::generate(seed, opts);
+    }
     let mut rng = Rng::new(seed);
     let big_r = snap(rng.range(opts.diameter.0, opts.diameter.1), 0.5) / 2.0;
 
@@ -253,7 +278,7 @@ pub fn generate(seed: u64, opts: &GeneratorOptions) -> GeneratedPart {
     let n = radii.len();
 
     // transitions between cylinder i and i + 1
-    let transitions: Vec<Transition> = (0..n - 1)
+    let mut transitions: Vec<Transition> = (0..n - 1)
         .map(|i| {
             let dr = radii[i + 1] - radii[i];
             let mut choices = vec![Transition::Shoulder];
@@ -276,10 +301,34 @@ pub fn generate(seed: u64, opts: &GeneratorOptions) -> GeneratedPart {
     let target = snap(rng.range(0.8, 3.0) * 2.0 * big_r, 0.5).clamp(15.0, 150.0);
     let weights: Vec<f64> = (0..n).map(|_| rng.range(0.5, 1.5)).collect();
     let total_w: f64 = weights.iter().sum();
-    let lands: Vec<f64> = weights
+    let mut lands: Vec<f64> = weights
         .iter()
         .map(|w| snap((target * w / total_w).max(MIN_LAND), 0.5))
         .collect();
+
+    // a thread on one of the cylinders: drawn from its own stream so that the parts
+    // without one stay what they were
+    let thread = if opts.threads {
+        crate::threads::choose(
+            seed,
+            opts.thread_probability,
+            opts.thread_max_pitch,
+            &radii,
+            r_floor,
+        )
+    } else {
+        None
+    };
+    if let Some(c) = &thread {
+        radii[c.index] = c.diameter / 2.0;
+        // the thread's flanks and the tool's run-in need plain shoulders at both ends
+        transitions[c.index] = Transition::Shoulder;
+        if c.index > 0 {
+            transitions[c.index - 1] = Transition::Shoulder;
+        }
+        lands[c.index] = lands[c.index].max(snap(c.min_land(), 0.5));
+    }
+    let mut true_thread = None;
 
     // the front chamfer
     let r0 = radii[0];
@@ -306,7 +355,13 @@ pub fn generate(seed: u64, opts: &GeneratorOptions) -> GeneratedPart {
         // a groove when the cylinder is long enough and deep enough
         let groove_bottom_min = r_floor.max(0.6 * r);
         let usable = land - fillet;
-        if opts.grooves && usable >= 12.0 && r - groove_bottom_min >= 0.5 && rng.chance(0.5) {
+        let threaded = thread.as_ref().filter(|c| c.index == i);
+        if opts.grooves
+            && threaded.is_none()
+            && usable >= 12.0
+            && r - groove_bottom_min >= 0.5
+            && rng.chance(0.5)
+        {
             let w = snap(rng.range(3.0, 6.0_f64.min(usable - 6.0)), 0.1);
             let depth = snap(rng.range(0.5, (r - groove_bottom_min).min(2.0)), 0.1);
             let a = snap(rng.range(3.0, usable - w - 3.0), 0.5);
@@ -327,6 +382,35 @@ pub fn generate(seed: u64, opts: &GeneratorOptions) -> GeneratedPart {
             break;
         }
         let r_next = radii[i + 1];
+        if let Some(c) = threaded {
+            // the cylinder runs to the thread undercut, which opens into the shoulder
+            let (w, depth) = (c.undercut_width, c.undercut_depth());
+            let front = if i == 0 { 0.0 } else { z_start };
+            o.to(FeatureKind::Diameter, z_end + w, r);
+            // the feature recogniser takes the undercut together with the shoulder it
+            // opens into as one groove (an outward wall that runs up to the next
+            // cylinder), from the cylinder's diameter at the front to the next one at
+            // the back
+            o.add(
+                FeatureKind::Groove,
+                &[
+                    Zr::new(z_end + w, r - depth),
+                    Zr::new(z_end, r - depth),
+                    Zr::new(z_end, r_next),
+                ],
+                depth,
+            );
+            true_thread = Some(crate::threads::TrueThread {
+                diameter: c.diameter,
+                pitch: c.pitch,
+                z_front: front,
+                z_rim: z_end + w,
+                z_undercut_end: z_end,
+                undercut_diameter: 2.0 * (r - depth),
+                length: c.length,
+            });
+            continue;
+        }
         match transitions[i] {
             Transition::Shoulder => {
                 o.to(FeatureKind::Diameter, z_end, r);
@@ -410,6 +494,8 @@ pub fn generate(seed: u64, opts: &GeneratorOptions) -> GeneratedPart {
         section,
         volume,
         features,
+        thread: true_thread,
+        unmakeable: None,
     }
 }
 

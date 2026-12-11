@@ -672,8 +672,12 @@ fn workingstep_from_op(
     let feature_entity = match op.kind {
         OperationKind::Facing => "face",
         OperationKind::Drilling => "bore_hole",
-        OperationKind::RoughTurning | OperationKind::FinishTurning => "outer_diameter",
-        OperationKind::RoughBoring | OperationKind::FinishBoring => "inner_diameter",
+        OperationKind::RoughTurning | OperationKind::FinishTurning | OperationKind::BackTurning => {
+            "outer_diameter"
+        }
+        OperationKind::RoughBoring | OperationKind::FinishBoring | OperationKind::RestBoring => {
+            "inner_diameter"
+        }
         OperationKind::Grooving => "groove",
         OperationKind::Threading => "thread",
         OperationKind::PartingOff => "cut_off",
@@ -700,7 +704,7 @@ fn workingstep_from_op(
             let r_max = op.outline.iter().map(|p| p.r.abs()).fold(0.0, f64::max);
             (2.0 * r_max).max(2.0 * wp.front_bore_radius).max(1.0)
         }
-        OperationKind::RoughBoring | OperationKind::FinishBoring => {
+        OperationKind::RoughBoring | OperationKind::FinishBoring | OperationKind::RestBoring => {
             (2.0 * wp.front_bore_radius).max(2.0)
         }
         _ => (2.0 * wp.stock_radius).max(1.0),

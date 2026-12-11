@@ -18,12 +18,14 @@
 pub mod axis;
 pub mod detail;
 pub mod edges;
+pub mod exact;
 pub mod features;
 mod math;
 pub mod profile;
 pub mod setup;
 pub mod stock;
 
+use intuicam_geom::exact::{ExactFace, ExactSection};
 use intuicam_geom::TriMesh;
 use serde::{Deserialize, Serialize};
 
@@ -94,6 +96,10 @@ pub struct PartAnalysis {
     pub stock: StockSpec,
     /// Things the user should know (non-axisymmetric details, second setups, ...).
     pub warnings: Vec<String>,
+    /// The exact section the profile was built from (pieces in setup coordinates, with the
+    /// B-rep face each came from); `None` when the profile is the mesh slice.
+    #[serde(default)]
+    pub exact: Option<ExactSection>,
 }
 
 /// Runs axis detection, orientation, profile extraction, feature recognition and stock
@@ -104,6 +110,23 @@ pub struct PartAnalysis {
 /// [`AnalysisError`] when the mesh is empty or not a turned part.
 pub fn analyze(
     mesh: &TriMesh,
+    chuck: &intuicam_tooling::machine::Chuck,
+    options: &AnalysisOptions,
+) -> Result<PartAnalysis, AnalysisError> {
+    analyze_with_faces(mesh, &[], chuck, options)
+}
+
+/// [`analyze`] with the part's exact analytic faces (from its B-rep, in the mesh's world
+/// frame). When they give a complete turned section that agrees with the mesh profile
+/// ([`exact::MESH_AGREEMENT`]), the profile is built from it ([`exact::exact_profile`]);
+/// otherwise the mesh profile stands and a warning says why. No faces: same as [`analyze`].
+///
+/// # Errors
+///
+/// [`AnalysisError`] when the mesh is empty or not a turned part.
+pub fn analyze_with_faces(
+    mesh: &TriMesh,
+    faces: &[ExactFace],
     chuck: &intuicam_tooling::machine::Chuck,
     options: &AnalysisOptions,
 ) -> Result<PartAnalysis, AnalysisError> {
@@ -142,9 +165,21 @@ pub fn analyze(
             setup.reason = reason.into();
         }
     }
+    let mut exact_warning = None;
+    let mut exact_section = None;
+    if !faces.is_empty() {
+        match exact::exact_profile(faces, &setup, &profile) {
+            Ok(e) => {
+                profile = e.profile;
+                exact_section = Some(e.section);
+            }
+            Err(w) => exact_warning = Some(w),
+        }
+    }
     let features = recognize_features(&profile);
     let stock = size_stock(&profile, chuck, &options.stock);
     let mut warnings = profile.warnings.clone();
+    warnings.extend(exact_warning);
     let local = mesh.to_local(&setup.frame);
     if let Some(off) = detail::off_profile(&local, &profile) {
         warnings.push(format!(
@@ -203,5 +238,6 @@ pub fn analyze(
         features,
         stock,
         warnings,
+        exact: exact_section,
     })
 }

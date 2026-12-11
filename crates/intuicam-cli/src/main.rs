@@ -185,6 +185,11 @@ struct PlanArgs {
     /// then names the problems in its header and stops with M00 before its first move.
     #[arg(long)]
     release_unverified: bool,
+    /// Do not part off partway when no blade reaches the centre: leave the bar uncut
+    /// (the plan says so) instead of plunging as deep as the longest blade reaches and
+    /// leaving a web to cut off by hand.
+    #[arg(long)]
+    no_partial_parting: bool,
 }
 
 /// `z<Z>:d<DIAMETER>:<SIZE>` (mm): a chamfer of `SIZE` × 45° on the edge at `Z`, `Ø D`.
@@ -333,14 +338,17 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
         }
         let mut job = Job::new(Settings::default());
         // ISO 286 classes the file's semantic PMI gives; --fit can replace them
-        let (fits, left_out) = FitRequest::from_callouts(
-            model
-                .callouts
-                .iter()
-                .map(|c| (c.size.as_str(), c.nominal, c.letter.as_str(), c.grade)),
-        );
+        let (fits, left_out, notes) =
+            FitRequest::from_linked_callouts(&model.callouts, &model.faces);
         for f in &fits {
-            println!("fit       {f} (from the file)");
+            if f.faces.is_empty() {
+                println!("fit       {f} (from the file)");
+            } else {
+                println!("fit       {f} (from the file) on its faces {:?}", f.faces);
+            }
+        }
+        for n in notes {
+            eprintln!("note: {n}");
         }
         for w in left_out {
             eprintln!("warning: tolerance class in the file not used: {w}");
@@ -350,7 +358,8 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
             .input
             .file_stem()
             .map_or(name.clone(), |s| s.to_string_lossy().to_string());
-        job.set_part(stem, model.merged());
+        job.set_part_with_faces(stem, model.merged(), model.faces.clone());
+        job.set_callouts(model.callouts.clone());
         job
     };
     let program_name = job.part_name().to_ascii_uppercase();
@@ -444,6 +453,7 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
     };
     s.post.linuxcnc_g76 |= a.g76;
     s.release_unverified = a.release_unverified;
+    s.partial_parting = !a.no_partial_parting;
     if let Some(t) = a.arc_tolerance {
         if !(t >= 0.0 && t.is_finite()) {
             return Err(format!("--arc-tolerance: {t} is not a length of 0 or more"));
@@ -729,6 +739,12 @@ fn print_plan_table(p: &Plan) {
     println!("cycle time {:.0} s", p.cycle_time_s);
     for w in &p.warnings {
         println!("{:<10} {w}", w.severity.label().to_lowercase());
+    }
+    if let Some(pp) = &p.partial_parting {
+        println!(
+            "!!! PARTIAL PARTING: web \u{d8}{:.1} mm remains at z {:.2} (T{} {}); cut it off by hand",
+            pp.web_diameter, pp.cut_z, p.operations.iter().find(|o| o.tool_id == pp.tool_id).map_or(0, |o| o.tool_number), pp.tool_id
+        );
     }
 }
 
