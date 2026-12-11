@@ -60,6 +60,13 @@ tailstock and leaves 0.035 mm², the nose-radius corner `r²(1 − π/4)` (botto
 
 ![Back turning: right-hand tools only, then the left-hand pass](docs/images/back-turning.png)
 
+**Partial parting off when the blade is too short.** With the Paulimot 12 mm set, the
+QA1212R-03 blade reaches 9.5 mm but the Ø32 bar needs 16 mm: it plunges as deep as it
+reaches, and the program is released with an orange warning that a Ø13 web remains at
+z −60 to be sawn off by hand.
+
+![Toolpaths: partial parting off with the Paulimot set](docs/images/partial-parting.png)
+
 **G-code that has been read back.** The posted program is parsed by an independent
 reader and simulated again: 242 motions, no problems. The cycle time is 87 s.
 
