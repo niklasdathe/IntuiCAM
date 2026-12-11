@@ -62,7 +62,7 @@ cd crates/intuicam-app && trunk serve --release                               # 
 ```
 
 Prebuilt native binaries (Windows x86_64, macOS universal, Linux x86_64; unsigned, experimental) are attached to each tagged
-[Release](https://github.com/niklasdathe/IntuiCAM/releases); builds of `main` are in the artifacts of the
+[Release](https://github.com/niklasdathe/IntuiCAM/releases); builds of `main` (and manual runs) are in the artifacts of the
 [Release workflow runs](https://github.com/niklasdathe/IntuiCAM/actions/workflows/release.yml).
 
 ## Roadmap

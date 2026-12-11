@@ -1,10 +1,11 @@
 name: Release
 
 on:
-  # Every push gets downloadable builds (public repository: free runner minutes);
-  # newer pushes to the same branch cancel older builds through the concurrency group.
+  # Release builds are slow (LTO, three platforms), so they run only for main,
+  # version tags, a manual run, and pull requests that change this workflow,
+  # never on every push of a feature branch.
   push:
-    branches: ['**']
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
   pull_request:
