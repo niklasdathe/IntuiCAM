@@ -14,25 +14,10 @@
 //! Explicit limits (`tolerance_value`) on the same dimension are returned alongside, so a
 //! caller can compare them with ISO 286.
 
-use serde::{Deserialize, Serialize};
 use solidcore_step::p21::{Entity, Exchange, Param};
 use solidcore_step::units::{unit_factor, UnitKind};
 
-/// A size with an ISO 286 class in a STEP file.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ToleranceCallout {
-    /// The size's name in the file (`diameter`, `radius`, …).
-    pub size: String,
-    /// Nominal size (mm).
-    pub nominal: f64,
-    /// Fundamental deviation letter, upper case for holes, lower case for shafts
-    /// (`H`, `h`, `js`).
-    pub letter: String,
-    /// Standard tolerance grade (IT number).
-    pub grade: u8,
-    /// Lower and upper limit deviations (mm) the file also gives, if any.
-    pub limits: Option<(f64, f64)>,
-}
+pub use intuicam_geom::exact::ToleranceCallout;
 
 /// The ISO 286 classes on the sizes of an exchange structure, in file order. Classes
 /// whose size, letter or grade cannot be read are left out.
