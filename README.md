@@ -34,22 +34,39 @@ Windows, macOS, Linux and in the browser (WebAssembly).
 
 ## Screenshots
 
-**Pick a feature in 3D.** Click the Ø30 collar and choose an ISO 261 thread
-(M30×1.5-6g); the plan gains a threading pass with a 60° insert. The Ø20 seat
-carries an ISO 286 h6 fit, and every sharp edge is broken to ISO 13715.
+**Pick a feature in 3D.** Click the Ø30 collar of Sample 1 and choose an ISO 261
+thread (M30×1.5-6g); the plan gains a threading pass with a 60° insert and a DIN 76-1
+run-out note, and every sharp edge is broken to ISO 13715.
 
 ![Part view: a picked cylinder threaded M30×1.5](docs/images/part-3d-thread.png)
 
-**Nine operations, planned automatically.** The roughing passes in the lathe
-half-plane, with the CNMG insert in position. The simulation checks every cut:
-gouge 2·10⁻⁶ mm² (rounding), 0.054 mm² of material left.
+**Nine operations, planned automatically, each one editable.** Select an operation to
+see its passes in the lathe half-plane with the insert in position, and change its
+tool, vc, fn or ap in the Edit panel; every edit re-plans, re-simulates and reads the
+program back. The simulation checks every cut: gouge 1.6·10⁻⁶ mm² (rounding),
+0.054 mm² of material left.
 
-![Toolpaths: rough turning in the lathe half-plane](docs/images/toolpath-roughing.png)
+![Toolpaths: rough turning with the Edit panel](docs/images/toolpath-edit.png)
+
+**Bores from the drill up.** Sample 2, a sleeve: a Ø14 drill opens the bore, the 93°
+boring bar roughs and finishes it, and an ID grooving tool cuts the undercut.
+
+![Toolpaths: rough boring of the threaded sleeve](docs/images/toolpath-boring.png)
 
 **G-code that has been read back.** The posted program is parsed by an independent
-reader and simulated again: 200 motions, no problems. The cycle time is 76 s.
+reader and simulated again: 242 motions, no problems. The cycle time is 87 s.
 
 ![G-code view: read back and simulated, no problems](docs/images/gcode-verified.png)
+
+**A test bench of generated parts.** `intuicam-bench` plans random parts, posts them for
+Fanuc and LinuxCNC, reads the programs back and draws the chuck, the holders and the
+deepest collision. Left a part that passes; right a known failure, where the parting
+holder T7 runs 0.74 mm into the material (`cargo run --release -p intuicam-bench -- render --seed 0 --profile paulimot-ci --out case.svg`).
+
+![Bench renders: a passing part and a holder collision](docs/images/bench-renders.png)
+
+The same programs run on a virtual LinuxCNC lathe (AXIS and Vismach) in
+[linuxcnc-lathe-sim](https://github.com/niklasdathe/linuxcnc-lathe-sim).
 
 ## Use it
 
