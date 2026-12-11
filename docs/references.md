@@ -18,7 +18,7 @@ Each algorithm and data table and the authority its tests are checked against.
 | Classes for general use (`fits.rs`) | DIN EN ISO 286-1:2019-09, 4.4, Figures 10 and 11 (first choice framed); every class listed is one `fits.rs` gives (`x6`, `X7` not covered) | **verified** |
 | Toleranced diameters in the plan (`intuicam-cam/src/fit.rs`) | a cylinder with a class is finished to the middle of its zone: the finishing pass at Ø20 h6 and Ø12 H7 sits exactly (target − nominal)/2 off the plain cylinder's offset (ISO 286-2 Tables 22 and 6); the finest grade finish turning holds, IT6, is shop practice | regression; IT6 limit **unverified**: find a handbook table (achievable IT grade by process) with edition and page |
 | Fits from STEP semantic PMI (`intuicam-io/src/pmi.rs`) | `tests/reference/step/collar_shaft_fits_occt.step`, written by Open CASCADE 8.0's AP242 GD&T writer (Ø20 h6, Ø12 H7); the attributes read as NIST's STEP File Analyzer and Open CASCADE's reader read them (letter, IT grade); units, explicit limits and an `IT` prefix on a hand-written file (Ø8 H8 = 0/+0.022, ISO 286-2) | **verified** |
-| Drilled-hole tolerance (`intuicam-tooling::drilling`, `intuicam-cam::dimension::apply_drilling_capability`) | Drill's own diameter h8 (DIN 1897:2006-11 Table 1, verified; limits from ISO 286-1 Table 1 / ISO 286-2, tested for Ø12, Ø16, Ø18); hole range `[D + ei(h8), D + IT_n(D)]`, n = 12 HSS, 9 solid carbide; a drilled-only bore whose zone does not contain the range is indeterminate (ISO 14253-1), never conforming | in tests; **all process values unverified**, see "Sources for drilled-hole tolerance" below |
+| Drilled-hole tolerance (`intuicam-tooling::drilling`, `intuicam-cam::dimension::apply_drilling_capability`) | Drill's own diameter h8 (DIN 1897:2006-11 Table 1, verified; limits from ISO 286-1 Table 1 / ISO 286-2, tested for Ø12, Ø16, Ø18); hole range `[D + ei(h8), D + IT_n(D)]`, n = 12 HSS, 9 solid carbide; a drilled-only bore whose zone does not contain the range is indeterminate (ISO 14253-1), never conforming | in tests; h8 from DIN 338/1897/1414-1:2006-11 and IT12 (HSS) / IT9 (carbide) from Gühring's "Drill hole qualities" (two measured examples each), see below |
 | Roughness grades | ISO 1302 N1–N12 | in tests |
 | Bar diameters (`stock.rs`) | EN 10060:2003 Table 1 | 10–19 and 110–165 mm checked against an excerpt; **rest unverified** |
 | Metric threads (`thread.rs`) | ISO 68-1 basic profile built from its fundamental triangle (closed form); ISO 724 / DIN 13-1 diameters as widely tabulated; ISO 261 coarse pitches and ISO 965-1 Table 1 g/G deviations compared with FreeCAD's PartDesign hole tables (commit 8c0b399d), deviations also within 3 µm of `15 + 11·P` | in tests; **ISO 261 and ISO 965-1 values unverified** against the standards; tolerance grades not implemented |
@@ -97,24 +97,14 @@ LINUXCNC_DIR="$(dirname "$PWD")" LINUXCNC_RS274="$PWD/rs274.sh" \
 
 ## Sources for drilled-hole tolerance (accessed 2026-12-11)
 
-Reported by web-search result snippets only; the manufacturers' sites and the DIN texts were not
-reachable or are paywalled from the build session, so **every value below is unverified**. Only the
-quoted sentence is recorded; no tables or files are copied.
+Checked against the owner's copies on 2026-12-11 (only values and clause numbers are recorded; no text, tables or files are committed):
 
-- Drill diameter h8: DIN 1897:2006-11 Table 1 (`d` column headed h8; checked against the owner's copy on 2026-12-11; no text committed). Its l1/l2 per diameter range also match the Paulimot library's stub drills. For DIN 338 and DIN 1414-1, as quoted by:
-  - Hoffmann Group, <https://www.hoffmann-group.com/US/en/hus/p/113265-10>: "Stub drill HSS-E, TiAlN, ⌀ DC h8: 10mm" (DIN 1897 stub drill).
-  - Cromwell, <https://www.cromwell.co.uk/shop/cutting-tools/stub-drills/hss-straight-shank-stub-drills-bright-finish-metric/f/133>: diameter tolerance h8, shank f11 (DIN 1897 / BS 328 Part 1).
-  - Dormer Pramet, <https://dormerpramet.com/br/en/p/5966691>: "h8 – Industry Standard Tool Tolerance Zone" (DIN 338 HSS jobber drill).
-  - Engineers Edge snippet of BS 328: drill diameter tolerance h8 (0 to 1 mm: +0.000 / -0.014 mm).
-  - Open item: confirm against the DIN 338 and DIN 1414-1 texts (DIN 1897:2006-11 checked 2026-12-11).
-- Solid carbide hole grade (IT9 used, two manufacturers agree on IT9 or finer):
-  - Mapal, <https://shop.mapal.com/medias/sys_master/root/h98/h23/8915439779870/MicroDrills_EN/MicroDrills-EN.pdf>: achievable bore tolerance IT9 for its micro solid carbide drills (Ø0.8 to 2.9 mm).
-  - Sandvik Coromant CoroDrill 860, <https://www.sandvik.coromant.com/en-us/tools/drilling-tools/solid-carbide-drills/corodrill-860/how-to-use-corodrill-860>: "achievable hole tolerance H8–H9" (3–20 mm).
-  - Dormer Pramet, <https://dormerpramet.com/br/en/holemaking-offer>: solid carbide drills keep "accuracy up to H8 hole tolerance".
-  - Carbide oversize "usually between 20 µm and 40 µm": <https://www.mmc-carbide.com/permanent/courses/68/accuracy---quality.html> (snippet).
-- HSS twist-drill hole grade (IT12 used; **no manufacturer source found**, open item):
-  - <https://deepholedrilling.org/guide/tolerances/>: conventional twist drilling IT9 to IT12 (snippet).
-  - <https://www.meetyoucarbide.com/drilling-reaming-and-boring-in-hole-machining/> and <https://mechcodex.com/reference/machining-tolerances-by-process>: HSS twist drills IT13 to IT11 (snippets; secondary sites).
-  - Machinery's Handbook, 31st ed., table "Oversize Diameters in Drilling" (p. 962, per the search snippet, from U.S. Cutting Tool Institute tests on over 2800 holes in steel and cast iron): holes are generally oversize; HSS oversize "about 1 % of the drill diameter" was quoted by a secondary source (snippet).
-  - Open item: find the Gühring "Drill hole qualities" table (technical section, <https://guehring.com/wp-content/downloads/EN/Catalogues-Special-Programmes/GUE_technical-section_EN.pdf>, not reachable from the session) or a Sandvik / Dormer / OSG table for HSS drills, and replace IT12 by a cited value.
+- Drill diameter h8: DIN 338:2006-11 and DIN 1897:2006-11 Table 1 (`d` column headed h8); DIN 1414-1:2006-11 §6.1.1 refers the cutting diameter to the dimension standards. DIN 1897's l1/l2 per diameter range also match the Paulimot library's stub drills. DIN 1414-1 §6.11.2: point angle σ = 118° for application group N (H 118°, W 130° recommended), tolerance ±3°.
+- Hole grades: Gühring, *Technical Section: Machining tools and applications* (2024), "Drill hole qualities", p. 15, <https://guehring.com/wp-content/downloads/EN/Catalogues-Special-Programmes/GUE_technical-section_EN.pdf>. HSS type N (Gühring no. 651): IT12 in 42CrMo4V Ø14.5 (actual D 14.566) and in GGG40 Ø10 (actual D 10.077). Solid carbide Ratio drills: RT 80 IT9, RT 100 and RT 150 GG IT8. The model uses IT12 (HSS) and IT9 (solid carbide). These are measured examples, not guaranteed values.
+
+Agreeing secondary sources (web-search snippets, not checked):
+
+- h8: Hoffmann Group <https://www.hoffmann-group.com/US/en/hus/p/113265-10>, Cromwell <https://www.cromwell.co.uk/shop/cutting-tools/stub-drills/hss-straight-shank-stub-drills-bright-finish-metric/f/133> (shank f11; DIN 1414-1 gives h11, f11 for tapered drills), Dormer Pramet <https://dormerpramet.com/br/en/p/5966691>.
+- Solid carbide: Mapal MicroDrills IT9 <https://shop.mapal.com/medias/sys_master/root/h98/h23/8915439779870/MicroDrills_EN/MicroDrills-EN.pdf>; Sandvik CoroDrill 860 "H8–H9" <https://www.sandvik.coromant.com/en-us/tools/drilling-tools/solid-carbide-drills/corodrill-860/how-to-use-corodrill-860>; Dormer Pramet "up to H8" <https://dormerpramet.com/br/en/holemaking-offer>.
+- HSS: IT11–IT13 and IT9–IT12 on secondary sites; Machinery's Handbook, 31st ed., "Oversize Diameters in Drilling" (p. 962 per the snippet), oversize "about 1 % of the drill diameter" as quoted by a secondary source. Above about Ø20 that rule exceeds IT12; Gühring's examples are 0.45 % and 0.77 %. Open item: an HSS hole grade above Ø20.
 - No ISO standard gives the achievable IT grade of a process; ISO 286 and ISO 14253-1 give only the zones and the decision rule.

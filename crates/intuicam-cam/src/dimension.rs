@@ -1109,7 +1109,7 @@ mod tests {
     }
 
     // Reference: ISO 286-2:2019 Table 6 (Ø12 H7: 0 / +18 µm); a drill's nominal diameter
-    // is not proof of the hole (DIN 338 h8 drill, IT12 band, unverified); ISO 14253-1:2017.
+    // is not proof of the hole (DIN 338:2006-11 h8 drill; IT12 band per Gühring "Drill hole qualities", p. 15); ISO 14253-1:2017.
     #[test]
     fn drilled_only_h7_bore_is_not_conforming() {
         let h7 = ToleranceClass::parse("H7").unwrap();
