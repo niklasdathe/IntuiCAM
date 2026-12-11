@@ -1486,6 +1486,10 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             } else {
                 -RC - 0.2
             };
+            // the tip goes no deeper than the blade's reach `depth` allows: behind it the
+            // holder widens beyond the slot (the Paulimot QA1212 head from 9.5 mm) and
+            // would run into the bar beside the cut
+            let r_end = r_end.max(wp.stock_radius - depth);
             let c = data(OperationClass::Parting, tool, d_stock);
             let path = ops::part_off(
                 wp.parting_cut_z(),
