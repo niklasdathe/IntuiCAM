@@ -593,6 +593,13 @@ pub fn post_with_notes(
         if machine.coolant {
             w.line("M08");
         }
+        if let (OperationKind::PartingOff, Some(pp)) = (op.kind, &plan.partial_parting) {
+            // the blade is too short: say at the cut what is left (ISO 6983-1 comment)
+            w.comment(&format!(
+                "PARTIAL PARTING - WEB D{:.1} REMAINS AT Z{:.2} - CUT OFF BY HAND",
+                pp.web_diameter, pp.cut_z
+            ));
+        }
         w.motion(0, control_point(op, op.path.start, point), None);
         // with G76, the moves the cycle makes are written as one line
         let cycle = op

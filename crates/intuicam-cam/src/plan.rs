@@ -201,6 +201,36 @@ pub struct Plan {
     /// against the drilled-hole range ([`crate::apply_drilling_capability`]).
     #[serde(default)]
     pub drilled_bores: Vec<crate::dimension::DrilledBore>,
+    /// Set when the parting blade is too short and a web is left to be cut off by hand.
+    #[serde(default)]
+    pub partial_parting: Option<PartialParting>,
+}
+
+/// A parting-off cut that stops short of the centre (or the bore wall) because the
+/// blade does not reach: what is left is cut off by hand. No standard governs this; it
+/// is the planner's statement of an incomplete operation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PartialParting {
+    /// The parting blade used.
+    pub tool_id: String,
+    /// Where the cut is (setup z, mm).
+    pub cut_z: f64,
+    /// Outer diameter of the web left (mm).
+    pub web_diameter: f64,
+    /// Inner diameter of the web: 0 for a disc, the bore for a ring (mm).
+    pub inner_diameter: f64,
+    /// The blade's reach into the bar (mm).
+    pub reach: f64,
+    /// What the bar needed (mm).
+    pub needed: f64,
+}
+
+impl PartialParting {
+    /// Radial thickness of the web (mm).
+    #[must_use]
+    pub fn web_depth(&self) -> f64 {
+        (self.web_diameter - self.inner_diameter) / 2.0
+    }
 }
 
 /// Why planning failed.
@@ -385,7 +415,7 @@ fn constant_speed(c: &CuttingData) -> Spindle {
 }
 
 /// Options for planning one lathe setup ([`plan_setup`]).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SetupPlanOptions {
     /// Omit parting off (used by second setups held by a bored jaw backstop).
     pub skip_parting: bool,
@@ -403,6 +433,27 @@ pub struct SetupPlanOptions {
     pub grip_radius: Option<f64>,
     /// Edits of the planner's choices (operations left out, tools, cutting data).
     pub overrides: PlanOverrides,
+    /// When no parting blade reaches the centre (or the drilled bore wall), plunge with
+    /// the longest-reaching blade only as deep as it reaches and leave a web to be cut
+    /// off by hand. The plan says so ([`Plan::partial_parting`], an incomplete finding).
+    /// On by default; off keeps the refusal ("the part is not cut off").
+    pub partial_parting: bool,
+}
+
+impl Default for SetupPlanOptions {
+    fn default() -> Self {
+        Self {
+            skip_parting: false,
+            back_face_allowance: 0.0,
+            initial_stock: None,
+            stock_form: StockForm::default(),
+            workholding: None,
+            custom_chuck: None,
+            grip_radius: None,
+            overrides: PlanOverrides::default(),
+            partial_parting: true,
+        }
+    }
 }
 
 /// The id of the tool an override of `kind` asks for, when the library has it and
@@ -541,10 +592,30 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             .filter(|(_, _, depth)| *depth >= wall)
             .min_by(|a, b| a.1.total_cmp(&b.1))
     };
+    // no blade reaches: the longest-reaching one (of equal reach the narrowest), to cut
+    // as deep as it can and leave a web
+    let pick_longest = || {
+        req.tools
+            .tools
+            .iter()
+            .filter_map(|t| match t.kind {
+                ToolKind::Parting {
+                    width, max_depth, ..
+                } => Some((t, width, max_depth)),
+                _ => None,
+            })
+            .max_by(|a, b| a.2.total_cmp(&b.2).then(b.1.total_cmp(&a.1)))
+    };
     let mut parting = if setup_opts.skip_parting {
         None
     } else {
-        pick_parting(wall_to_part)
+        pick_parting(wall_to_part).or_else(|| {
+            if setup_opts.partial_parting {
+                pick_longest()
+            } else {
+                None
+            }
+        })
     };
     // an override of the parting tool is applied on top of the planner's choice
     if let Some((t, width, depth)) = parting_tool.and_then(|id| {
@@ -560,7 +631,12 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             })
     }) {
         if !setup_opts.skip_parting {
-            if depth < wall_to_part {
+            // the planner's own choice is partial too: no blade reaches fully, so a
+            // short override changes nothing about what is left
+            let planner_partial = parting.is_some_and(|p| p.2 < wall_to_part);
+            if depth < wall_to_part && setup_opts.partial_parting && planner_partial {
+                parting = Some((t, width, depth));
+            } else if depth < wall_to_part {
                 warnings.push(Finding::incomplete(format!(
                     "Parting off: tool {} reaches {depth:.1} mm, the bar needs \
                      {wall_to_part:.1} mm; the planner's choice is kept",
@@ -1303,7 +1379,13 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         if let Some(r_open) = through_open_r {
             let wall = (wp.stock_radius - (r_open - 0.5).max(effective_inner_r)).max(0.0);
             if wall < wall_to_part {
-                parting = pick_parting(wall);
+                parting = pick_parting(wall).or_else(|| {
+                    if setup_opts.partial_parting {
+                        pick_longest()
+                    } else {
+                        None
+                    }
+                });
                 wp.parting_width = parting.map_or(3.0, |p| p.1);
             }
         }
@@ -2053,6 +2135,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     }
 
     // 9. parting off
+    let mut partial_parting: Option<PartialParting> = None;
     if !setup_opts.skip_parting {
         if let Some((tool, w, depth)) = parting {
             const RC: f64 = 0.1; // corner of the parting blade outline (shape::tool_outline)
@@ -2069,6 +2152,39 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             // holder widens beyond the slot (the Paulimot QA1212 head from 9.5 mm) and
             // would run into the bar beside the cut
             let r_end = r_end.max(wp.stock_radius - depth);
+            // what the bar needs: down to the bore wall (through bore) or the inner radius
+            let inner_edge =
+                through_open_r.map_or(effective_inner_r, |r| (r - 0.5).max(effective_inner_r));
+            let needed = (wp.stock_radius - inner_edge).max(0.0);
+            let is_partial = depth + 1e-9 < needed;
+            if is_partial {
+                let r_web = r_end;
+                let cut_z = wp.parting_cut_z();
+                let web_d = 2.0 * r_web;
+                let z_txt = format!("{cut_z:.2}").replace('-', "\u{2212}");
+                let what = if inner_edge > 0.0 {
+                    format!(
+                        "a ring from \u{d8}{:.1} to \u{d8}{web_d:.1} mm",
+                        2.0 * inner_edge
+                    )
+                } else {
+                    format!("a web of \u{d8}{web_d:.1} mm")
+                };
+                warnings.push(Finding::incomplete(format!(
+                    "PARTIAL PARTING: tool {} reaches {depth:.1} mm, the bar needs {needed:.1} \
+                     mm; {what} remains at z {z_txt} ({w:.1} mm cut width). Cut it off by hand \
+                     (saw) after the program.",
+                    tool.id
+                )));
+                partial_parting = Some(PartialParting {
+                    tool_id: tool.id.clone(),
+                    cut_z,
+                    web_diameter: web_d,
+                    inner_diameter: 2.0 * inner_edge,
+                    reach: depth,
+                    needed,
+                });
+            }
             let c = data_for(OperationKind::PartingOff, tool, d_stock);
             let path = ops::part_off(
                 wp.parting_cut_z(),
@@ -2089,6 +2205,11 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 blade_outline(w, RC, depth + 5.0),
                 RC,
                 match through_open_r {
+                    _ if is_partial => format!(
+                        "longest-reaching blade ({w} mm), plunges to \u{d8}{:.1} only; web left \
+                         for cutting off by hand",
+                        2.0 * r_end
+                    ),
                     Some(r) => format!(
                         "narrowest blade reaching the wall of the drilled Ø{:.3} bore ({w} mm); \
                          half feed over the last 2 mm",
@@ -2384,6 +2505,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         warnings,
         thread_zones,
         drilled_bores,
+        partial_parting,
     })
 }
 
