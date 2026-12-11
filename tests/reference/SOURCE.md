@@ -118,3 +118,19 @@ shank cross-sections 12 × 12, 12 × 15 and 13 × 12 mm, overall lengths 100, 10
 110 mm (SWUCR1012J06: J = 110 in Table 6). Accuracy about ±0.5 mm, calibrated on the
 DCMT 070204 insert, whose width is known from ISO 1832 in closed form: the photo shows it
 up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_photo.rs`.
+
+## Sandvik Coromant, "Tips for step and chamfer drilling" (quoted, no file)
+
+- **What:** the rule behind the order of drills in a stepped bore
+  (`crates/intuicam-cam/tests/stepped_bore.rs`, `plan.rs`). No file is stored.
+- **Source:** https://www.sandvik.coromant.com/en-gb/knowledge/drilling/step-drilling-and-chamfer-drilling,
+  retrieved 2026-12-11, section "How to apply": "Stepped holes by drilling two holes: First
+  larger diameter, then smaller. Always start drilling the large diameter to assure centering
+  of drill point and avoid chipping of cutting edges. When drilling the small diameter make
+  sure that the drill point angle is equal to or smaller than the large drill to ensure that
+  the point hits the workpiece first." and "Stepped holes by drilling and boring: Start with
+  drilling then boring."
+- **Licence:** third-party page; only these sentences are quoted. The page and its saved
+  copy are not committed.
+- **Note:** the tips are given for solid carbide drills; they are applied here to DIN 1897
+  HSS twist drills.

@@ -22,6 +22,7 @@ use intuicam_tooling::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::bore::{bore_sections, drill_point_height, drill_reach_z};
 use crate::config::ConfigSpace;
 use crate::finding::Finding;
 use crate::ops::{self, CLEARANCE};
@@ -196,6 +197,38 @@ pub enum PlanError {
     /// The contour could not be traced (degenerate geometry).
     #[error("could not trace the {0} contour")]
     NoContour(&'static str),
+}
+
+/// A planned drill's path and what it reaches.
+struct DrillEval {
+    path: Toolpath,
+    cutting: CuttingData,
+    rpm: f64,
+    outline: Vec<Zr>,
+    point_angle_deg: f64,
+    /// Height of the drill's point cone (mm).
+    cone: f64,
+    /// Deepest cutting `z` of the path (the tip), if it cuts at all.
+    z_actual: Option<f64>,
+    /// `false` when the holder keeps the drill from entering at all.
+    cleared: bool,
+    /// `true` when the holder (not the part) limits the depth.
+    holder_limited: bool,
+    findings: Vec<Finding>,
+}
+
+/// A drill that was run, for the boring step and the report.
+struct Hole {
+    diameter: f64,
+    /// Finishes a section to its own diameter.
+    exact: bool,
+    /// The drill enters and cuts.
+    cleared: bool,
+    z_actual: Option<f64>,
+    cone: f64,
+    holder_limited: bool,
+    /// A narrower section stops the drill's full diameter short of the back.
+    geometry_limited: bool,
 }
 
 struct Turning<'a> {
@@ -396,9 +429,8 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     // parting tool first: its width sets where the bar is cut (unless skipped in Op2)
     let effective_inner_r = (stock_form.inner_diameter() * 0.5).max(req.stock.inner_radius());
     let wall_to_part = (req.stock.radius() - effective_inner_r).max(0.0);
-    let parting = if setup_opts.skip_parting {
-        None
-    } else {
+    // the narrowest blade reaching `wall` deep into the bar
+    let pick_parting = |wall: f64| {
         req.tools
             .tools
             .iter()
@@ -408,8 +440,13 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 } => Some((t, width, max_depth)),
                 _ => None,
             })
-            .filter(|(_, _, depth)| *depth >= wall_to_part)
+            .filter(|(_, _, depth)| *depth >= wall)
             .min_by(|a, b| a.1.total_cmp(&b.1))
+    };
+    let mut parting = if setup_opts.skip_parting {
+        None
+    } else {
+        pick_parting(wall_to_part)
     };
     let parting_width = if setup_opts.skip_parting {
         0.0
@@ -633,10 +670,134 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         );
     }
 
-    // 2. drilling, and the boring bars that fit the drilled hole (or pre-bored tube ID)
+    // a drill's path in the bore: its outline (a drill that finishes a section is taken
+    // 2 µm smaller than it) and holder against the part, from the face to the deepest
+    // free point
+    let eval_drill = |tool: &Tool, d: f64, fit_r: Option<f64>, stepped: bool| -> DrillEval {
+        let ToolKind::Drill {
+            point_angle_deg,
+            flute_length,
+            ref holder,
+            ..
+        } = tool.kind
+        else {
+            unreachable!()
+        };
+        let stickout = holder
+            .as_ref()
+            .map_or(flute_length, |h| h.effective_stickout(flute_length));
+        let cone = drill_point_height(d, point_angle_deg);
+        let target = if req.profile.through_bore {
+            -wp.length - cone - 1.0
+        } else {
+            f64::NEG_INFINITY
+        };
+        let k = tool_outline(tool).expect("drill outline");
+        let fit_outline = match fit_r {
+            Some(r) => {
+                crate::shape::drill_outline(d.min(2.0 * r) - 2e-6, point_angle_deg, stickout)
+            }
+            None => k.clone(),
+        };
+        let cs_drill_only = ConfigSpace::new(&wp.protected_for_drilling(), &fit_outline);
+        let holder_parts = tool.holder_parts();
+        let cs = if holder_parts.is_empty() {
+            cs_drill_only.clone()
+        } else {
+            let bar_standing = wp
+                .stock()
+                .intersection(&MultiPolygon(vec![crate::config::rect(
+                    wp.stock_back() - 1.0,
+                    0.0,
+                    0.0,
+                    wp.stock_radius + 1.0,
+                )]));
+            let holder_obstacle = wp.protected_for_drilling().union(&bar_standing);
+            ConfigSpace::with_holder_obstacle(
+                &wp.protected_for_drilling(),
+                &holder_obstacle,
+                &fit_outline,
+                &holder_parts,
+            )
+        };
+        let mut depth_hint = if req.profile.through_bore {
+            wp.length + cone
+        } else {
+            -req.profile.inner.last().map_or(0.0, |p| p.z)
+        };
+        if stepped {
+            // a narrower section stops the full diameter: the hole is that deep, no more
+            depth_hint = depth_hint.min(-drill_reach_z(&req.profile.inner, d, point_angle_deg));
+        }
+        // Rule of thumb (unverified): twist drills clear chips without pecking up
+        // to about 3×D; deeper holes are pecked every 1.5×D.
+        let peck = if depth_hint > 3.0 * d {
+            1.5 * d
+        } else {
+            f64::INFINITY
+        };
+        let c = data(OperationClass::Drilling, tool, d);
+        let rpm = req.machine.rpm_for(c.cutting_speed, d);
+        let path = ops::drill(&cs, 0.0, wp.chuck_face, target, peck, c.feed_per_rev);
+        let min_cut_z = |p: &Toolpath| {
+            p.moves
+                .iter()
+                .filter(|m| m.kind.cuts())
+                .map(|m| m.to.z)
+                .reduce(f64::min)
+        };
+        let z_actual = min_cut_z(&path);
+        let (mut cleared, mut holder_limited, mut findings) = (true, false, Vec::new());
+        if !holder_parts.is_empty() {
+            let drill_only_path = ops::drill(
+                &cs_drill_only,
+                0.0,
+                wp.chuck_face,
+                target,
+                peck,
+                c.feed_per_rev,
+            );
+            match (min_cut_z(&drill_only_path), z_actual) {
+                (Some(z_full), Some(z_act)) if z_act > z_full + 0.05 => {
+                    holder_limited = true;
+                    findings.push(Finding::incomplete(format!(
+                        "{}: drill holder limits hole depth to {:.2} mm (full depth needs \
+                         {:.2} mm)",
+                        tool.name, -z_act, -z_full
+                    )));
+                }
+                (Some(z_full), None) => {
+                    cleared = false;
+                    findings.push(Finding::incomplete(format!(
+                        "{}: drill holder clears 0.00 mm (full depth needs {:.2} mm)",
+                        tool.name, -z_full
+                    )));
+                }
+                _ => {}
+            }
+        }
+        DrillEval {
+            path,
+            cutting: c,
+            rpm,
+            outline: k,
+            point_angle_deg,
+            cone,
+            z_actual,
+            cleared,
+            holder_limited,
+            findings,
+        }
+    };
+
+    // 2. drilling, and the boring bars that fit the drilled hole (or pre-bored tube ID).
+    // A plain bore gets one drill. A stepped bore gets a sequence: the larger, shallower
+    // drill that opens the front section first, then the through drill (rule of thumb,
+    // unverified: see the reason text).
     let internal = turning_tools(req.tools, true);
     let mut bore_from: Option<f64> = None; // starting bore radius for rough/finish boring
-    let mut bore_z_limit: Option<f64> = None; // axial limit when pilot drill stops short
+    let mut bore_z_limit: Option<f64> = None; // axial limit when the drill stops short
+    let mut holes: Vec<Hole> = Vec::new(); // drills actually run
     if let Some(r_bore) = min_bore_radius(req.profile) {
         let tube_r = wp.stock_inner_radius;
         let tube_admits_bar =
@@ -657,6 +818,9 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         } else {
             let tol = req.quality.tolerance_at(2.0 * r_bore);
             let plain = bore_is_plain(req.profile);
+            // one diameter, optionally with a mouth chamfer: one drill, as ever
+            let single = plain || bore_is_plain_with_mouth_chamfer(req.profile, r_bore);
+            let sections = bore_sections(req.profile);
             let mut drills: Vec<(&Tool, f64)> = req
                 .tools
                 .tools
@@ -667,30 +831,160 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 })
                 .collect();
             drills.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let bar_admits = |d: f64| internal.iter().any(|b| b.min_bore <= d + 1e-9);
             // a drill of the bore's own diameter finishes a plain hole; otherwise the
             // largest drill that leaves at least 0.5 mm a side and admits a boring bar;
             // if no boring bar fits, accept a plain bore with a front mouth chamfer/edge break
             let exact_plain = drills
                 .iter()
                 .find(|(_, d)| plain && (d - 2.0 * r_bore).abs() <= tol);
-            let for_boring = drills.iter().find(|(_, d)| {
-                *d <= 2.0 * r_bore - 1.0 + MODEL_TOL
-                    && internal.iter().any(|b| b.min_bore <= *d + 1e-9)
-            });
+            let for_boring = drills
+                .iter()
+                .find(|(_, d)| *d <= 2.0 * r_bore - 1.0 + MODEL_TOL && bar_admits(*d));
             let exact_chamfered = drills.iter().find(|(_, d)| {
                 bore_is_plain_with_mouth_chamfer(req.profile, r_bore)
                     && (d - 2.0 * r_bore).abs() <= tol
             });
-            let is_exact =
-                exact_plain.is_some() || (for_boring.is_none() && exact_chamfered.is_some());
-            if let Some(&(tool, d)) = exact_plain.or(for_boring).or(exact_chamfered) {
-                let ToolKind::Drill {
-                    point_angle_deg,
-                    flute_length,
-                    ref holder,
-                    ..
-                } = tool.kind
-                else {
+            // a stepped bore: the smallest section, when a cylindrical wall, is finished
+            // by a drill of its diameter; else the largest drill that leaves 0.5 mm
+            let narrowest_is_wall = sections
+                .iter()
+                .any(|s| (s.radius - r_bore).abs() < MODEL_TOL);
+            let exact_section = drills
+                .iter()
+                .find(|(_, d)| narrowest_is_wall && (d - 2.0 * r_bore).abs() <= tol);
+            let (through, through_exact) = if single {
+                (
+                    exact_plain.or(for_boring).or(exact_chamfered).copied(),
+                    exact_plain.is_some() || (for_boring.is_none() && exact_chamfered.is_some()),
+                )
+            } else {
+                (
+                    exact_section.or(for_boring).copied(),
+                    exact_section.is_some(),
+                )
+            };
+            // enlarging drill for a larger front section: the largest drill that matches
+            // a section exactly or leaves ≥ 0.5 mm a side and admits a boring bar, and
+            // whose reach (outline and holder) removes material in front of a shoulder
+            let mut enlarging: Option<(&Tool, f64, Option<f64>)> = None;
+            // (a through drill that a boring bar enters, and leaves oversize, lets that bar
+            // bore every section from the one hole: no second drill)
+            let bar_does_all = through.is_some_and(|(_, d)| !through_exact && bar_admits(d));
+            if !single && !bar_does_all {
+                let through_d = through.map_or(2.0 * r_bore, |(_, d)| d);
+                for &(tool, d) in &drills {
+                    if d <= through_d + 1e-6 || d <= 2.0 * r_bore + MODEL_TOL {
+                        continue;
+                    }
+                    let matched = sections
+                        .iter()
+                        .filter(|s| s.radius > r_bore + MODEL_TOL)
+                        .find_map(|s| {
+                            let exact = (d - 2.0 * s.radius).abs()
+                                <= req.quality.tolerance_at(2.0 * s.radius);
+                            (exact || (d <= 2.0 * s.radius - 1.0 + MODEL_TOL && bar_admits(d)))
+                                .then_some((s.radius, exact))
+                        });
+                    let Some((r_s, exact)) = matched else {
+                        continue;
+                    };
+                    let fit_r = exact.then_some(r_s);
+                    let ev = eval_drill(tool, d, fit_r, true);
+                    if ev.z_actual.is_some_and(|z| z <= -0.5) {
+                        enlarging = Some((tool, d, fit_r));
+                        break;
+                    }
+                }
+            }
+            // Order: Sandvik Coromant, "Tips for step and chamfer drilling",
+            // https://www.sandvik.coromant.com/en-gb/knowledge/drilling/step-drilling-and-chamfer-drilling
+            // (retrieved 2026-12-11), "How to apply": "Stepped holes by drilling two holes:
+            // First larger diameter, then smaller. Always start drilling the large diameter
+            // to assure centering of drill point and avoid chipping of cutting edges. When
+            // drilling the small diameter make sure that the drill point angle is equal to
+            // or smaller than the large drill to ensure that the point hits the workpiece
+            // first." The page gives these tips under solid carbide drills; they are applied
+            // here to DIN 1897 HSS twist drills. Its DC/4 limit on pre-drilled holes is for
+            // indexable insert drills and is not applied.
+            const ORDER: &str = "larger diameter first, to assure centering of the drill \
+                point and avoid chipping of cutting edges (Sandvik Coromant, Tips for step \
+                and chamfer drilling, retrieved 2026-12-11)";
+            let angle_of = |t: &Tool| match t.kind {
+                ToolKind::Drill {
+                    point_angle_deg, ..
+                } => point_angle_deg,
+                _ => 0.0,
+            };
+            let mut larger_first = true;
+            if let (Some((et, ..)), Some((tt, _))) = (enlarging, through) {
+                if angle_of(tt) > angle_of(et) + 1e-9 {
+                    larger_first = false;
+                    warnings.push(Finding::info(format!(
+                        "{}: the smaller drill's point angle {:.0}° exceeds the larger drill's \
+                         {:.0}°, so the smaller drill goes first (Sandvik Coromant, Tips \
+                         for step and chamfer drilling: larger first only when the small \
+                         drill's point angle is equal or smaller)",
+                        tt.name,
+                        angle_of(tt),
+                        angle_of(et)
+                    )));
+                }
+            }
+            let mut larger: Option<(&Tool, f64, Option<f64>, String)> = None;
+            if let Some((tool, d, fit_r)) = enlarging {
+                let order = if larger_first {
+                    format!("; {ORDER}")
+                } else {
+                    String::new()
+                };
+                larger = Some((
+                    tool,
+                    d,
+                    fit_r,
+                    match fit_r {
+                        Some(r) => format!(
+                            "Ø{d} drill makes the Ø{:.3} front section directly and stops at \
+                             the shoulder{order}",
+                            2.0 * r
+                        ),
+                        None => format!(
+                            "largest drill leaving ≥ 0.5 mm a side for boring the front \
+                             section, stopping at the shoulder{order}"
+                        ),
+                    },
+                ));
+            }
+            let ahead = enlarging.map(|(_, d, _)| d);
+            let mut smaller: Option<(&Tool, f64, Option<f64>, String)> = None;
+            if let Some((tool, d)) = through {
+                smaller = Some((
+                    tool,
+                    d,
+                    through_exact.then_some(r_bore),
+                    match (through_exact, ahead) {
+                        (true, Some(a)) if larger_first => format!(
+                            "Ø{d} drill makes the Ø{:.3} hole directly, after the Ø{a} drill: \
+                             {ORDER}",
+                            2.0 * r_bore
+                        ),
+                        (true, _) => {
+                            format!("Ø{d} drill makes the Ø{:.3} hole directly", 2.0 * r_bore)
+                        }
+                        (false, _) => format!(
+                            "largest drill leaving ≥ 0.5 mm a side for boring the Ø{:.3} bore",
+                            2.0 * r_bore
+                        ),
+                    },
+                ));
+            }
+            let sequence: Vec<_> = if larger_first {
+                larger.into_iter().chain(smaller).collect()
+            } else {
+                smaller.into_iter().chain(larger).collect()
+            };
+            for (tool, d, fit_r, reason) in sequence {
+                let ToolKind::Drill { ref holder, .. } = tool.kind else {
                     unreachable!()
                 };
                 if let Some(dh) = holder {
@@ -705,123 +999,82 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                         )));
                     }
                 }
-                let stickout = holder
-                    .as_ref()
-                    .map_or(flute_length, |h| h.effective_stickout(flute_length));
-                let cone = d / 2.0 / (point_angle_deg.to_radians() / 2.0).tan();
-                let target = if req.profile.through_bore {
-                    -wp.length - cone - 1.0
-                } else {
-                    f64::NEG_INFINITY
-                };
-                let k = tool_outline(tool).expect("drill outline");
-                let fit_outline = if is_exact {
-                    let fit = d.min(2.0 * r_bore) - 2e-6;
-                    crate::shape::drill_outline(fit, point_angle_deg, stickout)
-                } else {
-                    k.clone()
-                };
-                let cs_drill_only = ConfigSpace::new(&wp.protected_for_drilling(), &fit_outline);
-                let holder_parts = tool.holder_parts();
-                let cs = if holder_parts.is_empty() {
-                    cs_drill_only.clone()
-                } else {
-                    let bar_standing =
-                        wp.stock()
-                            .intersection(&MultiPolygon(vec![crate::config::rect(
-                                wp.stock_back() - 1.0,
-                                0.0,
-                                0.0,
-                                wp.stock_radius + 1.0,
-                            )]));
-                    let holder_obstacle = wp.protected_for_drilling().union(&bar_standing);
-                    ConfigSpace::with_holder_obstacle(
-                        &wp.protected_for_drilling(),
-                        &holder_obstacle,
-                        &fit_outline,
-                        &holder_parts,
-                    )
-                };
-                let depth_hint = if req.profile.through_bore {
-                    wp.length + cone
-                } else {
-                    -req.profile.inner.last().map_or(0.0, |p| p.z)
-                };
-                // Rule of thumb (unverified): twist drills clear chips without pecking up
-                // to about 3×D; deeper holes are pecked every 1.5×D.
-                let peck = if depth_hint > 3.0 * d {
-                    1.5 * d
-                } else {
-                    f64::INFINITY
-                };
-                let c = data(OperationClass::Drilling, tool, d);
-                let rpm = req.machine.rpm_for(c.cutting_speed, d);
-                let path = ops::drill(&cs, 0.0, wp.chuck_face, target, peck, c.feed_per_rev);
-                let mut drill_cleared_any = true;
-                if !holder_parts.is_empty() {
-                    let min_cut_z = |p: &Toolpath| {
-                        p.moves
-                            .iter()
-                            .filter(|m| m.kind.cuts())
-                            .map(|m| m.to.z)
-                            .reduce(f64::min)
-                    };
-                    let drill_only_path = ops::drill(
-                        &cs_drill_only,
-                        0.0,
-                        wp.chuck_face,
-                        target,
-                        peck,
-                        c.feed_per_rev,
-                    );
-                    match (min_cut_z(&drill_only_path), min_cut_z(&path)) {
-                        (Some(z_full), Some(z_actual)) if z_actual > z_full + 0.05 => {
-                            if !is_exact {
-                                bore_z_limit = Some((z_actual + cone).min(0.0));
-                            }
-                            warnings.push(Finding::incomplete(format!(
-                                "{}: drill holder limits hole depth to {:.2} mm (full depth needs \
-                                 {:.2} mm)",
-                                tool.name, -z_actual, -z_full
-                            )));
-                        }
-                        (Some(z_full), None) => {
-                            drill_cleared_any = false;
-                            warnings.push(Finding::incomplete(format!(
-                                "{}: drill holder clears 0.00 mm (full depth needs {:.2} mm)",
-                                tool.name, -z_full
-                            )));
-                        }
-                        _ => {}
-                    }
-                }
-                let drilled = !path.moves.is_empty();
+                let ev = eval_drill(tool, d, fit_r, !single);
+                warnings.extend(ev.findings);
+                let drilled = !ev.path.moves.is_empty();
+                let exact = fit_r.is_some();
+                holes.push(Hole {
+                    diameter: d,
+                    exact,
+                    cleared: drilled && ev.cleared,
+                    z_actual: ev.z_actual,
+                    cone: ev.cone,
+                    holder_limited: ev.holder_limited,
+                    geometry_limited: !single
+                        && drill_reach_z(&req.profile.inner, d, ev.point_angle_deg).is_finite(),
+                });
                 push(
                     OperationKind::Drilling,
                     tool,
                     false,
-                    c,
-                    Spindle::Fixed { rpm },
-                    path,
-                    k,
+                    ev.cutting,
+                    Spindle::Fixed { rpm: ev.rpm },
+                    ev.path,
+                    ev.outline,
                     0.0,
-                    if is_exact {
-                        format!("Ø{d} drill makes the Ø{:.3} hole directly", 2.0 * r_bore)
-                    } else {
-                        format!(
-                            "largest drill leaving ≥ 0.5 mm a side for boring the Ø{:.3} bore",
-                            2.0 * r_bore
-                        )
-                    },
+                    reason,
                 );
-                if drilled && !is_exact && drill_cleared_any {
-                    bore_from = Some(d / 2.0);
+            }
+            // the boring bar starts from the largest drilled hole a bar fits, and only
+            // where that drill's full diameter reaches
+            let needs_boring = |h: &Hole| {
+                if single {
+                    !h.exact
+                } else {
+                    sections
+                        .iter()
+                        .any(|s| s.radius > h.diameter / 2.0 + MODEL_TOL)
                 }
-            } else {
+            };
+            if let Some(h) = holes
+                .iter()
+                .filter(|h| h.cleared && needs_boring(h) && bar_admits(h.diameter))
+                .max_by(|a, b| a.diameter.total_cmp(&b.diameter))
+            {
+                bore_from = Some(h.diameter / 2.0);
+                if let Some(z) = h.z_actual {
+                    if (h.holder_limited && (!h.exact || !single)) || h.geometry_limited {
+                        bore_z_limit = Some((z + h.cone).min(0.0));
+                    }
+                }
+            }
+            if holes.is_empty() && through.is_none() {
                 warnings.push(Finding::incomplete(format!(
                     "no drill in the library opens the Ø{:.3} bore; it is not machined",
                     2.0 * r_bore
                 )));
+            }
+        }
+    }
+
+    // a through bore that was drilled through leaves only the annular wall to part: the
+    // blade needs to reach that, not the centre
+    let through_open_r = if req.profile.through_bore {
+        holes
+            .iter()
+            .filter(|h| h.cleared && h.z_actual.is_some_and(|z| z + h.cone <= -wp.length + 1e-6))
+            .map(|h| h.diameter / 2.0)
+            .reduce(f64::max)
+            .map(|r| r.min(wp.back_bore_radius))
+    } else {
+        None
+    };
+    if !setup_opts.skip_parting {
+        if let Some(r_open) = through_open_r {
+            let wall = (wp.stock_radius - (r_open - 0.5).max(effective_inner_r)).max(0.0);
+            if wall < wall_to_part {
+                parting = pick_parting(wall);
+                wp.parting_width = parting.map_or(3.0, |p| p.1);
             }
         }
     }
@@ -1472,7 +1725,9 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     if !setup_opts.skip_parting {
         if let Some((tool, w, depth)) = parting {
             const RC: f64 = 0.1; // corner of the parting blade outline (shape::tool_outline)
-            let r_end = if req.profile.through_bore {
+            let r_end = if let Some(r_open) = through_open_r {
+                r_open - 0.5
+            } else if req.profile.through_bore && wp.stock_inner_radius > 0.5 {
                 wp.back_bore_radius - 0.5
             } else if wp.stock_inner_radius > 0.5 {
                 wp.stock_inner_radius - 0.5
@@ -1498,10 +1753,24 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 path,
                 blade_outline(w, RC, depth + 5.0),
                 RC,
-                format!(
-                    "narrowest blade reaching the centre ({w} mm); half feed over the last 2 mm"
-                ),
+                match through_open_r {
+                    Some(r) => format!(
+                        "narrowest blade reaching the wall of the drilled Ø{:.3} bore ({w} mm); \
+                         half feed over the last 2 mm",
+                        2.0 * r
+                    ),
+                    None => format!(
+                        "narrowest blade reaching the centre ({w} mm); half feed over the last \
+                         2 mm"
+                    ),
+                },
             );
+        } else if let Some(r_open) = through_open_r {
+            warnings.push(Finding::incomplete(format!(
+                "no parting tool reaches the {:.1} mm wall around the drilled bore; the part is \
+                 not cut off",
+                wp.stock_radius - (r_open - 0.5)
+            )));
         } else {
             warnings.push(Finding::incomplete(
                 "no parting tool reaches the centre; the part is not cut off",
@@ -1518,7 +1787,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     {
         op.thread = Some(c);
     }
-    let (verification, _) = verify_with(
+    let (verification, standing) = verify_with(
         &wp.stock(),
         &protected_part(&wp, &thread_zones),
         &wp.keep_after_turning(),
@@ -1526,6 +1795,73 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         &cuts,
     );
     warnings.extend(simulation_findings(&verification, "simulation"));
+    // per bore interval: what the plan left standing, and why
+    let sections = bore_sections(&profile);
+    let inner_grooves: Vec<(f64, f64)> = req
+        .features
+        .iter()
+        .filter(|f| f.kind == FeatureKind::Groove && f.side == Side::Inner)
+        .map(|f| (f.z_back, f.z_front))
+        .collect();
+    let open_d = holes
+        .iter()
+        .filter(|h| h.cleared)
+        .map(|h| h.diameter)
+        .fold(0.0, f64::max);
+    let drill_diameters: Vec<f64> = req
+        .tools
+        .tools
+        .iter()
+        .filter_map(|t| match t.kind {
+            ToolKind::Drill { diameter, .. } => Some(diameter),
+            _ => None,
+        })
+        .collect();
+    let smallest_bar = internal.iter().map(|b| b.min_bore).reduce(f64::min);
+    for s in &sections {
+        // a groove is the blade's business: its own finding says what is missing
+        if inner_grooves
+            .iter()
+            .any(|&(b, f)| (s.z_back - b).abs() < MODEL_TOL && (s.z_front - f).abs() < MODEL_TOL)
+        {
+            continue;
+        }
+        let interval = MultiPolygon(vec![crate::config::rect(
+            s.z_back, s.z_front, 0.0, s.radius,
+        )]);
+        let left = standing.intersection(&interval);
+        let area = left.unsigned_area();
+        // thicker than the 0.5 mm a side the plan leaves for boring: a corner the nose
+        // radius cannot reach is thinner
+        if area <= 1e-4 || crate::simulate::depth_into(&left, &wp.keep_after_turning()) <= 0.5 {
+            continue;
+        }
+        let d = s.diameter();
+        let tol = req.quality.tolerance_at(d);
+        let reason = if drill_diameters.iter().any(|dd| (dd - d).abs() <= tol) {
+            format!("the Ø{d:.3} drill does not reach it: holder, shoulder or axial reach")
+        } else if open_d > 0.0 && d > open_d + MODEL_TOL {
+            match smallest_bar {
+                Some(m) if m > open_d + 1e-9 => {
+                    format!("no boring bar fits Ø{open_d:.3}: smallest minimum bore Ø{m:.1}")
+                }
+                None => "no internal boring bar in the library".to_string(),
+                Some(_) => match bore_z_limit {
+                    Some(z) => format!(
+                        "axial reach: the bar stops at z {z:.2}, where the drilled Ø{open_d:.1} \
+                         hole ends at full diameter"
+                    ),
+                    None => "axial reach or tool access".to_string(),
+                },
+            }
+        } else {
+            format!("no matching drill: none of Ø{d:.3} ± {tol:.3}, and no bar can open it")
+        };
+        warnings.push(Finding::incomplete(format!(
+            "bore Ø{d:.3} z {:.2}…{:.2}: {area:.1} mm² left (not machined: {reason})",
+            s.z_front, s.z_back
+        )));
+    }
     warnings.extend(tool_changer_findings(
         &operations,
         &req.machine.tool_changer,
