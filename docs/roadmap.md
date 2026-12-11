@@ -276,6 +276,10 @@ verified feasible sequence, not assume a particular drill order is safe.
   as a conforming finished part. Assess actual drilling tolerance rather than
   treating nominal tool diameter as proof of physical hole conformance.
 
+**Done so far.** Boring-bar envelope (`Tool::boring_bar_parts`); station kinds
+(`station_findings`, not yet wired into the planner); drilled-hole capability
+(`apply_drilling_capability`, not yet wired).
+
 **Acceptance tests and outside references (CLAUDE.md rule 1).**
 
 - DIN 1897 manufacturer catalogue dimensions (PTG 218971600, ATORN 11051266),

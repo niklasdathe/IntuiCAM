@@ -785,7 +785,8 @@ mod tests {
 
     // Reference: DIN 1897:2006-11 Table 1, flute length l2 per diameter range (over 4.75
     // to 5.3: 26; 7.5–8.5: 37; 9.5–10.6: 43; 11.8–13.2: 51; 15–16: 58; 17–18: 62); the
-    // 118° point is the PTG/ATORN catalogues' (DIN 1414-1, unverified). ISO 15488 ER32
+    // 118° point is DIN 1414-1:2006-11 §6.11.2: σ = 118° for application group N, tolerance ±3°
+    // (verified 2026-12-11 against the owner's copy). ISO 15488 ER32
     // accepts a Ø16 straight shank.
     #[test]
     fn paulimot_stub_drill_dimensions() {
