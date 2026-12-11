@@ -1949,19 +1949,15 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         };
         // where the run-out may end: the insert, body and all, must stay clear of the
         // part behind the thread over every pass (the same sweep the verification makes)
-        let tool_width = outline.iter().map(|q| q.z).fold(f64::MIN, f64::max)
-            - outline.iter().map(|q| q.z).fold(f64::MAX, f64::min);
         let touches = |c: &ThreadCycle| {
             path_of(c).segments().any(|(a, m)| {
-                // an overlap is a touch when it is deeper than the model's accuracy
-                // (as in the verification): a sliver of area below that depth times
-                // the sweep's length is the polygon arithmetic of the tool grazing the
-                // thread's own root, not the shoulder behind it
-                let area = MultiPolygon(vec![crate::simulate::sweep(&outline, a, m.to)])
-                    .intersection(&keep)
-                    .unsigned_area();
-                let length = (m.to.z - a.z).hypot(m.to.r - a.r) + tool_width;
-                area > 1e-6 && area > COLLISION_DEPTH * length
+                // an overlap is a touch when it reaches deeper into the part than the
+                // model is accurate, as in the verification: a sliver of the tool
+                // grazing the thread's own root is polygon arithmetic, not a touch
+                let overlap = MultiPolygon(vec![crate::simulate::sweep(&outline, a, m.to)])
+                    .intersection(&keep);
+                overlap.unsigned_area() > 1e-6
+                    && crate::simulate::depth_into(&overlap, &keep) > COLLISION_DEPTH
             })
         };
         let wanted = z_end;
