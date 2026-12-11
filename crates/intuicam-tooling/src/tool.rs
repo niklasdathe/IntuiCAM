@@ -6,8 +6,8 @@
 //! (boring bars) are the same picture mirrored in `r`: their body is towards the axis.
 
 use crate::drill_holder::{DrillHolder, StationMountKind};
-use crate::holder::HolderBody;
-use crate::iso::{Hand, HolderSpec, InsertSpec, IsoError};
+use crate::holder::{round_bar_parts, HolderBody};
+use crate::iso::{BarSpec, Hand, HolderSpec, InsertSpec, IsoError};
 use intuicam_geom::Zr;
 use serde::{Deserialize, Serialize};
 
@@ -247,6 +247,57 @@ impl Tool {
             Some(Holder::Drill(dh, stickout)) => dh.parts(stickout),
             None => Vec::new(),
         }
+    }
+
+    /// Conservative radial projection of a boring bar's body, in convex parts about the
+    /// insert's nose centre as `(z, r − r_tip)` (the internal frame the planner mirrors
+    /// external outlines into: the bar lies on the axis side of the tip), for a tip at
+    /// radius `r_tip` from the spindle axis; the counterpart of [`Tool::holder_parts`] for
+    /// internal tools, which are not given a radius-free holder. A bar's projection
+    /// depends on `r_tip`: its axis lies `e = r_tip − f` from the spindle axis and it
+    /// spans `r ∈ [max(0, e − a), e + a]` for a round bar of radius `a`
+    /// ([`crate::holder::circle_radial_interval`]), nearest to farthest corner for a
+    /// rectangular one ([`crate::holder::rect_radial_interval`]).
+    ///
+    /// Sources, in order: the measured body ([`HolderBody::internal_parts`], the Paulimot
+    /// bars); an ISO 5608 bar code `S10K-SWUCR06` ([`BarSpec`]): a round bar of the
+    /// code's diameter and length, `f = d/2` (the tip on the bar's surface line,
+    /// **unverified**: real heads protrude beyond the shank); a toolholder-style code
+    /// (`SWUCR1012J06`) through [`HolderBody::from_code`]. Empty for external tools,
+    /// tools without a known body, or `r_tip ≤ 0`. The insert is not included
+    /// ([`Tool::insert_outline`]); the minimum bore is
+    /// [`ToolKind::Turning::min_bore_diameter`].
+    #[must_use]
+    pub fn boring_bar_parts(&self, r_tip: f64) -> Vec<Vec<Zr>> {
+        let (holder, body) = match &self.kind {
+            ToolKind::Turning {
+                holder,
+                internal: true,
+                body,
+                ..
+            } => (Some(holder), body),
+            ToolKind::Threading {
+                internal: true,
+                body,
+                ..
+            } => (None, body),
+            _ => return Vec::new(),
+        };
+        if r_tip.is_nan() || r_tip <= 0.0 {
+            return Vec::new();
+        }
+        let spec = holder.and_then(|h| HolderSpec::parse(h).ok());
+        let hand = spec.as_ref().map_or(Hand::Right, |s| s.hand);
+        if let Some(b) = body {
+            return b.internal_parts(r_tip, hand);
+        }
+        if let Some(bar) = holder.and_then(|h| BarSpec::parse(h).ok()) {
+            return bar.length.map_or_else(Vec::new, |l1| {
+                round_bar_parts(bar.diameter / 2.0, bar.diameter / 2.0, l1, r_tip, hand)
+            });
+        }
+        spec.and_then(|s| HolderBody::from_code(&s))
+            .map_or_else(Vec::new, |b| b.internal_parts(r_tip, hand))
     }
 
     /// The insert's plan outline about its nose centre, in the frame of
@@ -503,5 +554,266 @@ mod tests {
         // the nose bottom is one nose radius below the centre
         let min_r = o.iter().map(|p| p.r).fold(f64::INFINITY, f64::min);
         assert!((min_r + 0.8).abs() < 0.01, "{min_r}");
+    }
+
+    fn boring(holder: &str, body: Option<HolderBody>) -> Tool {
+        Tool {
+            id: "bar".into(),
+            name: "bar".into(),
+            number: 1,
+            kind: ToolKind::Turning {
+                insert: "WCMT06T304".into(),
+                holder: holder.into(),
+                internal: true,
+                min_bore_diameter: 0.0,
+                body,
+            },
+        }
+    }
+
+    /// (lowest, highest) `r` of a convex counter-clockwise polygon at `z`.
+    fn slice(p: &[Zr], z: f64) -> Option<(f64, f64)> {
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for i in 0..p.len() {
+            let (a, b) = (p[i], p[(i + 1) % p.len()]);
+            if (a.z - z) * (b.z - z) <= 0.0 && (b.z - a.z).abs() > 1e-12 {
+                let r = a.r + (z - a.z) / (b.z - a.z) * (b.r - a.r);
+                lo = lo.min(r);
+                hi = hi.max(r);
+            } else if (a.z - z).abs() < 1e-12 {
+                lo = lo.min(a.r);
+                hi = hi.max(a.r);
+            }
+        }
+        (lo <= hi).then_some((lo, hi))
+    }
+
+    /// The parts' `r` range at `z`, over all parts.
+    fn parts_range(parts: &[Vec<Zr>], z: f64) -> Option<(f64, f64)> {
+        parts
+            .iter()
+            .filter_map(|p| slice(p, z))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+
+    fn assert_convex_ccw(parts: &[Vec<Zr>]) {
+        for part in parts {
+            assert!(intuicam_geom::lathe::polygon_area(part) > 0.0, "CCW");
+            for i in 0..part.len() {
+                let (a, b, c) = (
+                    part[i],
+                    part[(i + 1) % part.len()],
+                    part[(i + 2) % part.len()],
+                );
+                let cross = (b.z - a.z) * (c.r - b.r) - (b.r - a.r) * (c.z - b.z);
+                assert!(cross > -1e-9, "not convex at {b:?}");
+            }
+        }
+    }
+
+    // Reference: closed form for a bar whose axis is parallel to the spindle axis, offset
+    // e from it, of circular section radius a: a point (x, y) lies sqrt(x² + y²) from the
+    // axis, so the radial projection is r ∈ [max(0, e − a), e + a]. The ISO 5608:2012
+    // §2.2 code S10K-SWUCR06 gives a = 5 mm, l1 = 125 mm (Table 6, K); the tip at
+    // r_tip = e + f with f = d/2 (**unverified**, see `boring_bar_parts`).
+    #[test]
+    fn round_bar_projects_to_closed_form_interval() {
+        let t = boring("S10K-SWUCR06", None);
+        assert!(t.geometry().is_ok());
+        for (r_tip, near, far) in [(12.0, 2.0, 12.0), (8.0, 0.0, 8.0), (5.0, 0.0, 5.0)] {
+            // e = r_tip − 5
+            let parts = t.boring_bar_parts(r_tip);
+            assert_eq!(parts.len(), 1);
+            assert_convex_ccw(&parts);
+            let (lo, hi) = slice(&parts[0], 60.0).unwrap();
+            assert!((lo - (near - r_tip)).abs() < 1e-12, "{r_tip}: {lo}");
+            assert!((hi - (far - r_tip)).abs() < 1e-12, "{r_tip}: {hi}");
+            let zs = parts[0].iter().map(|p| p.z);
+            assert!((zs.clone().fold(f64::NEG_INFINITY, f64::max) - 125.0).abs() < 1e-12);
+            assert!(zs.fold(f64::INFINITY, f64::min).abs() < 1e-12);
+        }
+        // a left-hand bar clamps towards −z
+        let l = boring("S10K-SWUCL06", None).boring_bar_parts(12.0);
+        assert!(l[0].iter().all(|p| p.z <= 1e-12 && p.z >= -125.0 - 1e-12));
+        assert_convex_ccw(&l);
+        // external tools and non-positive radii give nothing
+        assert!(turning("SCMT09T304", "SSSCR1215H09")
+            .boring_bar_parts(10.0)
+            .is_empty());
+        assert!(t.boring_bar_parts(0.0).is_empty());
+    }
+
+    // Reference: closed form for a square shank of side 2a (a = 5), axis e from the
+    // spindle axis, centred at the cutting edge's height: nearest point at y = 0,
+    // max(0, e − a); farthest corner sqrt((e + a)² + a²). Tip on the shank's near-tip
+    // face (f = b).
+    #[test]
+    fn square_bar_projects_nearest_and_farthest_corner() {
+        let body = HolderBody {
+            h: 10.0,
+            b: 10.0,
+            f: 10.0,
+            l1: 80.0,
+            l2: 13.0,
+            source: "closed-form test".into(),
+            plan: Vec::new(),
+        };
+        for (r_tip, near, far) in [
+            (15.0, 5.0, 15.0_f64.hypot(5.0)), // e = 10
+            (8.0, 0.0, 8.0_f64.hypot(5.0)),   // shank spans x ∈ [−2, 8]
+            (4.0, 1.0, 6.0_f64.hypot(5.0)),   // x ∈ [−6, 4]: axis inside
+        ] {
+            let near = if r_tip < 10.0 { 0.0 } else { near };
+            let parts = body.internal_parts(r_tip, Hand::Right);
+            assert_convex_ccw(&parts);
+            let (lo, hi) = slice(&parts[0], 40.0).unwrap();
+            assert!((lo - (near - r_tip)).abs() < 1e-12, "{r_tip}: {lo}");
+            assert!((hi - (far - r_tip)).abs() < 1e-12, "{r_tip}: {hi}");
+        }
+    }
+
+    // Reference: Paulimot article 2285 (SWUCR1012J06): minimum bore Ø17, i.e. the tip at
+    // r_tip = 8.5; the body measured on the seller's photo (±0.5 mm,
+    // tests/reference/tooling/paulimot_holders_photo.json), h = 10 from the code
+    // (unverified). Closed form at the minimum bore: shank x ∈ [8.5 − 15.45, 8.5 − 3.45]
+    // straddles the axis, so near = 0 and far = sqrt(6.95² + 5²) = 8.563 mm, 0.063 mm
+    // beyond the bore wall of 8.5: inside the photo's ±0.5 mm. A Ø18 bore admits it.
+    #[test]
+    fn paulimot_bar_fits_its_minimum_bore() {
+        let lib = crate::ToolLibrary::paulimot_12mm_with_drills();
+        let bar = lib.get("swucr-1012").unwrap();
+        let ToolKind::Turning {
+            min_bore_diameter, ..
+        } = &bar.kind
+        else {
+            panic!("boring bar");
+        };
+        assert_eq!(*min_bore_diameter, 17.0);
+        let r_min = min_bore_diameter / 2.0;
+        let parts = bar.boring_bar_parts(r_min);
+        assert!(!parts.is_empty());
+        assert_convex_ccw(&parts);
+        let r_max = parts
+            .iter()
+            .flatten()
+            .map(|p| p.r)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let r_low = parts
+            .iter()
+            .flatten()
+            .map(|p| p.r)
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            (r_max - (6.95_f64.hypot(5.0) - r_min)).abs() < 1e-9,
+            "{r_max}"
+        );
+        assert!(r_max <= 0.5, "far side {r_max} beyond the photo tolerance");
+        assert!((r_low + r_min).abs() < 1e-9, "reaches the axis: {r_low}");
+        // shank length: the plan ends at 105.8 (l1 106 measured)
+        let z_max = parts.iter().flatten().map(|p| p.z).fold(0.0, f64::max);
+        assert!((z_max - 105.8).abs() < 1e-9);
+        // a Ø18 bore admits it outright
+        let p18 = bar.boring_bar_parts(9.0);
+        assert!(p18.iter().flatten().all(|p| p.r <= 1e-9), "Ø18");
+    }
+
+    // Reference: radial projection of a 3D solid maps every surface point (x, y, z) to
+    // (z, sqrt(x² + y²)); dense surface samples must lie inside the parts and reach their
+    // bounds (as `drill_holder` radial_projection_matches_dense_3d_surface_oracle).
+    #[test]
+    fn bar_projection_matches_dense_3d_surface_oracle() {
+        let n: u32 = 60;
+        let lerp = |a: f64, b: f64, i: u32| a + (b - a) * f64::from(i) / f64::from(n);
+        // (x_lo, x_hi, y half) of the section at s, as the bar's own definition
+        type Section = Box<dyn Fn(f64) -> (f64, f64, f64)>;
+        let lib = crate::ToolLibrary::paulimot_12mm_with_drills();
+        let paulimot = lib.get("swucr-1012").unwrap().clone();
+        let rows = paulimot.body().unwrap().plan.clone();
+        let r_p = 8.5;
+        let sec_p: Section = Box::new(move |s: f64| {
+            // the plan's rows interpolated; at a step the later row
+            let i = rows
+                .windows(2)
+                .position(|w| s >= w[0][0] && s <= w[1][0] && w[1][0] > w[0][0])
+                .unwrap();
+            let (a, b) = (rows[i], rows[i + 1]);
+            let t = (s - a[0]) / (b[0] - a[0]);
+            let c = |k: usize| a[k] + t * (b[k] - a[k]);
+            (r_p - c(2), r_p - c(1), 5.0)
+        });
+        let cases: Vec<(Tool, f64, Vec<f64>, Section, bool)> = vec![
+            (
+                paulimot,
+                r_p,
+                (0..=n).map(|i| lerp(1.5, 105.8, i)).collect(),
+                sec_p,
+                false,
+            ),
+            (
+                boring("S10K-SWUCR06", None),
+                12.0,
+                (0..=n).map(|i| lerp(0.0, 125.0, i)).collect(),
+                Box::new(|_| (2.0, 12.0, 5.0)),
+                true,
+            ),
+        ];
+        for (tool, r_tip, zs, sec, round) in cases {
+            let parts = tool.boring_bar_parts(r_tip);
+            assert!(!parts.is_empty());
+            // surface samples: side faces and top/bottom faces along s, and the end caps
+            let mut samples: Vec<(f64, f64)> = Vec::new();
+            for &s in &zs {
+                let (x0, x1, hh) = sec(s);
+                for i in 0..=n {
+                    if round {
+                        let a = std::f64::consts::TAU * f64::from(i) / f64::from(n);
+                        let (cx, a_r) = ((x0 + x1) / 2.0, (x1 - x0) / 2.0);
+                        samples.push((s, (cx + a_r * a.cos()).hypot(a_r * a.sin())));
+                    } else {
+                        let x = lerp(x0, x1, i);
+                        let y = lerp(-hh, hh, i);
+                        samples.push((s, x.hypot(hh)));
+                        samples.push((s, x.hypot(-hh)));
+                        samples.push((s, x0.hypot(y)));
+                        samples.push((s, x1.hypot(y)));
+                    }
+                }
+            }
+            for &(z, r) in &samples {
+                let (lo, hi) = parts_range(&parts, z).unwrap_or_else(|| panic!("z {z}"));
+                assert!(
+                    r - r_tip >= lo - 1e-9 && r - r_tip <= hi + 1e-9,
+                    "sample z={z:.3} r={r:.4} outside [{:.4}, {:.4}]",
+                    lo + r_tip,
+                    hi + r_tip
+                );
+            }
+            // tight: at every sampled station the part's far bound equals the sampled
+            // maximum there, and the global nearest distance agrees
+            let max_gap = zs
+                .iter()
+                .map(|&z| {
+                    let top = samples
+                        .iter()
+                        .filter(|(sz, _)| (sz - z).abs() < 1e-9)
+                        .map(|s| s.1)
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    let (_, hi) = parts_range(&parts, z).unwrap();
+                    hi + r_tip - top
+                })
+                .fold(0.0_f64, f64::max);
+            assert!(max_gap < 5e-3, "far bound loose by {max_gap}");
+            let near = samples.iter().map(|s| s.1).fold(f64::INFINITY, f64::min);
+            let part_near = parts
+                .iter()
+                .flatten()
+                .map(|p| p.r + r_tip)
+                .fold(f64::INFINITY, f64::min);
+            // the sampled surface misses y = 0 inside the bar when it crosses the axis
+            assert!(part_near <= near + 1e-9);
+            if round {
+                assert!((part_near - near).abs() < 1e-2, "{part_near} vs {near}");
+            }
+        }
     }
 }
