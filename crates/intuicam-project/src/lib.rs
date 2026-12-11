@@ -21,13 +21,14 @@ use intuicam_analysis::{
     analyze, finish_edges, recognize_features, AnalysisError, AnalysisOptions, PartAnalysis,
 };
 use intuicam_cam::{
-    plan_multi_setup, plan_setup, verify_plan_dimensions, Finding, Plan, PlanError, PlanRequest,
-    SetupPlanOptions,
+    plan_multi_setup_with, plan_setup, verify_plan_dimensions, Finding, Plan, PlanError,
+    PlanRequest, SetupPlanOptions,
 };
 pub use intuicam_cam::{
     AxialDatum, DatumTransfer, Decision, DimensionCheck, DimensionKind, DimensionOptions,
-    DimensionalReport, FitRequest, MultiSetupOptions, MultiSetupPlan, SetupPlan, SetupStrategy,
-    StepNcProject, ThreadRequest, ToleranceSource, ToleranceZone, WorkOffset,
+    DimensionalReport, FitRequest, MultiSetupOptions, MultiSetupPlan, OperationOverride,
+    PlanOverrides, SetupPlan, SetupStrategy, StepNcProject, ThreadRequest, ToleranceSource,
+    ToleranceZone, WorkOffset,
 };
 use intuicam_geom::mesh::TriMesh;
 pub use intuicam_nc::CheckReport;
@@ -64,6 +65,12 @@ pub struct Settings {
     /// Chamfers on single edges, and the edge break on every other sharp edge
     /// (ISO 13715); on by default.
     pub edges: EdgeFinish,
+    /// Edits of the planner's choices: operations left out, other tools, other cutting
+    /// data. Absent in project files written before they existed.
+    pub overrides: PlanOverrides,
+    /// Edits of the second setup's operations (`G55`, part flipped) in
+    /// [`Job::multi_setup_plan`]; [`Settings::overrides`] applies to the first.
+    pub op2_overrides: PlanOverrides,
     /// Write the program even when the simulation found something critical (a gouge, a
     /// rapid through material). Off by default: such a program is not released. When
     /// on, the program still names the problems in its header and stops with `M00`
@@ -86,6 +93,8 @@ impl Default for Settings {
             threads: Vec::new(),
             fits: Vec::new(),
             edges: EdgeFinish::default(),
+            overrides: PlanOverrides::default(),
+            op2_overrides: PlanOverrides::default(),
             release_unverified: false,
         }
     }
@@ -269,6 +278,7 @@ type PlanKey = (
     Vec<ThreadRequest>,
     Vec<FitRequest>,
     EdgeFinish,
+    PlanOverrides,
 );
 type PostKey = (Dialect, PostOptions, MachineProfile, bool);
 
@@ -396,6 +406,7 @@ impl Job {
             s.threads.clone(),
             s.fits.clone(),
             s.edges.clone(),
+            s.overrides.clone(),
         );
         if self.plan.as_ref().is_none_or(|c| c.key != key) {
             let a = self
@@ -420,6 +431,7 @@ impl Job {
                 },
                 &SetupPlanOptions {
                     stock_form: self.settings.analysis.stock.form,
+                    overrides: key.7.clone(),
                     ..SetupPlanOptions::default()
                 },
             )
@@ -448,7 +460,7 @@ impl Job {
     ///
     /// # Errors
     ///
-    /// Those of [`Job::analysis`] and of [`plan_multi_setup`].
+    /// Those of [`Job::analysis`] and of [`plan_multi_setup_with`].
     pub fn multi_setup_plan(
         &mut self,
         options: MultiSetupOptions,
@@ -471,7 +483,7 @@ impl Job {
             },
             ..options
         };
-        plan_multi_setup(
+        plan_multi_setup_with(
             &PlanRequest {
                 profile: &a.profile,
                 features: &a.features,
@@ -484,6 +496,8 @@ impl Job {
                 threads: &s.threads,
             },
             &opts,
+            &s.overrides,
+            &s.op2_overrides,
         )
         .map_err(JobError::from)
     }
