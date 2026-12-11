@@ -1,0 +1,370 @@
+# Plan: closed-loop verified machining (STEP in, proven program out)
+
+Status: plan, 2026-12-11. Nothing here is implemented yet. Tracks Niklas's ask: a STEP
+file goes in, IntuiCAM plans it and posts G-code, the program runs on the full
+ModuLathe v2 in the virtual LinuxCNC (`niklasdathe/linuxcnc-lathe-sim`), the run is
+checked for collisions against the real chuck, toolpost and slides, and at the end the
+simulated cut part is compared with the model, both the B-rep and its PMI tolerances.
+The goal is to show that a program is **safe** (nothing touches what it must not) and
+**correct** (the part that comes out is the part that was asked for) before it runs on
+the real machine.
+
+```mermaid
+flowchart LR
+    STEP[STEP AP242<br/>B-rep + PMI] --> PLAN[IntuiCAM plan<br/>+ 2D verify]
+    PLAN --> POST[Post G-code<br/>+ readback]
+    POST --> LCNC[LinuxCNC uspace<br/>ModuLathe v2 headless]
+    LCNC --> TRACE[Servo-rate trace<br/>X, Z, spindle, tool, line]
+    TRACE --> STOCK[Material removal<br/>from the trace]
+    TRACE --> COLL[Collision check<br/>full B-rep assembly]
+    STOCK --> CMP[Part vs model<br/>B-rep deviation + PMI]
+    COLL --> VERDICT{Verdict}
+    CMP --> VERDICT
+    VERDICT -->|safe and correct| REL[Release]
+    VERDICT -->|critical| GATE[Release gate<br/>step 1]
+```
+
+## 1. What exists today
+
+| Piece | Where | What it gives the loop |
+|---|---|---|
+| Exact B-rep and PMI (PR 195) | `intuicam-io::{step, pmi}`, `PartAnalysis.exact`, `Project` format 2 | The model side of the final comparison: analytic section pieces with their face indices, PMI callouts linked to `ADVANCED_FACE`s |
+| Planner, 2D simulation, dimensional check | `intuicam-cam::{plan, simulate, dimension}` | Exact 2D removal of convex tool outlines; ISO 286 / ISO 2768 zones with ISO 14253-1:2017 decisions |
+| Program readback and G-code check (PR 191 and earlier) | `intuicam-nc::{read, check, limits}` | An independent reader of the posted program; holder/chuck sweeps, travel, spindle-off feeds, **axis crossing** (tool reference point past the axis by more than `rε + 0.5 mm` is critical) |
+| 3D clearance | `intuicam-geom::distance` (BVH, SAT), `intuicam-tooling::assembly`, `intuicam-nc::check_program_3d_clearance` | Exact mesh distance; turret swing, chuck, tailstock, slides, already verified against brute force and sampled oracles |
+| Full ModuLathe v2 B-rep assembly (PR 222) | `intuicam-io::machine_model::full` | 75 upstream parts plus chuck, each within 1 % of Open CASCADE volume and box; moving groups (static, spindle, carriage Z, cross slide X, tailstock); STEP and per-group STL export. Part files are outside the repository (`INTUICAM_MODULATHE_PARTS`) |
+| Virtual LinuxCNC (sim PR 9) | `linuxcnc-lathe-sim`: `configs/modulathe_v2/*`, `runner/run_sim.py`, `vismach/models/modulathe_v2/<group>/` | Headless `uspace` runs of a posted program with IntuiCAM's tool table and `G54`; JSON result (errors, soft limits, `M00`, bounds, elapsed); Vismach shows the full 77-part assembly |
+| Test bench | `intuicam-bench`, `tests/reference/bench/corpus.json` | Seeded corpus with known failures listed in every report; readback, holder and chuck collision, travel checks per dialect; renders |
+| B-rep thread plan | [`brep-threads.md`](brep-threads.md) | Exact helical simulation in the section `(r, ζ = z − P·θ/2π)`; needed before thread faces can be compared (§7) |
+
+What is missing for a closed loop:
+
+1. **The run is not recorded.** `run_sim.py` polls `actual_position` from Python every
+   2 ms (not real time) and keeps only the bounds. There is no trajectory to cut or to
+   check.
+2. **The machine twin is not driven.** The full assembly exists as a static B-rep with
+   groups, but nothing binds LinuxCNC's joint positions to the group transforms, and
+   the touching pairs of an assembled machine (rail on bed, block on rail) are not
+   declared.
+3. **Removal and collision run on the plan or on IntuiCAM's own readback**, never on
+   what the controller actually commanded (its blending, `G64` tolerance, cycle
+   expansion, tool offsets).
+4. **The comparison is 2D and size-only.** `dimension.rs` checks sizes against fits and
+   general tolerances; there is no face-wise deviation map against the B-rep and no
+   check of PMI geometric tolerances.
+5. **No single verdict.** Every check reports on its own; nothing says "this program is
+   proven for this part on this machine".
+
+## 2. Principles
+
+- **Independent paths, compared.** The plan, IntuiCAM's readback and LinuxCNC's own
+  trajectory are three descriptions of the same motion. The loop checks the part
+  against the **LinuxCNC trajectory**, and checks that trajectory against the readback.
+  Agreement between independent implementations is the reference (CLAUDE.md rule 1,
+  item 3). LinuxCNC is GPL and is compared by output only.
+- **2D where it is exact, 3D where it is needed** (roadmap, Assessment). Part, bar and
+  swept jaws are bodies of revolution, so material removal and tool-versus-workpiece
+  contact are exact in the radial projection `(z, √(x² + y²))`. The machine slides,
+  toolpost, tailstock and headstock are not, so they are checked in 3D on the full
+  assembly.
+- **Nominal kinematics first.** Phases C0–C6 simulate a perfect machine. Form and
+  position errors that come from deflection, thermal growth or axis errors are out of
+  scope until roadmap phase 4 (physics, after measurements) and phase 5 (ISO 230-2,
+  ISO 230-3). The report says so, and never claims a geometric tolerance is met where
+  the simulation cannot produce a deviation.
+- **Nothing hidden.** Every check that cannot run (no LinuxCNC, no part files, thread
+  faces not yet simulated) is reported as *not verified*, never as passed. Every bug
+  found goes into an issue with a render and its root cause.
+- **Repository boundary.** IntuiCAM holds the Rust code and small text fixtures. The
+  machine meshes, Vismach model and LinuxCNC configs stay in `linuxcnc-lathe-sim`, which
+  CI already fetches at a pinned commit. The part STEP files stay in the project files.
+
+## 3. Phases
+
+Each phase lists what it builds, its **gate** (measurable, against an outside
+reference), and a time estimate in focused working sessions (one session ≈ 2–3 hours
+including CI). The order is C0 → C1 → C2 → C3 → C4 → C5; C6 runs beside backlog 5; C7
+waits for a real machine.
+
+### C0. Record the run (sim repo)
+
+**Build.** A trace recorder in `linuxcnc-lathe-sim`:
+
+- `hal/trace.hal` loads `sampler` + `halsampler` at the servo thread (1 kHz, the
+  `SERVO_PERIOD` of the headless ini) on `joint.0.pos-fb`, `joint.1.pos-fb` (X, Z),
+  `spindle.0.revs`, `spindle.0.speed-out`, `iocontrol.0.tool-number`,
+  `motion.program-line`, `motion.motion-type` and `motion.feed-hold`.
+- `runner/run_sim.py --trace out.csv` writes the samples next to the existing JSON;
+  the JSON gains `trace_path`, `trace_rows` and the servo period.
+- **Path tolerance.** Neither IntuiCAM's posts nor the sim's startup code
+  (`RS274NGC_STARTUP_CODE = G21 G18 G90 G40 G80`) set a path control mode, so programs
+  run in LinuxCNC's default `G64` without `P`, where the trajectory planner may round
+  corners as far as velocity and acceleration need. IntuiCAM's readback assumes the
+  exact path. A rough estimate, `v²/a` at a finishing feed of 3.3 mm/s and 500 mm/s²,
+  is about 20 µm, the size of an IT7 band at Ø20. C0's first task measures the real
+  deviation on the sample programs; if it exceeds 1 µm it is filed as an issue with a
+  render and the post emits an explicit tolerance (`G64 P0.001`, or `G61` for finishing
+  passes, per the LinuxCNC G-code reference; whether ISO 6983-1 assigns these words is
+  **unverified**).
+- Long programs: `--feed-override` (already supported, capped by the ini's
+  `MAX_FEED_OVERRIDE`) to shorten wall time; the trace stays at servo rate, so it is
+  still exact in machine time.
+
+**Gate.**
+
+- Reference: LinuxCNC's own canonical motion (`rs274`, recorded under
+  `tests/reference/linuxcnc/`) and the `G64 P` tolerance the program sets. On the sim repo's
+  `nc_files/01`–`03` and three IntuiCAM sample programs, every trace sample lies within
+  `P + 1 µm` of the canonical path, every canonical end point inside a feed block is
+  passed within `P`, and exact-stop points (`G61`, rapid ends) within 1 µm.
+- No dropped samples: row count equals elapsed servo periods ± 1 %.
+- **Time:** 2 sessions.
+
+### C1. Drive the twin (IntuiCAM)
+
+**Build.**
+
+- `intuicam-nc::trace::MachineTrace` reads the CSV (host-independent: the front end
+  passes the text, the core does no file I/O).
+- `MachineKinematics` binds trace values to the full assembly's groups: X → cross slide
+  translation, Z → carriage translation, spindle revs → spindle group rotation, tool
+  number → the tool assembly in the toolpost. Machine coordinates per the ModuLathe
+  headless ini, mapped to the assembly frame by the pose zero agreed in PR 222 / sim
+  PR 9 (tool tip at machine zero on the stock face). ISO 841 axes throughout.
+- Collision meshes: group meshes from the sim repo's Vismach STLs (pinned fetch, same
+  as CI today) or built from the part files (`INTUICAM_MODULATHE_PARTS`), with a
+  tessellation cache keyed by part hash (today a full build takes about 4 min; see §6).
+- A **contact list**: the pairs that touch by design in an assembled machine (rails on
+  bed, carriage blocks on rails, toolpost on cross slide, chuck on spindle flange, jaws
+  in chuck), each with its allowed interference band. Parts within one rigid group are
+  never checked against each other.
+
+**Gate.**
+
+- Reference: **Vismach** (LinuxCNC's own kinematic viewer, same STLs, same ini). At 20
+  poses across the X/Z travel grid, the tool tip and three marked points per moving
+  group agree with Vismach's transforms within 0.01 mm. Side-by-side renders
+  (IntuiCAM three.js view and Vismach screenshot) at the same poses are attached to the
+  PR.
+- Reference: the **ini soft limits**. Across the full travel grid (5 mm steps), the
+  only zero-distance pairs are the declared contacts; any other pair at zero distance
+  inside the soft limits is a geometry or limit bug and gets an issue.
+- **Time:** 3 sessions.
+
+### C2. Cut the part from the trace
+
+**Build.**
+
+- Simplify the trace per tool into segments (Douglas–Peucker at 0.5 µm, which keeps the
+  removal exact to well below the 2 µm mesh chord), then sweep the tool assembly's
+  radial projection along it with the existing `simulate::remove`. The in-process
+  stock includes the clamped bar `-grip_length..0` as today.
+- Spindle-synchronised moves (`G33`, `G76`) are swept at their root depth, as today, and
+  marked for C6.
+- Output: the simulated section after every tool, and at the end of the program.
+
+**Gate.**
+
+- Reference: **IntuiCAM's readback simulation compared with LinuxCNC's trajectory**
+  (two independent implementations). For every bench CI case on the ModuLathe profile,
+  the symmetric difference of the two final sections is at most `P · L` (blending
+  tolerance times blended path length), and zero where the program has no blending.
+- Reference: **closed forms**. A cylinder turned from Ø30 to Ø20 over 40 mm removes
+  `π · (15² − 10²) · 40` mm³ by Pappus, within 0.01 %; a 45° chamfer and an R2 fillet
+  likewise. The same section revolved and measured by Open CASCADE offline agrees in
+  volume to 0.01 %.
+- **Time:** 2 sessions.
+
+### C3. Check every collision along the run
+
+**Build.** `intuicam-nc::closed_loop::collisions(trace, kinematics, stock_history)`:
+
+| Pair | Space | Rule |
+|---|---|---|
+| Insert cutting edge vs in-process stock | 2D | Cutting. Allowed in feed moves with the spindle at speed; **critical** in rapids or with the spindle stopped |
+| Insert body, holder, toolpost vs in-process stock | 2D | **Critical** (holder rub, the bench's `holder-collision`) |
+| Tool assembly vs chuck body and swept jaw envelope | 2D | **Critical** |
+| Toolpost, cross slide, carriage vs chuck, headstock, tailstock, quill, bed covers | 3D | **Critical** at contact; **quality** finding under a 1 mm rapid margin (margin is a design choice, not from a standard) |
+| Moving groups vs each other and vs static parts outside the contact list | 3D | **Critical** |
+| Trace beyond soft limits, axis crossing (PR 191), spindle reversal under load | trace | **Critical** |
+
+Continuity: between two samples a pair is safe if its distance at the first sample
+exceeds the largest displacement of any point of the moving group to the second (at
+1 kHz and 50 mm/s that is 0.05 mm, plus the rotation of the jaw envelope, which is
+zero because it is revolved). Otherwise the interval is subdivided (conservative
+advancement), so no contact between samples is missed. Every critical finding carries
+the program line (`motion.program-line`), machine time and a render of the pose.
+
+**Gate.**
+
+- Reference: **sabotage corpus** of programs with a known collision, each constructed so
+  the contact point and line are known in closed form: rapid into a jaw, holder into a
+  shoulder, cross slide into the tailstock, carriage into the chuck past the Z limit
+  set too generously, tool change at a pose that swings the toolpost into the part.
+  100 % detected, at the right program line, contact point within 0.1 mm.
+- Reference: the **clean bench corpus** on the ModuLathe profile: zero critical
+  findings that the 2D plan check does not also report (differential against the
+  existing `holder-collision-*` and `chuck-collision-*` checks). Every disagreement is
+  an issue.
+- Reference: **Open CASCADE `BRepExtrema_DistShapeShape`** offline on the B-rep parts at
+  50 sampled poses: the BVH mesh distance agrees within the tessellation chord plus
+  1 µm.
+- **Time:** 3 sessions.
+
+### C4. Compare the cut part with the model
+
+**Build.**
+
+- **Geometry.** The final simulated section against the exact section of the model
+  (PR 195): per B-rep face, the signed deviation along the face normal (material left
+  positive, gouge negative), its maximum, minimum and the area beyond 1 µm. Faces the
+  section cannot see (non-revolved features) are listed as *not verified*.
+- **Size tolerances.** Each PMI size callout, linked to its faces (PR 195), is checked
+  on the simulated part with ISO 14405-1 two-point size by default (local size along
+  the face), through the existing `dimension.rs` zones and ISO 14253-1:2017 decisions.
+  The simulation's uncertainty (trace sampling, Douglas–Peucker tolerance, mesh chord)
+  is the measurement uncertainty that widens the indeterminate band.
+- **Geometric tolerances** (ISO 1101: runout, cylindricity, perpendicularity,
+  coaxiality, profile). With nominal kinematics a turned feature is ideal in form, so
+  form tolerances are reported as *met by construction, not verified*. Position-type
+  tolerances that the program can still violate (axial distances between faces,
+  coaxiality between setups after a `G54` → `G55` transfer, profile of a surface) are
+  evaluated on the section.
+- Report as JSON, an SVG/PNG deviation map on the section, and a 3D render of the
+  revolved part coloured by deviation. QIF (ISO 23952) results export follows in
+  roadmap phase 5.
+
+**Gate.**
+
+- Reference: **deliberate errors with closed-form outcomes.** The collar shaft with its
+  `h7` journal: shift the X offset by `+0.010, +0.020, +0.050 mm` in the posted program;
+  the simulated diameter grows by exactly twice that, and the decision moves from
+  conformance to indeterminate to non-conformance at the ISO 286-2 limits.
+- Reference: **ISO 286-2 tables** (already in tests) for the zones; **ISO 14253-1:2017**
+  decision rules.
+- Reference: **NIST MBE PMI test models** (AP242) for callout reading and linking. nist.gov
+  is not reachable from the cloud; fetch them once on Niklas's computer and keep only
+  the measured values and their source in `tests/reference/step/SOURCE.md` (not the
+  files, unless their licence allows).
+- Reference: the **ISO 13041-6 turning test piece** as a corpus part (dimensions and
+  tolerances **unverified** until checked against a licensed copy).
+- **Time:** 3 sessions.
+
+### C5. One verdict, in CLI, bench, CI and app
+
+**Build.**
+
+- `intuicam verify part.step --machine modulathe-v2 [--lathe-sim DIR] [--linuxcnc DIR]`
+  runs the whole loop and writes one report: verdict (**proven**, **proven with
+  findings**, **refused**, **not verified**), every stage with its result and time,
+  renders of every critical pose.
+- The verdict feeds the release gate (roadmap step 1): a critical finding from the loop
+  blocks posting like any other.
+- Bench: a `closed-loop-*` check per corpus case on the ModuLathe profile.
+- CI tiers (fits the existing fast/full split):
+  - every push: the C2/C3/C4 logic on **recorded traces** checked in under
+    `tests/reference/closed_loop/` (small CSV fixtures, text only), no LinuxCNC needed;
+  - main, pull requests and manual runs: the full loop against live headless LinuxCNC
+    on the bench CI profiles;
+  - the loop on the whole corpus before a release.
+- App: a "Verify on machine" action that runs off the UI thread (backlog 8), shows the
+  run in the 3D machine view with a time slider and jumps to each finding.
+
+**Gate.**
+
+- The three sample parts (collar shaft, threaded sleeve without thread faces, fillet
+  part) and the bench CI profiles reach **proven** or a finding that the 2D plan check
+  also reports; every disagreement has an issue.
+- The sabotage corpus from C3 and the deliberate errors from C4 are **refused** through
+  the CLI, not only in unit tests.
+- **Time:** 2 sessions.
+
+### C6. Threads in the loop (with backlog 5)
+
+Depends on the B-rep thread plan: P3 (pass-by-pass helical simulation) and P4
+(in-process B-rep with thread ends).
+
+- The trace gives the spindle angle with every `G33`/`G76` sample, so each pass is
+  simulated in the helical section `(r, ζ = z − P·θ/2π)` from what LinuxCNC actually
+  did, including its spindle-sync start and the run-out.
+- Thread faces move from *not verified* to checked: `d2` against ISO 965 limits (the
+  owner's licensed values, not committed), flank and root against ISO 68-1.
+- **Gate:** LinuxCNC's recorded `G76` expansions (already in `tests/reference/linuxcnc/`)
+  and the helical Pappus volume from the thread plan. **Time:** 2 sessions after P4.
+
+### C7. The real machine (later, roadmap phase 5)
+
+Run a proven program on the real ModuLathe, measure the part, and compare the
+measurement with the C4 prediction. Only then can deflection and machine-error models
+(roadmap phase 4) be accepted. Out of scope for this plan beyond keeping the report
+format ready for measured values (QIF).
+
+## 4. Timeline
+
+| Phase | Sessions | Depends on | Repos |
+|---|---|---|---|
+| C0 Record the run | 2 | — | sim |
+| C1 Drive the twin | 3 | C0, PR 222, sim PR 9 | IntuiCAM, sim |
+| C2 Cut from the trace | 2 | C0 | IntuiCAM |
+| C3 Collisions along the run | 3 | C1, C2 | IntuiCAM |
+| C4 Part vs model | 3 | C2, PR 195 | IntuiCAM |
+| C5 Verdict, CLI, bench, CI, app | 2 | C3, C4 | IntuiCAM, sim |
+| C6 Threads | 2 | C5, thread plan P3/P4 (blocked by #220) | IntuiCAM |
+| **Total to C5** | **15** | | |
+
+C2 can run beside C1, and C4 beside C3, so two threads can bring C5 in about ten
+sessions of elapsed time.
+
+## 5. Overlap with the roadmap
+
+- **Backlog 5 (threads as B-rep).** C6 is the meeting point: the loop provides the
+  spindle-angle trace, the thread plan provides the helical simulation. Until P3 lands,
+  thread faces are *not verified* in every report.
+- **Backlog 8 (performance).** The loop is the largest new workload and should be one
+  of the first cases of its benchmark corpus. Numbers below are targets to measure,
+  not promises:
+  - assembly meshes from cache in under 10 s (today about 4 min to build);
+  - trace analysis (C2 + C3 + C4) of a 3-minute program (180 000 samples) under 30 s
+    native release, helped by the Douglas–Peucker simplification and conservative
+    advancement skipping most samples;
+  - wall time of the live run about the program's machine time divided by the feed
+    override; this is why every push uses recorded traces.
+  The loop's stage timings go into backlog 8's `--timings` spans from the start.
+- **Backlog 6 (bench).** C3's sabotage corpus and C5's `closed-loop-*` checks extend the
+  bench; known failures stay visible in every report.
+- **Backlog 4 (machines).** C1 needs the open chuck issues settled; the declared contact
+  list will also expose assembly mistakes in the machine model.
+- **Issue #200** (cycle time ignores spindle acceleration) gets a direct reference: the
+  trace's `spindle.0.speed-out` against IntuiCAM's timing model.
+
+## 6. Risks
+
+- **Real-time sim in CI.** `uspace` on shared runners can miss deadlines; a missed
+  servo period shows as a gap in the trace. The C0 gate counts rows, and a run with
+  gaps is repeated once, then reported as *not verified*, never passed.
+- **Mesh size.** 77 parts at a fine chord is millions of triangles. Group-level BVHs,
+  convex hulls for far-field rejection, and the fine mesh only near contact.
+- **Pose zero.** The mapping from LinuxCNC machine coordinates to the assembly frame
+  was chosen by hand in sim PR 9 (tool tip at machine zero on the stock face). C1's
+  Vismach gate pins it; a mismatch is an issue, not a tuned offset.
+- **False confidence.** A perfect-machine simulation proves the program, not the
+  machine. The report states this on every verdict.
+
+## 7. Standards to add to `docs/standards.md`
+
+ISO 14405-1 (size specification), ISO 1101 (geometric tolerancing), ISO 13041-6
+(turning centre test piece), ISO 230-1 (machine geometry, for C7), ISO 10303-242 (PMI
+in STEP), ISO 23952 (QIF), ISO 12100 (risk assessment before use). Values from any of
+them are marked **unverified** until checked against a copy.
+
+## 8. Decisions for Niklas
+
+1. **CI tier.** Recommended: recorded traces on every push, live LinuxCNC on main and
+   pull requests (as the existing LinuxCNC job). Alternative: live on every push, which
+   adds the program's machine time to every CI run.
+2. **Mesh source in tests.** Recommended: the sim repo's Vismach STLs through the pinned
+   fetch CI already does, so IntuiCAM stays free of meshes. The B-rep distance oracle
+   (Open CASCADE) needs the part files and stays an offline check.
+3. **Where the collision check lives.** Recommended: in IntuiCAM (Rust, reusable in the
+   app and in wasm), with LinuxCNC only supplying the trajectory. A LinuxCNC-side check
+   (Vismach collision) would be GPL-adjacent and not usable in the browser.
