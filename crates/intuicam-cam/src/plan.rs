@@ -186,6 +186,10 @@ pub struct Plan {
     /// Things the user should look at, each with its weight: a critical one (a gouge, a
     /// rapid through material) keeps the program from being released as verified.
     pub warnings: Vec<Finding>,
+    /// Bores the plan leaves as drilled (no boring operation follows), for judging them
+    /// against the drilled-hole range ([`crate::apply_drilling_capability`]).
+    #[serde(default)]
+    pub drilled_bores: Vec<crate::dimension::DrilledBore>,
 }
 
 /// Why planning failed.
@@ -1907,6 +1911,38 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         &req.machine.tool_changer,
     ));
     warnings.extend(machine_findings(&wp, req.machine));
+    // station assignment: only a turret has stations to assign (a toolpost or gang plate
+    // is covered by the tool-changer finding above)
+    if matches!(
+        req.machine.tool_changer,
+        intuicam_tooling::ToolChanger::Turret { .. }
+    ) {
+        warnings.extend(crate::stations::station_findings(
+            &operations,
+            &req.tools.tools,
+            &intuicam_tooling::StationLayout::for_machine(req.machine),
+            None,
+        ));
+    }
+    let bored = operations.iter().any(|o| {
+        matches!(
+            o.kind,
+            OperationKind::RoughBoring | OperationKind::FinishBoring
+        )
+    });
+    // library drills are HSS (DIN 1897); the tool does not record its material
+    let drilled_bores: Vec<crate::dimension::DrilledBore> = if bored {
+        Vec::new()
+    } else {
+        holes
+            .iter()
+            .filter(|h| h.cleared)
+            .map(|h| crate::dimension::DrilledBore {
+                diameter_mm: h.diameter,
+                material: intuicam_tooling::DrillMaterial::Hss,
+            })
+            .collect()
+    };
     let wh_spec = setup_opts
         .workholding
         .unwrap_or_else(|| effective_chuck.workholding_or_default());
@@ -1935,6 +1971,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         cycle_time_s: cycle,
         warnings,
         thread_zones,
+        drilled_bores,
     })
 }
 
