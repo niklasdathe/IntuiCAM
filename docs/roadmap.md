@@ -262,7 +262,7 @@ verified feasible sequence, not assume a particular drill order is safe.
   Choose boring bars by local access along the entire approach, cutting and
   retract paths, not just the minimum final bore. Carry remaining material
   from each operation to the next; rough and finish only reachable sections,
-  and rest-machine shoulders with an appropriate tool. Support pre-bored
+  and rest-machine shoulders with an appropriate tool. (increment: `OperationKind::RestBoring` cuts the nose-radius corner left at internal shoulders with a library bar of smaller nose radius that passes the minimum bore and the envelope check; thicker unreachable sections stay per-interval findings.) Support pre-bored
   tube, blind, through and reverse/second-setup cases without regressing
   single-diameter drilling. Rank feasible sequences by tool changes and
   cycle time only after safety and dimensional constraints pass.

@@ -7,9 +7,14 @@
 //! The drill point is the 118° (or other) cone of ISO 5419 / DIN 1412 twist drills; its
 //! height follows from the closed form `h = (D/2) / tan(σ/2)`, σ the point angle.
 
+use geo::{Area, BooleanOps, BoundingRect, MultiPolygon};
 use intuicam_analysis::TurnProfile;
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::Tool;
+
+use crate::config::ConfigSpace;
+use crate::ops::CLEARANCE;
+use crate::path::Toolpath;
 
 /// How closely sizes read from a model agree with what they stand for (mm).
 const MODEL_TOL: f64 = 1e-3;
@@ -202,6 +207,159 @@ pub fn bar_section_conflict(
         }
     }
     None
+}
+
+/// Smallest leftover (mm²) in a bore interval that is worth a rest operation: below it
+/// the standing material is boolean noise at the wall, not a corner.
+const CORNER_AREA_MIN: f64 = 5e-3;
+
+/// Smallest area (mm²) of a 0.25 mm slab of a leftover that counts as material.
+const SLAB_AREA_MIN: f64 = 1e-3;
+
+/// A piece of material left standing in a bore interval, as its box `(z_min, z_max,
+/// r_min, r_max)` in `(z, r)` with `r` the radius.
+pub type ResidualBox = [f64; 4];
+
+/// The thin leftovers in the bore `sections` (not those in `skip`, `(z_back, z_front)`
+/// pairs, such as grooves): connected pieces of `standing` inside an interval's cylinder
+/// that are larger than a boolean sliver and reach no deeper than `max_depth` into the
+/// part to `keep` (the finishing allowance). That is what a nose radius leaves in a
+/// concave corner, `r²(1 − π/4)` at a square shoulder (closed form: the square of side
+/// `r` minus the quarter circle tangent to both walls).
+#[must_use]
+pub fn corner_residuals(
+    standing: &MultiPolygon<f64>,
+    sections: &[BoreSection],
+    skip: &[(f64, f64)],
+    keep: &MultiPolygon<f64>,
+    max_depth: f64,
+) -> Vec<ResidualBox> {
+    let mut out = Vec::new();
+    for s in sections {
+        if skip
+            .iter()
+            .any(|&(b, f)| (s.z_back - b).abs() < MODEL_TOL && (s.z_front - f).abs() < MODEL_TOL)
+        {
+            continue;
+        }
+        let interval = MultiPolygon(vec![crate::config::rect(
+            s.z_back, s.z_front, 0.0, s.radius,
+        )]);
+        for poly in standing.intersection(&interval).0 {
+            if poly.unsigned_area() <= CORNER_AREA_MIN {
+                continue;
+            }
+            let piece = MultiPolygon(vec![poly]);
+            if crate::simulate::depth_into(&piece, keep) > max_depth {
+                continue;
+            }
+            // a piece can be joined by hair-thin filaments along the wall (boolean
+            // noise) that would stretch its box over the whole bore: keep only the slabs
+            // of 0.25 mm in z that hold material
+            let Some(b) = piece.bounding_rect() else {
+                continue;
+            };
+            let step = 0.25_f64.max((b.max().x - b.min().x) / 400.0);
+            let mut z = b.min().x;
+            while z < b.max().x {
+                let slab = MultiPolygon(vec![crate::config::rect(
+                    z,
+                    z + step,
+                    b.min().y - 1.0,
+                    b.max().y + 1.0,
+                )]);
+                let part = piece.intersection(&slab);
+                if part.unsigned_area() > SLAB_AREA_MIN {
+                    if let Some(c) = part.bounding_rect() {
+                        out.push([c.min().x, c.max().x, c.min().y, c.max().y]);
+                    }
+                }
+                z += step;
+            }
+        }
+    }
+    out
+}
+
+/// A rest pass along `chain` (the contour of a tool in `cs`, planned mirrored so that the
+/// wall radius is `−r`): feeds only where the tool is within `margin` of one of the
+/// `boxes`, and goes in and out of each such stretch from the home radius over a free
+/// way, instead of following the whole contour through air. Falls back to the whole
+/// contour pass where a stretch has no free way out.
+#[must_use]
+pub fn rest_pass(
+    cs: &ConfigSpace,
+    chain: &[Zr],
+    boxes: &[ResidualBox],
+    margin: f64,
+    feed: f64,
+    home: Zr,
+) -> Toolpath {
+    let near = |q: Zr| {
+        let r = -q.r;
+        boxes.iter().any(|b| {
+            q.z >= b[0] - margin && q.z <= b[1] + margin && r >= b[2] - margin && r <= b[3] + margin
+        })
+    };
+    let rise = |q: Zr| {
+        let off = Zr::new(q.z, q.r + CLEARANCE);
+        cs.segment_is_free(q, off) && cs.segment_is_free(off, Zr::new(q.z, home.r))
+    };
+    let whole = || crate::ops::contour_pass(cs, chain, feed, home);
+    // the contour's straight edges can be long: split them (on the same line) so that
+    // where the tool comes near the corners is resolved to 0.5 mm
+    let mut dense: Vec<Zr> = Vec::new();
+    for (k, &q) in chain.iter().enumerate() {
+        if let Some(&prev) = k.checked_sub(1).and_then(|k| chain.get(k)) {
+            let len = ((q.z - prev.z).powi(2) + (q.r - prev.r).powi(2)).sqrt();
+            let m = (len / 0.5).ceil().max(1.0) as usize;
+            dense.extend((1..m).map(|i| prev.lerp(q, i as f64 / m as f64)));
+        }
+        dense.push(q);
+    }
+    let chain = &dense[..];
+    let n = chain.len();
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < n {
+        if !near(chain[i]) {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j + 1 < n && near(chain[j + 1]) {
+            j += 1;
+        }
+        let (mut a, mut b) = (i, j);
+        while a > 0 && !rise(chain[a]) {
+            a -= 1;
+        }
+        while b + 1 < n && !rise(chain[b]) {
+            b += 1;
+        }
+        if !rise(chain[a]) || !rise(chain[b]) {
+            return whole();
+        }
+        match runs.last_mut() {
+            Some(last) if a <= last.1 => last.1 = last.1.max(b),
+            _ => runs.push((a, b)),
+        }
+        i = j + 1;
+    }
+    let mut p = Toolpath::new(home);
+    for (a, b) in runs {
+        p.rapid(Zr::new(chain[a].z, home.r));
+        p.rapid(Zr::new(chain[a].z, chain[a].r + CLEARANCE));
+        for q in &chain[a..=b] {
+            p.feed(*q, feed);
+        }
+        p.feed(Zr::new(chain[b].z, chain[b].r + CLEARANCE), feed);
+        p.rapid(Zr::new(chain[b].z, home.r));
+    }
+    if !p.moves.is_empty() {
+        p.rapid(home);
+    }
+    p
 }
 
 /// Deepest tip `z` (≤ 0) a drill of `diameter` and `point_angle_deg` reaches along the
