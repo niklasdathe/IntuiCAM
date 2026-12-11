@@ -587,7 +587,7 @@ impl MachineProfile {
             },
             // C202 sheet: maximum speed 3000 rpm (above the 2000 rpm spindle figure)
             chuck_max_rpm: Some(3000.0),
-            tool_change_position: None,
+            tool_change_position: Some(Zr::new(Self::MODULATHE_START_Z, Self::MODULATHE_START_X)),
             turret_envelope: None,
             spindle_envelope: None,
             dynamics: None,
@@ -643,6 +643,20 @@ impl MachineProfile {
     /// owner's VEVOR 125 mm chuck STEP model (Open CASCADE box of a jaw, same file as
     /// [`Self::MODULATHE_CHUCK_BORE_RADIUS`]).
     pub const MODULATHE_CHUCK_JAW_WIDTH: f64 = 16.0;
+
+    /// ModuLathe v2 start / tool-change pose, tool-tip `Z` (mm; the tool block's centre
+    /// stands there, the block spans `Z ± 30`). **Unverified** (the owner's LinuxCNC home
+    /// is not known): chosen so the 60 mm tool block clears the chuck's jaw front face
+    /// (`z = 0`) by 30 mm, i.e. the block's back face is at `Z = 30`, and the
+    /// cross slide and carriage (`Z ± 80` about the block) are likewise past the chuck.
+    pub const MODULATHE_START_Z: f64 = 60.0;
+    /// ModuLathe v2 start / tool-change pose, tool-tip `X` radius (mm). **Unverified**:
+    /// the tool tip stands 10 mm outside the largest gripped bar (C202 sheet: Ø40, r 20)
+    /// at r 30; the block's face is 20 mm further out. Reachable on the 136 mm cross-slide
+    /// travel (README). The upstream assembly puts the cross slide's top face 80 mm from
+    /// the spindle axis (assembly `y = -65` against the axis at `y = 15`), matching the
+    /// README's "80 mm between cross slide and centerline".
+    pub const MODULATHE_START_X: f64 = 30.0;
 
     /// The ModuLathe v2 chuck body (Ø125 K11-type three-jaw chuck), the radial
     /// projection with z = 0 at the jaws' front face: Ø125 from z = -26.0 back to

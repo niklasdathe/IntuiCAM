@@ -247,7 +247,12 @@ impl MachineAssembly {
                 .iter()
                 .map(|p| (p.z, p.r + grip_r))
                 .collect();
-            let half_w = (chuck_r_outer * 0.18).clamp(4.5, 10.0);
+            // ModuLathe's jaws are 16 mm wide (measured on the owner's VEVOR model)
+            let half_w = if profile.id == "modulathe-v2" {
+                0.5 * MachineProfile::MODULATHE_CHUCK_JAW_WIDTH
+            } else {
+                (chuck_r_outer * 0.18).clamp(4.5, 10.0)
+            };
             extrude_polygon_y(&shifted, -half_w, half_w)
         } else {
             let r_step1 = grip_r + (chuck_r_outer - grip_r).max(12.0) * 0.55;
