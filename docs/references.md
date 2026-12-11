@@ -106,7 +106,7 @@ quoted sentence is recorded; no tables or files are copied.
   - Cromwell, <https://www.cromwell.co.uk/shop/cutting-tools/stub-drills/hss-straight-shank-stub-drills-bright-finish-metric/f/133>: diameter tolerance h8, shank f11 (DIN 1897 / BS 328 Part 1).
   - Dormer Pramet, <https://dormerpramet.com/br/en/p/5966691>: "h8 – Industry Standard Tool Tolerance Zone" (DIN 338 HSS jobber drill).
   - Engineers Edge snippet of BS 328: drill diameter tolerance h8 (0 to 1 mm: +0.000 / -0.014 mm).
-  - Open item: confirm against the DIN 338 / DIN 1897 / DIN 1414-1 texts (the repo owner holds none).
+  - Open item: confirm against the DIN 338 and DIN 1414-1 texts (DIN 1897:2006-11 checked 2026-12-11).
 - Solid carbide hole grade (IT9 used, two manufacturers agree on IT9 or finer):
   - Mapal, <https://shop.mapal.com/medias/sys_master/root/h98/h23/8915439779870/MicroDrills_EN/MicroDrills-EN.pdf>: achievable bore tolerance IT9 for its micro solid carbide drills (Ø0.8 to 2.9 mm).
   - Sandvik Coromant CoroDrill 860, <https://www.sandvik.coromant.com/en-us/tools/drilling-tools/solid-carbide-drills/corodrill-860/how-to-use-corodrill-860>: "achievable hole tolerance H8–H9" (3–20 mm).
