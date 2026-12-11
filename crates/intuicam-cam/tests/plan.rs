@@ -450,7 +450,10 @@ fn parting_edge_stays_within_the_blades_reach() {
         .path
         .segments()
         .map(|(a, m)| a.r.min(m.to.r))
-        .fold(f64::INFINITY, f64::min);
+        .fold(f64::INFINITY, f64::min)
+        // the path is the centre of the blade's 0.1 mm corner (shape::tool_outline); the
+        // edge is that much below it
+        - 0.1;
     assert!(lowest >= r_stock - reach - 1e-9, "{lowest}");
     assert!((lowest - (r_stock - reach)).abs() < 1e-9, "{lowest}");
 }
