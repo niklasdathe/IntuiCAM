@@ -9,17 +9,17 @@ repository.workspace = true
 
 [dependencies]
 intuicam-geom.workspace = true
+intuicam-tooling.workspace = true
 solidcore-step.workspace = true
 solidcore-tess.workspace = true
 solidcore-ops.workspace = true
 solidcore-record.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 log.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 geo.workspace = true
 intuicam-analysis.workspace = true
-intuicam-tooling.workspace = true
 intuicam-cam.workspace = true

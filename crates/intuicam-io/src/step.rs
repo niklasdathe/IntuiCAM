@@ -572,6 +572,59 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
     })
 }
 
+/// The exact B-rep records of every solid of a STEP file's text (named as in the file,
+/// each in its own item's frame, millimetres; the product structure's placements are not
+/// applied), for machine models that place the parts themselves.
+///
+/// # Errors
+///
+/// [`ImportError::Parse`] when the text is not an ISO 10303-21 exchange structure,
+/// [`ImportError::NoBody`] when no solid could be read.
+pub fn read_step_breps(text: &str) -> Result<Vec<(String, Brep)>, ImportError> {
+    let ex = p21::parse(text).map_err(|e| ImportError::Parse(e.to_string()))?;
+    let read = read_solids_with(&ex, &KernelTrims);
+    if read.solids.is_empty() {
+        return Err(ImportError::NoBody(
+            read.failures
+                .iter()
+                .map(|f| format!("#{}: {}", f.item, f.message))
+                .collect::<Vec<_>>()
+                .join("; "),
+        ));
+    }
+    Ok(read.solids.into_iter().map(|s| (s.name, s.brep)).collect())
+}
+
+/// The welded triangle mesh of a B-rep record, its chords at most `chord` mm off the
+/// surfaces (`solidcore-tess`), as [`read_step`] meshes the solids it reads.
+///
+/// # Errors
+///
+/// The mesher's reason when the record cannot be meshed whole.
+pub fn mesh_brep(brep: &Brep, chord: f64) -> Result<TriMesh, String> {
+    let size = body_size(brep);
+    let (plan, stats) = solidcore_tess::plan(brep, &MeshTolerance::chord(chord), size)
+        .map_err(|e| e.to_string())?;
+    let (welded, mut refused) = plan.welded().map_err(|e| e.to_string())?;
+    refused.extend(stats.unmeshed);
+    refused.extend(stats.lenient);
+    if !refused.is_empty() {
+        return Err(refused
+            .iter()
+            .map(|r| format!("face {}: {}", r.face, r.reason))
+            .collect::<Vec<_>>()
+            .join("; "));
+    }
+    let mut m = TriMesh::new();
+    m.positions = welded
+        .positions
+        .iter()
+        .map(|p| DVec3::new(p.x, p.y, p.z))
+        .collect();
+    m.triangles = welded.triangles;
+    Ok(m)
+}
+
 /// Largest distance (file units) between a STEP vertex and the B-rep's for the faces to
 /// be the same: the 12 digits STEP writers print, with some room.
 const LINK_TOL: f64 = 1e-7;

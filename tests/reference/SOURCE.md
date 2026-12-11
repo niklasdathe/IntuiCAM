@@ -104,6 +104,104 @@ records where it came from and its licence.
   841 `+Z` is the assembly's `-z`); the spindle bore opens at Ø44.40, the MT5
   large-end diameter of DIN 228-1 (44.399 mm), and narrows to Ø38.5, the README's
   38 mm through hole; the tool block is a 60 mm cube holding one tool.
+- **Chuck** (`MachineProfile::modulathe_chuck_body` / `modulathe_chuck_jaw`): the
+  README's "Sanou 125mm" chuck, taken as the K11-type Ø125 three-jaw chuck of Hare &
+  Forbes Machineryhouse, product sheet code C202
+  (`https://the.machineryhouse.com.au/print?code=c202`): D1 95 (spigot), D2 108 (bolt
+  circle, 3 x M8), D3 30 (through bore), H 84 (overall height with jaws), H1 58 (body
+  height), h 4, maximum speed 3000 rpm, clamping 2.5-40 mm with outside jaws and
+  38-110 mm reversed. Only these numbers are transcribed (no sheet text or image is
+  committed). Cross-checked against `v2/freecad/Spindle125-50-45.FCStd` (same commit,
+  measured with Open CASCADE): spindle flange Ø125 x 12.2 with bolt slots at r 49.9-58.1
+  (bolt circle r 54 = D2/2), a Ø95 pilot 3 mm long (= D1), MT5 bore Ø44.4 narrowing to
+  Ø38.5. That the README's "Sanou" chuck is the C202 chuck is an assumption:
+  **unverified**.
+- **Unverified:** the jaw's radial step heights (r 8 / 16 / 24 over the 26 mm it stands
+  proud, base running back to z = -50) are a placeholder, not published; replace them
+  with values measured on the owner's jaws. The body is modelled as a plain Ø125
+  cylinder (the spigot, bolt circle and bore are not in the outline). Spindle speed
+  (2000 rpm), rapid and feed rates, and the Z stroke of 400 mm (rails 600 mm less a
+  160 mm carriage gives at most 440 mm) are **unverified**.
+
+## `machines/modulathe_v2/full_assembly_occt.py`, `full_assembly_occt.json`, `M12Washer.step`
+
+- **What:** the complete ModuLathe v2 (75 visible parts of `Assembly.FCStd`: rails, bearing
+  blocks, ballscrews and nuts, motors, mounts, couplers, bearings, brackets, handwheels,
+  covers, cabinet, encoder, belt and pulleys, tailstock, toolpost, tool ...). The script
+  resolves every `App::Link` to its external FCStd file and PartDesign body, takes the body's
+  Tip shape (`<Body>.Shape.brp`), undoes the body's own `Placement`, writes one AP242 STEP per
+  unique part (60 files, ~16 MB, written to the lathe-sim repository, not committed here)
+  and `full_assembly_occt.json`: per instance the part file, label, 4x4 matrix part -> ISO 841
+  (`(x, y, z) -> (x, 15 - y, -115.5 - z)` after the link `Placement`), kinematic group and
+  Open CASCADE's volume, centroid and box of the placed solid. `M12Washer.step` (9 KB) is
+  one part kept as a fixture for the always-on test.
+- **Source:** `github.com/kachurovskiy/modulathe`, `v2/freecad/*.FCStd`, commit
+  `12fb197bc0caeaf15062fc1c5869d2be6af981cf`, MIT (`modulathe_v2/LICENSE`).
+- **Not resolved / not inherited:** two links have `Visibility = false` and are not
+  instanced (`BK10Axial`, `TailstockCover`); `BallNut1204` has the document origin as its
+  placement upstream (never mounted) and is kept there, flagged `warning`; the upstream has
+  no chuck (the native chuck of `machine_model` is added). Groups were assigned from the
+  positions and the upstream structure (static, spindle, carriage_z, cross_slide_x,
+  tailstock); the bearings, motor pulley, encoder gear and belt rotate with their own shaft
+  speeds and are listed `static`.
+- **Kernel workarounds:** the solidcore reader refuses two parts as OCCT writes them:
+  `Spindle125-50-45` (spline edges on cylinders: the fitted pcurves exceed the volume-sign
+  work budget; written without pcurves, re-exported after reading OCCT's own export back) and `Motor1100w` (a hyperbola edge on a cone whose
+  given pcurve is shorter than the edge; written as NURBS, volume +0.15 %). The manifest
+  keeps OCCT's values of the original shape.
+- **Regenerate:** `python -I full_assembly_occt.py <dir with the FCStd files> <parts dir>
+  full_assembly_occt.json` (OCP, outside the build). The tool-tip reference and tests are
+  in `intuicam_io::machine_model::full`.
+
+## `machines/modulathe_v2/assembly_occt.json`, `assembly_occt.py`, `chuck125_vevor_occt.json`
+
+- **What:** Open CASCADE's volume, area, centroid and box of the ModuLathe v2 parts that
+  the native B-rep machine model (`intuicam_io::machine_model`, `intuicam machine-model`)
+  stands for, in the FreeCAD assembly's frame: `Head`, `Bed780`, `MiddlePlate` (carriage),
+  `TopPlate` (cross slide), `Toolpost60`, `Spindle125_50_45`, `TailstockPlate`,
+  `Tailstock100`; the spindle's axial section (file `x` along the axis, front at 0) and
+  the head's section through `x = 0`. `chuck125_vevor_occt.json` holds the solids of the
+  owner's VEVOR 125 mm chuck STEP (`klauw 125 vevor v4.step`: body, three jaws, three
+  screws; the file is third-party and not in the repository, tests read it from
+  `INTUICAM_CHUCK125_STEP`), measured as for the Haas model (`occ_solids.py`).
+- **Source:** `github.com/kachurovskiy/modulathe`, `v2/freecad/*.FCStd`, commit
+  `12fb197bc0caeaf15062fc1c5869d2be6af981cf` (MIT, `modulathe_v2/LICENSE`); the FCStd
+  files are not in the repository. A link shows its body's shape moved by the link's
+  `Placement`; the body's own `Placement` (non-identity for MiddlePlate, TopPlate and
+  Toolpost60) is first undone. The assembly solver leaves up to 1e-4 mm of noise in
+  the placements (TopPlate y = -85.0001).
+- **Regenerate:** `python assembly_occt.py <dir with the FCStd files> > assembly_occt.json`
+  (OCP, `pip install cadquery-ocp`, outside the build).
+- **Frame:** the assembly has the spindle axis along its `z` through `(x, y) = (0, 15)`,
+  the tailstock towards `-z` and the bed below (`-y`). The model uses the proper rotation
+  `(x, y, z) -> (x, 15 - y, -115.5 - z)` into the ISO 841 machine-part frame, so `+Z` is
+  towards the tailstock, `+X` towards the cross slide, `z = 0` on the jaw front face:
+  spindle flange front (assembly `z = -32.2`) = chuck body back (`z = -83.3`), 57.3 mm
+  deep body, 26.0 mm proud jaws; the head's front face and the spindle's r 30 shoulder
+  are at `z = -115.5` (assembly `z = 0`), which agrees with the upstream assembly
+  independently of the chuck.
+- **Native solids (envelopes, volume at or above Open CASCADE's):**
+  - chuck body: revolve of Ø125 x 57.3 with the Ø30 bore and three 16 mm jaw slots (floor
+    at the jaws' back face, 19 mm deep): 618 830.4 mm^3 against OCCT's 612 757.5 (+0.99 %,
+    the outer groove, bolt holes and edge breaks left filled); jaws: prisms of
+    `modulathe_chuck_jaw()` x 16 mm, 32 342.4 mm^3 against OCCT's 27 817.1 (+16.3 %: no
+    serrations, screw pockets);
+  - spindle: revolve of the OCCT section without the Ø95 x 3 pilot (it sits in the chuck's
+    own recess, C202 D1 95 / h 4; the VEVOR body's back face is flat) and with the
+    flange's bolt slots filled: 240 154.0 mm^3; with the pilot 256 788.0, +1.97 % over
+    OCCT's 251 838.6;
+  - head, bed, carriage, cross slide, tool block, tailstock plate and body: OCCT boxes of
+    the placed parts (volumes 84 to 99 % of the boxes'); the head has the r 26 bore (its
+    smallest cavity radius in the section `x = 0`).
+  - The exported STEP read by Open CASCADE (OCP) gives the same 12 solids with the same
+    volumes and boxes.
+- **Unverified:** the tool's overhang from the tool block (20 mm, `MachineAssembly`'s
+  convention) and with it the slide pose at which the model stands (`model_pose`: x = -30,
+  z = -49.5; the upstream assembly's slides are at an arbitrary position, where the tool
+  block overlaps the chuck's envelope); the tailstock's position (it slides along the bed)
+  and its quill and live centre (not among the upstream parts); the head's bore at other
+  angles than the section `x = 0`; rails and bearing blocks (30 mm between bed top and
+  carriage) are not modelled; that the Sanou chuck is the VEVOR/C202 chuck (see above).
 
 ## `tooling/paulimot_holders_photo.json`, `tooling/paulimot_photo.py`
 

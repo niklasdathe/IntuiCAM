@@ -14,8 +14,17 @@ use intuicam_post::{post, Dialect};
 use intuicam_project::{Job, JobError, Project, Runs, Settings, FORMAT_VERSION};
 use intuicam_tooling::MetricThread;
 
+/// These tests are about the pipeline, and expect Fanuc G-code (G32 threading, `M30`):
+/// pinned to the generic Fanuc machine, not the default machine (ModuLathe v2).
+fn settings() -> Settings {
+    Settings {
+        machine: intuicam_tooling::MachineProfile::generic_fanuc(),
+        ..Settings::default()
+    }
+}
+
 fn job() -> Job {
-    let mut j = Job::new(Settings::default());
+    let mut j = Job::new(settings());
     j.set_part("collar shaft", collar_shaft_mesh());
     j
 }
@@ -23,7 +32,7 @@ fn job() -> Job {
 #[test]
 fn stages_equal_the_crates_called_directly() {
     let mut j = job();
-    let s = Settings::default();
+    let s = settings();
     let a = analyze(&collar_shaft_mesh(), &s.machine.chuck, &s.analysis).unwrap();
     // the edges are finished before planning (intuicam_analysis::edges)
     let finished = finish_edges(&a.profile, &s.edges);
