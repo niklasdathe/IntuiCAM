@@ -29,3 +29,9 @@ Which standard governs which part of IntuiCAM. ✔ = followed in code, ○ = pla
 | Centre holes | ISO 6411 / DIN 332 | drilling | ○ |
 | G-code | ISO 6983-1 / DIN 66025 | `intuicam-post` | ○ |
 | CAD exchange | ISO 10303-21 (Part 21), AP203/AP214/AP242 | `intuicam-io` via solidcore-step | ○; ✔ AP242 semantic PMI: ISO 286 classes on diameters (`limits_and_fits`, CAx-IF PMI practice 5.2.5) |
+| Technical drawings: principles, lines, views and sections | ISO 128-1:2020, ISO 128-2:2022, ISO 128-3:2022 | drawing export (backlog 10) | ○ |
+| Dimensioning and tolerance indication on drawings | ISO 129-1:2018, ISO 14405-1, ISO 8015 | drawing export | ○ |
+| Geometrical tolerancing, datums | ISO 1101:2017, ISO 5459:2024, ISO 7083 | drawing export, AP242 PMI | ○ |
+| Surface texture indication | ISO 21920-1:2021 (replaces ISO 1302:2002) | drawing export | ○ |
+| Title block, sheets, scales, lettering, projection | ISO 7200:2004, ISO 5457:1999, ISO 5455:1979, ISO 3098, ISO 5456-2 | drawing export | ○ |
+| Thread representation on drawings | ISO 6410-1/-3 | drawing export | ○ |

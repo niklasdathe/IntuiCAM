@@ -222,6 +222,23 @@ In order; each item names its reference, as in the phase tables above.
    threads with backlog 5 (C6), the real machine with phase 5 (C7). About 15 sessions to
    C5. Overlaps backlog 5 (C6) and backlog 8 (the loop is a main performance case).
 
+10. **Technical drawings to ISO / DIN** (proposed): export a drawing of the turned part
+   that fully conforms to ISO and DIN (DIN EN ISO adoptions), with dimensions, radii of
+   roundovers, chamfers, threads, tolerances, datums, geometric tolerances, surface
+   texture and edge conditions, derived from the exact B-rep section and its AP242 PMI
+   (step 6) so drawing and model always agree. Standards: ISO 128-1/-2/-3 (principles,
+   lines, views and sections), ISO 129-1 (dimensions and tolerances), ISO 1101 and
+   ISO 5459 (geometric tolerances, datums), ISO 13715 (edges), ISO 21920-1 (surface
+   texture, successor of ISO 1302), ISO 7200 (title block), ISO 5455 / ISO 5457 (scales,
+   sheets), ISO 3098 (lettering), ISO 6410 (threads), ISO 286 / ISO 2768 / ISO 14405-1.
+   Plan in [`docs/plans/drawing-export.md`](plans/drawing-export.md), phases D0–D7 with
+   a gate each: sheet, title block and lines equal the standards' values (D0); views
+   equal Open CASCADE HLR and FreeCAD TechDraw (D1); dimensions rebuild the exact
+   section uniquely, nothing overlaps (D2); every AP242 PMI callout on the drawing,
+   compared with the NIST MBE PMI drawings (D3); surface and edge symbols (D4); PDF/A,
+   DXF, SVG, CLI and app (D5); bench and CI (D6); inspection and operation drawings,
+   after backlog 9 C4 (D7). About 10–12 sessions to D6; D2 waits for the roundover work.
+
 ### Backlog 3a — Stepped bores and internal rest machining
 
 **Observed failure and root cause.** In the web app with the extended Paulimot
