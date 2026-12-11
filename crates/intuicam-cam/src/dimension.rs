@@ -378,7 +378,7 @@ pub fn verify_plan_dimensions(
     options: DimensionOptions,
 ) -> DimensionalReport {
     let remaining = plan.remaining_material();
-    verify_dimensions(
+    let mut report = verify_dimensions(
         &remaining,
         &plan.workpiece,
         features,
@@ -386,7 +386,9 @@ pub fn verify_plan_dimensions(
         &plan.thread_zones,
         quality,
         options,
-    )
+    );
+    apply_drilling_capability(&mut report, &plan.drilled_bores);
+    report
 }
 
 /// Verifies dimensions on a supplied remaining-material polygon (e.g. a post-edit or
