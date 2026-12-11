@@ -123,6 +123,36 @@ records where it came from and its licence.
   (2000 rpm), rapid and feed rates, and the Z stroke of 400 mm (rails 600 mm less a
   160 mm carriage gives at most 440 mm) are **unverified**.
 
+## `machines/modulathe_v2/full_assembly_occt.py`, `full_assembly_occt.json`, `M12Washer.step`
+
+- **What:** the complete ModuLathe v2 (75 visible parts of `Assembly.FCStd`: rails, bearing
+  blocks, ballscrews and nuts, motors, mounts, couplers, bearings, brackets, handwheels,
+  covers, cabinet, encoder, belt and pulleys, tailstock, toolpost, tool ...). The script
+  resolves every `App::Link` to its external FCStd file and PartDesign body, takes the body's
+  Tip shape (`<Body>.Shape.brp`), undoes the body's own `Placement`, writes one AP242 STEP per
+  unique part (60 files, ~16 MB, written to the lathe-sim repository, not committed here)
+  and `full_assembly_occt.json`: per instance the part file, label, 4x4 matrix part -> ISO 841
+  (`(x, y, z) -> (x, 15 - y, -115.5 - z)` after the link `Placement`), kinematic group and
+  Open CASCADE's volume, centroid and box of the placed solid. `M12Washer.step` (9 KB) is
+  one part kept as a fixture for the always-on test.
+- **Source:** `github.com/kachurovskiy/modulathe`, `v2/freecad/*.FCStd`, commit
+  `12fb197bc0caeaf15062fc1c5869d2be6af981cf`, MIT (`modulathe_v2/LICENSE`).
+- **Not resolved / not inherited:** two links have `Visibility = false` and are not
+  instanced (`BK10Axial`, `TailstockCover`); `BallNut1204` has the document origin as its
+  placement upstream (never mounted) and is kept there, flagged `warning`; the upstream has
+  no chuck (the native chuck of `machine_model` is added). Groups were assigned from the
+  positions and the upstream structure (static, spindle, carriage_z, cross_slide_x,
+  tailstock); the bearings, motor pulley, encoder gear and belt rotate with their own shaft
+  speeds and are listed `static`.
+- **Kernel workarounds:** the solidcore reader refuses two parts as OCCT writes them:
+  `Spindle125-50-45` (spline edges on cylinders: the fitted pcurves exceed the volume-sign
+  work budget; written without pcurves, re-exported after reading OCCT's own export back) and `Motor1100w` (a hyperbola edge on a cone whose
+  given pcurve is shorter than the edge; written as NURBS, volume +0.15 %). The manifest
+  keeps OCCT's values of the original shape.
+- **Regenerate:** `python -I full_assembly_occt.py <dir with the FCStd files> <parts dir>
+  full_assembly_occt.json` (OCP, outside the build). The tool-tip reference and tests are
+  in `intuicam_io::machine_model::full`.
+
 ## `machines/modulathe_v2/assembly_occt.json`, `assembly_occt.py`, `chuck125_vevor_occt.json`
 
 - **What:** Open CASCADE's volume, area, centroid and box of the ModuLathe v2 parts that
