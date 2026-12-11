@@ -1,6 +1,6 @@
 # Plan: closed-loop verified machining (STEP in, proven program out)
 
-Status: plan, 2026-12-11. Nothing here is implemented yet. Tracks Niklas's ask: a STEP
+Status: plan, 2026-12-11. C0 is done (see "C0 result" below); C1 onwards are not started. Tracks Niklas's ask: a STEP
 file goes in, IntuiCAM plans it and posts G-code, the program runs on the full
 ModuLathe v2 in the virtual LinuxCNC (`niklasdathe/linuxcnc-lathe-sim`), the run is
 checked for collisions against the real chuck, toolpost and slides, and at the end the
@@ -119,6 +119,25 @@ waits for a real machine.
   passed within `P`, and exact-stop points (`G61`, rapid ends) within 1 µm.
 - No dropped samples: row count equals elapsed servo periods ± 1 %.
 - **Time:** 2 sessions.
+
+**C0 result (2026-12-11).** `linuxcnc-lathe-sim` PR 10: `hal/trace.hal` and
+`run_sim.py --trace` record the run (columns as above, `motion.in-position` in place of
+`motion.feed-hold`, which is an unconnected input pin in these configs);
+`runner/trace_check.py` walks the trace along rs274's canonical calls, guided by
+`motion.program-line`. Measured with LinuxCNC f6d2c4e, 100 % feed:
+
+| | Max sample distance from the canonical path | Worst corner miss |
+|---|---|---|
+| Six programs as posted before #228 (plain `G64`) | 23–25 µm | 25.5 µm |
+| Same programs with `G64 P0.001` | 1.07 µm | 1.12 µm (√2·P is the bound for a 90° corner) |
+| `G61` (`nc_files/01`) | 0.03 µm | 0.04 µm |
+
+Cycle time with `G64 P0.001`: +0.3 % on the arc-heavy collar shaft (174.1 s against
+173.6 s). No dropped samples; row count equals elapsed time / 1 ms within 0.5 %. The
+post now writes `G64 P0.001` (`LINUXCNC_PATH_TOLERANCE_MM`, #228) and the reader reports
+`path_tolerance_mm`. The sim repo replays recorded traces on every push and runs the
+live gate on its LinuxCNC job; IntuiCAM's live test checks a posted program's trace
+(`posted_program_run_is_recorded_at_the_servo_rate`).
 
 ### C1. Drive the twin (IntuiCAM)
 
@@ -358,6 +377,8 @@ in STEP), ISO 23952 (QIF), ISO 12100 (risk assessment before use). Values from a
 them are marked **unverified** until checked against a copy.
 
 ## 8. Decisions for Niklas
+
+Taken on the recommendations below when C0 started (2026-12-11), unless Niklas changes them.
 
 1. **CI tier.** Recommended: recorded traces on every push, live LinuxCNC on main and
    pull requests (as the existing LinuxCNC job). Alternative: live on every push, which
