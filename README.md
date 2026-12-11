@@ -53,6 +53,13 @@ boring bar roughs and finishes it, and an ID grooving tool cuts the undercut.
 
 ![Toolpaths: rough boring of the threaded sleeve](docs/images/toolpath-boring.png)
 
+**Back turning with a left-hand tool.** Behind a Ø36 collar, right-hand tools leave
+16.7 mm² on the face towards the chuck (top); a left-hand SCLCL1212-06 feeds towards the
+tailstock and leaves 0.035 mm², the nose-radius corner `r²(1 − π/4)` (bottom).
+(`cargo run --release -p intuicam-cam --example back_turning -- out/`)
+
+![Back turning: right-hand tools only, then the left-hand pass](docs/images/back-turning.png)
+
 **G-code that has been read back.** The posted program is parsed by an independent
 reader and simulated again: 242 motions, no problems. The cycle time is 87 s.
 
