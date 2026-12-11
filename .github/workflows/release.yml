@@ -1,8 +1,10 @@
 name: Release
 
 on:
+  # Every push gets downloadable builds (public repository: free runner minutes);
+  # newer pushes to the same branch cancel older builds through the concurrency group.
   push:
-    branches: [main]
+    branches: ['**']
     tags: ['v*']
   workflow_dispatch:
   pull_request:
