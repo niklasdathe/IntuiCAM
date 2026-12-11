@@ -61,6 +61,10 @@ cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step -o p
 cd crates/intuicam-app && trunk serve --release                               # web app
 ```
 
+Prebuilt native binaries (Windows x86_64, macOS universal, Linux x86_64; unsigned, experimental) are attached to each tagged
+[Release](https://github.com/niklasdathe/IntuiCAM/releases); builds of `main` (and manual runs) are in the artifacts of the
+[Release workflow runs](https://github.com/niklasdathe/IntuiCAM/actions/workflows/release.yml).
+
 ## Roadmap
 
 Full plan, with the reference each step is verified against: [`docs/roadmap.md`](docs/roadmap.md).
@@ -94,7 +98,7 @@ Full plan, with the reference each step is verified against: [`docs/roadmap.md`]
 - [ ] Phase 4 — physics after measurements: cutting forces, deflection, stability, tool life
 - [ ] Phase 5 — connected manufacturing: LinuxCNC telemetry, inspection reports (QIF)
 - [ ] Phase 6 — advanced machines: C/Y axes, live tooling, sub-spindle
-- [ ] Native downloads for Windows, macOS and Linux; CI on every push
+- [x] Native downloads for Windows, macOS and Linux; CI on every push
 
 ## Ecosystem
 
