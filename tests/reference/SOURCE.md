@@ -104,6 +104,24 @@ records where it came from and its licence.
   841 `+Z` is the assembly's `-z`); the spindle bore opens at Ø44.40, the MT5
   large-end diameter of DIN 228-1 (44.399 mm), and narrows to Ø38.5, the README's
   38 mm through hole; the tool block is a 60 mm cube holding one tool.
+- **Chuck** (`MachineProfile::modulathe_chuck_body` / `modulathe_chuck_jaw`): the
+  README's "Sanou 125mm" chuck, taken as the K11-type Ø125 three-jaw chuck of Hare &
+  Forbes Machineryhouse, product sheet code C202
+  (`https://the.machineryhouse.com.au/print?code=c202`): D1 95 (spigot), D2 108 (bolt
+  circle, 3 x M8), D3 30 (through bore), H 84 (overall height with jaws), H1 58 (body
+  height), h 4, maximum speed 3000 rpm, clamping 2.5-40 mm with outside jaws and
+  38-110 mm reversed. Only these numbers are transcribed (no sheet text or image is
+  committed). Cross-checked against `v2/freecad/Spindle125-50-45.FCStd` (same commit,
+  measured with Open CASCADE): spindle flange Ø125 x 12.2 with bolt slots at r 49.9-58.1
+  (bolt circle r 54 = D2/2), a Ø95 pilot 3 mm long (= D1), MT5 bore Ø44.4 narrowing to
+  Ø38.5. That the README's "Sanou" chuck is the C202 chuck is an assumption:
+  **unverified**.
+- **Unverified:** the jaw's radial step heights (r 8 / 16 / 24 over the 26 mm it stands
+  proud, base running back to z = -50) are a placeholder, not published; replace them
+  with values measured on the owner's jaws. The body is modelled as a plain Ø125
+  cylinder (the spigot, bolt circle and bore are not in the outline). Spindle speed
+  (2000 rpm), rapid and feed rates, and the Z stroke of 400 mm (rails 600 mm less a
+  160 mm carriage gives at most 440 mm) are **unverified**.
 
 ## `tooling/paulimot_holders_photo.json`, `tooling/paulimot_photo.py`
 
