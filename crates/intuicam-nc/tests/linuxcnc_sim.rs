@@ -130,6 +130,14 @@ struct SimResult {
     probe_tripped: bool,
     #[serde(default)]
     probed_position_mm: Option<[f64; 2]>,
+    #[serde(default)]
+    trace_rows: Option<usize>,
+    #[serde(default)]
+    trace_dropped: Option<usize>,
+    #[serde(default)]
+    trace_overruns: Option<usize>,
+    #[serde(default)]
+    servo_period_s: Option<f64>,
 }
 
 fn read_ini_with_inivar(lcnc: &Path, sim: &Path, ini_path: &Path) -> IniJson {
@@ -1327,4 +1335,94 @@ M2
         (s5c_x5061 - s5_clr_st.x_5061).abs() < 0.01 && (s5c_z5063 - s5_clr_st.z_5063).abs() < 0.01
     );
     assert!(s5_clr_sim.observed_z_max_mm.unwrap_or(1.0).abs() < 0.01);
+}
+
+// Reference: LinuxCNC's own `sampler`/`halsampler` trace of the run (linuxcnc-lathe-sim
+// `run_sim.py --trace`, closed-loop plan phase C0) against the same run's runner bounds
+// and tool list, and the servo period of the headless ini (1 ms). The sim repo checks the
+// trace against LinuxCNC's canonical path (`tests/test_trace.py`); here the posted
+// program must also set its path tolerance (#228) so that path is what the part gets.
+#[test]
+fn posted_program_run_is_recorded_at_the_servo_rate() {
+    let Some((lcnc, sim)) = live_env() else {
+        eprintln!("skipped live virtual sim test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
+        return;
+    };
+    let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let machine_id = "modulathe-v2";
+    let ini_path = sim_ini_path(&sim, machine_id);
+    let mut machine = MachineProfile::modulathe_v2();
+    machine.travel = parse_ini_file(&ini_path)
+        .to_machine_profile(machine_id, None)
+        .unwrap()
+        .travel;
+    let p = plan_part(&collar_shaft_mesh(), &machine, "c45", &[]);
+    let prog = post(&p, &machine, PostDialect::LinuxCnc, &PostOptions::default());
+    let nc = read(&prog.text, Dialect::LinuxCnc).unwrap();
+    assert_eq!(nc.path_tolerance_mm, Some(0.001));
+    let lim = check_limits(&nc, &machine, None);
+    let (fx, fz) = (lim.feasible_x_zero.unwrap(), lim.feasible_z_zero.unwrap());
+    let g54 = Zr::new(0.5 * (fz.min + fz.max), 0.5 * (fx.min + fx.max));
+
+    let trace_path =
+        std::env::temp_dir().join(format!("intuicam-trace-{}.csv", std::process::id()));
+    let trace_arg = trace_path.to_string_lossy().to_string();
+    let res = run_virtual_sim_with_args(
+        &lcnc,
+        &ini_path,
+        &prog.text,
+        Some(&prog.linuxcnc_tool_table()),
+        g54,
+        50.0,
+        &["--trace", &trace_arg],
+    );
+    assert!(res.ok && res.errors.is_empty(), "{res:?}");
+    let csv = std::fs::read_to_string(&trace_path).expect("trace CSV");
+    let _ = std::fs::remove_file(&trace_path);
+    let mut lines = csv.lines();
+    let header: Vec<&str> = lines.next().unwrap().split(',').collect();
+    let col = |name: &str| header.iter().position(|h| *h == name).unwrap();
+    let (cx, cz, ct, cs) = (col("x_mm"), col("z_mm"), col("tool"), col("sample"));
+    let rows: Vec<Vec<f64>> = lines
+        .map(|l| l.split(',').map(|v| v.parse::<f64>().unwrap()).collect())
+        .collect();
+
+    assert_eq!(res.servo_period_s, Some(0.001));
+    assert_eq!(res.trace_rows, Some(rows.len()));
+    assert_eq!((res.trace_dropped, res.trace_overruns), (Some(0), Some(0)));
+    // consecutive sample numbers: one row per servo period
+    assert!(rows
+        .windows(2)
+        .all(|w| (w[1][cs] - w[0][cs] - 1.0).abs() < 0.5));
+    // the trace holds every position the runner polled (every 2 ms, so the extremes
+    // agree to within one servo period at the 50 mm/s rapid rate)
+    let ext = |c: usize| {
+        rows.iter()
+            .map(|r| r[c])
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
+                (a.min(v), b.max(v))
+            })
+    };
+    let (xr, zr) = (ext(cx), ext(cz));
+    for (got, want) in [
+        (xr.0, res.observed_x_min_mm),
+        (xr.1, res.observed_x_max_mm),
+        (zr.0, res.observed_z_min_mm),
+        (zr.1, res.observed_z_max_mm),
+    ] {
+        assert!(
+            (got - want.unwrap()).abs() <= 0.06,
+            "trace {got} vs runner {want:?}"
+        );
+    }
+    // the tool column follows the program's tool changes
+    let mut order: Vec<u32> = Vec::new();
+    for r in &rows {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let t = r[ct] as u32;
+        if t != 0 && !order.contains(&t) {
+            order.push(t);
+        }
+    }
+    assert_eq!(order, res.tools_seen);
 }
