@@ -189,6 +189,7 @@ fn project_keeps_exact_faces_and_callouts_and_opens_the_old_format() {
         letter: "h".into(),
         grade: 6,
         limits: None,
+        ..Default::default()
     }]);
     let n = j.exact_faces().len();
     let p = j.to_project();
@@ -219,4 +220,71 @@ fn without_faces_the_mesh_profile_stands() {
     let a = j.analysis().unwrap();
     assert!(a.exact.is_none());
     assert!(a.warnings.iter().all(|w| !w.contains("exact section")));
+}
+
+// Reference: tests/reference/step/collar_shaft_section_occt.json (Open CASCADE 8.0.1.1
+// section of the collar shaft): the Ø20 cylinders are z -21..-1 and -30..-24, the Ø12 bore
+// z -10..0; CAx-IF PMI linkage puts h6 on the two Ø20 faces and H7 on the bore
+// (write_fits.py). The fits resolve to exactly those ranges (a mirrored setup z' = -60 - z).
+#[test]
+fn linked_fits_apply_to_the_ranges_of_their_faces() {
+    use intuicam_cam::FitRequest;
+    let mut j = step_job("collar_shaft_fits_occt.step");
+    let (fits, left_out, notes) = FitRequest::from_linked_callouts(j.callouts(), j.exact_faces());
+    assert!(
+        left_out.is_empty() && notes.is_empty(),
+        "{left_out:?} {notes:?}"
+    );
+    assert_eq!(fits.len(), 2, "{fits:?}");
+    assert_eq!(fits[0].faces.len(), 2, "h6 on two faces");
+    assert_eq!(fits[1].faces.len(), 1, "H7 on the bore");
+    let a = j.analysis().unwrap().clone();
+    let mirrored = a
+        .exact
+        .as_ref()
+        .unwrap()
+        .pieces
+        .iter()
+        .any(|p| matches!(p.shape, SectionShape::Line { a, b } if a.z > 1e-9 || b.z > 1e-9));
+    let zs = |z: f64| if mirrored { -60.0 - z } else { z };
+    let um = |lo: f64, hi: f64| {
+        let (lo, hi) = (zs(lo).min(zs(hi)), zs(lo).max(zs(hi)));
+        [(lo * 1000.0).round() as i64, (hi * 1000.0).round() as i64]
+    };
+    let mut h6 = fits[0].resolved(a.exact.as_ref()).on_um;
+    h6.sort_unstable();
+    let mut want = vec![um(-21.0, -1.0), um(-30.0, -24.0)];
+    want.sort_unstable();
+    assert_eq!(h6, want);
+    let h7 = fits[1].resolved(a.exact.as_ref()).on_um;
+    assert_eq!(h7, vec![um(-10.0, 0.0)]);
+}
+
+// A callout whose face link points at a plane, or at nothing, is matched by diameter and
+// the front end is told.
+#[test]
+fn a_link_to_no_cylinder_falls_back_to_the_diameter() {
+    use intuicam_cam::FitRequest;
+    let j = step_job("collar_shaft_fits_occt.step");
+    let plane = j
+        .exact_faces()
+        .iter()
+        .find(|f| matches!(f.surface, intuicam_geom::exact::ExactSurface::Plane { .. }))
+        .unwrap()
+        .face_index;
+    let mk = |idx: Vec<usize>| ToleranceCallout {
+        size: "diameter".into(),
+        nominal: 20.0,
+        letter: "h".into(),
+        grade: 6,
+        faces: vec![999],
+        face_indices: idx,
+        ..Default::default()
+    };
+    for idx in [vec![plane], vec![], vec![usize::MAX]] {
+        let (fits, _, notes) = FitRequest::from_linked_callouts(&[mk(idx)], j.exact_faces());
+        assert_eq!(fits.len(), 1);
+        assert!(fits[0].faces.is_empty() && fits[0].on_um.is_empty());
+        assert!(notes[0].contains("matched by diameter"), "{notes:?}");
+    }
 }

@@ -690,10 +690,7 @@ fn build_check(
 }
 
 fn diameter_zone(feat: &Feature, fits: &[FitRequest], quality: Quality) -> Option<ToleranceZone> {
-    if let Some(fit) = fits
-        .iter()
-        .find(|f| f.side() == feat.side && (feat.d_front - f.diameter()).abs() <= MATCH)
-    {
+    if let Some(fit) = fits.iter().find(|f| f.applies_to(feat)) {
         if let Some((lo, hi)) = fit.limits() {
             return Some(ToleranceZone {
                 nominal_mm: fit.diameter(),

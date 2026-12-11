@@ -505,6 +505,9 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
         .map(|f| format!("#{}: {}", f.item, f.message))
         .collect();
     let placements = placements(&ex, &mut failures);
+    let mut callouts = crate::pmi::tolerance_callouts(&ex);
+    let wanted: Vec<u64> = callouts.iter().flat_map(|c| c.faces.clone()).collect();
+    let mut links: Vec<(u64, usize)> = Vec::new();
     let mut bodies = Vec::new();
     for s in read.solids {
         let size = body_size(&s.brep);
@@ -528,6 +531,7 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
                     .map(|p| DVec3::new(p.x, p.y, p.z))
                     .collect();
                 m.triangles = welded.triangles;
+                links = link_faces(&ex, &s.brep, &wanted);
                 let body = Body {
                     name: s.name,
                     item: s.item,
@@ -551,11 +555,59 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
     if bodies.is_empty() {
         return Err(ImportError::NoBody(failures.join("; ")));
     }
+    // face indices are only meaningful for a file with one body (as `Model::faces`)
+    if bodies.len() == 1 {
+        for c in &mut callouts {
+            c.face_indices = c
+                .faces
+                .iter()
+                .filter_map(|id| links.iter().find(|l| l.0 == *id).map(|l| l.1))
+                .collect();
+        }
+    }
     Ok(StepModel {
         bodies,
         failures,
-        callouts: crate::pmi::tolerance_callouts(&ex),
+        callouts,
     })
+}
+
+/// Largest distance (file units) between a STEP vertex and the B-rep's for the faces to
+/// be the same: the 12 digits STEP writers print, with some room.
+const LINK_TOL: f64 = 1e-7;
+
+/// Which B-rep face each `ADVANCED_FACE` in `wanted` is, as `(entity id, face_index)`.
+///
+/// The solidcore reader does not keep the source entity id per B-rep face, so the face is
+/// found by geometry: the `VERTEX_POINT`s on its boundary loops must be the same point set
+/// as a face's of the B-rep (within [`LINK_TOL`]) and, for a `CYLINDRICAL_SURFACE`, the
+/// radius must be the same; a face with no unique such partner is left unlinked.
+fn link_faces(ex: &p21::Exchange, brep: &Brep, wanted: &[u64]) -> Vec<(u64, usize)> {
+    let near = |a: &[f64; 3], b: &[f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() <= LINK_TOL);
+    let same = |a: &[[f64; 3]], b: &[[f64; 3]]| {
+        !a.is_empty()
+            && a.iter().all(|p| b.iter().any(|q| near(p, q)))
+            && b.iter().all(|q| a.iter().any(|p| near(p, q)))
+    };
+    let mut out = Vec::new();
+    for &id in wanted {
+        if out.iter().any(|l: &(u64, usize)| l.0 == id) {
+            continue;
+        }
+        let (pts, radius) = crate::pmi::face_vertices(ex, id);
+        let mut hit = brep.faces.iter().enumerate().filter(|(_, f)| {
+            let radius_ok = match (radius, &f.surface) {
+                (Some(r), Surface::Cylinder { radius, .. }) => (r - radius).abs() <= LINK_TOL,
+                (Some(_), _) => false,
+                _ => true,
+            };
+            radius_ok && same(&pts, &face_vertex_points(brep, f))
+        });
+        if let (Some((i, _)), None) = (hit.next(), hit.next()) {
+            out.push((id, i));
+        }
+    }
+    out
 }
 
 fn frame_axis(frame: &Frame) -> DVec3 {

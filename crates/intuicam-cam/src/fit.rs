@@ -7,6 +7,7 @@
 
 use intuicam_analysis::features::Side;
 use intuicam_analysis::{Feature, FeatureKind};
+use intuicam_geom::exact::{ExactFace, ExactSurface, SectionShape, ToleranceCallout};
 use intuicam_tooling::fits::ToleranceClass;
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +27,15 @@ pub struct FitRequest {
     pub diameter_um: u64,
     /// ISO 286 tolerance class.
     pub class: ToleranceClass,
+    /// B-rep faces (`face_index`) of the exact faces the file's PMI attaches the class to;
+    /// empty: every cylinder of that diameter and side.
+    #[serde(default)]
+    pub faces: Vec<usize>,
+    /// The axial ranges `[z_back, z_front]` (µm, setup coordinates) of the section pieces
+    /// of `faces`, once resolved ([`FitRequest::resolved`]); the class then applies to the
+    /// cylinders inside them only.
+    #[serde(default)]
+    pub on_um: Vec<[i64; 2]>,
 }
 
 impl FitRequest {
@@ -36,6 +46,8 @@ impl FitRequest {
         let r = Self {
             diameter_um: (diameter * 1000.0).round().max(0.0) as u64,
             class,
+            faces: Vec::new(),
+            on_um: Vec::new(),
         };
         r.limits().map(|_| r)
     }
@@ -87,6 +99,107 @@ impl FitRequest {
         (fits, left_out)
     }
 
+    /// Fits for a model's callouts as [`FitRequest::from_callouts`], but a callout the file
+    /// attaches to faces (`ToleranceCallout::face_indices`, CAx-IF PMI linkage) is tied to
+    /// those faces of `faces` that are cylinders. A callout whose link is missing, not
+    /// resolved, or points only at non-cylinders is matched by diameter instead, and the
+    /// third result says so.
+    #[must_use]
+    pub fn from_linked_callouts(
+        callouts: &[ToleranceCallout],
+        faces: &[ExactFace],
+    ) -> (Vec<Self>, Vec<String>, Vec<String>) {
+        let mut fits: Vec<Self> = Vec::new();
+        let (mut left_out, mut notes) = (Vec::new(), Vec::new());
+        for c in callouts {
+            let fit = match Self::from_callout(&c.size, c.nominal, &c.letter, c.grade) {
+                Ok(f) => f,
+                Err(e) => {
+                    left_out.push(e);
+                    continue;
+                }
+            };
+            let linked: Vec<usize> = c
+                .face_indices
+                .iter()
+                .copied()
+                .filter(|i| {
+                    faces.iter().any(|f| {
+                        f.face_index == *i && matches!(f.surface, ExactSurface::Cylinder { .. })
+                    })
+                })
+                .collect();
+            if linked.is_empty() && !c.faces.is_empty() {
+                notes.push(format!(
+                    "{fit}: the face it is attached to (#{}) is no cylinder of the part \
+                     or not found; matched by diameter",
+                    c.faces[0]
+                ));
+            }
+            if linked.is_empty() {
+                if !fits.contains(&fit) {
+                    fits.push(fit);
+                }
+                continue;
+            }
+            let same = |f: &&mut Self| {
+                f.diameter_um == fit.diameter_um && f.class == fit.class && !f.faces.is_empty()
+            };
+            if let Some(f) = fits.iter_mut().find(same) {
+                for i in linked {
+                    if !f.faces.contains(&i) {
+                        f.faces.push(i);
+                    }
+                }
+            } else {
+                fits.push(Self {
+                    faces: linked,
+                    ..fit
+                });
+            }
+        }
+        (fits, left_out, notes)
+    }
+
+    /// The request with the axial ranges of its faces' section pieces in `on_um` (setup
+    /// coordinates). Faces with no straight piece in the section are dropped from the
+    /// ranges; with none left the request goes back to matching by diameter.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn resolved(&self, section: Option<&intuicam_geom::exact::ExactSection>) -> Self {
+        let mut r = self.clone();
+        r.on_um = Vec::new();
+        if let Some(sec) = section {
+            for p in sec
+                .pieces
+                .iter()
+                .filter(|p| self.faces.contains(&p.face_index))
+            {
+                if let SectionShape::Line { a, b } = p.shape {
+                    let (lo, hi) = (a.z.min(b.z), a.z.max(b.z));
+                    r.on_um
+                        .push([(lo * 1000.0).round() as i64, (hi * 1000.0).round() as i64]);
+                }
+            }
+        }
+        r
+    }
+
+    /// Whether the class applies to `f`: a cylinder of its diameter and side and, for a
+    /// resolved link, inside one of the linked faces' axial ranges.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn applies_to(&self, f: &Feature) -> bool {
+        f.kind == FeatureKind::Diameter
+            && f.side == self.side()
+            && (f.d_front - self.diameter()).abs() <= MATCH
+            && (self.on_um.is_empty()
+                || self.on_um.iter().any(|r| {
+                    f.z_back >= r[0] as f64 / 1000.0 - MATCH
+                        && f.z_front <= r[1] as f64 / 1000.0 + MATCH
+                }))
+    }
+
     /// Nominal diameter (mm).
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
@@ -120,14 +233,7 @@ impl FitRequest {
     /// The part's cylinders it applies to.
     #[must_use]
     pub fn cylinders<'a>(&self, features: &'a [Feature]) -> Vec<&'a Feature> {
-        features
-            .iter()
-            .filter(|f| {
-                f.kind == FeatureKind::Diameter
-                    && f.side == self.side()
-                    && (f.d_front - self.diameter()).abs() <= MATCH
-            })
-            .collect()
+        features.iter().filter(|f| self.applies_to(f)).collect()
     }
 }
 
