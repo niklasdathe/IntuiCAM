@@ -170,9 +170,15 @@ In order; each item names its reference, as in the phase tables above.
    chuck (step 4 of phase 1).
 5. **Threads** checked against ISO 261, ISO 965-1 and ISO 965-2 tolerance tables
    (task open: values from the owner's licensed copies, not committed).
-6. **Bench**: P1 seed corpus and CI subset; P2 back-simulated G-code with holders and
-   chuck; P3/P4 removal against tolerance, Ra from the simulation, forces; P5/P6
-   real-part corpus and operation order.
+6. **Bench**: P1 seed corpus and CI subset **done** (`tests/reference/bench/corpus.json`:
+   generic, Paulimot and unmakeable profiles, ISO 261 threads with DIN 76-1 undercuts;
+   the CI profiles are a ratchet whose known failures are listed in every report, as CI
+   warnings and in the job summary); P2 back-simulated G-code with holders and chuck
+   **done** (`readback-*`, `holder-collision-*`, `chuck-collision-*`, `travel-*` per
+   dialect, `intuicam-bench render`). Open from the known failures: a longer parting
+   blade for small thread undercuts (Paulimot), minimum-wall and slenderness guards, a
+   groove no blade fits refused; then P3/P4 removal against tolerance, Ra from the
+   simulation, forces; P5/P6 real-part corpus and operation order.
 7. **Releases**: a native build offered for download (Windows, macOS, Linux) beside
    the web build; CI green on every push (`fmt`, `clippy -D warnings`, tests, wasm
    build).

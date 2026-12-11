@@ -77,13 +77,13 @@ impl BenchReport {
         );
         let _ = writeln!(
             s,
-            "{:<18} {:>6} {:>6} {:>6}  failed seeds",
+            "{:<26} {:>6} {:>6} {:>6}  failed seeds",
             "check", "pass", "fail", "skip"
         );
         for (name, c) in &self.summary {
             let _ = writeln!(
                 s,
-                "{name:<18} {:>6} {:>6} {:>6}  {:?}",
+                "{name:<26} {:>6} {:>6} {:>6}  {:?}",
                 c.pass, c.fail, c.skip, c.failed_seeds
             );
         }
