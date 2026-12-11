@@ -4,6 +4,7 @@
 
 use std::fmt::Write as _;
 
+use geo::BoundingRect;
 use intuicam_geom::lathe::Zr;
 
 use crate::case::CaseRun;
@@ -32,11 +33,18 @@ pub fn render(run: &CaseRun) -> String {
         .as_ref()
         .map_or(6.0, |a| a.stock.z_front() + 5.0)
         .max(6.0);
+    // the chuck, as the plan's workpiece places it, widens the drawing
+    let fixture = run.plan.as_ref().map(|pl| pl.workpiece.fixture());
+    let fbox = fixture.as_ref().and_then(BoundingRect::bounding_rect);
+    let z_min = fbox.map_or(z_min, |b| z_min.min(b.min().x.max(z_min - 60.0)));
+    let r_top = fbox.map_or(r_max + 6.0, |b| {
+        (r_max + 6.0).max(b.max().y.min(r_max + 40.0))
+    });
     let width = 960.0;
     let scale = (width - 80.0) / (z_max - z_min);
-    let height = 2.0 * (r_max + 6.0) * scale + 140.0;
+    let height = 2.0 * r_top * scale + 140.0;
     let x = |z: f64| 40.0 + (z - z_min) * scale;
-    let y = |r: f64| 70.0 + (r_max + 6.0 - r) * scale;
+    let y = |r: f64| 70.0 + (r_top - r) * scale;
     let path = |pts: &[Zr], mirror: bool| {
         let mut d = String::new();
         for (i, q) in pts.iter().enumerate() {
@@ -95,6 +103,32 @@ pub fn render(run: &CaseRun) -> String {
             y(-rs - 4.0)
         );
     }
+    // the chuck: jaws and body, both halves
+    if let Some(f) = &fixture {
+        for poly in &f.0 {
+            let ring: Vec<Zr> = poly
+                .exterior()
+                .0
+                .iter()
+                .map(|c| Zr::new(c.x, c.y))
+                .collect();
+            for mirror in [false, true] {
+                let _ = writeln!(
+                    s,
+                    r##"<path d="{}Z" fill="#d9d9d9" stroke="#666" stroke-width="1"/>"##,
+                    path(&ring, mirror)
+                );
+            }
+        }
+        if let Some(b) = fbox {
+            let _ = writeln!(
+                s,
+                r##"<text x="{:.0}" y="{:.0}" font-size="12" fill="#666">chuck</text>"##,
+                x(b.min().x.max(z_min)) + 4.0,
+                y(b.max().y.min(r_top)) + 14.0
+            );
+        }
+    }
     // the constructed section, both halves
     for mirror in [false, true] {
         let _ = writeln!(
@@ -148,6 +182,71 @@ pub fn render(run: &CaseRun) -> String {
                 height - 46.0 + 18.0 * (i / 6) as f64,
                 op.kind,
                 op.tool_number
+            );
+        }
+    }
+    // collisions found reading the posted program back: the holder at sampled
+    // positions along its path, and a red marker at the deepest point of each
+    if let Some(rb) = run
+        .readbacks
+        .iter()
+        .find(|r| r.holder.is_some() || r.chuck.is_some())
+    {
+        for c in [&rb.holder, &rb.chuck].into_iter().flatten() {
+            let at_pose = |poly: &[Zr], p: Zr| -> Vec<Zr> { poly.iter().map(|q| *q + p).collect() };
+            for (k, p) in c.poses.iter().chain(std::iter::once(&c.pose)).enumerate() {
+                let deepest = k == c.poses.len();
+                let (stroke, w, op) = if deepest {
+                    ("#d95f02", 1.6, 0.35)
+                } else {
+                    ("#d95f02", 0.6, 0.0)
+                };
+                for part in &c.holder {
+                    let _ = writeln!(
+                        s,
+                        r#"<path d="{}Z" fill="{stroke}" fill-opacity="{op}" stroke="{stroke}" stroke-width="{w}"/>"#,
+                        path(&at_pose(part, *p), false)
+                    );
+                }
+                let _ = writeln!(
+                    s,
+                    r##"<path d="{}Z" fill="#333" fill-opacity="{op}" stroke="#333" stroke-width="{w}"/>"##,
+                    path(&at_pose(&c.outline, *p), false)
+                );
+            }
+            let (mx, my) = (x(c.at.z), y(c.at.r));
+            let _ = writeln!(
+                s,
+                r##"<circle cx="{mx:.2}" cy="{my:.2}" r="7" fill="none" stroke="#e00" stroke-width="2.5"/><line x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}" stroke="#e00" stroke-width="2"/><line x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}" stroke="#e00" stroke-width="2"/>"##,
+                mx - 5.0,
+                my - 5.0,
+                mx + 5.0,
+                my + 5.0,
+                mx - 5.0,
+                my + 5.0,
+                mx + 5.0,
+                my - 5.0
+            );
+            let what = match c.target {
+                crate::readback::Target::Material => "holder in material",
+                crate::readback::Target::Chuck => "tool/holder in chuck",
+            };
+            let _ = writeln!(
+                s,
+                r##"<text x="{:.0}" y="{:.0}" font-size="12" fill="#e00">{what}: T{} line {} ({}), {:.3} mm deep at z {:.2} r {:.2}</text>"##,
+                40.0,
+                height - 26.0
+                    + if c.target == crate::readback::Target::Chuck {
+                        14.0
+                    } else {
+                        0.0
+                    },
+                c.tool,
+                c.line,
+                rb.dialect,
+                c.depth,
+                c.at.z,
+                c.at.r
             );
         }
     }

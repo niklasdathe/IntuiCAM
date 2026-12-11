@@ -10,6 +10,7 @@
 pub mod case;
 pub mod check;
 pub mod generate;
+pub mod readback;
 pub mod report;
 pub mod rng;
 pub mod robust;

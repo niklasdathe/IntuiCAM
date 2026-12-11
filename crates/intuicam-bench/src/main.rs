@@ -66,6 +66,21 @@ enum Command {
         #[arg(long)]
         verbose: bool,
     },
+    /// Draws one case: chuck, holders and the deepest collision of the program read back.
+    Render {
+        /// The seed.
+        #[arg(long)]
+        seed: u64,
+        /// Tool library id.
+        #[arg(long, default_value = "generic-25mm")]
+        tools: String,
+        /// Analyse the part where it was built.
+        #[arg(long)]
+        no_tilt: bool,
+        /// The SVG file to write.
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Writes one case's part (STEP) and drawing (SVG).
     Part {
         /// The seed.
@@ -172,6 +187,25 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             }
+        }
+        Command::Render {
+            seed,
+            tools,
+            no_tilt,
+            out,
+        } => {
+            let opts = CaseOptions {
+                tools,
+                tilt: !no_tilt,
+                ..CaseOptions::default()
+            };
+            let run = run_case(seed, &opts);
+            if let Err(e) = std::fs::write(&out, intuicam_bench::svg::render(&run)) {
+                eprintln!("cannot write {}: {e}", out.display());
+                return ExitCode::FAILURE;
+            }
+            print!("{}", BenchReport::new(opts, vec![run.report]).text(1));
+            ExitCode::SUCCESS
         }
         Command::Part { seed, tools, dir } => {
             let opts = CaseOptions {
