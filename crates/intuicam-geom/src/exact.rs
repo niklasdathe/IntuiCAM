@@ -16,13 +16,14 @@
 //! the direction away from the workpiece.
 
 use crate::lathe::Zr;
+use serde::{Deserialize, Serialize};
 
 /// Tolerance (mm for lengths, rad for angles, as a sine) below which a face counts as
 /// coaxial / square to the axis.
 pub const EXACT_TOL: f64 = 1e-6;
 
 /// The analytic surface of a face, in the frame the axis is given in.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ExactSurface {
     /// `plane`: a point and the normal.
     Plane {
@@ -73,7 +74,7 @@ pub enum ExactSurface {
 
 /// A face: its surface, boundary vertices (`vertex_point`s of its loops) and an optional
 /// point inside the face.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExactFace {
     /// The face's index in its B-rep.
     pub face_index: usize,
@@ -96,7 +97,7 @@ pub struct PartAxis {
 }
 
 /// One meridian piece of the section.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum SectionShape {
     /// A straight segment.
     Line {
@@ -121,7 +122,7 @@ pub enum SectionShape {
 }
 
 /// A piece of the section and the face it comes from.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SectionPiece {
     /// Source face.
     pub face_index: usize,
@@ -130,7 +131,7 @@ pub struct SectionPiece {
 }
 
 /// The exact section.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ExactSection {
     /// Pieces, in face order.
     pub pieces: Vec<SectionPiece>,
@@ -360,4 +361,21 @@ fn piece(cx: &Ctx, f: &ExactFace) -> Option<SectionShape> {
             Some(arc(*a, *b, c, minor_radius, f.interior.map(|p| cx.zr(p))))
         }
     }
+}
+
+/// A size with an ISO 286 class in a STEP file's semantic PMI (ISO 10303-242), such as
+/// `Ø20 h6`. Lives here so projects can store it without depending on the STEP reader.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToleranceCallout {
+    /// The size's name in the file (`diameter`, `radius`, ...).
+    pub size: String,
+    /// Nominal size (mm).
+    pub nominal: f64,
+    /// Fundamental deviation letter, upper case for holes, lower case for shafts
+    /// (`H`, `h`, `js`).
+    pub letter: String,
+    /// Standard tolerance grade (IT number).
+    pub grade: u8,
+    /// Lower and upper limit deviations (mm) the file also gives, if any.
+    pub limits: Option<(f64, f64)>,
 }

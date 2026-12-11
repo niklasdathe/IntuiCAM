@@ -18,7 +18,8 @@
 
 pub use intuicam_analysis::edges::{ChamferRequest, EdgeFinish, FinishedProfile};
 use intuicam_analysis::{
-    analyze, finish_edges, recognize_features, AnalysisError, AnalysisOptions, PartAnalysis,
+    analyze_with_faces, finish_edges, recognize_features, AnalysisError, AnalysisOptions,
+    PartAnalysis,
 };
 use intuicam_cam::{
     plan_multi_setup, plan_setup, verify_plan_dimensions, Finding, Plan, PlanError, PlanRequest,
@@ -29,6 +30,7 @@ pub use intuicam_cam::{
     DimensionalReport, FitRequest, MultiSetupOptions, MultiSetupPlan, SetupPlan, SetupStrategy,
     StepNcProject, ThreadRequest, ToleranceSource, ToleranceZone, WorkOffset,
 };
+use intuicam_geom::exact::{ExactFace, ToleranceCallout};
 use intuicam_geom::mesh::TriMesh;
 pub use intuicam_nc::CheckReport;
 use intuicam_nc::ToolTableEntry;
@@ -37,7 +39,7 @@ use intuicam_tooling::{builtin_material, MachineProfile, Material, Quality, Tool
 use serde::{Deserialize, Serialize};
 
 /// Version of the project file format written by this build.
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 /// Everything a part is planned with.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -297,6 +299,8 @@ pub struct Job {
     pub settings: Settings,
     part_name: String,
     part: Option<TriMesh>,
+    exact_faces: Vec<ExactFace>,
+    callouts: Vec<ToleranceCallout>,
     analysis: Option<Cached<AnalysisKey, PartAnalysis>>,
     plan: Option<Cached<PlanKey, Plan>>,
     program: Option<Cached<PostKey, Posted>>,
@@ -317,9 +321,41 @@ impl Job {
     pub fn set_part(&mut self, name: impl Into<String>, mesh: TriMesh) {
         self.part_name = name.into();
         self.part = Some(mesh);
+        self.exact_faces.clear();
         self.analysis = None;
         self.plan = None;
         self.program = None;
+    }
+
+    /// Loads a part with the exact analytic faces of its B-rep (same frame as the mesh);
+    /// the analysis builds the turning profile from them where they give a complete
+    /// section ([`intuicam_analysis::analyze_with_faces`]).
+    pub fn set_part_with_faces(
+        &mut self,
+        name: impl Into<String>,
+        mesh: TriMesh,
+        faces: Vec<ExactFace>,
+    ) {
+        self.set_part(name, mesh);
+        self.exact_faces = faces;
+    }
+
+    /// Sets the ISO 286 callouts read from the model's PMI (kept in the project file;
+    /// they do not change any stage by themselves).
+    pub fn set_callouts(&mut self, callouts: Vec<ToleranceCallout>) {
+        self.callouts = callouts;
+    }
+
+    /// The part's exact faces, empty for a mesh-only part.
+    #[must_use]
+    pub fn exact_faces(&self) -> &[ExactFace] {
+        &self.exact_faces
+    }
+
+    /// The model's tolerance callouts.
+    #[must_use]
+    pub fn callouts(&self) -> &[ToleranceCallout] {
+        &self.callouts
     }
 
     /// The part's name.
@@ -354,7 +390,8 @@ impl Job {
         if self.analysis.as_ref().is_none_or(|c| c.key != key) {
             let part = self.part.as_ref().ok_or(JobError::NoPart)?;
             self.runs.analysis += 1;
-            let value = analyze(part, &key.1, &key.0).map_err(JobError::from);
+            let value =
+                analyze_with_faces(part, &self.exact_faces, &key.1, &key.0).map_err(JobError::from);
             self.analysis = Some(Cached { key, value });
             self.plan = None;
         }
@@ -608,6 +645,8 @@ impl Job {
             part_name: self.part_name.clone(),
             part: self.part.clone(),
             settings: self.settings.clone(),
+            exact_faces: self.exact_faces.clone(),
+            callouts: self.callouts.clone(),
         }
     }
 
@@ -616,8 +655,9 @@ impl Job {
     pub fn from_project(p: Project) -> Self {
         let mut job = Self::new(p.settings);
         if let Some(m) = p.part {
-            job.set_part(p.part_name, m);
+            job.set_part_with_faces(p.part_name, m, p.exact_faces);
         }
+        job.callouts = p.callouts;
         job
     }
 }
@@ -637,6 +677,13 @@ pub struct Project {
     /// The settings.
     #[serde(default)]
     pub settings: Settings,
+    /// The part's exact analytic faces (format 2; absent in format 1 files).
+    #[serde(default)]
+    pub exact_faces: Vec<ExactFace>,
+    /// ISO 286 callouts from the model's PMI (format 2; absent in format 1 files). Not yet
+    /// linked to faces.
+    #[serde(default)]
+    pub callouts: Vec<ToleranceCallout>,
 }
 
 /// Why a project could not be opened.

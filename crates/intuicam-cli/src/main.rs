@@ -269,7 +269,8 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
             .input
             .file_stem()
             .map_or(name.clone(), |s| s.to_string_lossy().to_string());
-        job.set_part(stem, model.merged());
+        job.set_part_with_faces(stem, model.merged(), model.faces.clone());
+        job.set_callouts(model.callouts.clone());
         job
     };
     let program_name = job.part_name().to_ascii_uppercase();

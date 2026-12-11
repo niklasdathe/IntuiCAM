@@ -2016,6 +2016,7 @@ dependencies = [
  "intuicam-analysis",
  "intuicam-cam",
  "intuicam-geom",
+ "intuicam-io",
  "intuicam-nc",
  "intuicam-post",
  "intuicam-tooling",
