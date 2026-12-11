@@ -9,7 +9,8 @@ use egui::{Color32, RichText, Ui};
 use intuicam_analysis::edges::{cone_corner, EdgeAction};
 use intuicam_analysis::features::Side;
 use intuicam_analysis::{FeatureKind, LatheSetup, PartAnalysis};
-use intuicam_cam::{FitRequest, ThreadRequest};
+use intuicam_cam::overrides::is_overridable;
+use intuicam_cam::{FitRequest, OperationKind, OperationOverride, ThreadRequest};
 use intuicam_geom::lathe::Zr;
 use intuicam_post::{Dialect, PostOptions};
 use intuicam_project::ChamferRequest;
@@ -560,9 +561,10 @@ impl IntuiCamApp {
             }
             for (i, op) in plan.operations.iter().enumerate() {
                 let text = format!(
-                    "{}. {}\n   T{} {}  ·  {:.0} s",
+                    "{}. {}{}\n   T{} {}  ·  {:.0} s",
                     i + 1,
                     op.kind.label(),
+                    if op.edited { " (edited)" } else { "" },
                     op.tool_number,
                     op.tool_name,
                     op.time_s
@@ -583,6 +585,8 @@ impl IntuiCamApp {
                 ));
             }
             ui.separator();
+            self.edit_section(ui, &plan);
+            ui.separator();
             ui.label(format!("Cycle time {:.0} s", plan.cycle_time_s));
             let v = &plan.verification;
             ui.label(format!(
@@ -601,6 +605,147 @@ impl IntuiCamApp {
                 ui.colored_label(colour, format!("{}: {f}", f.severity.label()));
             }
         });
+    }
+
+    /// Edit section of the selected operation: writes `settings.overrides`, which is part
+    /// of the job's plan cache key, so the plan and the stages after it recompute on the
+    /// next frame like for any other settings edit.
+    fn edit_section(&mut self, ui: &mut Ui, plan: &intuicam_cam::Plan) {
+        egui::CollapsingHeader::new("Edit")
+            .default_open(true)
+            .show(ui, |ui| {
+                // plan-wide: radial allowance roughing leaves for the finishing cut
+                let ov = &mut self.job.settings.overrides;
+                ui.horizontal(|ui| {
+                    ui.label("Finishing allowance");
+                    opt_drag(ui, &mut ov.finish_allowance, 0.2, 0.0..=3.0, 0.01, " mm");
+                })
+                .response
+                .on_hover_text("Radial stock roughing leaves for the finishing cut");
+                let Some(op) = self.selected.and_then(|i| plan.operations.get(i)) else {
+                    ui.weak("Select an operation to edit it.");
+                    return;
+                };
+                let kind = op.kind;
+                ui.label(RichText::new(kind.label()).strong());
+                if !is_overridable(kind) {
+                    ui.add_enabled(false, egui::Checkbox::new(&mut true, "Enabled"))
+                        .on_disabled_hover_text(
+                            "Overrides for drilling and boring are not supported yet",
+                        );
+                    return;
+                }
+                let tools = &self.job.settings.tools;
+                let fits_kind = |t: &intuicam_tooling::Tool| {
+                    !t.is_internal()
+                        && match kind {
+                            OperationKind::Facing
+                            | OperationKind::RoughTurning
+                            | OperationKind::FinishTurning => t.category() == "turning",
+                            OperationKind::Grooving => t.category() == "grooving",
+                            OperationKind::Threading => t.category() == "threading",
+                            OperationKind::PartingOff => t.category() == "parting",
+                            _ => false,
+                        }
+                };
+                let current = self
+                    .job
+                    .settings
+                    .overrides
+                    .for_kind(kind)
+                    .cloned()
+                    .unwrap_or(OperationOverride {
+                        kind,
+                        ..OperationOverride::default()
+                    });
+                let mut o = current.clone();
+                ui.checkbox(&mut o.enabled, "Enabled").on_hover_text(
+                    "Off leaves the operation out; the simulation reports what stays",
+                );
+                ui.add_enabled_ui(o.enabled, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Tool");
+                        let shown = o.tool_id.clone().unwrap_or_else(|| op.tool_id.clone());
+                        let name = tools
+                            .tools
+                            .iter()
+                            .find(|t| t.id == shown)
+                            .map_or(shown.to_string(), |t| format!("T{} {}", t.number, t.name));
+                        egui::ComboBox::from_id_salt("op_tool")
+                            .selected_text(name)
+                            .width(150.0)
+                            .show_ui(ui, |ui| {
+                                for t in tools.tools.iter().filter(|t| fits_kind(t)) {
+                                    let chosen = shown == t.id;
+                                    if ui
+                                        .selectable_label(
+                                            chosen,
+                                            format!("T{} {}", t.number, t.name),
+                                        )
+                                        .clicked()
+                                    {
+                                        o.tool_id = Some(t.id.clone());
+                                    }
+                                }
+                            });
+                        if ui
+                            .add_enabled(o.tool_id.is_some(), egui::Button::new("reset"))
+                            .clicked()
+                        {
+                            o.tool_id = None;
+                        }
+                    });
+                    let c = &op.cutting;
+                    ui.horizontal(|ui| {
+                        ui.label("vc");
+                        opt_drag(
+                            ui,
+                            &mut o.cutting_speed,
+                            c.cutting_speed,
+                            1.0..=600.0,
+                            1.0,
+                            " m/min",
+                        );
+                    });
+                    if kind != OperationKind::Threading {
+                        ui.horizontal(|ui| {
+                            ui.label("fn");
+                            opt_drag(
+                                ui,
+                                &mut o.feed_per_rev,
+                                c.feed_per_rev,
+                                0.01..=1.5,
+                                0.005,
+                                " mm/rev",
+                            );
+                        });
+                    }
+                    if matches!(kind, OperationKind::Facing | OperationKind::RoughTurning) {
+                        ui.horizontal(|ui| {
+                            ui.label("ap");
+                            opt_drag(
+                                ui,
+                                &mut o.depth_of_cut,
+                                c.depth_of_cut,
+                                0.05..=10.0,
+                                0.05,
+                                " mm",
+                            );
+                        });
+                    }
+                });
+                if o != current {
+                    let list = &mut self.job.settings.overrides.operations;
+                    let blank = OperationOverride {
+                        kind,
+                        ..OperationOverride::default()
+                    };
+                    list.retain(|x| x.kind != kind);
+                    if o != blank {
+                        list.push(o);
+                    }
+                }
+            });
     }
 
     fn request_export(&mut self) {
@@ -1365,6 +1510,38 @@ fn load_bytes(job: &mut Job, name: &str, bytes: &[u8]) -> Result<Vec<String>, St
             .map(|w| format!("tolerance class in the file not used: {w}")),
     );
     Ok(warnings)
+}
+
+/// A drag value for an optional override: shows `default` (the planner's value) while
+/// unset, sets `Some` when changed, and "reset" clears it back to `None`.
+fn opt_drag(
+    ui: &mut Ui,
+    value: &mut Option<f64>,
+    default: f64,
+    range: std::ops::RangeInclusive<f64>,
+    speed: f64,
+    suffix: &str,
+) {
+    let mut v = value.unwrap_or(default);
+    let decimals = if speed < 0.1 { 3 } else { 1 };
+    if ui
+        .add(
+            egui::DragValue::new(&mut v)
+                .range(range)
+                .speed(speed)
+                .max_decimals(decimals)
+                .suffix(suffix),
+        )
+        .changed()
+    {
+        *value = Some(v);
+    }
+    if ui
+        .add_enabled(value.is_some(), egui::Button::new("reset"))
+        .clicked()
+    {
+        *value = None;
+    }
 }
 
 #[cfg(test)]
