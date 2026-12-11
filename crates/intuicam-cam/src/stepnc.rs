@@ -672,7 +672,9 @@ fn workingstep_from_op(
     let feature_entity = match op.kind {
         OperationKind::Facing => "face",
         OperationKind::Drilling => "bore_hole",
-        OperationKind::RoughTurning | OperationKind::FinishTurning => "outer_diameter",
+        OperationKind::RoughTurning | OperationKind::FinishTurning | OperationKind::BackTurning => {
+            "outer_diameter"
+        }
         OperationKind::RoughBoring | OperationKind::FinishBoring | OperationKind::RestBoring => {
             "inner_diameter"
         }
