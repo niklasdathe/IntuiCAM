@@ -88,6 +88,8 @@ pub struct CaseRun {
     pub analysis: Option<PartAnalysis>,
     /// The plan.
     pub plan: Option<Plan>,
+    /// The posted programs read back, one per dialect.
+    pub readbacks: Vec<crate::readback::DialectReadback>,
     /// The checks.
     pub report: CaseReport,
 }
@@ -184,6 +186,7 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
         step: None,
         analysis: None,
         plan: None,
+        readbacks: Vec::new(),
         report: report.clone(),
     };
     let finish = |mut run: CaseRun, report: CaseReport| {
@@ -468,6 +471,16 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
             false,
             e.to_string(),
         )),
+    }
+    // 5. the program in both dialects, read back
+    let notes: Vec<String> = run
+        .analysis
+        .as_ref()
+        .map(|a| a.warnings.clone())
+        .unwrap_or_default();
+    run.readbacks = crate::readback::read_back_both(&plan, &job.settings, &notes);
+    for r in &run.readbacks {
+        report.checks.extend(r.checks());
     }
     run.plan = Some(plan);
     finish(run, report)
