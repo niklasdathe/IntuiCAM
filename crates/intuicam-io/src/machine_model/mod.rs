@@ -35,6 +35,8 @@ use solidcore_ops::sweep::{extrude, Curve, DraftCorner};
 use solidcore_ops::{make_box, make_cylinder, Body, BooleanOp};
 use solidcore_step::write::product::{products, ExportBody, ExportProduct, Header};
 
+pub mod full;
+
 use crate::step::mesh_brep;
 use crate::write::revolve_section;
 
@@ -62,7 +64,7 @@ pub enum ModelError {
     },
 }
 
-fn kernel<T, E: std::fmt::Debug>(name: &str, r: Result<T, E>) -> Result<T, ModelError> {
+pub(crate) fn kernel<T, E: std::fmt::Debug>(name: &str, r: Result<T, E>) -> Result<T, ModelError> {
     r.map_err(|e| ModelError::Kernel {
         name: name.into(),
         reason: format!("{e:?}"),
