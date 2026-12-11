@@ -307,6 +307,14 @@ impl IntuiCamApp {
         if s.dialect() == Dialect::LinuxCnc && !s.threads.is_empty() {
             ui.checkbox(&mut s.post.linuxcnc_g76, "Threads as G76 cycles");
         }
+        ui.checkbox(
+            &mut s.partial_parting,
+            "Partial parting off when the blade is too short (cut the rest by hand)",
+        )
+        .on_hover_text(
+            "When no parting blade reaches the centre, plunge as deep as the longest one \
+             reaches and leave a web; the plan names it as incomplete",
+        );
     }
 
     /// Threads to cut: those chosen, and the ISO 261 threads that fit the part's
@@ -551,6 +559,18 @@ impl IntuiCamApp {
                 return;
             }
         };
+        if let Some(pp) = &plan.partial_parting {
+            // never hidden: the part is not cut off
+            ui.colored_label(
+                warn,
+                RichText::new(format!(
+                    "PARTIAL PARTING: a web of \u{d8}{:.1} mm remains at z {:.2}; cut it off by \
+                     hand",
+                    pp.web_diameter, pp.cut_z
+                ))
+                .strong(),
+            );
+        }
         egui::ScrollArea::vertical().show(ui, |ui| {
             if ui
                 .selectable_label(self.selected.is_none(), "Bar stock")
