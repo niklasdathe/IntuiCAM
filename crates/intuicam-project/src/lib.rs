@@ -21,8 +21,8 @@ use intuicam_analysis::{
     analyze, finish_edges, recognize_features, AnalysisError, AnalysisOptions, PartAnalysis,
 };
 use intuicam_cam::{
-    plan_multi_setup, plan_setup, verify_plan_dimensions, Finding, Plan, PlanError, PlanRequest,
-    SetupPlanOptions,
+    plan_multi_setup_with, plan_setup, verify_plan_dimensions, Finding, Plan, PlanError,
+    PlanRequest, SetupPlanOptions,
 };
 pub use intuicam_cam::{
     AxialDatum, DatumTransfer, Decision, DimensionCheck, DimensionKind, DimensionOptions,
@@ -68,6 +68,9 @@ pub struct Settings {
     /// Edits of the planner's choices: operations left out, other tools, other cutting
     /// data. Absent in project files written before they existed.
     pub overrides: PlanOverrides,
+    /// Edits of the second setup's operations (`G55`, part flipped) in
+    /// [`Job::multi_setup_plan`]; [`Settings::overrides`] applies to the first.
+    pub op2_overrides: PlanOverrides,
     /// Write the program even when the simulation found something critical (a gouge, a
     /// rapid through material). Off by default: such a program is not released. When
     /// on, the program still names the problems in its header and stops with `M00`
@@ -91,6 +94,7 @@ impl Default for Settings {
             fits: Vec::new(),
             edges: EdgeFinish::default(),
             overrides: PlanOverrides::default(),
+            op2_overrides: PlanOverrides::default(),
             release_unverified: false,
         }
     }
@@ -456,7 +460,7 @@ impl Job {
     ///
     /// # Errors
     ///
-    /// Those of [`Job::analysis`] and of [`plan_multi_setup`].
+    /// Those of [`Job::analysis`] and of [`plan_multi_setup_with`].
     pub fn multi_setup_plan(
         &mut self,
         options: MultiSetupOptions,
@@ -479,7 +483,7 @@ impl Job {
             },
             ..options
         };
-        plan_multi_setup(
+        plan_multi_setup_with(
             &PlanRequest {
                 profile: &a.profile,
                 features: &a.features,
@@ -492,6 +496,8 @@ impl Job {
                 threads: &s.threads,
             },
             &opts,
+            &s.overrides,
+            &s.op2_overrides,
         )
         .map_err(JobError::from)
     }

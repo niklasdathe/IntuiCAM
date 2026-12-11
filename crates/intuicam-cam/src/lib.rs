@@ -30,8 +30,8 @@ pub use dimension::{
 pub use finding::{Finding, Severity};
 pub use fit::FitRequest;
 pub use multi_setup::{
-    needs_second_setup, plan_multi_setup, AxialDatum, DatumTransfer, MultiSetupOptions,
-    MultiSetupPlan, SetupPlan, SetupStrategy, WorkOffset,
+    needs_second_setup, plan_multi_setup, plan_multi_setup_with, AxialDatum, DatumTransfer,
+    MultiSetupOptions, MultiSetupPlan, SetupPlan, SetupStrategy, WorkOffset,
 };
 pub use overrides::{OperationOverride, PlanOverrides};
 pub use path::{Move, MoveKind, Spindle, Toolpath};
