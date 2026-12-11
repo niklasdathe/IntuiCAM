@@ -112,6 +112,51 @@ impl HolderBody {
         })
     }
 
+    /// Conservative radial projection of a boring bar's body about the insert's nose
+    /// centre, in convex parts `(z, r − r_tip)` of the planner's internal frame (the bar
+    /// lies on the axis side of the tip, `r − r_tip < 0`; the shank runs towards `+z`,
+    /// the clamping, `−z` for a left hand), for a tip at radius `r_tip` from the spindle
+    /// axis. The bar's axis is parallel to the spindle axis, its cross-section the
+    /// rectangle `h × b`: along the radial direction `c ∈ [c_lo, c_hi]` of the measured
+    /// [`HolderBody::plan`] (or `[f − b, f]` and `s ∈ [0, l1]` without one), `h` at centre
+    /// height (ISO 5608:2012 §3.6.1: `h1 = h`, the tip at `y = 0`). A point `(x, y)` lies
+    /// `√(x² + y²)` from the axis ([`rect_radial_interval`]): the part spans from the
+    /// nearest edge (0 where the bar crosses the axis) to the farthest corner. The insert
+    /// is not included. Empty for `r_tip ≤ 0` or no dimensions.
+    #[must_use]
+    pub fn internal_parts(&self, r_tip: f64, hand: Hand) -> Vec<Vec<Zr>> {
+        if r_tip.is_nan() || r_tip <= 0.0 || self.h <= 0.0 {
+            return Vec::new();
+        }
+        let rows: Vec<[f64; 3]> = if self.plan.is_empty() {
+            if self.b <= 0.0 || self.l1 <= 0.0 {
+                return Vec::new();
+            }
+            vec![
+                [0.0, self.f - self.b, self.f],
+                [self.l1, self.f - self.b, self.f],
+            ]
+        } else {
+            self.plan_rows(None)
+        };
+        let hh = self.h / 2.0;
+        // the radial position x = r_tip − c: the tip is at c = 0, the bar at c > 0
+        let ends = |r: &[f64; 3]| rect_radial_interval(r_tip - r[2], r_tip - r[1], hh);
+        rows.windows(2)
+            .filter(|w| w[1][0] - w[0][0] >= 1e-9)
+            .map(|w| {
+                band(
+                    w[0][0],
+                    w[1][0],
+                    (ends(&w[0]).0, ends(&w[1]).0),
+                    (ends(&w[0]).1, ends(&w[1]).1),
+                    r_tip,
+                    hand,
+                )
+            })
+            .collect()
+    }
+
     /// Radial projection of the holder about the insert's nose centre, for an external
     /// tool, counter-clockwise in (z, r), as [`CuttingGeometry::outline`] places the
     /// insert: the head, cut back to the insert's two cutting edge lines (no holder
@@ -404,6 +449,62 @@ fn mirror_if_left(pts: Vec<Zr>, hand: Hand) -> Vec<Zr> {
     } else {
         pts
     }
+}
+
+/// Distances from the spindle axis `(near, far)` of a rectangular cross-section
+/// `x ∈ [x0, x1]`, `y ∈ [−hh, hh]` of a bar whose axis is parallel to the spindle axis
+/// (`x` radial towards the tip, `y` along the centre-height normal): a point `(x, y)` lies
+/// `√(x² + y²)` from the axis. The section straddles `y = 0`, so the nearest point is on
+/// that line, `0` if it straddles the axis too; the farthest is a corner.
+#[must_use]
+pub fn rect_radial_interval(x0: f64, x1: f64, hh: f64) -> (f64, f64) {
+    let (lo, hi) = (x0.min(x1), x0.max(x1));
+    let near = if lo <= 0.0 && hi >= 0.0 {
+        0.0
+    } else {
+        lo.abs().min(hi.abs())
+    };
+    (near, lo.abs().max(hi.abs()).hypot(hh))
+}
+
+/// Distances from the spindle axis `(near, far)` of a round bar of radius `a` whose axis
+/// parallel to the spindle axis stands `e` from it: `[max(0, |e| − a), |e| + a]`.
+#[must_use]
+pub fn circle_radial_interval(e: f64, a: f64) -> (f64, f64) {
+    ((e.abs() - a).max(0.0), e.abs() + a)
+}
+
+/// Convex quadrilateral of a band `s ∈ [s0, s1]` in `(z, r − r_tip)`, counter-clockwise
+/// (mirrored in `z` for a left hand): flat on the near side at the smaller of the two near
+/// distances (the near distance is convex in `s`, so its minimum lies at an end or is 0),
+/// straight between the far distances (convex in `s`, so the chord is conservative).
+fn band(s0: f64, s1: f64, n: (f64, f64), f: (f64, f64), r_tip: f64, hand: Hand) -> Vec<Zr> {
+    let near = n.0.min(n.1) - r_tip;
+    let mut p = vec![
+        Zr::new(s0, near),
+        Zr::new(s1, near),
+        Zr::new(s1, f.1 - r_tip),
+        Zr::new(s0, f.0 - r_tip),
+    ];
+    if hand == Hand::Left {
+        p = p.into_iter().rev().map(|q| Zr::new(-q.z, q.r)).collect();
+    }
+    p
+}
+
+/// Radial projection of a round boring bar of radius `a`, length `l1` from the insert's
+/// nose centre towards the clamping (`+z`; `−z` for a left hand), with the tip a radial
+/// offset `f` from the bar axis, the tip at radius `r_tip`: one convex part, about the
+/// nose centre as `(z, r − r_tip)`, the planner's internal frame (the bar lies on the
+/// axis side of the tip). The bar axis is `e = r_tip − f` from the spindle axis, the part
+/// spans `r ∈ [max(0, e − a), e + a]` ([`circle_radial_interval`]).
+#[must_use]
+pub fn round_bar_parts(a: f64, f: f64, l1: f64, r_tip: f64, hand: Hand) -> Vec<Vec<Zr>> {
+    if a <= 0.0 || l1 <= 0.0 {
+        return Vec::new();
+    }
+    let i = circle_radial_interval(r_tip - f, a);
+    vec![band(0.0, l1, (i.0, i.0), (i.1, i.1), r_tip, hand)]
 }
 
 /// Fallback when the head's top edge does not span the shank: the head, then the shank
