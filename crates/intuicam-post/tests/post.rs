@@ -238,6 +238,27 @@ fn fanuc_program_structure() {
         assert!(l.is_ascii() && *l == l.to_ascii_uppercase(), "{l}");
     }
     assert!(prog.text.lines().any(|l| l == "M30"));
+    // Fanuc's G61/G64 take no tolerance; the post sets none for Fanuc
+    assert!(!prog.text.contains("G64") && !prog.text.contains("G61"));
+}
+
+// Reference: LinuxCNC G-code reference, "G64 Path Blending": without P the planner rounds
+// corners without a bound (25 µm measured on the virtual ModuLathe, #228).
+#[test]
+fn linuxcnc_program_sets_a_path_tolerance_before_any_move() {
+    let machine = MachineProfile::modulathe_v2();
+    let p = sample(&machine);
+    let prog = post(&p, &machine, Dialect::LinuxCnc, &PostOptions::default());
+    let lines: Vec<&str> = prog.text.lines().collect();
+    let g64 = lines
+        .iter()
+        .position(|l| *l == "G64 P0.001")
+        .expect("G64 P0.001");
+    let first_move = lines
+        .iter()
+        .position(|l| l.starts_with("G0") || l.starts_with("G1"))
+        .unwrap();
+    assert!(g64 < first_move);
 }
 
 // Reference: LinuxCNC's tool orientations: external tools 2, boring bars 3, drills 0.
@@ -355,6 +376,12 @@ fn run_in_linuxcnc(name: &str, p: &Plan, machine: &MachineProfile) {
         assert!(text.contains("PROGRAM_END()"), "{text}");
         // feed per revolution (G95) and constant surface speed with the clamp (G96 D)
         assert!(text.contains("SET_FEED_MODE(0, 1)"), "{text}");
+        // an explicit path tolerance before the first move (#228): LinuxCNC's canonical
+        // SET_MOTION_CONTROL_MODE(CANON_CONTINUOUS, P) for G64 P
+        let mode = text
+            .find("SET_MOTION_CONTROL_MODE(CANON_CONTINUOUS, 0.001000)")
+            .unwrap_or_else(|| panic!("no G64 P0.001 in the canon:\n{text}"));
+        assert!(mode < text.find("STRAIGHT_").unwrap(), "{text}");
         assert!(
             text.contains(&format!("SET_SPINDLE_MODE(0 {:.4})", machine.max_rpm)),
             "{text}"

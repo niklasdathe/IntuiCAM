@@ -180,6 +180,14 @@ pub struct NcProgram {
     /// Active work coordinate system (`54`..=`59` for `G54`..`G59`), if explicitly set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_offset: Option<u32>,
+    /// The largest path tolerance in force for any motion, mm (LinuxCNC path control
+    /// mode, modal group 13): `G61` (exact path) is `0`, `G64 P<p>` is `p`. `None` when
+    /// some motion runs without a bound: no path mode set (LinuxCNC's default is `G64`
+    /// without `P`) or `G64` without `P`, where the trajectory planner rounds corners as
+    /// far as velocity and acceleration need (about 25 µm at finishing feeds, #228).
+    /// The readback itself assumes the exact path. Always `None` for Fanuc.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_tolerance_mm: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,6 +220,10 @@ struct State {
     units_set: bool,
     distance_set: bool,
     ended: bool,
+    /// `G61` / `G64 P` tolerance in force (`None`: unbounded blending).
+    path_tolerance: Option<f64>,
+    /// Largest tolerance any motion ran with so far: `Some(None)` once one was unbounded.
+    worst_tolerance: Option<Option<f64>>,
 }
 
 /// Reads `text`.
@@ -240,6 +252,8 @@ pub fn read(text: &str, dialect: Dialect) -> Result<NcProgram, ReadError> {
         units_set: false,
         distance_set: false,
         ended: false,
+        path_tolerance: None,
+        worst_tolerance: None,
     };
     let mut out = NcProgram::default();
     let mut first_block = true;
@@ -261,7 +275,15 @@ pub fn read(text: &str, dialect: Dialect) -> Result<NcProgram, ReadError> {
             return Err(err("words after the program end".into()));
         }
         let words = words(&code).map_err(err)?;
+        let motions_before = out.motions.len();
         block(&mut st, &mut out, n, &words, first_block).map_err(err)?;
+        if out.motions.len() > motions_before {
+            st.worst_tolerance = Some(match (st.worst_tolerance, st.path_tolerance) {
+                (None, t) => t,
+                (Some(Some(a)), Some(b)) => Some(a.max(b)),
+                _ => None,
+            });
+        }
         first_block = false;
     }
     if !st.ended {
@@ -276,6 +298,7 @@ pub fn read(text: &str, dialect: Dialect) -> Result<NcProgram, ReadError> {
             ),
         });
     }
+    out.path_tolerance_mm = st.worst_tolerance.flatten();
     Ok(out)
 }
 
@@ -362,6 +385,7 @@ struct Block {
     diameter: Option<bool>,
     tool_length: Option<u32>,
     work_offset: Option<u32>,
+    path_mode: Option<u32>,
     g50: bool,
     stop: Option<u32>,
     spindle: Option<u32>,
@@ -432,6 +456,9 @@ fn block(
                     (8, true) => set(&mut b.diameter, false, "diameter mode")?,
                     (43 | 49, true) => set(&mut b.tool_length, g, "tool length")?,
                     (54..=59, _) => set(&mut b.work_offset, g, "work coordinate system")?,
+                    // LinuxCNC G-code reference, "G61, G61.1 Exact Path Mode" and
+                    // "G64 Path Blending" (G61.1 has a decimal and is not read)
+                    (61 | 64, true) => set(&mut b.path_mode, g, "path control mode")?,
                     (50, false) => {
                         if b.g50 {
                             return Err("two G50 in one block".into());
@@ -482,7 +509,8 @@ fn block(
                     || (linuxcnc && motion_now == Some(MotionMode::Thread))
             }
             'D' => b.spindle_mode == Some(true),
-            'P' | 'Q' | 'R' | 'J' | 'H' | 'E' | 'L' => g76,
+            'P' => g76 || b.path_mode == Some(64),
+            'Q' | 'R' | 'J' | 'H' | 'E' | 'L' => g76,
             _ => true,
         };
         if !ok {
@@ -594,6 +622,17 @@ fn block(
     }
     if let Some(wo) = b.work_offset {
         out.work_offset = Some(wo);
+    }
+    match b.path_mode {
+        Some(61) => st.path_tolerance = Some(0.0),
+        Some(64) => {
+            let p = if g76 { None } else { b.get('P') };
+            if p.is_some_and(|p| p < 0.0) {
+                return Err("G64 P must not be negative".into());
+            }
+            st.path_tolerance = p;
+        }
+        _ => {}
     }
     // 6. motion
     let axes = (b.get('Z'), b.get('X'));
@@ -818,6 +857,32 @@ mod tests {
         ] {
             assert!(number(bad).is_none(), "{bad}");
         }
+    }
+
+    // Reference: LinuxCNC G-code reference, "G61, G61.1 Exact Path Mode" and "G64 Path
+    // Blending" (modal group 13; G64 without P blends without a bound). Measured in the
+    // virtual ModuLathe (#228): plain G64 misses corners by about 25 µm.
+    #[test]
+    fn path_control_mode_sets_the_tolerance() {
+        let plain = lcnc("G0 X20. Z1.\nG1 Z-5. F0.2\n").unwrap();
+        assert_eq!(plain.path_tolerance_mm, None);
+        let p = read(
+            &format!("G64 P0.001\n{HEAD}G0 X20. Z1.\nG1 Z-5. F0.2\nM05\nM02\n"),
+            Dialect::LinuxCnc,
+        )
+        .unwrap();
+        assert_eq!(p.path_tolerance_mm, Some(0.001));
+        let exact = lcnc("G61\nG0 X20. Z1.\nG1 Z-5. F0.2\n").unwrap();
+        assert_eq!(exact.path_tolerance_mm, Some(0.0));
+        // the largest tolerance any motion ran with; one unbounded motion makes it None
+        let mixed = lcnc("G64 P0.01\nG0 X20. Z1.\nG61\nG1 Z-5. F0.2\n").unwrap();
+        assert_eq!(mixed.path_tolerance_mm, Some(0.01));
+        let loose = lcnc("G61\nG0 X20. Z1.\nG64\nG1 Z-5. F0.2\n").unwrap();
+        assert_eq!(loose.path_tolerance_mm, None);
+        assert!(lcnc("G64 P-0.1\nG0 X20. Z1.\n").is_err());
+        assert!(lcnc("G61 P0.1\nG0 X20. Z1.\n").is_err());
+        // Fanuc's G61/G64 (exact stop / cutting mode) take no P and are not read
+        assert!(read("G21 G18 G40 G97 G99\nG64\nM30\n", Dialect::Fanuc).is_err());
     }
 
     // Reference: LinuxCNC G-code reference, G7: X is a diameter; the canonical

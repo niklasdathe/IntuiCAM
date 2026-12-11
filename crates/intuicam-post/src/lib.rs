@@ -34,6 +34,13 @@ use intuicam_geom::lathe::Zr;
 use intuicam_tooling::MachineProfile;
 use serde::{Deserialize, Serialize};
 
+/// Path tolerance the LinuxCNC post sets with `G64 P` (LinuxCNC G-code reference, "G64
+/// Path Blending": the controlled point stays within P of the programmed path). 1 µm:
+/// the trace of the virtual ModuLathe then passes every corner within 1.1 µm (√2·P for a
+/// 90° corner) for +0.3 % cycle time (#228). Not from a standard; ISO 6983-1 does not
+/// define the word (unverified).
+pub const LINUXCNC_PATH_TOLERANCE_MM: f64 = 0.001;
+
 /// G-code dialect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Dialect {
@@ -527,7 +534,13 @@ pub fn post_with_notes(
     match dialect {
         // mm, XZ plane, no nose radius compensation, rpm mode, feed per revolution
         Dialect::Fanuc => w.line("G21 G18 G40 G97 G99"),
-        Dialect::LinuxCnc => w.line("G7 G18 G21 G40 G80 G90 G95"),
+        Dialect::LinuxCnc => {
+            w.line("G7 G18 G21 G40 G80 G90 G95");
+            // an explicit path tolerance: without it LinuxCNC runs G64 without P and
+            // rounds every corner as far as velocity and acceleration need (25 µm
+            // measured on the virtual ModuLathe, #228); the readback assumes the exact path
+            w.line(&format!("G64 P{LINUXCNC_PATH_TOLERANCE_MM}"));
+        }
     }
     if let Some(wo) = opts.work_offset {
         w.line(wo.g_code());
