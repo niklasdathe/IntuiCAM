@@ -323,3 +323,139 @@ fn every_job_reads_its_program_back() {
         assert!(upper.contains("(CRITICAL: POSTED PROGRAM"), "{upper}");
     }
 }
+
+// Reference: ISO 6983-1 for the words (G95 feed per revolution with F in mm/rev, G96
+// constant surface speed with S in m/min) and the kinematic roughness Ra = f²/(32 rε)
+// (Sandvik Coromant turning formulas). The override must reach the program as written,
+// and after every edit the plan is made again, posted again, and the posted program is
+// read back again.
+#[test]
+fn an_override_replans_reposts_and_is_read_back_again() {
+    use intuicam_cam::{OperationOverride, PlanOverrides};
+
+    let mut j = job();
+    j.settings.dialect = Some(Dialect::LinuxCnc); // ISO 6983 G95/G96 words
+    j.readback().unwrap();
+    let before = j.runs();
+    assert_eq!(
+        before,
+        Runs {
+            analysis: 1,
+            plan: 1,
+            post: 1
+        }
+    );
+    let readbacks = j.readback().unwrap().motions;
+    assert!(readbacks > 50);
+
+    let (vc, fn_) = (123.0, 0.07);
+    j.settings.overrides = PlanOverrides {
+        operations: vec![OperationOverride {
+            kind: OperationKind::FinishTurning,
+            cutting_speed: Some(vc),
+            feed_per_rev: Some(fn_),
+            ..OperationOverride::default()
+        }],
+        ..PlanOverrides::default()
+    };
+    // the readback runs on the new program: stages ran once more, analysis did not
+    let report = j.readback().unwrap().clone();
+    assert!(report.findings.is_empty(), "{:?}", report.findings);
+    assert_eq!(
+        j.runs(),
+        Runs {
+            analysis: 1,
+            plan: 2,
+            post: 2
+        }
+    );
+    let op = j
+        .plan()
+        .unwrap()
+        .operations
+        .iter()
+        .find(|o| o.kind == OperationKind::FinishTurning)
+        .unwrap()
+        .clone();
+    assert!(op.edited);
+    assert!((op.cutting.feed_per_rev - fn_).abs() < 1e-12);
+    assert!((op.cutting.cutting_speed - vc).abs() < 1e-12);
+    let ra = fn_ * fn_ / (32.0 * op.nose_radius) * 1000.0;
+    assert!((op.cutting.expected_ra_um.unwrap() - ra).abs() < 1e-9);
+
+    // the words in the program (ISO 6983-1): G95 feed per revolution up front, then in
+    // the finishing tool's block G96 with S the cutting speed and F the feed
+    let text = j.program().unwrap().text.clone();
+    assert!(text.lines().any(|l| l.contains("G95")), "{text}");
+    let tool = format!("T{} M06", op.tool_number);
+    let block: Vec<&str> = text
+        .lines()
+        .skip_while(|l| !l.starts_with(&tool))
+        .skip(1)
+        .take_while(|l| !l.contains("M06"))
+        .collect();
+    assert!(
+        block
+            .iter()
+            .any(|l| l.contains("G96") && l.contains("S123 ")),
+        "{block:?}"
+    );
+    assert!(
+        block.iter().any(|l| l.contains("F0.07")),
+        "no F0.07 after {tool}: {block:?}"
+    );
+    assert!(block
+        .iter()
+        .all(|l| !l.contains("F0.2") && !l.contains("F0.3")));
+
+    // the same settings again re-plan nothing
+    j.program().unwrap();
+    assert_eq!(j.runs().plan, 2);
+    // an edit back to none re-plans once more
+    j.settings.overrides = PlanOverrides::default();
+    j.readback().unwrap();
+    assert_eq!(
+        j.runs(),
+        Runs {
+            analysis: 1,
+            plan: 3,
+            post: 3
+        }
+    );
+}
+
+// Reference: serde's defaults (no outside standard): a project file written before
+// overrides existed has no such field and must load with none; one with overrides
+// survives a round trip.
+#[test]
+fn overrides_round_trip_and_old_projects_load() {
+    use intuicam_project::{OperationOverride, PlanOverrides};
+
+    let old = Project::from_json(&Project::from_json(r#"{"format":1}"#).unwrap().to_json())
+        .unwrap()
+        .to_json();
+    // remove the field from the JSON text: an old file
+    let mut v: serde_json::Value = serde_json::from_str(&old).unwrap();
+    assert!(v["settings"]
+        .as_object_mut()
+        .unwrap()
+        .remove("overrides")
+        .is_some());
+    let loaded = Project::from_json(&v.to_string()).unwrap();
+    assert_eq!(loaded.settings.overrides, PlanOverrides::default());
+
+    let mut j = job();
+    j.settings.overrides = PlanOverrides {
+        operations: vec![OperationOverride {
+            kind: OperationKind::Grooving,
+            enabled: false,
+            tool_id: Some("x".into()),
+            cutting_speed: Some(90.0),
+            feed_per_rev: Some(0.05),
+            depth_of_cut: None,
+        }],
+        finish_allowance: Some(0.3),
+    };
+    let p = Project::from_json(&j.to_project().to_json()).unwrap();
+    assert_eq!(p.settings.overrides, j.settings.overrides);
+}
