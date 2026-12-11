@@ -238,12 +238,6 @@
       },
       "known_failures": [
         {
-          "seed": 1,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 2,
           "check": "refusal",
           "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
@@ -259,12 +253,6 @@
           "seed": 4,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 6,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -547,12 +535,6 @@
       },
       "known_failures": [
         {
-          "seed": 1,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 2,
           "check": "refusal",
           "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
@@ -568,12 +550,6 @@
           "seed": 4,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 6,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -595,12 +571,6 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 11,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 12,
           "check": "refusal",
           "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
@@ -616,12 +586,6 @@
           "seed": 14,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 16,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -643,12 +607,6 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 21,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 22,
           "check": "refusal",
           "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
@@ -664,12 +622,6 @@
           "seed": 24,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 26,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -691,12 +643,6 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 31,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 32,
           "check": "refusal",
           "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
@@ -712,12 +658,6 @@
           "seed": 34,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 36,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -739,12 +679,6 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 41,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 42,
           "check": "refusal",
           "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
@@ -760,12 +694,6 @@
           "seed": 44,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 46,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -787,12 +715,6 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 51,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 52,
           "check": "refusal",
           "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
@@ -808,12 +730,6 @@
           "seed": 54,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 56,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -835,12 +751,6 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 61,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 62,
           "check": "refusal",
           "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
@@ -856,12 +766,6 @@
           "seed": 64,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 66,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -883,12 +787,6 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 71,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 72,
           "check": "refusal",
           "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
@@ -904,12 +802,6 @@
           "seed": 74,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 76,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -931,12 +823,6 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 81,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 82,
           "check": "refusal",
           "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
@@ -952,12 +838,6 @@
           "seed": 84,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 86,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -979,12 +859,6 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 91,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 92,
           "check": "refusal",
           "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
@@ -1000,12 +874,6 @@
           "seed": 94,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 96,
-          "check": "refusal",
-          "reason": "the plan has no guard against the machine profile's max_turning_length (500 mm for generic-fanuc): the part is planned and a program is released",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
