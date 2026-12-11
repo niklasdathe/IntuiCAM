@@ -62,11 +62,20 @@ struct MachineModelArgs {
     /// Radius of the bar or part the chuck jaws grip, mm (default: the Ø30 chuck bore).
     #[arg(long, default_value_t = 15.0)]
     grip_radius: f64,
-    /// Slide pose of the exported model: `model` (as the upstream assembly leaves it, with
-    /// the tool block inside the chuck) or `start` (the profile's tool-change position,
-    /// tool block clear of the chuck).
+    /// Slide pose of the exported model: `zero` (tool-tip reference at X = 0, Z = 0),
+    /// `model` (as the upstream assembly leaves it, with the tool block inside the chuck)
+    /// or `start` (the profile's tool-change position, tool block clear of the chuck).
     #[arg(long, default_value = "start")]
     pose: String,
+    /// Write the complete ModuLathe v2 (every part of the upstream assembly) instead of the
+    /// simplified collision model: the directory holding `<part>.step` for each part (made
+    /// by `tests/reference/machines/modulathe_v2/full_assembly_occt.py`). STL files go into
+    /// one sub-folder per kinematic group.
+    #[arg(long)]
+    full: Option<PathBuf>,
+    /// The extraction manifest of `--full` (default: `manifest.json` in that directory).
+    #[arg(long)]
+    manifest: Option<PathBuf>,
     /// Write the assembly as STEP (ISO 10303-21, AP242) to this file.
     #[arg(long)]
     step: Option<PathBuf>,
@@ -270,6 +279,9 @@ fn machine_model(a: &MachineModelArgs) -> Result<(), String> {
     if !(a.grip_radius.is_finite() && a.grip_radius > 0.0) {
         return Err("--grip-radius must be positive".into());
     }
+    if let Some(dir) = &a.full {
+        return machine_model_full(a, dir);
+    }
     let model = match a.machine.as_str() {
         "modulathe-v2" => intuicam_io::machine_model::modulathe_v2(a.grip_radius),
         other => {
@@ -284,8 +296,15 @@ fn machine_model(a: &MachineModelArgs) -> Result<(), String> {
         "start" => model
             .place_at(intuicam_io::machine_model::modulathe_start_pose())
             .map_err(|e| e.to_string())?,
+        "zero" => model
+            .place_at(intuicam_tooling::assembly::MachinePose::default())
+            .map_err(|e| e.to_string())?,
         "model" => {}
-        other => return Err(format!("--pose must be 'start' or 'model', not '{other}'")),
+        other => {
+            return Err(format!(
+                "--pose must be 'zero', 'start' or 'model', not '{other}'"
+            ))
+        }
     }
     if let Some(path) = &a.step {
         let text = model.step().map_err(|e| e.to_string())?;
@@ -308,6 +327,87 @@ fn machine_model(a: &MachineModelArgs) -> Result<(), String> {
                 mesh.triangles.len()
             );
         }
+    }
+    Ok(())
+}
+
+fn machine_model_full(a: &MachineModelArgs, dir: &Path) -> Result<(), String> {
+    use intuicam_io::machine_model::full::{full_assembly_from, part_stems, read_part_text};
+    if a.machine != "modulathe-v2" {
+        return Err(format!(
+            "no full model for machine '{}' (available: modulathe-v2)",
+            a.machine
+        ));
+    }
+    let manifest = a
+        .manifest
+        .clone()
+        .unwrap_or_else(|| dir.join("manifest.json"));
+    let manifest =
+        std::fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
+    // the kernel needs seconds to a minute for each part: read them in parallel
+    let stems = part_stems(&manifest).map_err(|e| e.to_string())?;
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let done = std::sync::Mutex::new(std::collections::HashMap::new());
+    let workers = std::thread::available_parallelism()
+        .map_or(2, usize::from)
+        .min(stems.len())
+        .min(3);
+    let failure = std::sync::Mutex::new(None);
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let Some(stem) = stems.get(i) else { break };
+                let p = dir.join(format!("{stem}.step"));
+                let r = std::fs::read_to_string(&p)
+                    .map_err(|e| format!("{}: {e}", p.display()))
+                    .and_then(|t| read_part_text(stem, &t).map_err(|e| e.to_string()));
+                match r {
+                    Ok(b) => {
+                        done.lock().expect("lock").insert(stem.clone(), b);
+                    }
+                    Err(e) => *failure.lock().expect("lock") = Some(e),
+                }
+            });
+        }
+    });
+    if let Some(e) = failure.into_inner().expect("lock") {
+        return Err(e);
+    }
+    let mut model = full_assembly_from(&manifest, done.into_inner().expect("lock"), a.grip_radius)
+        .map_err(|e| e.to_string())?;
+    model.place_at(match a.pose.as_str() {
+        "zero" => intuicam_tooling::assembly::MachinePose::default(),
+        "start" => intuicam_io::machine_model::modulathe_start_pose(),
+        "model" => model.model_pose,
+        other => {
+            return Err(format!(
+                "--pose must be 'zero', 'start' or 'model', not '{other}'"
+            ))
+        }
+    });
+    if let Some(path) = &a.step {
+        let text = model.step().map_err(|e| e.to_string())?;
+        std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        eprintln!(
+            "wrote {} ({} instances of {} parts)",
+            path.display(),
+            model.instances.len(),
+            model.parts.len()
+        );
+    }
+    if let Some(out) = &a.stl_dir {
+        let mut n = 0;
+        for (label, group, mesh) in model.meshes(a.chord).map_err(|e| e.to_string())? {
+            let folder = out.join(group.name());
+            std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+            let path = folder.join(format!("{label}.stl"));
+            std::fs::write(&path, intuicam_io::write_stl(&label, &mesh))
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            n += 1;
+        }
+        eprintln!("wrote {n} STL files under {}", out.display());
     }
     Ok(())
 }
