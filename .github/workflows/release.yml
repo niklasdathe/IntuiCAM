@@ -9,7 +9,7 @@ on:
     tags: ['v*']
   workflow_dispatch:
   pull_request:
-    paths: ['.github/workflows/release.yml']
+    paths: ['.github/workflows/release.yml', 'packaging/**']
 
 concurrency:
   group: release-${{ github.ref }}
@@ -23,41 +23,39 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # One job per target, all in parallel. The two macOS architectures are built
+  # separately and joined into a universal binary by the macos-universal job.
   build:
-    name: build (${{ matrix.platform }})
+    name: build (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-22.04 # older glibc: wider compatibility
+            target: x86_64-unknown-linux-gnu
             platform: linux-x86_64
-            targets: x86_64-unknown-linux-gnu
           - os: windows-latest
+            target: x86_64-pc-windows-msvc
             platform: windows-x86_64
-            targets: x86_64-pc-windows-msvc
           - os: macos-latest
-            platform: macos-universal
-            targets: aarch64-apple-darwin,x86_64-apple-darwin
+            target: aarch64-apple-darwin
+          - os: macos-latest
+            target: x86_64-apple-darwin
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.targets }}
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release-${{ matrix.platform }}
+          key: release-${{ matrix.target }}
       - name: Linux libraries for the app
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgtk-3-dev
 
       - name: Build (release)
-        shell: bash
-        run: |
-          set -euo pipefail
-          for t in $(echo "${{ matrix.targets }}" | tr ',' ' '); do
-            cargo build --release --locked -p intuicam-app -p intuicam-cli --target "$t"
-          done
+        run: cargo build --release --locked -p intuicam-app -p intuicam-cli --target ${{ matrix.target }}
 
       - name: Collect binaries
         shell: bash
@@ -66,128 +64,79 @@ jobs:
           mkdir -p bin
           ext=""
           if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            for b in intuicam-app intuicam; do
-              lipo -create \
-                "target/aarch64-apple-darwin/release/$b" \
-                "target/x86_64-apple-darwin/release/$b" \
-                -output "bin/$b"
-              lipo -info "bin/$b"
-            done
-          else
-            for b in intuicam-app intuicam; do
-              cp "target/${{ matrix.targets }}/release/$b$ext" "bin/$b$ext"
-            done
-          fi
+          for b in intuicam-app intuicam; do
+            cp "target/${{ matrix.target }}/release/$b$ext" "bin/$b$ext"
+          done
           chmod +x bin/*
           ls -l bin
 
+      # macOS: hand the thin binaries to the macos-universal job.
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: thin-${{ matrix.target }}
+          path: bin/
+          retention-days: 1
+          if-no-files-found: error
+
       - name: Smoke test
+        if: runner.os != 'macOS'
         shell: bash
-        run: |
-          set -euo pipefail
-          ext=""
-          if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
-          # The GUI cannot start headless: only check that it exists and is executable.
-          test -x "bin/intuicam-app$ext"
-          ./bin/intuicam$ext --version
-          ./bin/intuicam$ext plan assets/models/collar_shaft.step -o smoke.nc
-          test -s smoke.nc
-          # The default (Fanuc) post ends the program with M30 (LinuxCNC dialect: M02).
-          grep -q '^M30' smoke.nc
-          grep -q '^G' smoke.nc
-          wc -l smoke.nc
+        run: packaging/smoke-test.sh
 
       - name: Package
+        if: runner.os != 'macOS'
         id: package
         shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            version="$GITHUB_REF_NAME"
-          else
-            version="$(git rev-parse --short HEAD)"
-          fi
-          name="intuicam-${version}-${{ matrix.platform }}"
-          ver_plain="${version#v}"
-          mkdir -p "dist/$name"
-          cp LICENSE-MIT LICENSE-APACHE README.md "dist/$name/"
-          cat > "dist/$name/README-BINARY.txt" <<'TXT'
-          IntuiCAM - prebuilt binaries
-          ============================
-
-          EXPERIMENTAL, PRE-RELEASE SOFTWARE, PROVIDED STRICTLY "AS IS", without
-          warranty of any kind, express or implied. CNC turning and metal cutting
-          involve serious hazards. Do not run generated G-code on a physical machine
-          without independent simulation, dry-run verification and operator
-          supervision. Read the "Safety and Disclaimer" section of README.md.
-
-          Contents
-            intuicam-app   desktop application (GUI)
-            intuicam       command-line tool
-
-          Run
-            GUI:  start intuicam-app (macOS: open IntuiCAM.app)
-            CLI:  intuicam --version
-                  intuicam plan part.step -o part.nc
-
-          Linux runtime libraries
-            gtk3, xkbcommon (with xkbcommon-x11 on X11), wayland or X11, and a Vulkan or OpenGL driver.
-            Debian/Ubuntu: sudo apt install libgtk-3-0 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 mesa-vulkan-drivers
-
-          Unsigned builds
-            The macOS and Windows builds are not code-signed, so Gatekeeper
-            (macOS) or SmartScreen (Windows) will warn on first start.
-            macOS:   right-click IntuiCAM.app > Open, or run
-                       xattr -dr com.apple.quarantine IntuiCAM.app intuicam intuicam-app
-            Windows: SmartScreen > More info > Run anyway.
-
-          Licence: MIT OR Apache-2.0 (LICENSE-MIT, LICENSE-APACHE).
-          TXT
-
-          case "$RUNNER_OS" in
-            Linux)
-              cp bin/intuicam-app bin/intuicam "dist/$name/"
-              archive="$name.tar.gz"
-              tar -C dist -czf "$archive" "$name"
-              sha256sum "$archive" > "$archive.sha256"
-              ;;
-            Windows)
-              cp bin/intuicam-app.exe bin/intuicam.exe "dist/$name/"
-              archive="$name.zip"
-              (cd dist && 7z a -tzip "../$archive" "$name" >/dev/null)
-              sha256sum "$archive" > "$archive.sha256"
-              ;;
-            macOS)
-              app="dist/$name/IntuiCAM.app"
-              mkdir -p "$app/Contents/MacOS"
-              cp bin/intuicam-app "$app/Contents/MacOS/intuicam-app"
-              cp bin/intuicam "dist/$name/intuicam"
-              cat > "$app/Contents/Info.plist" <<PLIST
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleExecutable</key><string>intuicam-app</string>
-            <key>CFBundleIdentifier</key><string>io.github.niklasdathe.intuicam</string>
-            <key>CFBundleName</key><string>IntuiCAM</string>
-            <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>${ver_plain}</string>
-            <key>NSHighResolutionCapable</key><true/>
-          </dict>
-          </plist>
-          PLIST
-              archive="$name.zip"
-              ditto -c -k --keepParent "dist/$name" "$archive"
-              shasum -a 256 "$archive" > "$archive.sha256"
-              ;;
-          esac
-          cat "$archive.sha256"
-          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+        run: packaging/package.sh ${{ matrix.platform }}
 
       - uses: actions/upload-artifact@v4
+        if: runner.os != 'macOS'
         with:
           name: intuicam-${{ matrix.platform }}
+          path: |
+            ${{ steps.package.outputs.archive }}
+            ${{ steps.package.outputs.archive }}.sha256
+          retention-days: 30
+          if-no-files-found: error
+
+  macos-universal:
+    name: build (macos-universal)
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: thin-*
+          path: thin
+      - name: Join into universal binaries
+        run: |
+          set -euo pipefail
+          mkdir -p bin
+          for b in intuicam-app intuicam; do
+            lipo -create thin/thin-aarch64-apple-darwin/$b thin/thin-x86_64-apple-darwin/$b -output bin/$b
+            lipo -info bin/$b
+          done
+          chmod +x bin/*
+      - name: Smoke test
+        run: packaging/smoke-test.sh
+      - name: Smoke test (x86_64 slice under Rosetta)
+        run: |
+          set -euo pipefail
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            arch -x86_64 ./bin/intuicam --version
+            arch -x86_64 ./bin/intuicam plan assets/models/collar_shaft.step -o smoke-x86.nc
+            grep -q '^M30' smoke-x86.nc
+          else
+            echo "::warning::Rosetta not available on this runner; x86_64 slice not executed"
+          fi
+      - name: Package
+        id: package
+        run: packaging/package.sh macos-universal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: intuicam-macos-universal
           path: |
             ${{ steps.package.outputs.archive }}
             ${{ steps.package.outputs.archive }}.sha256
@@ -197,13 +146,14 @@ jobs:
   release:
     name: GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, macos-universal]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: intuicam-*
           path: artifacts
           merge-multiple: true
       - name: Create prerelease
