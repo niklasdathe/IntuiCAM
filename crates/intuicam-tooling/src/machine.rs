@@ -635,43 +635,44 @@ impl MachineProfile {
     }
 
     /// The ModuLathe v2 chuck body (Ø125 K11-type three-jaw chuck), the radial
-    /// projection with z = 0 at the jaws' front face. Source: Hare & Forbes
-    /// Machineryhouse product sheet, code C202 (`the.machineryhouse.com.au/print?code=c202`):
-    /// D1 95 (spigot), D2 108 (bolt circle, 3 x M8), D3 30 (through bore), H 84
-    /// (overall height with jaws), H1 58 (body height). The jaws stand H - H1 = 26 mm
-    /// proud, so the body is z in [-84, -26], r up to 62.5. Cross-checked against the
-    /// FreeCAD spindle flange (Ø125 x 12.2, bolt circle r 54, Ø95 pilot), see
-    /// `tests/reference/SOURCE.md`.
+    /// projection with z = 0 at the jaws' front face: Ø125 from z = -26.0 back to
+    /// z = -83.3 (a 57.3 mm deep body, jaws 26.0 mm proud).
+    ///
+    /// Measured with Open CASCADE on the owner's VEVOR 125 mm chuck STEP model
+    /// (`klauw 125 vevor v4.step`, not in the repository; tests read it from
+    /// `INTUICAM_CHUCK125_STEP`), and in agreement with the Hare & Forbes C202 sheet
+    /// for the same chuck (H1 58, H 84, D3 30) and with the TOS Svitavy 125 model
+    /// (body Ø125 × 58). See `tests/reference/SOURCE.md`.
     ///
     /// The inner edge is r = 0, as in [`Self::haas_chuck_body`], not the Ø30 bore
     /// (r = 15): the consumers (the 3D revolve in `MachineAssembly`, the placed fixture
     /// in `Workpiece::place_chuck_at`) treat the body as a solid outline, and the bore is
-    /// always filled by the bar or the gripped part (a tool cannot reach r < bar
-    /// radius), so the bore adds no collision information.
+    /// always filled by the bar or the gripped part, so it adds no collision information.
     #[must_use]
     pub fn modulathe_chuck_body() -> Vec<Zr> {
-        poly(&[(-84.0, 0.0), (-26.0, 0.0), (-26.0, 62.5), (-84.0, 62.5)])
+        poly(&[(-83.3, 0.0), (-26.0, 0.0), (-26.0, 62.5), (-83.3, 62.5)])
     }
 
     /// One stepped hard jaw of the ModuLathe v2 chuck, above its gripping face
-    /// (r = 0 at the face), z = 0 at the front face, standing 26 mm proud of the body
-    /// (C202: H - H1 = 26), its base running back into the body's slot to z = -50.
+    /// (r = 0 at the serration tips), z = 0 at the front face: steps 18.6, 38.0 and
+    /// 56.0 mm high, the first two 9.0 mm long, the third running back 27.0 mm into
+    /// the body's slot (to z = -45.0). 16 mm wide.
     ///
-    /// **Unverified**: the radial step heights are not published. The three steps of
-    /// 8 mm radial (r 8, 16, 24 over 26 mm) are a placeholder; they must be replaced by
-    /// values measured on the owner's jaws.
+    /// Measured with Open CASCADE on the owner's VEVOR 125 mm chuck STEP model (section
+    /// through the jaw's mid-plane; see [`Self::modulathe_chuck_body`] and
+    /// `tests/reference/SOURCE.md`). The jaw serrations (1.5 mm deep) are left out:
+    /// the envelope starts at their tips.
     #[must_use]
     pub fn modulathe_chuck_jaw() -> Vec<Zr> {
         poly(&[
-            (-50.0, 0.0),
+            (-45.0, 0.0),
             (0.0, 0.0),
-            (0.0, 8.0),
-            (-8.5, 8.0),
-            (-8.5, 16.0),
-            (-17.0, 16.0),
-            (-17.0, 24.0),
-            (-26.0, 24.0),
-            (-50.0, 24.0),
+            (0.0, 18.6),
+            (-9.0, 18.6),
+            (-9.0, 38.0),
+            (-18.0, 38.0),
+            (-18.0, 56.0),
+            (-45.0, 56.0),
         ])
     }
 
@@ -762,7 +763,8 @@ mod tests {
     // Reference: the makers' published figures, converted from inches by the exact
     // 25.4 mm/in (ISO 31-1 / NIST SP 811): Haas Desktop Lathe X 2.70 in, Z 2.75 in,
     // largest cutting diameter 0.75 in (values unverified, see the profile);
-    // ModuLathe v2 README: 136 mm cross slide, 125 mm chuck, 38 mm through hole.
+    // ModuLathe v2 README: 136 mm cross slide, 125 mm chuck, 38 mm through hole;
+    // Hare & Forbes C202 sheet: the chuck's D3 30 bore.
     #[test]
     fn machine_figures_follow_their_sources() {
         let h = MachineProfile::haas_desktop_lathe();
@@ -772,7 +774,9 @@ mod tests {
         assert!((h.max_turning_diameter - 0.75 * 25.4).abs() < 1e-9);
         let m = MachineProfile::modulathe_v2();
         assert_eq!(m.travel.unwrap().x, 136.0);
-        assert_eq!(m.spindle_bore, 38.0);
+        // the bar feeds through the spindle's 38 mm hole and the chuck's Ø30 bore
+        // (C202 D3): the chuck limits it
+        assert_eq!(m.spindle_bore, 30.0_f64.min(38.0));
         assert_eq!(m.max_turning_diameter, 300.0);
     }
 
@@ -847,6 +851,7 @@ mod tests {
 
     // Reference: Hare & Forbes Machineryhouse product sheet, code C202 (Ø125 three-jaw
     // chuck): D3 30 bore, H 84, H1 58, Ø125, 3000 rpm, clamping 2.5-40 / 38-110.
+    // The jaw steps are not on the sheet: see `modulathe_chuck_jaw`.
     #[test]
     fn modulathe_chuck_matches_the_c202_sheet() {
         let m = MachineProfile::modulathe_v2();
@@ -862,9 +867,11 @@ mod tests {
         };
         let (zmin, zmax, rmax) = ext(&m.chuck.body);
         assert_eq!(2.0 * rmax, 125.0, "Ø125");
-        assert_eq!(zmax - zmin, 58.0, "H1");
-        assert_eq!(-zmin, 84.0, "H: back of the body behind the jaw faces");
-        assert_eq!(-zmax, 84.0 - 58.0, "jaws stand H - H1 proud");
+        // the sheet rounds to whole millimetres; the profile holds the VEVOR model's
+        // 57.3 / 83.3 (checked against the STEP in intuicam-io's tests)
+        assert!((zmax - zmin - 58.0).abs() <= 1.0, "H1");
+        assert!((-zmin - 84.0).abs() <= 1.0, "H: back of the body behind the jaw faces");
+        assert_eq!(-zmax, 26.0, "jaws stand H - H1 proud");
         let (jmin, jmax, _) = ext(&m.chuck.jaw);
         assert_eq!(jmax, 0.0, "jaw front face at z = 0");
         assert!(jmin >= zmin, "jaw base stays inside the body");
