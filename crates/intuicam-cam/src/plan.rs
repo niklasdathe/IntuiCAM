@@ -2150,15 +2150,17 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             };
             // the tip goes no deeper than the blade's reach `depth` allows: behind it the
             // holder widens beyond the slot (the Paulimot QA1212 head from 9.5 mm) and
-            // would run into the bar beside the cut
-            let r_end = r_end.max(wp.stock_radius - depth);
+            // would run into the bar beside the cut. The path is the centre of the blade's
+            // corner, so the tip (the corner's lowest point) is `RC` below it.
+            let r_end = r_end.max(wp.stock_radius - depth + RC);
             // what the bar needs: down to the bore wall (through bore) or the inner radius
             let inner_edge =
                 through_open_r.map_or(effective_inner_r, |r| (r - 0.5).max(effective_inner_r));
             let needed = (wp.stock_radius - inner_edge).max(0.0);
             let is_partial = depth + 1e-9 < needed;
             if is_partial {
-                let r_web = r_end;
+                // the web ends where the tip stops
+                let r_web = r_end - RC;
                 let cut_z = wp.parting_cut_z();
                 let web_d = 2.0 * r_web;
                 let z_txt = format!("{cut_z:.2}").replace('-', "\u{2212}");

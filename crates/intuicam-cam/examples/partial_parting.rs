@@ -66,10 +66,13 @@ fn render(out: &std::path::Path, name: &str, bar_d: f64) {
         .path
         .segments()
         .map(|(a, m)| a.r.min(m.to.r))
-        .fold(f64::INFINITY, f64::min);
+        .fold(f64::INFINITY, f64::min)
+        // the path is the centre of the blade's 0.1 mm corner (shape::tool_outline): the
+        // tip is that much lower
+        - 0.1;
     let rs = wp.stock_radius;
     let mut s = Scene::new(&format!(
-        "Ø{bar_d:.0} bar, Ø14 × 40 part, {}: parting toolpath ends at r = {lowest_r:.2} mm",
+        "Ø{bar_d:.0} bar, Ø14 × 40 part, {}: blade tip stops at r = {lowest_r:.2} mm",
         parting.tool_name
     ))
     .view(-len - 22.0, 6.0, -rs - 4.0, rs + 6.0);

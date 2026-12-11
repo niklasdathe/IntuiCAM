@@ -69,6 +69,11 @@ fn plan_for(bar_d: f64, bore_r: Option<f64>, opts: &SetupPlanOptions) -> Plan {
     .expect("plan")
 }
 
+/// Corner radius of the parting blade outline (`shape::tool_outline`); the path is the
+/// corner's centre, so the tip is this much below it.
+const RC: f64 = 0.1;
+
+/// Lowest radius the blade's tip reaches in the parting operation.
 fn lowest_r(p: &Plan) -> f64 {
     let op = p
         .operations
@@ -79,6 +84,7 @@ fn lowest_r(p: &Plan) -> f64 {
         .segments()
         .map(|(a, m)| a.r.min(m.to.r))
         .fold(f64::INFINITY, f64::min)
+        - RC
 }
 
 fn has(p: &Plan, sev: Severity, text: &str) -> bool {
@@ -332,7 +338,8 @@ fn op1_partial_then_op2_flip() {
     let kinds: Vec<_> = op2.plan.operations.iter().map(|o| o.kind).collect();
     assert!(kinds.contains(&OperationKind::Facing), "{kinds:?}");
     assert!(!kinds.contains(&OperationKind::PartingOff));
-    // the carried blank: anything behind the 1 mm allowance is web stub, r <= 5.5, thin
+    // the carried blank: anything behind the 1 mm allowance is web stub, r <= 5.5 plus the
+    // blade corner's RC fillet at the web's root, thin
     let behind: Vec<_> = m
         .carried_stock_op2
         .iter()
@@ -340,7 +347,7 @@ fn op1_partial_then_op2_flip() {
         .filter(|q| q.z > 1.0 + 1e-3)
         .collect();
     assert!(
-        behind.iter().all(|q| q.r <= 5.5 + 1e-6 && q.z < 1.5),
+        behind.iter().all(|q| q.r <= 5.5 + RC + 1e-6 && q.z < 1.5),
         "{behind:?}"
     );
 }
