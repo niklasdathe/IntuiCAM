@@ -14,11 +14,11 @@
 //!
 //! # Sources (accessed 2026-12-11; each is recorded in `docs/references.md`)
 //!
-//! - Drill diameter tolerance **h8** of HSS twist drills: DIN 338, DIN 1897 and
-//!   DIN 1414-1, as quoted by Hoffmann Group (DIN 1897 stub drills "⌀ DC h8"), Cromwell
-//!   (DIN 1897 / BS 328, h8) and Dormer Pramet (DIN 338, "h8 – Industry Standard Tool
-//!   Tolerance Zone"). The h8 limits themselves are ISO 286-1/-2. **Unverified**
-//!   against the DIN texts (paywalled).
+//! - Drill diameter tolerance **h8** of HSS stub drills: DIN 1897:2006-11 Table 1
+//!   (the `d` column is headed h8), checked against the owner's copy. For DIN 338 and
+//!   DIN 1414-1 it is as quoted by Hoffmann Group, Cromwell and Dormer Pramet
+//!   (**unverified** against those texts). The h8 limits themselves are ISO 286-1/-2.
+//!   DIN 1897 sets the drill's diameter only, not the drilled hole's.
 //! - Solid carbide hole grade **IT9 or finer**: Mapal MicroDrills "IT9", Sandvik
 //!   Coromant CoroDrill 860 "achievable hole tolerance H8–H9" (two manufacturers agree),
 //!   Dormer Pramet "up to H8". **Unverified**: reported by search-result snippets
@@ -72,7 +72,7 @@ pub struct DrilledHoleRange {
 
 /// `(lower, upper)` deviation (mm) of the drill's own cutting diameter: class h8.
 ///
-/// Reference: DIN 338 / DIN 1897 / DIN 1414-1 (h8, **unverified** against the texts);
+/// Reference: DIN 1897:2006-11 Table 1 (h8; DIN 338 / DIN 1414-1 **unverified**);
 /// limits from DIN EN ISO 286-1:2019-09 Table 1 (IT8) and 4.3.2 (`h`: upper deviation 0).
 #[must_use]
 pub fn drill_diameter_tolerance(diameter: f64) -> Option<(f64, f64)> {
@@ -99,8 +99,8 @@ mod tests {
     use super::*;
 
     // Reference: DIN EN ISO 286-2:2019-09, h8 for nominal sizes over 10 up to 18 mm:
-    // ei = -27 µm, es = 0 (IT8 = 27 µm, ISO 286-1 Table 1). Drills are h8 per
-    // DIN 338 / DIN 1897 / DIN 1414-1 (as quoted by Hoffmann, Cromwell, Dormer Pramet).
+    // ei = -27 µm, es = 0 (IT8 = 27 µm, ISO 286-1 Table 1). Stub drills are h8 per
+    // DIN 1897:2006-11 Table 1.
     #[test]
     fn drill_diameter_tolerance_is_h8_for_12_16_and_18() {
         for d in [12.0, 16.0, 18.0] {
