@@ -99,6 +99,9 @@ enum Command {
         /// Analyse the part where it was built.
         #[arg(long)]
         no_tilt: bool,
+        /// Take the options of this corpus profile (its tools and generator) instead.
+        #[arg(long)]
+        profile: Option<String>,
         /// The SVG file to write.
         #[arg(long)]
         out: PathBuf,
@@ -232,13 +235,23 @@ fn main() -> ExitCode {
             seed,
             tools,
             no_tilt,
+            profile,
             out,
         } => {
-            let opts = CaseOptions {
+            let mut opts = CaseOptions {
                 tools,
                 tilt: !no_tilt,
                 ..CaseOptions::default()
             };
+            if let Some(name) = profile {
+                match intuicam_bench::corpus::Corpus::builtin().profile(&name) {
+                    Some(p) => opts = p.case_options(),
+                    None => {
+                        eprintln!("no profile {name}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
             let run = run_case(seed, &opts);
             if let Err(e) = std::fs::write(&out, intuicam_bench::svg::render(&run)) {
                 eprintln!("cannot write {}: {e}", out.display());
