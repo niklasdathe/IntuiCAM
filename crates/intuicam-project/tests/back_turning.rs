@@ -35,6 +35,9 @@ fn back_turned_shaft_posts_and_reads_back_without_critical_findings() {
     tools.tools.push(left);
     let mut settings = Settings {
         tools,
+        // the generic turret lathe: these cases are about back turning, not about the
+        // default ModuLathe's one-tool manual toolpost (which reports the tool reloads)
+        machine: intuicam_tooling::MachineProfile::generic_fanuc(),
         ..Settings::default()
     };
     // the analysis puts the Ø24 end first by itself; turn it round so that the collar's
@@ -104,6 +107,9 @@ fn back_turning_does_not_hinge_on_rounding() {
         tools.tools.push(left);
         let mut settings = Settings {
             tools,
+            // the generic turret lathe: these cases are about back turning, not about the
+            // default ModuLathe's one-tool manual toolpost (which reports the tool reloads)
+            machine: intuicam_tooling::MachineProfile::generic_fanuc(),
             ..Settings::default()
         };
         settings.analysis.flip = true;

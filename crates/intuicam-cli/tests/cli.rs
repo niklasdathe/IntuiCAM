@@ -246,7 +246,9 @@ fn toleranced_diameters_are_finished_to_the_middle_of_their_zone() {
     let run = |extra: &[&str], out: &str| {
         let nc = out_dir().join(out);
         let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+            // pinned to the Fanuc machine: the assertions read its upper-case comments
             .args(["plan", step.to_str().unwrap(), "--tools", "generic-25mm"])
+            .args(["--machine", "generic-fanuc"])
             .args(extra)
             .arg("-o")
             .arg(&nc)
@@ -278,7 +280,9 @@ fn tolerance_classes_in_the_file_are_used() {
     let run = |extra: &[&str], out: &str| {
         let nc = out_dir().join(out);
         let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+            // pinned to the Fanuc machine: the assertions read its upper-case comments
             .args(["plan", step.to_str().unwrap(), "--tools", "generic-25mm"])
+            .args(["--machine", "generic-fanuc"])
             .args(extra)
             .arg("-o")
             .arg(&nc)

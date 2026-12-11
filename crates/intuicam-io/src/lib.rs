@@ -4,11 +4,13 @@
 //!   solidcore kernel ([`step`]),
 //! - STL, ASCII and binary ([`stl`]),
 //! - ISO 286 classes on sizes from a STEP file's semantic PMI ([`pmi`]),
-//! - turned parts written as STEP from their section ([`write`]).
+//! - turned parts written as STEP from their section ([`write`]),
+//! - machine models as native B-rep solids, written as STEP and STL ([`machine_model`]).
 //!
 //! Everything here works on bytes in memory, so the crate builds for the browser too;
 //! reading files is the front end's job.
 
+pub mod machine_model;
 pub mod pmi;
 pub mod step;
 pub mod stl;
@@ -17,8 +19,8 @@ pub mod write;
 use intuicam_geom::mesh::TriMesh;
 
 pub use pmi::{tolerance_callouts, ToleranceCallout};
-pub use step::{read_step, AnalyticFace, Body, StepModel, StepOptions};
-pub use stl::read_stl;
+pub use step::{read_step, read_step_breps, AnalyticFace, Body, StepModel, StepOptions};
+pub use stl::{read_stl, write_stl};
 pub use write::{revolved_section_step, WriteError};
 
 /// Why a model could not be imported.
