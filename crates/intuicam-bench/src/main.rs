@@ -94,6 +94,9 @@ enum Command {
         /// Directory to write `bench-<seed>.step` and `.svg` to.
         #[arg(long, default_value = ".")]
         dir: PathBuf,
+        /// Make the part one of the unmakeable kinds (picked by the seed).
+        #[arg(long)]
+        unmakeable: bool,
     },
 }
 
@@ -204,11 +207,19 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Command::Part { seed, tools, dir } => {
-            let opts = CaseOptions {
+        Command::Part {
+            seed,
+            tools,
+            dir,
+            unmakeable,
+        } => {
+            let mut opts = CaseOptions {
                 tools,
                 ..CaseOptions::default()
             };
+            if unmakeable {
+                opts.generator.unmakeable = intuicam_bench::unmakeable::Unmakeable::ALL.to_vec();
+            }
             let run = run_case(seed, &opts);
             let base = dir.join(format!("bench-{seed}"));
             let mut ok = true;
