@@ -93,7 +93,7 @@ fn plans_the_sample_step_part() {
         tools: intuicam_tooling::ToolLibrary::default_lathe(),
         ..Settings::default()
     });
-    job.set_part("collar_shaft", model.merged());
+    job.set_part_with_faces("collar_shaft", model.merged(), model.faces.clone());
     job.settings.dialect = Some(Dialect::LinuxCnc);
     job.settings.post.program_name = "COLLAR_SHAFT".into();
     let program = job.program().unwrap();
@@ -143,7 +143,7 @@ fn threads_are_cut_as_requested() {
         tools: intuicam_tooling::ToolLibrary::default_lathe(),
         ..Settings::default()
     });
-    job.set_part("collar_shaft", model.merged());
+    job.set_part_with_faces("collar_shaft", model.merged(), model.faces.clone());
     job.settings.post.program_name = "COLLAR_SHAFT".into();
     job.settings.threads.push(intuicam_cam::ThreadRequest {
         thread: intuicam_tooling::MetricThread::parse("M20x1.5", false).unwrap(),
@@ -194,7 +194,7 @@ fn internal_threads_are_cut_as_requested() {
         tools: intuicam_tooling::ToolLibrary::default_lathe(),
         ..Settings::default()
     });
-    job.set_part("threaded_sleeve", model.merged());
+    job.set_part_with_faces("threaded_sleeve", model.merged(), model.faces.clone());
     job.settings.dialect = Some(Dialect::LinuxCnc);
     job.settings.post.program_name = "THREADED_SLEEVE".into();
     job.settings.post.linuxcnc_g76 = true;
