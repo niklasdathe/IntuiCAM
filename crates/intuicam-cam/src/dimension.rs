@@ -301,7 +301,9 @@ pub fn drilled_bores(
         let bored_after = plan.operations[i + 1..].iter().any(|o| {
             matches!(
                 o.kind,
-                OperationKind::RoughBoring | OperationKind::FinishBoring
+                OperationKind::RoughBoring
+                    | OperationKind::FinishBoring
+                    | OperationKind::RestBoring
             )
         });
         if bored_after {
