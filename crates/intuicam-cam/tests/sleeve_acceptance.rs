@@ -141,7 +141,6 @@ fn sleeve_plans_every_feature_without_incomplete_findings() {
 // (without the grooving tool the plan has no critical finding), for fixture corner radii
 // 0 to 0.4 mm and reach 1.1 to 3 mm; planner code is not changed here.
 #[test]
-#[ignore = "planner: internal grooving at z -16..-19 yields a Critical rapid-through-material finding (0.40 mm2, 0.54 mm deep) in simulation; needs a plan.rs fix"]
 fn sleeve_plan_has_no_critical_finding() {
     let (p, _) = sleeve(fixture_library);
     assert!(
@@ -221,4 +220,50 @@ fn bore_regions_and_shoulders_are_never_non_conforming() {
             c.decision
         );
     }
+}
+
+// Reference: closed-form radii of `threaded_sleeve_section` (samples.rs): front bore
+// r = d1/2 = 11.188 (Ø22.376), shoulder bore r = 8 (Ø16) behind the relief groove
+// z −19 … −16, whose ring r 8 … 12.25 still holds the Ø18 drill's point cone (r ≥ 8)
+// before the blade has cut it. A rapid of the internal grooving blade may therefore only
+// run with its tip within the finished bore in front of the groove (r ≤ 11.188), and
+// with its tip at r ≤ 8 wherever the blade overlaps the groove's z range, except
+// withdrawing from a groove floor it has cut by feed (tip outside r = 8 only on a
+// radial retract).
+#[test]
+fn internal_grooving_rapids_run_only_through_cleared_stock() {
+    let (p, _) = sleeve(fixture_library);
+    let r_bore = 24.0 - 1.25 * 3f64.sqrt() / 2.0 * 1.5;
+    let r_bore = r_bore / 2.0;
+    let o = p
+        .operations
+        .iter()
+        .find(|o| o.kind == OperationKind::Grooving && o.internal)
+        .expect("internal grooving");
+    let tip = o.outline.iter().map(|q| q.r).fold(f64::MIN, f64::max);
+    let (zlo, zhi) = o
+        .outline
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(a, b), q| (a.min(q.z), b.max(q.z)));
+    let mut from = o.path.start;
+    let mut checked = 0;
+    for m in &o.path.moves {
+        let to = m.to;
+        if !m.kind.cuts() {
+            let radial = (from.z - to.z).abs() < 1e-9;
+            let (z0, z1) = (from.z.min(to.z) + zlo, from.z.max(to.z) + zhi);
+            let in_groove = z1 > -19.0 + 1e-6 && z0 < -16.0 - 1e-6;
+            let top = from.r.max(to.r) + tip;
+            let retract = radial && to.r < from.r;
+            // wholly in front of the finished face z = 0: air
+            let ahead = z0 >= 0.0;
+            assert!(ahead || retract || top <= r_bore + 1e-6, "{from:?}->{to:?}");
+            if in_groove && !retract && !ahead {
+                assert!(from.r.max(to.r) + tip <= 8.0 + 1e-6, "{from:?}->{to:?}");
+            }
+            checked += 1;
+        }
+        from = to;
+    }
+    assert!(checked >= 3);
 }
