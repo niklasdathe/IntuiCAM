@@ -26,6 +26,7 @@ use crate::bore::{bore_sections, drill_point_height, drill_reach_z};
 use crate::config::ConfigSpace;
 use crate::finding::Finding;
 use crate::ops::{self, CLEARANCE};
+use crate::overrides::{self, PlanOverrides};
 use crate::path::{Spindle, Toolpath};
 use crate::shape::{blade_outline, tool_outline, turning_outline};
 use crate::simulate::{verify_with, Cut, Verification};
@@ -178,6 +179,10 @@ pub struct Operation {
     /// For threading: the cycle the path follows (a post may write it as a canned cycle).
     #[serde(default)]
     pub thread: Option<ThreadCycle>,
+    /// `true` when an override ([`PlanOverrides`]) changed this operation's tool or
+    /// cutting data.
+    #[serde(default)]
+    pub edited: bool,
 }
 
 /// The result of planning.
@@ -405,6 +410,35 @@ pub struct SetupPlanOptions {
     pub custom_chuck: Option<Chuck>,
     /// Explicit jaw gripping radius (mm) when clamping a smaller Op1-turned step.
     pub grip_radius: Option<f64>,
+    /// Edits of the planner's choices (operations left out, tools, cutting data).
+    pub overrides: PlanOverrides,
+}
+
+/// The id of the tool an override of `kind` asks for, when the library has it and
+/// `accept` takes it; otherwise an incomplete finding says why the planner's choice is
+/// kept.
+fn valid_tool_id<'a>(
+    ov: &'a PlanOverrides,
+    kind: OperationKind,
+    lib: &ToolLibrary,
+    what: &str,
+    accept: impl Fn(&Tool) -> bool,
+    warnings: &mut Vec<Finding>,
+) -> Option<&'a str> {
+    let o = ov.for_kind(kind).filter(|o| o.enabled)?;
+    let id = o.tool_id.as_deref()?;
+    match lib.tools.iter().find(|t| t.id == id) {
+        None => warnings.push(Finding::incomplete(format!(
+            "{}: tool {id} is not in the library; the planner's choice is kept",
+            kind.label()
+        ))),
+        Some(t) if !accept(t) => warnings.push(Finding::incomplete(format!(
+            "{}: tool {id} cannot be used, it is not {what}; the planner's choice is kept",
+            kind.label()
+        ))),
+        Some(_) => return Some(id),
+    }
+    None
 }
 
 /// Plans the turning of a part on a single bar setup.
@@ -445,6 +479,60 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         })
     };
 
+    // overrides: what they say about themselves, the cutting data they change
+    let ov = &setup_opts.overrides;
+    let mut seen_kinds = Vec::new();
+    for o in &ov.operations {
+        if !seen_kinds.contains(&o.kind) {
+            seen_kinds.push(o.kind);
+            warnings.extend(o.input_findings());
+        }
+    }
+    let disabled = |kind: OperationKind| ov.for_kind(kind).is_some_and(|o| !o.enabled);
+    type Applied = (OperationKind, f64, CuttingData, Option<f64>);
+    let applied: std::cell::RefCell<Vec<Applied>> = std::cell::RefCell::new(Vec::new());
+    // `record` false evaluates a candidate without reporting its numbers
+    let data_over = |kind: OperationKind, tool: &Tool, diameter: f64, record: bool| {
+        let base = data(kind.class(), tool, diameter);
+        match ov.for_kind(kind) {
+            Some(o) if o.enabled && o.changes_data() => {
+                let nose = tool.geometry().ok().map(|g| g.nose_radius);
+                let c = o.apply(base, nose);
+                if record {
+                    applied.borrow_mut().push((kind, diameter, c, nose));
+                }
+                c
+            }
+            _ => base,
+        }
+    };
+    let data_for =
+        |kind: OperationKind, tool: &Tool, diameter: f64| data_over(kind, tool, diameter, true);
+    let thread_tool = valid_tool_id(
+        ov,
+        OperationKind::Threading,
+        req.tools,
+        "a threading tool",
+        |t| matches!(t.kind, ToolKind::Threading { .. }),
+        &mut warnings,
+    );
+    let groove_tool = valid_tool_id(
+        ov,
+        OperationKind::Grooving,
+        req.tools,
+        "a grooving or parting blade",
+        |t| matches!(t.kind, ToolKind::Grooving { .. } | ToolKind::Parting { .. }),
+        &mut warnings,
+    );
+    let parting_tool = valid_tool_id(
+        ov,
+        OperationKind::PartingOff,
+        req.tools,
+        "a parting tool",
+        |t| matches!(t.kind, ToolKind::Parting { .. }),
+        &mut warnings,
+    );
+
     // parting tool first: its width sets where the bar is cut (unless skipped in Op2)
     let effective_inner_r = (stock_form.inner_diameter() * 0.5).max(req.stock.inner_radius());
     let wall_to_part = (req.stock.radius() - effective_inner_r).max(0.0);
@@ -467,6 +555,31 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     } else {
         pick_parting(wall_to_part)
     };
+    // an override of the parting tool is applied on top of the planner's choice
+    if let Some((t, width, depth)) = parting_tool.and_then(|id| {
+        req.tools
+            .tools
+            .iter()
+            .find(|t| t.id == id)
+            .and_then(|t| match t.kind {
+                ToolKind::Parting {
+                    width, max_depth, ..
+                } => Some((t, width, max_depth)),
+                _ => None,
+            })
+    }) {
+        if !setup_opts.skip_parting {
+            if depth < wall_to_part {
+                warnings.push(Finding::incomplete(format!(
+                    "Parting off: tool {} reaches {depth:.1} mm, the bar needs \
+                     {wall_to_part:.1} mm; the planner's choice is kept",
+                    t.id
+                )));
+            } else {
+                parting = Some((t, width, depth));
+            }
+        }
+    }
     let parting_width = if setup_opts.skip_parting {
         0.0
     } else {
@@ -594,18 +707,46 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     let mut operations: Vec<Operation> = Vec::new();
 
     let external = turning_tools(req.tools, false);
-    let rough = pick_rough(&external).ok_or(PlanError::NoTool("rough turning"))?;
-    let finish = pick_finish(&external).ok_or(PlanError::NoTool("finish turning"))?;
+    let chosen = |kind: OperationKind, warnings: &mut Vec<Finding>| {
+        valid_tool_id(
+            ov,
+            kind,
+            req.tools,
+            "an external right-hand or neutral turning tool",
+            |t| external.iter().any(|e| e.tool.id == t.id),
+            warnings,
+        )
+        .and_then(|id| external.iter().find(|e| e.tool.id == id))
+    };
+    let rough = chosen(OperationKind::RoughTurning, &mut warnings)
+        .or_else(|| pick_rough(&external))
+        .ok_or(PlanError::NoTool("rough turning"))?;
+    let finish = chosen(OperationKind::FinishTurning, &mut warnings)
+        .or_else(|| pick_finish(&external))
+        .ok_or(PlanError::NoTool("finish turning"))?;
     let (gr, gf) = (&rough.geometry, &finish.geometry);
     let (kr, kf) = (turning_outline(gr), turning_outline(gf));
-    let rough_data = data(OperationClass::Roughing, rough.tool, d_stock);
-    let finish_data = data(
-        OperationClass::Finishing,
+    let rough_data = data_for(OperationKind::RoughTurning, rough.tool, d_stock);
+    let finish_data = data_for(
+        OperationKind::FinishTurning,
         finish.tool,
         2.0 * req.profile.max_radius,
     );
     // the finishing cut's depth is what roughing leaves
-    let allowance = finish_data.depth_of_cut.min(rough_data.depth_of_cut / 2.0);
+    let mut allowance = finish_data.depth_of_cut.min(rough_data.depth_of_cut / 2.0);
+    let mut allowance_edited = false;
+    if let Some(a) = ov.finish_allowance {
+        if a.is_finite() && a >= 0.0 && a <= rough_data.depth_of_cut {
+            allowance = a;
+            allowance_edited = true;
+        } else {
+            warnings.push(Finding::quality(format!(
+                "finish allowance {a} mm is outside 0 to the roughing depth of cut {:.2} mm; the \
+                 planner's {allowance:.2} mm is kept",
+                rough_data.depth_of_cut
+            )));
+        }
+    }
     let home = Zr::new(
         wp.stock_front + gr.nose_radius + CLEARANCE,
         wp.stock_radius + gr.nose_radius + CLEARANCE,
@@ -614,6 +755,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     // tool change point: clear of the bar for every tool outline (they extend at
     // most CLEARANCE + their length behind or above the reference point)
     let tool_change = Zr::new(wp.stock_front + 10.0, wp.stock_radius + 10.0);
+    let suppressed: std::cell::RefCell<Vec<OperationKind>> = std::cell::RefCell::new(Vec::new());
     let make = |kind: OperationKind,
                 tool: &Tool,
                 internal: bool,
@@ -625,6 +767,10 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 reason: String|
      -> Option<Operation> {
         if path.moves.is_empty() {
+            return None;
+        }
+        if disabled(kind) {
+            suppressed.borrow_mut().push(kind);
             return None;
         }
         // approach: Z at the safe X, then X; retract: X, then Z
@@ -655,6 +801,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             reason,
             time_s,
             thread: None,
+            edited: false,
         })
     };
     let mut push = |kind: OperationKind,
@@ -683,7 +830,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
 
     // 1. facing
     if wp.stock_front > 1e-6 {
-        let face_data = data(OperationClass::Facing, rough.tool, d_stock);
+        let face_data = data_for(OperationKind::Facing, rough.tool, d_stock);
         let ap = face_data.depth_of_cut.min(wp.stock_front);
         let face_r_end = if wp.stock_inner_radius > 0.5 {
             wp.stock_inner_radius - 0.5
@@ -716,128 +863,154 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     // a drill's path in the bore: its outline (a drill that finishes a section is taken
     // 2 µm smaller than it) and holder against the part, from the face to the deepest
     // free point
-    let eval_drill = |tool: &Tool, d: f64, fit_r: Option<f64>, stepped: bool| -> DrillEval {
-        let ToolKind::Drill {
-            point_angle_deg,
-            flute_length,
-            ref holder,
-            ..
-        } = tool.kind
-        else {
-            unreachable!()
-        };
-        let stickout = holder
-            .as_ref()
-            .map_or(flute_length, |h| h.effective_stickout(flute_length));
-        let cone = drill_point_height(d, point_angle_deg);
-        let target = if req.profile.through_bore {
-            -wp.length - cone - 1.0
-        } else {
-            f64::NEG_INFINITY
-        };
-        let k = tool_outline(tool).expect("drill outline");
-        let fit_outline = match fit_r {
-            Some(r) => {
-                crate::shape::drill_outline(d.min(2.0 * r) - 2e-6, point_angle_deg, stickout)
+    let eval_drill =
+        |tool: &Tool, d: f64, fit_r: Option<f64>, stepped: bool, record: bool| -> DrillEval {
+            let ToolKind::Drill {
+                point_angle_deg,
+                flute_length,
+                ref holder,
+                ..
+            } = tool.kind
+            else {
+                unreachable!()
+            };
+            let stickout = holder
+                .as_ref()
+                .map_or(flute_length, |h| h.effective_stickout(flute_length));
+            let cone = drill_point_height(d, point_angle_deg);
+            let target = if req.profile.through_bore {
+                -wp.length - cone - 1.0
+            } else {
+                f64::NEG_INFINITY
+            };
+            let k = tool_outline(tool).expect("drill outline");
+            let fit_outline = match fit_r {
+                Some(r) => {
+                    crate::shape::drill_outline(d.min(2.0 * r) - 2e-6, point_angle_deg, stickout)
+                }
+                None => k.clone(),
+            };
+            let cs_drill_only = ConfigSpace::new(&wp.protected_for_drilling(), &fit_outline);
+            let holder_parts = tool.holder_parts();
+            let cs = if holder_parts.is_empty() {
+                cs_drill_only.clone()
+            } else {
+                let bar_standing =
+                    wp.stock()
+                        .intersection(&MultiPolygon(vec![crate::config::rect(
+                            wp.stock_back() - 1.0,
+                            0.0,
+                            0.0,
+                            wp.stock_radius + 1.0,
+                        )]));
+                let holder_obstacle = wp.protected_for_drilling().union(&bar_standing);
+                ConfigSpace::with_holder_obstacle(
+                    &wp.protected_for_drilling(),
+                    &holder_obstacle,
+                    &fit_outline,
+                    &holder_parts,
+                )
+            };
+            let mut depth_hint = if req.profile.through_bore {
+                wp.length + cone
+            } else {
+                -req.profile.inner.last().map_or(0.0, |p| p.z)
+            };
+            if stepped {
+                // a narrower section stops the full diameter: the hole is that deep, no more
+                depth_hint = depth_hint.min(-drill_reach_z(&req.profile.inner, d, point_angle_deg));
             }
-            None => k.clone(),
-        };
-        let cs_drill_only = ConfigSpace::new(&wp.protected_for_drilling(), &fit_outline);
-        let holder_parts = tool.holder_parts();
-        let cs = if holder_parts.is_empty() {
-            cs_drill_only.clone()
-        } else {
-            let bar_standing = wp
-                .stock()
-                .intersection(&MultiPolygon(vec![crate::config::rect(
-                    wp.stock_back() - 1.0,
+            // Rule of thumb (unverified): twist drills clear chips without pecking up
+            // to about 3×D; deeper holes are pecked every 1.5×D.
+            let peck = if depth_hint > 3.0 * d {
+                1.5 * d
+            } else {
+                f64::INFINITY
+            };
+            let c = data_over(OperationKind::Drilling, tool, d, record);
+            let rpm = req.machine.rpm_for(c.cutting_speed, d);
+            let path = ops::drill(&cs, 0.0, wp.chuck_face, target, peck, c.feed_per_rev);
+            let min_cut_z = |p: &Toolpath| {
+                p.moves
+                    .iter()
+                    .filter(|m| m.kind.cuts())
+                    .map(|m| m.to.z)
+                    .reduce(f64::min)
+            };
+            let z_actual = min_cut_z(&path);
+            let (mut cleared, mut holder_limited, mut findings) = (true, false, Vec::new());
+            if !holder_parts.is_empty() {
+                let drill_only_path = ops::drill(
+                    &cs_drill_only,
                     0.0,
-                    0.0,
-                    wp.stock_radius + 1.0,
-                )]));
-            let holder_obstacle = wp.protected_for_drilling().union(&bar_standing);
-            ConfigSpace::with_holder_obstacle(
-                &wp.protected_for_drilling(),
-                &holder_obstacle,
-                &fit_outline,
-                &holder_parts,
-            )
-        };
-        let mut depth_hint = if req.profile.through_bore {
-            wp.length + cone
-        } else {
-            -req.profile.inner.last().map_or(0.0, |p| p.z)
-        };
-        if stepped {
-            // a narrower section stops the full diameter: the hole is that deep, no more
-            depth_hint = depth_hint.min(-drill_reach_z(&req.profile.inner, d, point_angle_deg));
-        }
-        // Rule of thumb (unverified): twist drills clear chips without pecking up
-        // to about 3×D; deeper holes are pecked every 1.5×D.
-        let peck = if depth_hint > 3.0 * d {
-            1.5 * d
-        } else {
-            f64::INFINITY
-        };
-        let c = data(OperationClass::Drilling, tool, d);
-        let rpm = req.machine.rpm_for(c.cutting_speed, d);
-        let path = ops::drill(&cs, 0.0, wp.chuck_face, target, peck, c.feed_per_rev);
-        let min_cut_z = |p: &Toolpath| {
-            p.moves
-                .iter()
-                .filter(|m| m.kind.cuts())
-                .map(|m| m.to.z)
-                .reduce(f64::min)
-        };
-        let z_actual = min_cut_z(&path);
-        let (mut cleared, mut holder_limited, mut findings) = (true, false, Vec::new());
-        if !holder_parts.is_empty() {
-            let drill_only_path = ops::drill(
-                &cs_drill_only,
-                0.0,
-                wp.chuck_face,
-                target,
-                peck,
-                c.feed_per_rev,
-            );
-            match (min_cut_z(&drill_only_path), z_actual) {
-                (Some(z_full), Some(z_act)) if z_act > z_full + 0.05 => {
-                    holder_limited = true;
-                    findings.push(Finding::incomplete(format!(
-                        "{}: drill holder limits hole depth to {:.2} mm (full depth needs \
+                    wp.chuck_face,
+                    target,
+                    peck,
+                    c.feed_per_rev,
+                );
+                match (min_cut_z(&drill_only_path), z_actual) {
+                    (Some(z_full), Some(z_act)) if z_act > z_full + 0.05 => {
+                        holder_limited = true;
+                        findings.push(Finding::incomplete(format!(
+                            "{}: drill holder limits hole depth to {:.2} mm (full depth needs \
                          {:.2} mm)",
-                        tool.name, -z_act, -z_full
-                    )));
+                            tool.name, -z_act, -z_full
+                        )));
+                    }
+                    (Some(z_full), None) => {
+                        cleared = false;
+                        findings.push(Finding::incomplete(format!(
+                            "{}: drill holder clears 0.00 mm (full depth needs {:.2} mm)",
+                            tool.name, -z_full
+                        )));
+                    }
+                    _ => {}
                 }
-                (Some(z_full), None) => {
-                    cleared = false;
-                    findings.push(Finding::incomplete(format!(
-                        "{}: drill holder clears 0.00 mm (full depth needs {:.2} mm)",
-                        tool.name, -z_full
-                    )));
-                }
-                _ => {}
             }
-        }
-        DrillEval {
-            path,
-            cutting: c,
-            rpm,
-            outline: k,
-            point_angle_deg,
-            cone,
-            z_actual,
-            cleared,
-            holder_limited,
-            findings,
-        }
-    };
+            DrillEval {
+                path,
+                cutting: c,
+                rpm,
+                outline: k,
+                point_angle_deg,
+                cone,
+                z_actual,
+                cleared,
+                holder_limited,
+                findings,
+            }
+        };
 
     // 2. drilling, and the boring bars that fit the drilled hole (or pre-bored tube ID).
     // A plain bore gets one drill. A stepped bore gets a sequence: the larger, shallower
     // drill that opens the front section first, then the through drill (rule of thumb,
     // unverified: see the reason text).
     let internal = turning_tools(req.tools, true);
+    let drill_pref = valid_tool_id(
+        ov,
+        OperationKind::Drilling,
+        req.tools,
+        "a drill",
+        |t| matches!(t.kind, ToolKind::Drill { .. }),
+        &mut warnings,
+    );
+    let rough_bore_pref = valid_tool_id(
+        ov,
+        OperationKind::RoughBoring,
+        req.tools,
+        "an internal turning tool",
+        |t| internal.iter().any(|b| b.tool.id == t.id),
+        &mut warnings,
+    );
+    let finish_bore_pref = valid_tool_id(
+        ov,
+        OperationKind::FinishBoring,
+        req.tools,
+        "an internal turning tool",
+        |t| internal.iter().any(|b| b.tool.id == t.id),
+        &mut warnings,
+    );
+    let drilling_off = disabled(OperationKind::Drilling);
     let mut bore_from: Option<f64> = None; // starting bore radius for rough/finish boring
     let mut bore_z_limit: Option<f64> = None; // axial limit when the drill stops short
     let mut holes: Vec<Hole> = Vec::new(); // drills actually run
@@ -874,6 +1047,11 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 })
                 .collect();
             drills.sort_by(|a, b| b.1.total_cmp(&a.1));
+            // an override's drill goes first, so every choice below that has more than one
+            // eligible drill takes it; the clearance, reach and min-bore tests are unchanged
+            if let Some(id) = drill_pref {
+                drills.sort_by_key(|(t, _)| t.id != id);
+            }
             let bar_admits = |d: f64| internal.iter().any(|b| b.min_bore <= d + 1e-9);
             // a drill of the bore's own diameter finishes a plain hole; otherwise the
             // largest drill that leaves at least 0.5 mm a side and admits a boring bar;
@@ -933,7 +1111,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                         continue;
                     };
                     let fit_r = exact.then_some(r_s);
-                    let ev = eval_drill(tool, d, fit_r, true);
+                    let ev = eval_drill(tool, d, fit_r, true, false);
                     if ev.z_actual.is_some_and(|z| z <= -0.5) {
                         enlarging = Some((tool, d, fit_r));
                         break;
@@ -1030,7 +1208,21 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             } else {
                 smaller.into_iter().chain(larger).collect()
             };
+            if let Some(id) = drill_pref {
+                if !sequence.is_empty() && !sequence.iter().any(|s| s.0.id == id) {
+                    warnings.push(Finding::incomplete(format!(
+                        "Drilling: tool {id} is not used, no bore section can take it (its \
+                         diameter matches none, or it leaves less than 0.5 mm a side, or no \
+                         boring bar fits its hole); the planner's drill is kept"
+                    )));
+                }
+            }
             for (tool, d, fit_r, reason) in sequence {
+                // drilling left out: no hole exists, so no boring bar starts from one
+                if drilling_off {
+                    suppressed.borrow_mut().push(OperationKind::Drilling);
+                    continue;
+                }
                 let ToolKind::Drill { ref holder, .. } = tool.kind else {
                     unreachable!()
                 };
@@ -1046,7 +1238,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                         )));
                     }
                 }
-                let ev = eval_drill(tool, d, fit_r, !single);
+                let ev = eval_drill(tool, d, fit_r, !single, true);
                 warnings.extend(ev.findings);
                 let drilled = !ev.path.moves.is_empty();
                 let exact = fit_r.is_some();
@@ -1220,7 +1412,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         })
         .fold(0.0_f64, f64::max);
     if left > finish_data.depth_of_cut {
-        let rest_data = data(OperationClass::Roughing, finish.tool, d_stock);
+        let rest_data = data_for(OperationKind::RoughTurning, finish.tool, d_stock);
         let rhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
         let mut rest = ops::rough_pockets(
             &cs_rest,
@@ -1302,6 +1494,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             });
         }
     }
+    let warnings_late: std::cell::RefCell<Vec<Finding>> = std::cell::RefCell::new(Vec::new());
     let bar_pair = bore_from.and_then(|r0| {
         let owned: Vec<Turning<'_>> = bars
             .iter()
@@ -1311,14 +1504,36 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 min_bore: b.min_bore,
             })
             .collect();
-        let br = pick_rough(&owned)?;
-        let bf = pick_finish(&owned)?;
+        let chosen = |id: Option<&str>, kind: OperationKind| -> Option<&Turning<'_>> {
+            let id = id?;
+            let found = owned.iter().find(|b| b.tool.id == id);
+            if found.is_none() {
+                let why = match internal.iter().find(|b| b.tool.id == id) {
+                    Some(b) if b.min_bore > 2.0 * r0 + 1e-9 => format!(
+                        "its minimum bore Ø{:.1} exceeds the Ø{:.3} hole",
+                        b.min_bore,
+                        2.0 * r0
+                    ),
+                    _ => "its envelope does not clear the bore sections".to_string(),
+                };
+                warnings_late.borrow_mut().push(Finding::incomplete(format!(
+                    "{}: tool {id} cannot be used, {why}; the planner's bar is kept",
+                    kind.label()
+                )));
+            }
+            found
+        };
+        let br =
+            chosen(rough_bore_pref, OperationKind::RoughBoring).or_else(|| pick_rough(&owned))?;
+        let bf = chosen(finish_bore_pref, OperationKind::FinishBoring)
+            .or_else(|| pick_finish(&owned))?;
         Some((
             r0,
             (br.tool, br.geometry.clone()),
             (bf.tool, bf.geometry.clone()),
         ))
     });
+    warnings.append(&mut warnings_late.borrow_mut());
     let boring_obstacle = |allow: f64| {
         let mut obs = wp.protected_for_boring(allow);
         if let Some(z_lim) = bore_z_limit {
@@ -1334,8 +1549,8 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     let mut bore_finish = None;
     if let Some((r0, (br_tool, gbr), (bf_tool, gbf))) = bar_pair {
         let d_bore = 2.0 * min_bore_radius(req.profile).unwrap_or(r0);
-        let br_data = data(OperationClass::Roughing, br_tool, d_bore);
-        let bf_data = data(OperationClass::Finishing, bf_tool, d_bore);
+        let br_data = data_for(OperationKind::RoughBoring, br_tool, d_bore);
+        let bf_data = data_for(OperationKind::FinishBoring, bf_tool, d_bore);
         let b_allow = bf_data.depth_of_cut.min(br_data.depth_of_cut / 2.0);
         let kbr = turning_outline(&gbr);
         let cs = ConfigSpace::new(&boring_obstacle(b_allow), &kbr);
@@ -1493,6 +1708,10 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             _ => None,
         })
         .collect();
+    let blades: Vec<_> = match groove_tool {
+        Some(id) => blades.into_iter().filter(|b| b.0.id == id).collect(),
+        None => blades,
+    };
     // per blade: tool, path, outline, corner radius, cutting data, notes; internal
     // grooves are planned mirrored, like boring, and mirrored back when pushed
     type GrooveJob<'t> = (&'t Tool, Toolpath, Vec<Zr>, f64, CuttingData, Vec<String>);
@@ -1550,7 +1769,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             .into_iter()
             .map(|q| Zr::new(q.z + shift, q.r))
             .collect();
-        let c = data(OperationClass::Grooving, tool, 2.0 * rim);
+        let c = data_for(OperationKind::Grooving, tool, 2.0 * rim);
         let pos: Vec<f64> =
             ops::groove_positions(f.z_back + MODEL_TOL, f.z_front - MODEL_TOL, w_plan, rc)
                 .into_iter()
@@ -1655,6 +1874,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             .tools
             .tools
             .iter()
+            .filter(|t| thread_tool.is_none_or(|id| t.id == id))
             .find(fits)
             .and_then(|t| Some((t, t.geometry().ok()?)))
         else {
@@ -1775,7 +1995,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         } else {
             note
         };
-        let c = data(OperationClass::Threading, tool, th.diameter);
+        let c = data_for(OperationKind::Threading, tool, th.diameter);
         // the synchronised feed n·P must stay within the machine's feed rate
         let rpm = req
             .machine
@@ -1821,7 +2041,9 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             reason.push_str("; ");
             reason.push_str(&a);
         }
-        thread_zones.push(zone_box);
+        if !disabled(OperationKind::Threading) {
+            thread_zones.push(zone_box);
+        }
         push(
             OperationKind::Threading,
             tool,
@@ -1849,7 +2071,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             } else {
                 -RC - 0.2
             };
-            let c = data(OperationClass::Parting, tool, d_stock);
+            let c = data_for(OperationKind::PartingOff, tool, d_stock);
             let path = ops::part_off(
                 wp.parting_cut_z(),
                 w,
@@ -1892,6 +2114,46 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             ));
         }
     }
+
+    // what the overrides did: flag the operations, say what was left out, check the numbers
+    let mut suppressed = suppressed.borrow().clone();
+    suppressed.dedup();
+    let mut left_out: Vec<OperationKind> = Vec::new();
+    for k in suppressed {
+        if !left_out.contains(&k) {
+            left_out.push(k);
+            warnings.push(Finding::info(format!("{} left out by override", k.label())));
+        }
+    }
+    for op in &mut operations {
+        let Some(o) = ov.for_kind(op.kind).filter(|o| o.enabled) else {
+            continue;
+        };
+        let tool_taken = o.tool_id.as_deref() == Some(op.tool_id.as_str());
+        let allowance_taken = allowance_edited && op.kind == OperationKind::RoughTurning;
+        if o.changes_data() || tool_taken || allowance_taken {
+            op.edited = true;
+            op.reason.push_str(" (edited)");
+        }
+    }
+    let mut reported: Vec<Finding> = Vec::new();
+    for (kind, diameter, c, nose) in applied.borrow().iter() {
+        if let Some(o) = ov.for_kind(*kind) {
+            for f in overrides::data_findings(
+                o,
+                c,
+                *nose,
+                *diameter,
+                req.quality.roughness_ra_um,
+                req.machine.effective_max_rpm(),
+            ) {
+                if !reported.contains(&f) {
+                    reported.push(f);
+                }
+            }
+        }
+    }
+    warnings.extend(reported);
 
     // simulation and time
     let cuts: Vec<Cut> = operations.iter().map(Operation::cut).collect();
@@ -1994,6 +2256,20 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         &mut warnings,
     );
     warnings.extend(simulation_findings(&verification, "simulation"));
+    // what an operation left out by an override would have removed stays on the part
+    if !left_out.is_empty() && verification.leftover_area > 1e-3 {
+        warnings.push(Finding::incomplete(format!(
+            "simulation: {} left out by override; {:.3} mm² of material stays on the part, up \
+             to {:.3} mm thick",
+            left_out
+                .iter()
+                .map(|k| k.label())
+                .collect::<Vec<_>>()
+                .join(", "),
+            verification.leftover_area,
+            verification.leftover_depth
+        )));
+    }
     let open_d = holes
         .iter()
         .filter(|h| h.cleared)
@@ -2029,7 +2305,14 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         }
         let d = s.diameter();
         let tol = req.quality.tolerance_at(d);
-        let reason = if drill_diameters.iter().any(|dd| (dd - d).abs() <= tol) {
+        let reason = if drilling_off {
+            "drilling left out by override".to_string()
+        } else if left_out
+            .iter()
+            .any(|k| matches!(k, OperationKind::RoughBoring | OperationKind::FinishBoring))
+        {
+            "boring left out by override".to_string()
+        } else if drill_diameters.iter().any(|dd| (dd - d).abs() <= tol) {
             format!("the Ø{d:.3} drill does not reach it: holder, shoulder or axial reach")
         } else if open_d > 0.0 && d > open_d + MODEL_TOL {
             match smallest_bar {
