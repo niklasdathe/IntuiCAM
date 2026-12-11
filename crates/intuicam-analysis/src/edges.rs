@@ -1,5 +1,5 @@
-//! Edge finish of the turned part: the chamfers the user asks for, and an edge break on
-//! every other sharp outside edge.
+//! Edge finish of the turned part: the chamfers and roundovers the user asks for, and an
+//! edge break on every other sharp outside edge.
 //!
 //! **ISO 13715:2019** (edges of undefined shape) gives every edge of a part a state: an
 //! external edge may carry a burr (`+a`) or have material removed from it (`−a`), `a`
@@ -16,6 +16,17 @@
 //! face, it replaces that cone: the faces either side are extended to the sharp edge
 //! they would meet in, and that edge is chamfered.
 //!
+//! A roundover the user asks for (`R0.5`, ISO 129-1 radius notation) replaces the edge
+//! by a circular arc of that radius tangent to both faces: on an edge of angle `θ` in
+//! the material each face is cut back by the tangent length `t = R / tan(θ/2)` (`t = R`
+//! on a square edge), the arc's centre lies `R / sin(θ/2)` from the corner on its
+//! bisector, and the arc sweeps `180° − θ`. ISO 13715 counts an edge with a dimensioned
+//! radius as a defined edge, so deburring leaves it alone. In the `(z, r)` polyline the
+//! arc is written as chords no more than [`ARC_SAGITTA`] from the circle, which the post
+//! processor folds back into one `G02`/`G03`. Picked on a conical face, it replaces that
+//! cone just as a chamfer does. Like a chamfer it is refused on an inside corner (it
+//! would add material) and on the parted-off back face.
+//!
 //! The finish is a transformation of the `(z, r)` profile alone, applied before
 //! planning: the planner then turns the edges as part of the contour, and its
 //! simulation checks them like any other face.
@@ -23,6 +34,7 @@
 use intuicam_geom::lathe::Zr;
 use serde::{Deserialize, Serialize};
 
+use crate::exact::ARC_SAGITTA;
 use crate::features::Side;
 use crate::profile::TurnProfile;
 
@@ -63,6 +75,25 @@ impl ChamferRequest {
     }
 }
 
+/// A roundover the user asks for on one convex edge of the part: a circular arc of
+/// [`RoundRequest::radius`] tangent to both faces.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RoundRequest {
+    /// The sharp edge, in setup coordinates: a corner of the profile, or the corner the
+    /// faces either side of a conical face would meet in.
+    pub corner: Zr,
+    /// Radius `R` of the arc (mm).
+    pub radius: f64,
+}
+
+impl RoundRequest {
+    /// The designation in ISO 129-1 radius notation, e.g. `R0.5`.
+    #[must_use]
+    pub fn designation(&self) -> String {
+        format!("R{}", trim(self.radius))
+    }
+}
+
 /// How the part's edges are finished.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -73,6 +104,9 @@ pub struct EdgeFinish {
     pub break_size: f64,
     /// Chamfers asked for on single edges.
     pub chamfers: Vec<ChamferRequest>,
+    /// Roundovers asked for on single edges. An edge with both a chamfer and a
+    /// roundover gets the chamfer.
+    pub rounds: Vec<RoundRequest>,
 }
 
 impl Default for EdgeFinish {
@@ -81,6 +115,7 @@ impl Default for EdgeFinish {
             deburr: true,
             break_size: DEFAULT_BREAK,
             chamfers: Vec::new(),
+            rounds: Vec::new(),
         }
     }
 }
@@ -93,6 +128,7 @@ impl EdgeFinish {
             deburr: false,
             break_size: DEFAULT_BREAK,
             chamfers: Vec::new(),
+            rounds: Vec::new(),
         }
     }
 
@@ -104,10 +140,13 @@ impl EdgeFinish {
         format!("−{} / −{}", trim(a * 0.5), trim(a * 1.5))
     }
 
-    /// Moves the requested chamfers with the part when it is turned end for end in a
+    /// Moves the requested chamfers and roundovers with the part when it is turned end for end in a
     /// part `length` long: `z ↦ −length − z`.
     pub fn mirror(&mut self, length: f64) {
         for c in &mut self.chamfers {
+            c.corner.z = -length - c.corner.z;
+        }
+        for c in &mut self.rounds {
             c.corner.z = -length - c.corner.z;
         }
     }
@@ -125,6 +164,18 @@ pub enum EdgeAction {
     Broken,
     /// Chamfered as the user asked.
     Chamfered,
+    /// Rounded over as the user asked.
+    Rounded,
+}
+
+impl EdgeAction {
+    fn noun(self) -> &'static str {
+        match self {
+            EdgeAction::Broken => "edge break",
+            EdgeAction::Chamfered => "chamfer",
+            EdgeAction::Rounded => "roundover",
+        }
+    }
 }
 
 /// One edge the finish changed.
@@ -134,8 +185,12 @@ pub struct EdgeChange {
     pub action: EdgeAction,
     /// The sharp edge it replaces.
     pub corner: Zr,
-    /// Legs cut along each face (mm).
+    /// Length cut back along each face (mm): the legs of a break or chamfer, the
+    /// tangent length of a roundover.
     pub size: f64,
+    /// Radius of a roundover (mm); 0 for a break or chamfer.
+    #[serde(default)]
+    pub radius: f64,
     /// Outside or in the bore.
     pub side: Side,
     /// Angle of the edge in the material (degrees).
@@ -322,21 +377,84 @@ pub fn cone_corner(p: &TurnProfile, a: Zr, b: Zr) -> Option<Zr> {
     })
 }
 
-/// Applies `finish` to the profile: the requested chamfers, then (when
+/// One edge the user asked for: a chamfer or a roundover.
+#[derive(Debug, Clone, Copy)]
+struct Asked {
+    corner: Zr,
+    /// Chamfer size or roundover radius (mm).
+    size: f64,
+    action: EdgeAction,
+}
+
+impl Asked {
+    fn designation(&self) -> String {
+        match self.action {
+            EdgeAction::Rounded => format!("R{}", trim(self.size)),
+            _ => format!("{} × 45°", trim(self.size)),
+        }
+    }
+}
+
+/// Tangent length (mm) of a roundover of radius `r` on an edge of angle `angle_deg` in
+/// the material: `R / tan(θ/2)`.
+fn tangent_length(r: f64, angle_deg: f64) -> f64 {
+    r / (0.5 * angle_deg.to_radians()).tan()
+}
+
+/// The arc of a roundover on the edge `q` between faces going to `a` and `b` (unit
+/// directions `u`, `v` from `q`), with tangent length `t` and radius `r`: its points
+/// strictly between the two tangent points, chords at most [`ARC_SAGITTA`] from the
+/// circle.
+fn round_arc(q: Zr, u: Zr, v: Zr, t: f64, r: f64) -> Vec<Zr> {
+    let a = q + u * t;
+    let b = q + v * t;
+    let bis = (u + v).normalized();
+    let half = 0.5 * u.dot(v).clamp(-1.0, 1.0).acos();
+    let centre = q + bis * (r / half.sin());
+    let (ra, rb) = (a - centre, b - centre);
+    let sweep = ra.cross(rb).atan2(ra.dot(rb));
+    let step = 2.0 * (1.0 - (ARC_SAGITTA / r).min(1.0)).acos();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let n = ((sweep.abs() / step).ceil() as usize).max(1);
+    (1..n)
+        .map(|k| {
+            #[allow(clippy::cast_precision_loss)]
+            let phi = sweep * k as f64 / n as f64;
+            let (s, c) = phi.sin_cos();
+            centre + Zr::new(ra.z * c - ra.r * s, ra.z * s + ra.r * c)
+        })
+        .collect()
+}
+
+/// Applies `finish` to the profile: the requested chamfers and roundovers, then (when
 /// [`EdgeFinish::deburr`] is on) a break of [`EdgeFinish::break_size`] on every other
 /// sharp convex edge ([`Corner::is_sharp`]).
 ///
 /// Edges on the back face are left: parting off makes that face, after the last cut of
-/// this setup. A chamfer or break larger than a face it cuts into is reduced to fit, and
-/// a note says so.
+/// this setup. A chamfer, roundover or break larger than a face it cuts into is reduced
+/// to fit, and a note says so.
 #[must_use]
 pub fn finish_edges(p: &TurnProfile, finish: &EdgeFinish) -> FinishedProfile {
     let mut notes = Vec::new();
     let mut chain = Chain::of(p);
-    // 1. a chamfer asked for on a conical face: extend the faces either side to their
-    //    sharp edge
-    let mut asked: Vec<Option<ChamferRequest>> =
-        finish.chamfers.iter().copied().map(Some).collect();
+    // 1. a chamfer or roundover asked for on a conical face: extend the faces either
+    //    side to their sharp edge
+    let mut asked: Vec<Option<Asked>> = finish
+        .chamfers
+        .iter()
+        .map(|c| Asked {
+            corner: c.corner,
+            size: c.size,
+            action: EdgeAction::Chamfered,
+        })
+        .chain(finish.rounds.iter().map(|c| Asked {
+            corner: c.corner,
+            size: c.radius,
+            action: EdgeAction::Rounded,
+        }))
+        .map(Some)
+        .collect();
+    let what = |req: &Asked| format!("{} {}", req.action.noun(), req.designation());
     for slot in &mut asked {
         let Some(req) = *slot else { continue };
         if chain
@@ -362,8 +480,8 @@ pub fn finish_edges(p: &TurnProfile, finish: &EdgeFinish) -> FinishedProfile {
             chain.tags.splice(i..=i + 1, [tag]);
         } else {
             notes.push(format!(
-                "chamfer {} at z {:.3}, Ø{:.3}: the part has no such edge",
-                req.designation(),
+                "{} at z {:.3}, Ø{:.3}: the part has no such edge",
+                what(&req),
                 req.corner.z,
                 req.corner.diameter()
             ));
@@ -371,8 +489,8 @@ pub fn finish_edges(p: &TurnProfile, finish: &EdgeFinish) -> FinishedProfile {
         }
     }
 
-    // 2. what each edge gets: (index, wanted size, action)
-    let mut cuts: Vec<(usize, f64, EdgeAction)> = Vec::new();
+    // 2. what each edge gets: (index, wanted length along each face, action, radius)
+    let mut cuts: Vec<(usize, f64, EdgeAction, f64)> = Vec::new();
     let edges: Vec<usize> = chain.edges().collect();
     for req in asked.iter().flatten() {
         let Some(&i) = edges
@@ -380,8 +498,8 @@ pub fn finish_edges(p: &TurnProfile, finish: &EdgeFinish) -> FinishedProfile {
             .find(|&&i| chain.pts[i].distance(req.corner) <= MATCH_TOL)
         else {
             notes.push(format!(
-                "chamfer {} at z {:.3}, Ø{:.3}: the part has no such edge",
-                req.designation(),
+                "{} at z {:.3}, Ø{:.3}: the part has no such edge",
+                what(req),
                 req.corner.z,
                 req.corner.diameter()
             ));
@@ -390,21 +508,42 @@ pub fn finish_edges(p: &TurnProfile, finish: &EdgeFinish) -> FinishedProfile {
         let c = chain.corner(i, p.length);
         if !c.is_convex() {
             notes.push(format!(
-                "chamfer {} at z {:.3}, Ø{:.3}: an inside corner cannot be chamfered",
-                req.designation(),
+                "{} at z {:.3}, Ø{:.3}: an inside corner cannot be {}",
+                what(req),
                 c.at.z,
-                c.at.diameter()
+                c.at.diameter(),
+                match req.action {
+                    EdgeAction::Rounded => "rounded over",
+                    _ => "chamfered",
+                }
             ));
         } else if c.parted {
             notes.push(format!(
-                "chamfer {} at z {:.3}, Ø{:.3}: the edge is on the back face, which parting \
-                 off makes; chamfer it in a second setup",
-                req.designation(),
+                "{} at z {:.3}, Ø{:.3}: the edge is on the back face, which parting off \
+                 makes; finish it in a second setup",
+                what(req),
                 c.at.z,
                 c.at.diameter()
             ));
-        } else if req.size > 0.0 && !cuts.iter().any(|x| x.0 == i) {
-            cuts.push((i, req.size, EdgeAction::Chamfered));
+        } else if cuts.iter().any(|x| x.0 == i) {
+            if req.size > 0.0 {
+                notes.push(format!(
+                    "{} at z {:.3}, Ø{:.3}: the edge already has a chamfer, which is kept",
+                    what(req),
+                    c.at.z,
+                    c.at.diameter()
+                ));
+            }
+        } else if req.size > 0.0 {
+            match req.action {
+                EdgeAction::Rounded => cuts.push((
+                    i,
+                    tangent_length(req.size, c.angle_deg),
+                    EdgeAction::Rounded,
+                    req.size,
+                )),
+                _ => cuts.push((i, req.size, req.action, 0.0)),
+            }
         }
     }
     let mut parted_sharp = 0;
@@ -417,7 +556,7 @@ pub fn finish_edges(p: &TurnProfile, finish: &EdgeFinish) -> FinishedProfile {
             if c.parted {
                 parted_sharp += 1;
             } else {
-                cuts.push((i, finish.break_size, EdgeAction::Broken));
+                cuts.push((i, finish.break_size, EdgeAction::Broken, 0.0));
             }
         }
     }
@@ -434,8 +573,8 @@ pub fn finish_edges(p: &TurnProfile, finish: &EdgeFinish) -> FinishedProfile {
     let legs: Vec<f64> = cuts
         .iter()
         .enumerate()
-        .map(|(k, &(i, want, _))| {
-            let room = |j: usize, other: Option<&(usize, f64, EdgeAction)>| {
+        .map(|(k, &(i, want, _, _))| {
+            let room = |j: usize, other: Option<&(usize, f64, EdgeAction, f64)>| {
                 let len = chain.pts[i].distance(chain.pts[j]);
                 if other.is_some_and(|o| o.0 == j) {
                     // shared with the cut at the face's other end, in proportion
@@ -458,7 +597,7 @@ pub fn finish_edges(p: &TurnProfile, finish: &EdgeFinish) -> FinishedProfile {
     let mut next = 0;
     for (i, (&q, &t)) in chain.pts.iter().zip(&chain.tags).enumerate() {
         let cut = cuts.get(next).filter(|c| c.0 == i);
-        let Some(&(_, want, action)) = cut else {
+        let Some(&(_, want, action, want_r)) = cut else {
             pts.push(q);
             tags.push(t);
             continue;
@@ -466,31 +605,46 @@ pub fn finish_edges(p: &TurnProfile, finish: &EdgeFinish) -> FinishedProfile {
         let leg = legs[next];
         next += 1;
         let c = chain.corner(i, p.length);
+        // a roundover cut short keeps its tangency: its radius shrinks with the leg
+        let radius = if action == EdgeAction::Rounded {
+            want_r * leg / want
+        } else {
+            0.0
+        };
         if leg < want - 1e-9 {
+            let (from, to) = if action == EdgeAction::Rounded {
+                (format!("R{}", trim(want_r)), format!("R{}", trim(radius)))
+            } else {
+                (format!("{} mm", trim(want)), format!("{} mm", trim(leg)))
+            };
             notes.push(format!(
-                "{} at z {:.3}, Ø{:.3} reduced from {} to {} mm: the face beside it is \
+                "{} at z {:.3}, Ø{:.3} reduced from {from} to {to}: the face beside it is \
                  shorter",
-                match action {
-                    EdgeAction::Broken => "edge break",
-                    EdgeAction::Chamfered => "chamfer",
-                },
+                action.noun(),
                 q.z,
                 q.diameter(),
-                trim(want),
-                trim(leg)
             ));
         }
-        let a = q + (chain.pts[i - 1] - q).normalized() * leg;
-        let b = q + (chain.pts[i + 1] - q).normalized() * leg;
-        // the mouth's first point lies on the bore wall, its second on the front face
-        pts.push(a);
-        tags.push(if t == Tag::Mouth { Tag::Inner } else { t });
-        pts.push(b);
+        let u = (chain.pts[i - 1] - q).normalized();
+        let v = (chain.pts[i + 1] - q).normalized();
+        // the mouth's first point lies on the bore wall, its second on the front face;
+        // a roundover's arc between them belongs to the bore
+        let inner_tag = if t == Tag::Mouth { Tag::Inner } else { t };
+        pts.push(q + u * leg);
+        tags.push(inner_tag);
+        if action == EdgeAction::Rounded {
+            for x in round_arc(q, u, v, leg, radius) {
+                pts.push(x);
+                tags.push(inner_tag);
+            }
+        }
+        pts.push(q + v * leg);
         tags.push(t);
         changes.push(EdgeChange {
             action,
             corner: q,
             size: leg,
+            radius,
             side: c.side,
             angle_deg: c.angle_deg,
         });
@@ -770,6 +924,297 @@ mod tests {
         let sizes: Vec<f64> = two.changes.iter().map(|c| c.size).collect();
         assert_eq!(sizes, vec![0.75, 0.75]);
         assert_eq!(two.notes.len(), 2);
+    }
+
+    /// Area removed by a roundover of radius `r` on an edge of angle `theta_deg`: the
+    /// kite of the corner and the two tangent points (`r·t`, `t = r / tan(θ/2)`) less
+    /// the circular sector of `180° − θ` (`½·r²·(π − θ)`). For θ = 90° this is the
+    /// spandrel `r²·(1 − π/4)`.
+    fn round_area(r: f64, theta_deg: f64) -> f64 {
+        let th = theta_deg.to_radians();
+        r * tangent_length(r, theta_deg) - 0.5 * r * r * (PI - th)
+    }
+
+    /// The polyline arc lies inside the circle by at most the sagitta: its area may
+    /// fall short of the exact one by at most the segment areas, ⅔·s·L for an arc of
+    /// length `L` (each circular segment is at most ⅔·chord·sagitta).
+    fn arc_area_tol(r: f64, theta_deg: f64) -> f64 {
+        2.0 / 3.0 * ARC_SAGITTA * r * (PI - theta_deg.to_radians()) + 1e-12
+    }
+
+    /// Every point of `pts` between the tangent points lies on the circle about
+    /// `centre`, and no chord strays further than the sagitta from it.
+    fn assert_on_circle(pts: &[Zr], centre: Zr, r: f64) {
+        for w in pts.windows(2) {
+            for q in w {
+                assert!(
+                    (q.distance(centre) - r).abs() < 1e-9,
+                    "{q:?} off the circle"
+                );
+            }
+            let mid = w[0].lerp(w[1], 0.5);
+            assert!(r - mid.distance(centre) <= ARC_SAGITTA + 1e-12);
+        }
+    }
+
+    // Reference: closed form. A roundover R of a square edge is tangent to both faces at
+    // R from the corner, its centre at (−R, r − R), and removes the spandrel
+    // A = R²(1 − π/4), whose centroid lies (10 − 3π)/(12 − 3π)·R from the corner along
+    // each face (standard spandrel centroid); revolved about the axis, Pappus gives
+    // 2π·(r − ȳ)·A.
+    #[test]
+    fn roundover_of_a_square_edge_removes_the_closed_form_spandrel() {
+        let p = bar();
+        let rr = 1.0;
+        let f = finish_edges(
+            &p,
+            &EdgeFinish {
+                deburr: false,
+                rounds: vec![RoundRequest {
+                    corner: z(0.0, 10.0),
+                    radius: rr,
+                }],
+                ..EdgeFinish::default()
+            },
+        );
+        assert!(f.notes.is_empty(), "{:?}", f.notes);
+        assert_eq!(f.changes.len(), 1);
+        let ch = f.changes[0];
+        assert_eq!(ch.action, EdgeAction::Rounded);
+        assert!((ch.radius - rr).abs() < 1e-12 && (ch.size - rr).abs() < 1e-12);
+        // tangent points on the front face and on the Ø20 cylinder
+        let o = &f.profile.outer;
+        assert!(o[1].distance(z(0.0, 9.0)) < 1e-12, "{:?}", o[1]);
+        let k = o
+            .iter()
+            .position(|q| q.distance(z(-1.0, 10.0)) < 1e-12)
+            .unwrap();
+        assert_on_circle(&o[1..=k], z(-1.0, 9.0), rr);
+        let a = rr * rr * (1.0 - PI / 4.0);
+        assert!((round_area(rr, 90.0) - a).abs() < 1e-12);
+        let (area, vol) = removed(&p, &f.profile);
+        assert!(
+            area >= a - 1e-12 && area - a <= arc_area_tol(rr, 90.0),
+            "{area} vs {a}"
+        );
+        let ybar = (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI) * rr;
+        let exact = 2.0 * PI * (10.0 - ybar) * a;
+        assert!(
+            (vol - exact).abs() < 2.0 * PI * 10.0 * arc_area_tol(rr, 90.0),
+            "{vol} vs {exact}"
+        );
+        // the edges of a roundover are tangent: deburring finds nothing more to break
+        let both = finish_edges(
+            &p,
+            &EdgeFinish {
+                rounds: vec![RoundRequest {
+                    corner: z(0.0, 10.0),
+                    radius: rr,
+                }],
+                ..EdgeFinish::default()
+            },
+        );
+        assert_eq!(both.changes.len(), 1, "{:?}", both.changes);
+        assert_eq!(
+            RoundRequest {
+                corner: z(0.0, 0.0),
+                radius: 0.5
+            }
+            .designation(),
+            "R0.5"
+        );
+    }
+
+    // Reference: closed form. On a 60° edge the tangent length is R/tan 30° = R·√3 and
+    // the removed area the kite R·t less the 120° sector ½R²·(2π/3).
+    #[test]
+    fn roundover_of_an_acute_edge() {
+        let t = 30f64.to_radians().tan();
+        let p = TurnProfile {
+            outer: vec![
+                z(0.0, 0.0),
+                z(0.0, 10.0),
+                z(-10.0, 10.0 - 10.0 * t),
+                z(-20.0, 10.0 - 10.0 * t),
+                z(-20.0, 0.0),
+            ],
+            length: 20.0,
+            max_radius: 10.0,
+            ..TurnProfile::default()
+        };
+        let rr = 0.4;
+        let f = finish_edges(
+            &p,
+            &EdgeFinish {
+                deburr: false,
+                rounds: vec![RoundRequest {
+                    corner: z(0.0, 10.0),
+                    radius: rr,
+                }],
+                ..EdgeFinish::default()
+            },
+        );
+        assert_eq!(f.changes.len(), 1);
+        assert!((f.changes[0].size - rr * 3f64.sqrt()).abs() < 1e-12);
+        let exact = rr * rr * 3f64.sqrt() - 0.5 * rr * rr * (2.0 * PI / 3.0);
+        assert!((round_area(rr, 60.0) - exact).abs() < 1e-12);
+        let (area, _) = removed(&p, &f.profile);
+        assert!(
+            area >= exact - 1e-12 && area - exact <= arc_area_tol(rr, 60.0),
+            "{area} vs {exact}"
+        );
+    }
+
+    // Reference: closed form. A roundover R on the bore's mouth: the spandrel's centroid
+    // lies ȳ outside the bore wall (r̄ = r + ȳ); the bore starts at the front face at
+    // r + R and ends its arc at z = −R on the wall.
+    #[test]
+    fn roundover_on_the_bore_mouth() {
+        let p = sleeve();
+        let rr = 0.5;
+        let f = finish_edges(
+            &p,
+            &EdgeFinish {
+                deburr: false,
+                rounds: vec![RoundRequest {
+                    corner: z(0.0, 6.0),
+                    radius: rr,
+                }],
+                ..EdgeFinish::default()
+            },
+        );
+        assert!(f.notes.is_empty(), "{:?}", f.notes);
+        let inner = &f.profile.inner;
+        assert!(inner[0].distance(z(0.0, 6.5)) < 1e-12, "{:?}", inner[0]);
+        assert!(f.profile.outer[0].distance(z(0.0, 6.5)) < 1e-12);
+        let k = inner
+            .iter()
+            .position(|q| q.distance(z(-0.5, 6.0)) < 1e-12)
+            .unwrap();
+        assert_on_circle(&inner[..=k], z(-0.5, 6.5), rr);
+        let a = rr * rr * (1.0 - PI / 4.0);
+        let ybar = (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI) * rr;
+        let (_, vol) = removed(&p, &f.profile);
+        let exact = 2.0 * PI * (6.0 + ybar) * a;
+        assert!(
+            (vol - exact).abs() < 2.0 * PI * 6.5 * arc_area_tol(rr, 90.0),
+            "{vol} vs {exact}"
+        );
+    }
+
+    // Reference: closed form. A roundover picked on a 1 × 45° cone replaces it: the
+    // faces are extended to their square edge, which gets the R1 spandrel instead of
+    // the chamfer's triangle (A = ½ − (1 − π/4)).
+    #[test]
+    fn roundover_picked_on_a_cone_replaces_it() {
+        let p = TurnProfile {
+            outer: vec![
+                z(0.0, 0.0),
+                z(0.0, 9.0),
+                z(-1.0, 10.0),
+                z(-30.0, 10.0),
+                z(-30.0, 0.0),
+            ],
+            length: 30.0,
+            max_radius: 10.0,
+            ..TurnProfile::default()
+        };
+        let corner = cone_corner(&p, z(0.0, 9.0), z(-1.0, 10.0)).expect("a cone");
+        let f = finish_edges(
+            &p,
+            &EdgeFinish {
+                rounds: vec![RoundRequest {
+                    corner,
+                    radius: 1.0,
+                }],
+                ..EdgeFinish::default()
+            },
+        );
+        assert_eq!(f.changes.len(), 1);
+        assert_eq!(f.changes[0].action, EdgeAction::Rounded);
+        let (area, _) = removed(&p, &f.profile);
+        // the roundover leaves more material than the chamfer did: area < 0
+        let exact = (1.0 - PI / 4.0) - 0.5;
+        assert!(
+            area >= exact - 1e-12 && area - exact <= arc_area_tol(1.0, 90.0),
+            "{area}"
+        );
+    }
+
+    // Reference: closed form. Two R1 roundovers on a 1.5 mm face share it, 0.75 mm of
+    // tangent length each, so both shrink to R0.75 (t = R on a square edge); an inside
+    // corner and a parted edge are refused, and a chamfer on the same edge wins.
+    #[test]
+    fn roundovers_too_large_are_reduced_and_bad_edges_refused() {
+        let p = TurnProfile {
+            outer: vec![
+                z(0.0, 0.0),
+                z(0.0, 10.0),
+                z(-1.5, 10.0),
+                z(-1.5, 5.0),
+                z(-30.0, 5.0),
+                z(-30.0, 0.0),
+            ],
+            length: 30.0,
+            max_radius: 10.0,
+            ..TurnProfile::default()
+        };
+        let round = |z_: f64, r_: f64| RoundRequest {
+            corner: z(z_, r_),
+            radius: 1.0,
+        };
+        let f = finish_edges(
+            &p,
+            &EdgeFinish {
+                deburr: false,
+                rounds: vec![
+                    round(0.0, 10.0),
+                    round(-1.5, 10.0),
+                    round(-1.5, 5.0),
+                    round(-30.0, 5.0),
+                ],
+                ..EdgeFinish::default()
+            },
+        );
+        let radii: Vec<f64> = f.changes.iter().map(|c| c.radius).collect();
+        assert_eq!(radii.len(), 2);
+        assert!(radii.iter().all(|r| (r - 0.75).abs() < 1e-12), "{radii:?}");
+        assert!(
+            f.notes
+                .iter()
+                .filter(|n| n.contains("reduced from R1 to R0.75"))
+                .count()
+                == 2,
+            "{:?}",
+            f.notes
+        );
+        assert!(f.notes.iter().any(|n| n.contains("cannot be rounded over")));
+        assert!(f.notes.iter().any(|n| n.contains("back face")));
+        let both = finish_edges(
+            &p,
+            &EdgeFinish {
+                deburr: false,
+                chamfers: vec![ChamferRequest {
+                    corner: z(0.0, 10.0),
+                    size: 0.5,
+                }],
+                rounds: vec![round(0.0, 10.0)],
+                ..EdgeFinish::default()
+            },
+        );
+        assert_eq!(both.changes.len(), 1);
+        assert_eq!(both.changes[0].action, EdgeAction::Chamfered);
+        assert!(both
+            .notes
+            .iter()
+            .any(|n| n.contains("already has a chamfer")));
+        // turned end for end, a roundover moves with the part
+        let mut m = EdgeFinish {
+            rounds: vec![round(-1.5, 10.0)],
+            ..EdgeFinish::default()
+        };
+        m.mirror(30.0);
+        assert!((m.rounds[0].corner.z + 28.5).abs() < 1e-12);
     }
 
     // Reference: ISO 13715 edge note for the default break: removal between half and
