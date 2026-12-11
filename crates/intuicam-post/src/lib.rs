@@ -188,6 +188,11 @@ pub fn orientation(op: &Operation, point: ProgrammedPoint) -> u8 {
         9
     } else if op.internal {
         3
+    } else if op.kind == OperationKind::BackTurning {
+        // a left-hand tool: its imaginary tip stands towards +z, the mirror of 2 in z
+        // (LinuxCNC `interp_queue.cc`, `latheorigin_x`/`_z`: orientation 1 is
+        // x − r, z + r from the nose centre)
+        1
     } else {
         2
     }
@@ -199,6 +204,7 @@ pub fn orientation(op: &Operation, point: ProgrammedPoint) -> u8 {
 pub fn control_point(op: &Operation, c: Zr, point: ProgrammedPoint) -> Zr {
     let rn = op.nose_radius;
     match orientation(op, point) {
+        1 => Zr::new(c.z + rn, c.r - rn),
         2 => Zr::new(c.z - rn, c.r - rn),
         3 => Zr::new(c.z - rn, c.r + rn),
         _ => c,
