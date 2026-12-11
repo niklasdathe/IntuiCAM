@@ -209,7 +209,7 @@ In order; each item names its reference, as in the phase tables above.
    and complex inputs. A measured, methodical programme, not ad-hoc tuning; see
    backlog 8 below.
 
-9. **Closed-loop verified machining** (proposed): STEP in, plan, post, run the program
+9. **Closed-loop verified machining** (in progress, C0 done 2026-12-11): STEP in, plan, post, run the program
    on the full ModuLathe v2 in the virtual LinuxCNC, record the servo-rate trajectory,
    cut the part from it, check every collision against the full B-rep assembly (chuck,
    toolpost, slides, tailstock), and compare the cut part with the B-rep and its PMI
