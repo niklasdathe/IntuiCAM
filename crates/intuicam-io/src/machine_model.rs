@@ -404,7 +404,90 @@ pub fn modulathe_v2(grip_radius: f64) -> Result<MachineModel, ModelError> {
     })
 }
 
+/// The ModuLathe v2 start pose: [`MachineProfile::modulathe_v2`]'s `tool_change_position`
+/// (tool tip `(z, r)` = ([`MachineProfile::MODULATHE_START_Z`],
+/// [`MachineProfile::MODULATHE_START_X`]); **unverified**, see there), the tool block clear
+/// of the chuck and jaws.
+#[must_use]
+pub fn modulathe_start_pose() -> MachinePose {
+    let tc = MachineProfile::modulathe_v2()
+        .tool_change_position
+        .expect("the ModuLathe v2 profile has a tool-change position");
+    MachinePose {
+        x: tc.r,
+        z: tc.z,
+        ..MachinePose::default()
+    }
+}
+
+/// The collision and render assembly of `profile`: the B-rep model's tessellation for
+/// ModuLathe v2 (the default lathe; jaws at `bar_radius`, chords at most `chord` mm off,
+/// slides in the local frames [`MachineAssembly`] expects), the parametric
+/// [`MachineAssembly::from_profile`] for every other machine. The B-rep model carries its
+/// own tailstock, so `tailstock` only applies to the parametric machines.
+///
+/// ModuLathe models are cached per `(bar radius, chord)`: building the solids and
+/// tessellating them takes seconds.
+///
+/// # Errors
+///
+/// [`ModelError`] when the ModuLathe model cannot be built or meshed.
+pub fn assembly_for(
+    profile: &MachineProfile,
+    bar_radius: f64,
+    tailstock: Option<intuicam_tooling::assembly::TailstockConfig>,
+    chord: f64,
+) -> Result<MachineAssembly, ModelError> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    if profile.id != "modulathe-v2" {
+        return Ok(MachineAssembly::from_profile(
+            profile, bar_radius, tailstock,
+        ));
+    }
+    static CACHE: OnceLock<Mutex<HashMap<(u64, u64), MachineAssembly>>> = OnceLock::new();
+    let key = (bar_radius.to_bits(), chord.to_bits());
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(a) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
+        return Ok(a);
+    }
+    let a = modulathe_v2(bar_radius.max(0.5))?.assembly(chord)?;
+    if let Ok(mut c) = cache.lock() {
+        c.insert(key, a.clone());
+    }
+    Ok(a)
+}
+
 impl MachineModel {
+    /// Moves the slides (carriage, cross slide, tool block) to `pose`, so the solids, the
+    /// STEP and STL written from them, and [`Self::assembly`] stand there: the carriage
+    /// follows `pose.z`, the cross slide and tool block `pose.x` and `pose.z`, relative to
+    /// [`Self::model_pose`].
+    ///
+    /// # Errors
+    ///
+    /// [`ModelError::Kernel`] when the kernel refuses a transform.
+    pub fn place_at(&mut self, pose: MachinePose) -> Result<(), ModelError> {
+        let (dx, dz) = (pose.x - self.model_pose.x, pose.z - self.model_pose.z);
+        for c in &self.components {
+            let by = match c.kind {
+                AssemblyComponentKind::Carriage => [0.0, 0.0, dz],
+                AssemblyComponentKind::CrossSlide | AssemblyComponentKind::TurretBody => {
+                    [dx, 0.0, dz]
+                }
+                _ => continue,
+            };
+            let m = kernel(&c.name, affine::translation(by))?;
+            kernel(&c.name, c.body.transform(&m))?;
+        }
+        self.model_pose = MachinePose {
+            x: pose.x,
+            z: pose.z,
+            ..self.model_pose
+        };
+        Ok(())
+    }
+
     /// The component called `name`.
     #[must_use]
     pub fn component(&self, name: &str) -> Option<&Component> {

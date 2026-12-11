@@ -548,3 +548,113 @@ fn assembly_poses_and_clearance_follow_the_model() {
     assert_eq!(w.moving, AssemblyComponentKind::Carriage);
     assert_eq!(w.fixed, AssemblyComponentKind::Headstock);
 }
+
+// ---- start pose ---------------------------------------------------------------------
+
+/// Reference: the upstream ModuLathe v2 README and FreeCAD assembly (MIT,
+/// `github.com/kachurovskiy/modulathe`): 80 mm between the cross slide and the spindle
+/// centreline, which the assembly's `TopPlate` top face (assembly `y = -65`, axis at
+/// `y = 15`) reproduces; the Machineryhouse C202 sheet's gripping range Ø2.5-40 (bar radii
+/// 1.25-20). At the profile's start pose the tool block clears the chuck body and every
+/// jaw, for every bar radius of the range. The pose values are **unverified** (the
+/// owner's LinuxCNC home is not known), the clearance is geometric.
+#[test]
+fn start_pose_clears_chuck_and_jaws_over_the_gripping_range() {
+    use intuicam_io::machine_model::{assembly_for, modulathe_start_pose};
+    let start = modulathe_start_pose();
+    let p = MachineProfile::modulathe_v2();
+    assert_eq!(start.x, p.tool_change_position.unwrap().r);
+    // the assembly's cross slide top face is 80 mm from the axis
+    let (_, lo, hi) = occt_part("TopPlate");
+    let _ = hi;
+    assert!(((15.0 - (lo[1] + 20.0)).abs() - 80.0).abs() < 1e-3);
+    // X within the 136 mm cross-slide travel (README) measured from the axis
+    assert!(start.x > 0.0 && start.x < p.travel.unwrap().x);
+    for r in [1.25, 5.0, 10.0, 15.0, 20.0] {
+        let asm = assembly_for(&p, r, None, 0.05).expect("assembly");
+        let rep = asm.check_pose(start, None);
+        assert!(!rep.has_collision(0.0), "r {r}: {:?}", rep.worst_pair());
+        for pair in &rep.pairs {
+            if pair.moving == AssemblyComponentKind::TurretBody
+                && matches!(
+                    pair.fixed,
+                    AssemblyComponentKind::ChuckBody | AssemblyComponentKind::ChuckJaw
+                )
+            {
+                assert!(
+                    pair.distance_mm > 1.0,
+                    "r {r}: tool block to {:?} only {:.3} mm",
+                    pair.fixed,
+                    pair.distance_mm
+                );
+            }
+        }
+        assert!(rep.min_clearance_mm > 0.0, "r {r}");
+    }
+    // the model's own pose (the upstream assembly's) has the block inside the chuck
+    let at_model = assembly_for(&p, 15.0, None, 0.05)
+        .expect("assembly")
+        .check_pose(modulathe_v2(15.0).unwrap().model_pose, None);
+    assert!(at_model.pairs.iter().any(|p| p.colliding));
+}
+
+/// The model placed at the start pose has no overlapping solids: the pairwise Boolean
+/// intersection of every two solids is empty or of zero volume (touching faces are the
+/// intended contacts: jaws on the chuck body's floor, chuck on spindle, slides on each
+/// other). Reference: Open CASCADE reports the upstream parts as non-interfering
+/// boxes (`assembly_occt.json`), and a solid's self-consistent volume is exact.
+#[test]
+fn model_at_start_pose_has_no_overlapping_solids() {
+    use solidcore_ops::boolean::boolean;
+    let mut m = model();
+    m.place_at(intuicam_io::machine_model::modulathe_start_pose())
+        .expect("place");
+    let meshes = m.meshes(0.05).expect("meshes");
+    let bb: Vec<_> = meshes.iter().map(|(_, t)| bounds(t)).collect();
+    let mut checked = 0;
+    for i in 0..m.components.len() {
+        for j in i + 1..m.components.len() {
+            let overlap =
+                (0..3).all(|k| bb[i].0[k] < bb[j].1[k] - 1e-6 && bb[j].0[k] < bb[i].1[k] - 1e-6);
+            if !overlap {
+                continue;
+            }
+            checked += 1;
+            let (a, b) = (&m.components[i], &m.components[j]);
+            let inter = boolean(
+                a.body.copy().expect("copy"),
+                b.body.copy().expect("copy"),
+                solidcore_ops::BooleanOp::Intersect,
+            );
+            let v = match inter {
+                Ok(Some(body)) => body.volume(1e-9).unwrap_or(0.0),
+                Ok(None) => 0.0,
+                Err(e) => panic!("{} and {}: {e:?}", a.name, b.name),
+            };
+            assert!(
+                v.abs() < 1e-3,
+                "{} and {} overlap by {v} mm3",
+                a.name,
+                b.name
+            );
+        }
+    }
+    eprintln!("{checked} bounding-box-overlapping pairs checked");
+    // the toolpost, the moving part that was inside the chuck, meets nothing
+    let t = m
+        .components
+        .iter()
+        .position(|c| c.name == "toolpost")
+        .unwrap();
+    for j in 0..m.components.len() {
+        if j == t {
+            continue;
+        }
+        let overlap = (0..3).all(|k| bb[t].0[k] < bb[j].1[k] && bb[j].0[k] < bb[t].1[k]);
+        assert!(
+            !overlap || m.components[j].name == "cross_slide",
+            "{}",
+            m.components[j].name
+        );
+    }
+}

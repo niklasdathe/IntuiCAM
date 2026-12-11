@@ -62,6 +62,11 @@ struct MachineModelArgs {
     /// Radius of the bar or part the chuck jaws grip, mm (default: the Ø30 chuck bore).
     #[arg(long, default_value_t = 15.0)]
     grip_radius: f64,
+    /// Slide pose of the exported model: `model` (as the upstream assembly leaves it, with
+    /// the tool block inside the chuck) or `start` (the profile's tool-change position,
+    /// tool block clear of the chuck).
+    #[arg(long, default_value = "start")]
+    pose: String,
     /// Write the assembly as STEP (ISO 10303-21, AP242) to this file.
     #[arg(long)]
     step: Option<PathBuf>,
@@ -274,6 +279,14 @@ fn machine_model(a: &MachineModelArgs) -> Result<(), String> {
         }
     }
     .map_err(|e| e.to_string())?;
+    let mut model = model;
+    match a.pose.as_str() {
+        "start" => model
+            .place_at(intuicam_io::machine_model::modulathe_start_pose())
+            .map_err(|e| e.to_string())?,
+        "model" => {}
+        other => return Err(format!("--pose must be 'start' or 'model', not '{other}'")),
+    }
     if let Some(path) = &a.step {
         let text = model.step().map_err(|e| e.to_string())?;
         std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;

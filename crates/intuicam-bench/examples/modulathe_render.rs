@@ -10,7 +10,7 @@ use intuicam_cam::render::Scene;
 use intuicam_geom::lathe::Zr;
 use intuicam_geom::{DVec3, TriMesh};
 use intuicam_project::{Job, Settings};
-use intuicam_tooling::assembly::{MachineAssembly, MachinePose};
+use intuicam_tooling::assembly::MachinePose;
 use intuicam_tooling::MachineProfile;
 
 fn region(pts: &[Zr]) -> MultiPolygon<f64> {
@@ -102,7 +102,13 @@ fn main() {
     std::fs::write(format!("{out}/section.svg"), s.to_svg(1000.0)).unwrap();
 
     // 3D: bar radius as the 2D placement, toolpost at the planned start (tool_change) pose.
-    let asm = MachineAssembly::from_profile(&MachineProfile::modulathe_v2(), w.stock_radius, None);
+    let asm = intuicam_io::machine_model::assembly_for(
+        &MachineProfile::modulathe_v2(),
+        w.stock_radius,
+        None,
+        0.05,
+    )
+    .expect("B-rep ModuLathe assembly");
     let pose = MachinePose {
         x: plan.tool_change.r,
         z: plan.tool_change.z - zc,
