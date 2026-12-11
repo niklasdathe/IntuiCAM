@@ -189,12 +189,6 @@
       },
       "known_failures": [
         {
-          "seed": 2,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 3,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
@@ -204,12 +198,6 @@
           "seed": 4,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 7,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -522,12 +510,6 @@
       },
       "known_failures": [
         {
-          "seed": 2,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 3,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
@@ -537,12 +519,6 @@
           "seed": 4,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 7,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -558,12 +534,6 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 12,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 13,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
@@ -573,12 +543,6 @@
           "seed": 14,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 17,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -594,12 +558,6 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 22,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 23,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
@@ -609,12 +567,6 @@
           "seed": 24,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 27,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -630,12 +582,6 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 32,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 33,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
@@ -645,12 +591,6 @@
           "seed": 34,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 37,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -666,12 +606,6 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 42,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 43,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
@@ -681,12 +615,6 @@
           "seed": 44,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 47,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -702,12 +630,6 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 52,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 53,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
@@ -717,12 +639,6 @@
           "seed": 54,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 57,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -738,12 +654,6 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 62,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 63,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
@@ -753,12 +663,6 @@
           "seed": 64,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 67,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -774,12 +678,6 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 72,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 73,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
@@ -789,12 +687,6 @@
           "seed": 74,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 77,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -810,12 +702,6 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 82,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 83,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
@@ -825,12 +711,6 @@
           "seed": 84,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 87,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -846,12 +726,6 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 92,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 93,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
@@ -861,12 +735,6 @@
           "seed": 94,
           "check": "refusal",
           "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 97,
-          "check": "refusal",
-          "reason": "a groove no blade can cut is only an Incomplete finding ('no grooving blade fits'), so the program is released with the groove left uncut",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
