@@ -1,0 +1,196 @@
+//! Station assignment: library tool number (`T`) versus physical pocket (`P`).
+
+use intuicam_tooling::linuxcnc::parse_tool_table;
+use intuicam_tooling::{
+    MachineProfile, StationIssue, StationKind, StationLayout, Tool, ToolLibrary, ToolStationMap,
+};
+
+fn lib() -> Vec<Tool> {
+    ToolLibrary::paulimot_12mm_with_drills().tools
+}
+
+fn first_where(f: impl Fn(&Tool) -> bool) -> Tool {
+    lib().into_iter().find(f).expect("tool")
+}
+
+fn external() -> Tool {
+    first_where(|t| t.station_mount() == intuicam_tooling::StationMountKind::TurretRadial)
+}
+
+fn boring_bar() -> Tool {
+    first_where(|t| t.id == "swucr-1012")
+}
+
+fn map(pairs: &[(u32, u32)]) -> ToolStationMap {
+    ToolStationMap {
+        assignments: pairs
+            .iter()
+            .map(|&(tool, pocket)| intuicam_tooling::StationAssignment { tool, pocket })
+            .collect(),
+    }
+}
+
+/// Reference: Haas Desktop Lathe profile, six-station drum with three OD and three ID
+/// stations (`MachineProfile::haas_desktop_lathe`); ISO 10889 axial vs radial holders.
+#[test]
+fn haas_layout_matches_the_machine_profile() {
+    let m = MachineProfile::haas_desktop_lathe();
+    let l = StationLayout::for_machine(&m);
+    assert_eq!(l.len(), m.tool_changer.stations() as usize);
+    let od = l.kinds.iter().filter(|k| **k == StationKind::Od).count();
+    let id = l.kinds.iter().filter(|k| **k == StationKind::Id).count();
+    assert_eq!((od, id), (3, 3));
+}
+
+/// Reference: Haas profile (OD stations take radial external holders only; ID stations
+/// take axial holders); ISO 10889 axial vs radial holders.
+#[test]
+fn boring_bar_in_an_od_station_is_critical() {
+    let (ext, bar) = (external(), boring_bar());
+    let l = StationLayout::haas_desktop();
+    let m = map(&[(ext.number, 1), (bar.number, 2)]);
+    let issues = m.validate(&l, &[ext.clone(), bar.clone()], &[ext.number, bar.number]);
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert!(matches!(
+        issues[0],
+        StationIssue::Incompatible { tool, pocket: 2, station: StationKind::Od, .. } if tool == bar.number
+    ));
+    // and the same bar in an ID station is accepted
+    let ok = map(&[(ext.number, 1), (bar.number, 4)]);
+    assert!(ok
+        .validate(&l, &[ext.clone(), bar.clone()], &[ext.number, bar.number])
+        .is_empty());
+}
+
+/// Reference: LinuxCNC tool table, one tool per pocket `P`; a pocket holds one tool.
+#[test]
+fn duplicate_pocket_nonexistent_pocket_and_duplicate_tool() {
+    let (ext, bar) = (external(), boring_bar());
+    let l = StationLayout::uniform(12, StationKind::Universal);
+    let tools = [ext.clone(), bar.clone()];
+    let used = [ext.number, bar.number];
+    let dup = map(&[(ext.number, 3), (bar.number, 3)]);
+    assert_eq!(
+        dup.validate(&l, &tools, &used),
+        vec![StationIssue::DuplicatePocket {
+            pocket: 3,
+            first: ext.number,
+            second: bar.number
+        }]
+    );
+    let far = map(&[(ext.number, 13), (bar.number, 1)]);
+    assert!(matches!(
+        far.validate(&l, &tools, &used)[0],
+        StationIssue::NoSuchStation {
+            pocket: 13,
+            stations: 12,
+            ..
+        }
+    ));
+    let twice = map(&[(ext.number, 1), (ext.number, 2), (bar.number, 3)]);
+    assert!(twice
+        .validate(&l, &tools, &used)
+        .contains(&StationIssue::DuplicateTool { tool: ext.number }));
+}
+
+/// Reference: LinuxCNC tool table, `T` (tool number) and `P` (pocket) are separate: a
+/// program calling a tool that no pocket holds is wrong, whatever its library number.
+#[test]
+fn a_called_tool_must_be_mounted_and_known() {
+    let (ext, bar) = (external(), boring_bar());
+    let l = StationLayout::uniform(12, StationKind::Universal);
+    let tools = [ext.clone(), bar.clone()];
+    let m = map(&[(ext.number, 1)]);
+    let issues = m.validate(&l, &tools, &[ext.number, bar.number, 999]);
+    assert_eq!(
+        issues,
+        vec![
+            StationIssue::Unmounted { tool: bar.number },
+            StationIssue::UnknownTool { tool: 999 }
+        ]
+    );
+}
+
+/// Reference: LinuxCNC tool table format (`T1 P5`): the pocket is read from `P`, not
+/// from the tool number.
+#[test]
+fn tool_table_pocket_is_not_the_tool_number() {
+    let (ext, bar) = (external(), boring_bar());
+    let l = StationLayout::uniform(12, StationKind::Universal);
+    let text = format!("T{} P5 ;a\nT{} P7 ;b\n", ext.number, bar.number);
+    let m = ToolStationMap::from_tool_table(&parse_tool_table(&text, 1.0).unwrap());
+    assert_eq!(m.pocket_of(ext.number), Some(5));
+    assert_eq!(m.pocket_of(bar.number), Some(7));
+    assert!(m
+        .validate(&l, &[ext.clone(), bar.clone()], &[ext.number, bar.number])
+        .is_empty());
+}
+
+/// Reference: LinuxCNC tool table (distinct tool numbers, one per pocket) on a 12-pocket
+/// generic profile: 13 distinct tools cannot all be mounted.
+#[test]
+fn thirteen_tools_do_not_fit_twelve_stations() {
+    let l = StationLayout::for_machine(&MachineProfile::generic_fanuc());
+    assert_eq!(l.len(), 12);
+    let base = external();
+    let tools: Vec<Tool> = (1..=13)
+        .map(|n| Tool {
+            number: n,
+            id: format!("t{n}"),
+            ..base.clone()
+        })
+        .collect();
+    let used: Vec<u32> = (1..=13).collect();
+    let d = ToolStationMap::derive_default(&l, &tools, &used);
+    assert_eq!(d.map.assignments.len(), 12);
+    assert_eq!(d.unplaced.len(), 1);
+    assert!(d.map.validate(&l, &tools, &used[..12]).is_empty());
+    // the same 12-tool map used for a program calling all 13 is invalid
+    assert_eq!(
+        d.map.validate(&l, &tools, &used),
+        vec![StationIssue::Unmounted {
+            tool: d.unplaced[0]
+        }]
+    );
+}
+
+/// Reference: Haas profile (3 OD + 3 ID stations): the default map puts external tools
+/// in OD and internal tools in ID stations, and a fourth external tool does not fit.
+#[test]
+fn default_map_respects_od_and_id_stations() {
+    let l = StationLayout::haas_desktop();
+    let ext = external();
+    let bar = boring_bar();
+    let mut tools: Vec<Tool> = (1..=4)
+        .map(|n| Tool {
+            number: n,
+            ..ext.clone()
+        })
+        .collect();
+    tools.push(Tool {
+        number: 10,
+        ..bar.clone()
+    });
+    let d = ToolStationMap::derive_default(&l, &tools, &[1, 2, 3, 4, 10]);
+    assert_eq!(d.unplaced, vec![4]);
+    assert_eq!(d.map.pocket_of(10), Some(4));
+    assert!(d.map.pocket_of(1).unwrap() <= 3);
+}
+
+/// Reference: LinuxCNC tool table `T` vs `P`: the built-in Paulimot library numbers 16
+/// tools (more than 12 pockets), but the four Morse-taper drills sit in the tailstock
+/// and take no pocket; the toolpost-block ER20 drill (T14) cannot enter a turret
+/// station (ISO 10889 turret holders), so the other 11 are placed and T14 is reported.
+#[test]
+fn library_exceeds_the_turret_but_mounted_tools_fit() {
+    let tools = lib();
+    let l = StationLayout::for_machine(&MachineProfile::generic_fanuc());
+    let all: Vec<u32> = tools.iter().map(|t| t.number).collect();
+    assert_eq!(all.len(), 16);
+    let d = ToolStationMap::derive_default(&l, &tools, &all);
+    assert_eq!(d.map.assignments.len(), 11);
+    assert_eq!(d.unplaced, vec![14]);
+    assert!(d.map.pocket_of(10).is_none(), "quill drill takes no pocket");
+    let without_post: Vec<u32> = all.iter().copied().filter(|&n| n != 14).collect();
+    assert!(d.map.validate(&l, &tools, &without_post).is_empty());
+}
