@@ -131,8 +131,8 @@ jobs:
                   intuicam plan part.step -o part.nc
 
           Linux runtime libraries
-            gtk3, xkbcommon, wayland or X11, and a Vulkan or OpenGL driver.
-            Debian/Ubuntu: sudo apt install libgtk-3-0 libxkbcommon0 libwayland-client0 mesa-vulkan-drivers
+            gtk3, xkbcommon (with xkbcommon-x11 on X11), wayland or X11, and a Vulkan or OpenGL driver.
+            Debian/Ubuntu: sudo apt install libgtk-3-0 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 mesa-vulkan-drivers
 
           Unsigned builds
             The macOS and Windows builds are not code-signed, so Gatekeeper
