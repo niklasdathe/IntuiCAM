@@ -121,6 +121,9 @@ pub struct ProfileResult {
     pub report: BenchReport,
     /// Failed checks that are not listed: regressions, `(seed, check, detail)`.
     pub unexpected: Vec<(u64, String, String)>,
+    /// Listed failures that still fail, with what the check measured: never hidden,
+    /// every report and CI run lists them.
+    pub still_failing: Vec<(KnownFailure, String)>,
     /// Listed failures that now pass: remove them from the manifest.
     pub fixed: Vec<KnownFailure>,
 }
@@ -143,13 +146,21 @@ impl ProfileResult {
     pub fn text(&self, failures: usize) -> String {
         use std::fmt::Write as _;
         let mut s = format!(
-            "profile {}: {} of {} cases pass every check; {} unexpected failures, {} known failures now fixed\n",
+            "profile {}: {} of {} cases pass every check; {} NEW failures, {} KNOWN failures still failing, {} known failures now fixed\n",
             self.profile,
             self.passed(),
             self.report.cases.len(),
             self.unexpected.len(),
+            self.still_failing.len(),
             self.fixed.len()
         );
+        for (k, detail) in &self.still_failing {
+            let _ = writeln!(
+                s,
+                "  KNOWN FAILURE seed {} {}: {detail} (why: {}; waits on {})",
+                k.seed, k.check, k.reason, k.waits_on
+            );
+        }
         for (seed, check, detail) in &self.unexpected {
             let _ = writeln!(s, "  NEW FAILURE seed {seed} {check}: {detail}");
         }
@@ -163,6 +174,94 @@ impl ProfileResult {
         if failures > 0 {
             s.push_str(&self.report.text(failures));
         }
+        s
+    }
+
+    /// GitHub Actions workflow commands: an error per new failure and per known failure
+    /// now fixed, a warning per known failure still failing, so none is hidden in a
+    /// green run.
+    #[must_use]
+    pub fn github_annotations(&self) -> String {
+        use std::fmt::Write as _;
+        let esc = |t: &str| {
+            t.replace('%', "%25")
+                .replace('\r', "%0D")
+                .replace('\n', "%0A")
+        };
+        let mut s = String::new();
+        for (seed, check, detail) in &self.unexpected {
+            let _ = writeln!(
+                s,
+                "::error title=bench {} seed {seed}: new failure of {check}::{}",
+                self.profile,
+                esc(detail)
+            );
+        }
+        for k in &self.fixed {
+            let _ = writeln!(
+                s,
+                "::error title=bench {} seed {}: known failure of {} now passes::remove it from tests/reference/bench/corpus.json",
+                self.profile, k.seed, k.check
+            );
+        }
+        for (k, detail) in &self.still_failing {
+            let _ = writeln!(
+                s,
+                "::warning title=bench {} seed {}: known failure of {}::{} (why: {}; waits on {})",
+                self.profile,
+                k.seed,
+                k.check,
+                esc(detail),
+                esc(&k.reason),
+                esc(&k.waits_on)
+            );
+        }
+        s
+    }
+
+    /// A Markdown table of every failing check, new and known, for a CI job summary.
+    #[must_use]
+    pub fn markdown(&self) -> String {
+        use std::fmt::Write as _;
+        let cell = |t: &str| t.replace('|', "\\|").replace('\n', " ");
+        let mut s = format!(
+            "### {}: {} of {} cases pass every check\n\n",
+            self.profile,
+            self.passed(),
+            self.report.cases.len()
+        );
+        if self.unexpected.is_empty() && self.still_failing.is_empty() && self.fixed.is_empty() {
+            s.push_str("No failing check.\n\n");
+            return s;
+        }
+        s.push_str(
+            "| status | seed | check | measured | why | waits on |\n|---|---|---|---|---|---|\n",
+        );
+        for (seed, check, detail) in &self.unexpected {
+            let _ = writeln!(s, "| :x: NEW | {seed} | {check} | {} | | |", cell(detail));
+        }
+        for k in &self.fixed {
+            let _ = writeln!(
+                s,
+                "| :x: FIXED, remove from list | {} | {} | passes | {} | {} |",
+                k.seed,
+                k.check,
+                cell(&k.reason),
+                cell(&k.waits_on)
+            );
+        }
+        for (k, detail) in &self.still_failing {
+            let _ = writeln!(
+                s,
+                "| :warning: KNOWN | {} | {} | {} | {} | {} |",
+                k.seed,
+                k.check,
+                cell(detail),
+                cell(&k.reason),
+                cell(&k.waits_on)
+            );
+        }
+        s.push('\n');
         s
     }
 }
@@ -235,10 +334,23 @@ pub fn run_profile(profile: &Profile) -> ProfileResult {
         .filter(|k| !failing.contains(&(k.seed, k.check.clone())))
         .cloned()
         .collect();
+    let still_failing = profile
+        .known_failures
+        .iter()
+        .filter_map(|k| {
+            let c = cases.iter().find(|c| c.seed == k.seed)?;
+            let r = c
+                .checks
+                .iter()
+                .find(|r| r.name == k.check && r.status == Status::Fail)?;
+            Some((k.clone(), r.detail.clone()))
+        })
+        .collect();
     ProfileResult {
         profile: profile.name.clone(),
         report: BenchReport::new(opts, cases),
         unexpected,
+        still_failing,
         fixed,
     }
 }

@@ -20,6 +20,7 @@ intuicam-cam.workspace = true
 intuicam-post.workspace = true
 intuicam-nc.workspace = true
 intuicam-project.workspace = true
+geo.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true

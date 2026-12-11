@@ -100,3 +100,24 @@ jobs:
           printf '#!/bin/sh\nLD_LIBRARY_PATH=%s/lcnc/lib exec %s/lcnc/bin/rs274 "$@"\n' "$PWD" "$PWD" > rs274.sh
           chmod +x rs274.sh
           LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_RS274="$PWD/rs274.sh" cargo test -p intuicam-tooling -p intuicam-nc -p intuicam-post --locked
+
+  bench:
+    name: bench corpus (issue #184)
+    # Full tier only (main, pull requests, manual runs): a release build of the bench.
+    if: (github.event_name != 'push' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: CI profiles of tests/reference/bench/corpus.json
+        # Every known failure is printed, raised as a warning annotation and listed in
+        # the job summary; a new failure, or a known failure that now passes, fails the job.
+        run: >
+          cargo run --locked --release -p intuicam-bench --
+          corpus --ci --github --failures 0 --out bench-ci.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-ci
+          path: bench-ci.json
