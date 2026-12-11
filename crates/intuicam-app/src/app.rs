@@ -12,7 +12,7 @@ use intuicam_analysis::{FeatureKind, LatheSetup, PartAnalysis};
 use intuicam_cam::{FitRequest, OperationKind, OperationOverride, ThreadRequest};
 use intuicam_geom::lathe::Zr;
 use intuicam_post::{Dialect, PostOptions};
-use intuicam_project::ChamferRequest;
+use intuicam_project::{ChamferRequest, RoundRequest};
 use intuicam_project::{Job, Project, Settings};
 use intuicam_tooling::fits::{
     ToleranceClass, FIRST_CHOICE_HOLES, FIRST_CHOICE_SHAFTS, GENERAL_HOLES, GENERAL_SHAFTS,
@@ -29,6 +29,7 @@ const SELECTED: Color32 = Color32::from_rgb(40, 110, 230);
 const HOVERED: Color32 = Color32::from_rgb(120, 175, 245);
 const THREADED: Color32 = Color32::from_rgb(235, 150, 40);
 const CHAMFERED: Color32 = Color32::from_rgb(20, 150, 70);
+const ROUNDED: Color32 = Color32::from_rgb(150, 60, 190);
 const BROKEN: Color32 = Color32::from_rgb(70, 80, 100);
 
 /// How close (screen points) the pointer must come to an edge to pick it.
@@ -73,6 +74,8 @@ pub struct IntuiCamApp {
     hovered: Option<Pick>,
     /// Size offered for a chamfer on the picked edge (mm).
     chamfer_size: f64,
+    /// Radius offered for a roundover on the picked edge (mm).
+    round_radius: f64,
     /// The thread chosen for the picked cylinder, before it is added.
     thread_choice: Option<intuicam_tooling::MetricThread>,
     view2: View2,
@@ -105,6 +108,7 @@ impl IntuiCamApp {
             selection: None,
             hovered: None,
             chamfer_size: 0.5,
+            round_radius: 0.5,
             thread_choice: None,
             view2: View2::default(),
             material: MaterialCache::default(),
@@ -383,14 +387,15 @@ impl IntuiCamApp {
     }
 
     /// The edge finish: the ISO 13715 break on every sharp edge (on by default, with
-    /// its size), and the chamfers picked on single edges.
+    /// its size), and the chamfers and roundovers picked on single edges.
     fn edges_section(&mut self, ui: &mut Ui) {
         ui.label("Edges (ISO 13715)");
         let e = &mut self.job.settings.edges;
         ui.horizontal(|ui| {
             ui.checkbox(&mut e.deburr, "Break sharp edges")
                 .on_hover_text(
-                    "Every sharp outside or bore edge without a chamfer gets a 45° break; \
+                    "Every sharp outside or bore edge without a chamfer or roundover gets a \
+                     45° break; \
                      edges of the back face are left to parting off",
                 );
             if e.deburr {
@@ -422,8 +427,27 @@ impl IntuiCamApp {
         if let Some(i) = remove {
             e.chamfers.remove(i);
         }
-        if e.chamfers.is_empty() {
-            ui.label(RichText::new("click an edge in the Part view to chamfer it").weak());
+        let mut remove = None;
+        for (i, c) in e.rounds.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(c.designation()).monospace());
+                ui.label(format!(
+                    "Ø{:.2} at z {:.2}",
+                    c.corner.diameter(),
+                    c.corner.z
+                ));
+                if ui.small_button("remove").clicked() {
+                    remove = Some(i);
+                }
+            });
+        }
+        if let Some(i) = remove {
+            e.rounds.remove(i);
+        }
+        if e.chamfers.is_empty() && e.rounds.is_empty() {
+            ui.label(
+                RichText::new("click an edge in the Part view to chamfer or round it over").weak(),
+            );
         }
     }
 
@@ -941,6 +965,7 @@ impl IntuiCamApp {
         for c in finished.iter().flat_map(|f| &f.changes) {
             let (color, width) = match c.action {
                 EdgeAction::Chamfered => (CHAMFERED, 2.5),
+                EdgeAction::Rounded => (ROUNDED, 2.5),
                 EdgeAction::Broken => (BROKEN, 1.0),
             };
             overlays.push(Overlay {
@@ -1016,14 +1041,14 @@ impl IntuiCamApp {
     }
 
     /// What can be done with the picked face or edge: a thread on a cylinder, a chamfer
-    /// on an edge or in place of a conical face.
+    /// or roundover on an edge or in place of a conical face.
     fn selection_bar(&mut self, ui: &mut Ui, analysis: &PartAnalysis) {
         ui.horizontal_wrapped(|ui| {
             let Some(pick) = self.selection else {
                 ui.label(
                     RichText::new(
                         "Click a cylinder to thread it, an edge or a conical face to chamfer \
-                         it. Drag to turn the view, scroll to zoom.",
+                         or round it over. Drag to turn the view, scroll to zoom.",
                     )
                     .weak(),
                 );
@@ -1034,23 +1059,29 @@ impl IntuiCamApp {
                 Pick::Face { side, a, b } => match pick.face_kind() {
                     Some(FaceKind::Cylinder) => self.thread_tools(ui, analysis, side, a, b),
                     Some(FaceKind::Cone) => match cone_corner(&analysis.profile, a, b) {
-                        Some(corner) => self.chamfer_tools(ui, corner, "chamfer instead"),
+                        Some(corner) => self.edge_tools(ui, corner, " instead"),
                         None => {
                             ui.label(RichText::new("not between two faces").weak());
                         }
                     },
                     _ => {
-                        ui.label(RichText::new("click one of its edges to chamfer it").weak());
+                        ui.label(
+                            RichText::new("click one of its edges to chamfer or round it over")
+                                .weak(),
+                        );
                     }
                 },
                 Pick::Edge(c) if !c.is_convex() => {
                     ui.label(
-                        RichText::new("an inside corner: a chamfer would add material").weak(),
+                        RichText::new(
+                            "an inside corner: a chamfer or roundover would add material",
+                        )
+                        .weak(),
                     );
                 }
                 Pick::Edge(c) if c.parted => {
                     ui.label(
-                        RichText::new("made by parting off: chamfer it in a second setup").weak(),
+                        RichText::new("made by parting off: finish it in a second setup").weak(),
                     );
                 }
                 Pick::Edge(c) => {
@@ -1067,7 +1098,7 @@ impl IntuiCamApp {
                     if let Some(b) = broken {
                         ui.label(RichText::new(format!("broken {b} mm by default")).weak());
                     }
-                    self.chamfer_tools(ui, c.at, "chamfer");
+                    self.edge_tools(ui, c.at, "");
                 }
             }
             if ui
@@ -1143,6 +1174,70 @@ impl IntuiCamApp {
             threads.push(ThreadRequest {
                 thread: choice,
                 length: None,
+            });
+        }
+    }
+
+    /// A chamfer or a roundover on the edge at `corner`: the one it carries, to change
+    /// or remove, or both offered side by side. `suffix` follows the buttons' verbs
+    /// (`" instead"` on a conical face).
+    fn edge_tools(&mut self, ui: &mut Ui, corner: Zr, suffix: &str) {
+        let tol = intuicam_analysis::edges::MATCH_TOL;
+        let e = &self.job.settings.edges;
+        let chamfered = e.chamfers.iter().any(|c| c.corner.distance(corner) <= tol);
+        let rounded = e.rounds.iter().any(|c| c.corner.distance(corner) <= tol);
+        if chamfered || !rounded {
+            self.chamfer_tools(ui, corner, &format!("Chamfer{suffix}"));
+        }
+        if rounded || !chamfered {
+            if !rounded {
+                ui.separator();
+            }
+            self.round_tools(ui, corner, &format!("Round over{suffix}"));
+        }
+    }
+
+    /// A roundover on the edge at `corner`: its radius, and add, change or remove it.
+    fn round_tools(&mut self, ui: &mut Ui, corner: Zr, verb: &str) {
+        let rounds = &mut self.job.settings.edges.rounds;
+        let at = rounds
+            .iter()
+            .position(|c| c.corner.distance(corner) <= intuicam_analysis::edges::MATCH_TOL);
+        if let Some(i) = at {
+            ui.label(
+                RichText::new(rounds[i].designation())
+                    .monospace()
+                    .color(ROUNDED),
+            );
+            let mut radius = rounds[i].radius;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut radius)
+                        .range(0.05..=10.0)
+                        .speed(0.05)
+                        .prefix("R"),
+                )
+                .changed()
+            {
+                rounds[i].radius = radius;
+                self.round_radius = radius;
+            }
+            if ui.button("Remove roundover").clicked() {
+                rounds.remove(i);
+            }
+            return;
+        }
+        ui.add(
+            egui::DragValue::new(&mut self.round_radius)
+                .range(0.05..=10.0)
+                .speed(0.05)
+                .prefix("R"),
+        )
+        .on_hover_text("radius (mm) of an arc tangent to both faces (ISO 129-1 R0.5)");
+        if ui.button(RichText::new(verb).strong()).clicked() {
+            rounds.push(RoundRequest {
+                corner,
+                radius: self.round_radius,
             });
         }
     }
@@ -1514,6 +1609,7 @@ fn load_bytes(job: &mut Job, name: &str, bytes: &[u8]) -> Result<Vec<String>, St
     job.set_callouts(m.callouts.clone());
     // chamfers and threads are picked on one part's edges/cylinders: a new part has none
     job.settings.edges.chamfers.clear();
+    job.settings.edges.rounds.clear();
     job.settings.threads.clear();
     // the part's own ISO 286 classes (STEP semantic PMI)
     let (fits, left_out, notes) = FitRequest::from_linked_callouts(&m.callouts, &m.faces);
@@ -1584,6 +1680,7 @@ mod tests {
         load_bytes(&mut job, SAMPLES[1].0, SAMPLES[1].1).unwrap();
         assert!(job.settings.threads.is_empty());
         assert!(job.settings.edges.chamfers.is_empty());
+        assert!(job.settings.edges.rounds.is_empty());
         let plan = job.plan().unwrap();
         assert!(
             plan.warnings

@@ -10,13 +10,13 @@
 //! lazily, and keeps each stage until something it depends on changes: a new roughness
 //! target re-plans without re-analysing, a new dialect re-posts without re-planning.
 //!
-//! The `edges` step applies the chamfers asked for and the ISO 13715 edge break
+//! The `edges` step applies the chamfers and roundovers asked for and the ISO 13715 edge break
 //! ([`intuicam_analysis::edges`]) to the analysed profile; the planner plans that.
 //!
 //! [`Project`] is what is saved: the settings and the part, as JSON. No I/O happens
 //! here; front ends read and write the bytes.
 
-pub use intuicam_analysis::edges::{ChamferRequest, EdgeFinish, FinishedProfile};
+pub use intuicam_analysis::edges::{ChamferRequest, EdgeFinish, FinishedProfile, RoundRequest};
 use intuicam_analysis::{
     analyze_with_faces, finish_edges, recognize_features, AnalysisError, AnalysisOptions,
     PartAnalysis,
@@ -231,7 +231,7 @@ pub fn read_back(
 }
 
 /// One line on what the edge finish did, for the plan's findings and the program's
-/// header: `edges: 4 broken 0.2 × 45° (ISO 13715 −0.1 / −0.3); chamfer 0.5 × 45° on Ø20`.
+/// header: `edges: 4 broken 0.2 × 45° (ISO 13715 −0.1 / −0.3); chamfer 0.5 × 45° on Ø20; roundover R1 on Ø30`.
 fn edge_summary(f: &FinishedProfile, finish: &EdgeFinish) -> Option<String> {
     use intuicam_analysis::edges::EdgeAction;
     let broken = f
@@ -255,6 +255,14 @@ fn edge_summary(f: &FinishedProfile, finish: &EdgeFinish) -> Option<String> {
         parts.push(format!(
             "chamfer {:.2} × 45° on the Ø{:.3} edge at z {:.3}",
             c.size,
+            c.corner.diameter(),
+            c.corner.z
+        ));
+    }
+    for c in f.changes.iter().filter(|c| c.action == EdgeAction::Rounded) {
+        parts.push(format!(
+            "roundover R{:.2} on the Ø{:.3} edge at z {:.3}",
+            c.radius,
             c.corner.diameter(),
             c.corner.z
         ));
