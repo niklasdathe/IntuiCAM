@@ -13,12 +13,14 @@ use geo::MultiPolygon;
 use intuicam_analysis::features::Side;
 use intuicam_analysis::{Feature, FeatureKind};
 use intuicam_tooling::fits::ToleranceClass;
-use intuicam_tooling::{GeneralTolerance, Quality};
+use intuicam_tooling::{
+    drilled_hole_range, DrillMaterial, GeneralTolerance, Quality, ToolKind, ToolLibrary,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::finding::Finding;
 use crate::fit::{FitRequest, MATCH};
-use crate::plan::Plan;
+use crate::plan::{OperationKind, Plan};
 use crate::workpiece::Workpiece;
 
 /// Distance below which a radius or gap counts as zero (mm).
@@ -155,6 +157,11 @@ pub struct DimensionCheck {
     pub measured_mean_mm: Option<f64>,
     /// ISO 14253-1 decision outcome.
     pub decision: Decision,
+    /// Process-capability remark when the decision was limited by the achievable
+    /// tolerance of the process rather than by a measurement (drilled bores, see
+    /// [`apply_drilling_capability`]).
+    #[serde(default)]
+    pub process_note: Option<String>,
 }
 
 /// Settings controlling dimensional inspection of the simulated workpiece.
@@ -236,8 +243,12 @@ impl DimensionalReport {
                         c.measured_min_mm.unwrap_or(f64::NAN),
                         c.measured_max_mm.unwrap_or(f64::NAN),
                     );
+                    let note = c
+                        .process_note
+                        .as_ref()
+                        .map_or_else(String::new, |n| format!("; {n}"));
                     out.push(Finding::quality(format!(
-                        "{} cannot be proved within {} (indeterminate): measured [{min:.4}, {max:.4}] mm vs [{:.4}, {:.4}] mm (±U={:.4})",
+                        "{} cannot be proved within {} (indeterminate): measured [{min:.4}, {max:.4}] mm vs [{:.4}, {:.4}] mm (±U={:.4}){note}",
                         c.label,
                         c.zone.source,
                         c.zone.lower_limit(),
@@ -254,6 +265,105 @@ impl DimensionalReport {
             }
         }
         out
+    }
+}
+
+/// A bore diameter produced by drilling alone (no boring or reaming follows).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DrilledBore {
+    /// Nominal drill diameter (mm).
+    pub diameter_mm: f64,
+    /// Drill material, which decides the achievable hole tolerance.
+    #[serde(skip, default = "default_drill_material")]
+    pub material: DrillMaterial,
+}
+
+fn default_drill_material() -> DrillMaterial {
+    DrillMaterial::Hss
+}
+
+/// The bores a plan leaves as drilled: every drilling operation whose tool is a drill
+/// in `library` and after which the plan has no boring operation. Conservative: one
+/// boring pass anywhere after the drill makes every drilled diameter count as possibly
+/// finished by it (stepped bores are matched per diameter by
+/// [`apply_drilling_capability`] on the measured bore).
+#[must_use]
+pub fn drilled_bores(
+    plan: &Plan,
+    library: &ToolLibrary,
+    material: DrillMaterial,
+) -> Vec<DrilledBore> {
+    let mut out = Vec::new();
+    for (i, op) in plan.operations.iter().enumerate() {
+        if op.kind != OperationKind::Drilling {
+            continue;
+        }
+        let bored_after = plan.operations[i + 1..].iter().any(|o| {
+            matches!(
+                o.kind,
+                OperationKind::RoughBoring | OperationKind::FinishBoring
+            )
+        });
+        if bored_after {
+            continue;
+        }
+        if let Some(ToolKind::Drill { diameter, .. }) = library.get(&op.tool_id).map(|t| &t.kind) {
+            out.push(DrilledBore {
+                diameter_mm: *diameter,
+                material,
+            });
+        }
+    }
+    out
+}
+
+/// Judges bores finished by drilling alone against the hole size the drill can be
+/// expected to cut ([`drilled_hole_range`]) instead of the simulated ideal diameter.
+///
+/// A bore check counts as drilled when its measured mean equals a drill's nominal
+/// diameter within [`MATCH`] (the simulation cuts the nominal diameter). The achievable
+/// range is then evaluated against the zone like a measurement (ISO 14253-1:2017
+/// §5.2–5.4, same `U`):
+///
+/// - range inside the conformance zone: the decision stays as measured;
+/// - otherwise a [`Decision::Conform`] or [`Decision::Indeterminate`] check becomes
+///   [`Decision::Indeterminate`] with a [`DimensionCheck::process_note`].
+///
+/// It never becomes [`Decision::NonConform`]: the range is a prediction of the process,
+/// not a measurement, so ISO 14253-1 cannot prove non-conformance from it, but the
+/// tolerance is not proved either. The finding is the module's existing
+/// [`Severity::Quality`](crate::Severity) one for the indeterminate zone ("a tolerance
+/// may not be held"); a hole is made, so it is not an incomplete (unmachined) feature.
+/// Bore, ream or measure the hole to release the part as conforming.
+pub fn apply_drilling_capability(report: &mut DimensionalReport, drilled: &[DrilledBore]) {
+    let u = report.uncertainty_mm;
+    for c in &mut report.checks {
+        if c.kind != DimensionKind::InnerDiameter
+            || !matches!(c.decision, Decision::Conform | Decision::Indeterminate)
+        {
+            continue;
+        }
+        let Some(mean) = c.measured_mean_mm else {
+            continue;
+        };
+        let Some(bore) = drilled
+            .iter()
+            .find(|d| (d.diameter_mm - mean).abs() <= MATCH)
+        else {
+            continue;
+        };
+        let Some(range) = drilled_hole_range(bore.material, bore.diameter_mm) else {
+            continue;
+        };
+        if c.zone.evaluate(range.min_mm, range.max_mm, u) == Decision::Conform {
+            continue;
+        }
+        c.decision = Decision::Indeterminate;
+        c.process_note = Some(format!(
+            "drilled only: Ø{:.3} {:?} drill is expected to cut Ø[{:.3}, {:.3}] mm (IT{} band, \
+             unverified) which is not inside the zone; bore or ream it, or measure the hole",
+            bore.diameter_mm, bore.material, range.min_mm, range.max_mm, range.it_grade
+        ));
     }
 }
 
@@ -546,6 +656,7 @@ fn unmeasured_check(label: String, kind: DimensionKind, zone: ToleranceZone) -> 
         measured_max_mm: None,
         measured_mean_mm: None,
         decision: Decision::Unmeasured,
+        process_note: None,
     }
 }
 
@@ -567,6 +678,7 @@ fn build_check(
                 measured_max_mm: Some(s.max),
                 measured_mean_mm: Some(s.mean),
                 decision,
+                process_note: None,
             }
         }
         None => unmeasured_check(label, kind, zone),
@@ -965,5 +1077,151 @@ mod tests {
             .find(|c| c.kind == DimensionKind::OverallLength)
             .expect("length check");
         assert_eq!(len.decision, Decision::Unmeasured);
+    }
+
+    fn bore_check(zone: ToleranceZone, d: f64) -> DimensionCheck {
+        DimensionCheck {
+            label: format!("bore Ø{d:.3}"),
+            kind: DimensionKind::InnerDiameter,
+            zone,
+            measured_min_mm: Some(d),
+            measured_max_mm: Some(d),
+            measured_mean_mm: Some(d),
+            decision: Decision::Conform,
+            process_note: None,
+        }
+    }
+
+    fn report(check: DimensionCheck) -> DimensionalReport {
+        DimensionalReport {
+            uncertainty_mm: 0.002,
+            checks: vec![check],
+        }
+    }
+
+    fn zone(nominal: f64, lo: f64, hi: f64) -> ToleranceZone {
+        ToleranceZone {
+            nominal_mm: nominal,
+            lower_dev_mm: lo,
+            upper_dev_mm: hi,
+            source: ToleranceSource::TighterGeneral,
+        }
+    }
+
+    // Reference: ISO 286-2:2019 Table 6 (Ø12 H7: 0 / +18 µm); a drill's nominal diameter
+    // is not proof of the hole (DIN 338:2006-11 h8 drill; IT12 band per Gühring "Drill hole qualities", p. 15); ISO 14253-1:2017.
+    #[test]
+    fn drilled_only_h7_bore_is_not_conforming() {
+        let h7 = ToleranceClass::parse("H7").unwrap();
+        let (lo, hi) = h7.limit_deviations(12.0).unwrap();
+        let z = ToleranceZone {
+            nominal_mm: 12.0,
+            lower_dev_mm: lo,
+            upper_dev_mm: hi,
+            source: ToleranceSource::Iso286(h7),
+        };
+        let mut r = report(bore_check(z, 12.0));
+        assert!(r.all_conform(), "ideal simulated bore alone conforms");
+        apply_drilling_capability(
+            &mut r,
+            &[DrilledBore {
+                diameter_mm: 12.0,
+                material: DrillMaterial::Hss,
+            }],
+        );
+        assert!(!r.all_conform());
+        assert_eq!(r.checks[0].decision, Decision::Indeterminate);
+        let f = r.findings();
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].severity, crate::Severity::Quality);
+        assert!(f[0].message.contains("drilled only"));
+        // A carbide drill (IT9 = 43 µm > H7 18 µm) does not prove H7 either.
+        let mut r2 = report(bore_check(r.checks[0].zone.clone(), 12.0));
+        apply_drilling_capability(
+            &mut r2,
+            &[DrilledBore {
+                diameter_mm: 12.0,
+                material: DrillMaterial::SolidCarbide,
+            }],
+        );
+        assert_eq!(r2.checks[0].decision, Decision::Indeterminate);
+    }
+
+    // Reference: ISO 2768-1:1989 Table 1, class m, over 6 up to 30 mm: ±0.2 mm; the
+    // drilled Ø12 range is [-27 µm, +180 µm] (ISO 286-1 IT8 / IT12).
+    #[test]
+    fn drilled_bore_inside_general_tolerance_conforms() {
+        let t = GeneralTolerance::Medium.linear(12.0).unwrap();
+        assert!((t - 0.2).abs() < 1e-12);
+        let z = ToleranceZone {
+            nominal_mm: 12.0,
+            lower_dev_mm: -t,
+            upper_dev_mm: t,
+            source: ToleranceSource::Iso2768(GeneralTolerance::Medium),
+        };
+        let mut r = report(bore_check(z, 12.0));
+        apply_drilling_capability(
+            &mut r,
+            &[DrilledBore {
+                diameter_mm: 12.0,
+                material: DrillMaterial::Hss,
+            }],
+        );
+        assert_eq!(r.checks[0].decision, Decision::Conform);
+        assert!(r.all_conform());
+        assert!(r.checks[0].process_note.is_none());
+    }
+
+    // Reference: ISO 14253-1:2017 §5.4 conformance zone [LSL + U, USL - U]; the band
+    // edges are the Ø12 HSS range [11.973, 12.180] with U = 2 µm.
+    #[test]
+    fn band_edges_decide_at_the_conformance_zone_limit() {
+        let drill = [DrilledBore {
+            diameter_mm: 12.0,
+            material: DrillMaterial::Hss,
+        }];
+        // Upper edge: USL - U = 12.180 -> USL = 12.182 conforms, 1 µm less does not.
+        for (usl_dev, want) in [
+            (0.182 + 1e-6, Decision::Conform),
+            (0.182 - 1e-6, Decision::Indeterminate),
+        ] {
+            let mut r = report(bore_check(zone(12.0, -0.5, usl_dev), 12.0));
+            apply_drilling_capability(&mut r, &drill);
+            assert_eq!(r.checks[0].decision, want, "usl {usl_dev}");
+        }
+        // Lower edge: LSL + U = 11.973 -> LSL = 11.971 conforms, 1 µm higher does not.
+        for (lsl_dev, want) in [
+            (-0.029 - 1e-6, Decision::Conform),
+            (-0.029 + 1e-6, Decision::Indeterminate),
+        ] {
+            let mut r = report(bore_check(zone(12.0, lsl_dev, 0.5), 12.0));
+            apply_drilling_capability(&mut r, &drill);
+            assert_eq!(r.checks[0].decision, want, "lsl {lsl_dev}");
+        }
+    }
+
+    // Reference: ISO 14253-1:2017: a bore not at a drill's diameter (finished by boring),
+    // an already non-conforming bore and a non-bore check keep their decision.
+    #[test]
+    fn bored_or_nonconforming_checks_are_untouched() {
+        let drill = [DrilledBore {
+            diameter_mm: 12.0,
+            material: DrillMaterial::Hss,
+        }];
+        let mut r = report(bore_check(zone(12.5, -0.01, 0.01), 12.5));
+        apply_drilling_capability(&mut r, &drill);
+        assert_eq!(r.checks[0].decision, Decision::Conform);
+
+        let mut nc = bore_check(zone(12.0, 0.0, 0.018), 12.0);
+        nc.decision = Decision::NonConform;
+        let mut r = report(nc);
+        apply_drilling_capability(&mut r, &drill);
+        assert_eq!(r.checks[0].decision, Decision::NonConform);
+
+        let mut od = bore_check(zone(12.0, 0.0, 0.018), 12.0);
+        od.kind = DimensionKind::OuterDiameter;
+        let mut r = report(od);
+        apply_drilling_capability(&mut r, &drill);
+        assert_eq!(r.checks[0].decision, Decision::Conform);
     }
 }
