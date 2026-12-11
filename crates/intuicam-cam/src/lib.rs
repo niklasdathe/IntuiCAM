@@ -6,32 +6,41 @@
 //! the front face). Tools are planned in their configuration space ([`config`]), so no
 //! toolpath can gouge the part, whatever the tool's shape.
 
+pub mod bore;
 pub mod config;
 pub mod dimension;
 pub mod finding;
 pub mod fit;
 pub mod multi_setup;
 pub mod ops;
+pub mod overrides;
 pub mod path;
 pub mod plan;
 pub mod render;
 pub mod samples;
 pub mod shape;
 pub mod simulate;
+pub mod stations;
 pub mod stepnc;
 pub mod thread;
 pub mod workpiece;
 
+pub use bore::{
+    bar_section_conflict, bar_wall_conflict, bore_sections, drill_point_height, drill_reach_z,
+    BarConflict, BoreSection,
+};
 pub use dimension::{
-    verify_dimensions, verify_plan_dimensions, Decision, DimensionCheck, DimensionKind,
-    DimensionOptions, DimensionalReport, ToleranceSource, ToleranceZone,
+    apply_drilling_capability, drilled_bores, verify_dimensions, verify_plan_dimensions, Decision,
+    DimensionCheck, DimensionKind, DimensionOptions, DimensionalReport, DrilledBore,
+    ToleranceSource, ToleranceZone,
 };
 pub use finding::{Finding, Severity};
 pub use fit::FitRequest;
 pub use multi_setup::{
-    needs_second_setup, plan_multi_setup, AxialDatum, DatumTransfer, MultiSetupOptions,
-    MultiSetupPlan, SetupPlan, SetupStrategy, WorkOffset,
+    needs_second_setup, plan_multi_setup, plan_multi_setup_with, AxialDatum, DatumTransfer,
+    MultiSetupOptions, MultiSetupPlan, SetupPlan, SetupStrategy, WorkOffset,
 };
+pub use overrides::{OperationOverride, PlanOverrides};
 pub use path::{Move, MoveKind, Spindle, Toolpath};
 pub use plan::{
     plan, plan_setup, workholding_findings, Operation, OperationKind, Plan, PlanError, PlanRequest,
