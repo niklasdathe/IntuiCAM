@@ -11,7 +11,7 @@ use intuicam_analysis::{analyze, finish_edges, recognize_features};
 use intuicam_cam::samples::collar_shaft_mesh;
 use intuicam_cam::{plan, OperationKind, PlanRequest, ThreadRequest};
 use intuicam_post::{post, Dialect};
-use intuicam_project::{Job, JobError, Project, Runs, Settings};
+use intuicam_project::{Job, JobError, Project, Runs, Settings, FORMAT_VERSION};
 use intuicam_tooling::MetricThread;
 
 fn job() -> Job {
@@ -188,7 +188,7 @@ fn project_round_trips_through_json() {
     assert_eq!(k.program().unwrap(), j.program().unwrap());
 
     // a newer format is refused, missing settings take their defaults
-    let newer = text.replacen("\"format\":1", "\"format\":99", 1);
+    let newer = text.replacen(&format!("\"format\":{FORMAT_VERSION}"), "\"format\":99", 1);
     assert!(Project::from_json(&newer).is_err());
     let bare = Project::from_json(r#"{"format":1}"#).unwrap();
     assert_eq!(bare.settings, Settings::default());
