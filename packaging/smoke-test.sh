@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Smoke test of packaged binaries in bin/: the CLI plans the sample part.
-# Reference: ISO 6983-1 program end (the default Fanuc-style post ends with M30;
-# the LinuxCNC dialect ends with M02).
+# Reference: ISO 6983-1 program end: M02 (end of program) or M30 (end of
+# program with tape rewind). The Fanuc-style post ends with M30, the LinuxCNC
+# dialect with M02; the CLI picks the machine's dialect, so accept either.
 set -euo pipefail
 ext=""
 if [ "${RUNNER_OS:-}" = "Windows" ]; then ext=".exe"; fi
@@ -10,6 +11,6 @@ test -x "bin/intuicam-app$ext"
 "./bin/intuicam$ext" --version
 "./bin/intuicam$ext" plan assets/models/collar_shaft.step -o smoke.nc
 test -s smoke.nc
-grep -q '^M30' smoke.nc
+grep -Eq '^M(02|30)[[:space:]]*$' smoke.nc
 grep -q '^G' smoke.nc
 wc -l smoke.nc
