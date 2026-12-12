@@ -8,7 +8,7 @@ records where it came from and its licence.
 - **What:** a G71 roughing cycle on a stepped shaft (Ø20 × 20, Ø26 × 20 from a Ø32
   bar; D 0.2, I 2, R 0.5) and the canonical machine commands LinuxCNC's interpreter
   produces for it.
-- **Source:** the `.ngc` program was written for IntuiCAM (MIT OR Apache-2.0). The
+- **Source:** the `.ngc` program was written for IntuiCAM (proprietary, see `LICENSE`). The
   `.canon` file is the output of LinuxCNC's standalone interpreter `rs274 -g`,
   LinuxCNC 2.10.0~pre2, commit `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f`
   (https://github.com/LinuxCNC/linuxcnc), with the sequence-number columns removed.
@@ -24,7 +24,7 @@ records where it came from and its licence.
 - **What:** a G72 facing roughing cycle on a stepped disc (Ø24 × 4 hub, Ø50 × 6 flange
   from a Ø64 bar; D 0.2, I 1, R 0.5) and the canonical machine commands LinuxCNC's
   interpreter produces for it. The profile runs with X falling, as G72 requires.
-- **Source:** the `.ngc` program was written for IntuiCAM (MIT OR Apache-2.0). The
+- **Source:** the `.ngc` program was written for IntuiCAM (proprietary, see `LICENSE`). The
   `.canon` file is the output of LinuxCNC's standalone interpreter `rs274 -g`, LinuxCNC
   commit `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (the CI build), with the
   sequence-number columns removed. The same build reproduces `g71_stepped_shaft.canon`
@@ -39,7 +39,7 @@ records where it came from and its licence.
   commands LinuxCNC's interpreter produces for them: `g76_external_m20` (M20×2.5-6g
   external, R 2, Q 29.5, H 1), `g76_internal_m24` (M24×1.5-6H internal, R 1.5, Q 29.5,
   H 2), `g76_external_m10_radial` (M10×1.5-6g external, R 1, Q 0, H 0).
-- **Source:** the `.ngc` programs were written for IntuiCAM (MIT OR Apache-2.0); their
+- **Source:** the `.ngc` programs were written for IntuiCAM (proprietary, see `LICENSE`); their
   words are the thread's crest, depth (ISO 68-1 / DIN 13-1) and the cycle's settings. The
   `.canon` files are the output of LinuxCNC's standalone interpreter `rs274 -g`, LinuxCNC
   commit `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f`, with the sequence-number columns
@@ -59,7 +59,7 @@ records where it came from and its licence.
   `write_fits.py`, which was written for IntuiCAM:
   `python write_fits.py assets/models/collar_shaft.step collar_shaft_fits_occt.step 20:h6 12:H7`.
 - **Licence:** Open CASCADE is LGPL-2.1 with an exception; this file is its *output*
-  for our input (MIT OR Apache-2.0). No Open CASCADE code is used by IntuiCAM.
+  for our input (proprietary, see `LICENSE`). No Open CASCADE code is used by IntuiCAM.
 - **Note:** Open CASCADE's writer puts `(enum value + 1)` into `limits_and_fits.grade`,
   two above the IT number (IT6 is written as `'8'`;
   `STEPCAFControl_GDTProperty::GetLimitsAndFits`, OCCT 7.8 and master), while its
@@ -261,7 +261,7 @@ up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_ph
   `collar_shaft_fits_occt.step` and `fillet_head_occt.step`; the section uses `BRepAlgoAPI_Section`
   with a bounded half-plane face turned 0.37 rad off the seam lines.
 - **Licence:** Open CASCADE is LGPL-2.1 with an exception; these files are its *output* for our
-  input (MIT OR Apache-2.0). No Open CASCADE code is used by IntuiCAM; offline reference only.
+  input (proprietary, see `LICENSE`). No Open CASCADE code is used by IntuiCAM; offline reference only.
 
 ## `linuxcnc/vismach/modulathe_v2_poses.json`
 
@@ -276,7 +276,7 @@ up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_ph
   commit `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (sha256 `41b883b4…59d2d3c`) on the sim's
   `vismach/modulathe_v2_gui.py` scene, Mesa llvmpipe 25.2.8 under Xvfb, 2026-12-12.
 - **Licence:** LinuxCNC is GPL-2.0; this file is program *output* for our input, not
-  LinuxCNC code. The scene and the meshes are MIT OR Apache-2.0 / MIT (ModuLathe).
+  LinuxCNC code. The scene and the meshes are proprietary (IntuiCAM) / MIT (ModuLathe).
 - **Precision:** Vismach's matrix stack is single precision; the spindle angle (about
   200 revolutions in the trace rows) is rounded to a float, which moves the `ShaftKey4x4`
   corners by up to 2 µm.
@@ -298,7 +298,7 @@ up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_ph
   saved by the live test `part_cut_from_the_trace_matches_closed_forms_and_the_readback`
   with `INTUICAM_KEEP_C2_TRACE=<path>.csv` (then `gzip -9 -n`).
 - **Licence:** LinuxCNC is GPL-2.0; the trace is program *output* for our input. The
-  program is IntuiCAM output (MIT OR Apache-2.0).
+  program is IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the planner or post changes the program enough that the gate's
   references no longer describe it: run the live test with `INTUICAM_KEEP_C2_TRACE` set.
 
@@ -318,7 +318,7 @@ up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_ph
   test `sabotage_runs_are_refused_at_the_right_line_live` with
   `INTUICAM_KEEP_C3_TRACES=<dir>` (then `gzip -9 -n`).
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
-  programs are IntuiCAM test input and output (MIT OR Apache-2.0).
+  programs are IntuiCAM test input and output (proprietary, see `LICENSE`).
 - **Regenerate** when the corpus or the planner changes a program (the replay test says
   so): run the live test with `INTUICAM_KEEP_C3_TRACES` set.
 
@@ -332,7 +332,7 @@ up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_ph
   occt_distances.json`, OCP (cadquery-ocp) 8.0.1.1, 2026-12-12. `<parts>` are the part STEP
   files `full_assembly_occt.py` writes from the upstream FreeCAD files (not in the
   repository).
-- **Licence:** the script and the numbers are MIT OR Apache-2.0; the geometry measured is
+- **Licence:** the script and the numbers are IntuiCAM's (proprietary, see `LICENSE`); the geometry measured is
   ModuLathe by Maxim Kachurovskiy, MIT (`machines/modulathe_v2/LICENSE`).
 
 
@@ -352,7 +352,7 @@ up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_ph
   saved by the live tests `collar_shaft_runs_live` and `fillet_head_runs_live` with
   `INTUICAM_KEEP_C4_TRACES=<dir>` (gzip level 9).
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
-  programs are IntuiCAM output (MIT OR Apache-2.0).
+  programs are IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the planner or post changes either program (the replay test says
   so): run the live tests with `INTUICAM_KEEP_C4_TRACES` set, then the OCCT script below.
 
@@ -366,4 +366,4 @@ up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_ph
 - **Source:** `python3 -I c4_occt_volumes.py <dir> > c4_occt_volumes.json` on the
   `INTUICAM_C4_DUMP=<dir>` output of the recorded C4 tests, OCP (cadquery-ocp) 8.0.1.1,
   2026-12-12.
-- **Licence:** MIT OR Apache-2.0.
+- **Licence:** IntuiCAM's (proprietary, see `LICENSE`).

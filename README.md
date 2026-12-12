@@ -185,4 +185,8 @@ with the use of this software or any G-code it produces.
 
 ## Licence
 
-Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+Proprietary, all rights reserved: see [`LICENSE`](LICENSE). No permission is given to use,
+copy, modify or distribute IntuiCAM without the copyright holder's written permission.
+Versions published before 12 December 2026 under MIT OR Apache-2.0 stay available under
+those terms. Third-party material keeps its own licence: see
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
