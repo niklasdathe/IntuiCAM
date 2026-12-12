@@ -8,6 +8,8 @@
 //!   reference: ISO 1832:2017 Table 1, Table A.1, Table B.1 and Table 2 for the shape,
 //!   inscribed circle, thickness and clearance.
 //! - The nose touches `y = 0` and, beside the corner, `x = 0` (the frame's definition).
+//! - Seen from above, a left-hand holder's body lies left of its corner (`x < 0`) and a
+//!   right-hand one's right of it, as on the real tool (ISO 5608 hand).
 //! - The holder spans `l1` from the tip and `[-h1, h - h1]` in height, and a longer `l1`
 //!   adds exactly the shank's `b·h·Δl1` (closed form).
 
@@ -133,8 +135,8 @@ fn every_model_builds_inserts_match_iso_and_the_frame_holds() {
         let (imin, imax) = bbox(body(&v, "Insert"));
         let (hmin, hmax) = bbox(body(&v, "Holder"));
         let p = |n: &str| m.param(n).unwrap().value;
-        // the tip on y = 0
-        assert!(imin[1].abs() < 1e-4, "{}: tip at y {}", m.id, imin[1]);
+        // the tip on y = 0, the shank towards −y
+        assert!(imax[1].abs() < 1e-4, "{}: tip at y {}", m.id, imax[1]);
         assert!(
             imax[2].abs() < 1e-6,
             "{}: insert top at z {}",
@@ -176,8 +178,19 @@ fn every_model_builds_inserts_match_iso_and_the_frame_holds() {
             );
             assert!((imin[2] + spec.thickness).abs() < 1e-6, "{}", m.id);
         }
+        // seen from above, tip up (+y), the body on its hand's side
+        if let ToolKind::Turning { holder, .. } = &t.kind {
+            let hs = intuicam_tooling::iso::HolderSpec::parse(holder).unwrap();
+            match hs.hand {
+                intuicam_tooling::iso::Hand::Left => assert!(hmax[0] < 0.5, "{}", m.id),
+                intuicam_tooling::iso::Hand::Right => {
+                    assert!(hmin[0] > -7.0 && hmax[0] > 9.0, "{}", m.id)
+                }
+                _ => {}
+            }
+        }
         // the holder: l1 from the tip, [-h1, h - h1] high
-        assert!((hmax[1] - p("l1")).abs() < 1e-6, "{}: l1", m.id);
+        assert!((hmin[1] + p("l1")).abs() < 1e-6, "{}: l1", m.id);
         assert!((hmin[2] + p("h1")).abs() < 1e-6, "{}: underside", m.id);
         assert!((hmax[2] - (p("h") - p("h1"))).abs() < 1e-6, "{}: top", m.id);
     }
@@ -201,8 +214,8 @@ fn a_measured_length_moves_only_the_shank_end() {
     let h = m.param("h").unwrap().value;
     // Closed form: only the shank's prism b·h grows, by Δl1 = 10 mm
     assert!(((vc - va) - b * h * 10.0).abs() < 1e-3, "Δl1: {}", vc - va);
-    let (_, max) = bbox(body(&c, "Holder"));
-    assert!((max[1] - 110.0).abs() < 1e-6);
+    let (min, _) = bbox(body(&c, "Holder"));
+    assert!((min[1] + 110.0).abs() < 1e-6);
     // the insert does not move
     assert_eq!(bbox(body(&a, "Insert")), bbox(body(&c, "Insert")));
 }
