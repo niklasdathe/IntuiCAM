@@ -148,6 +148,24 @@ impl Toolpath {
         self.moves.extend_from_slice(&other.moves);
     }
 
+    /// The path with `z` and `r` swapped in every position (see
+    /// [`crate::config::ConfigSpace::transposed`]).
+    #[must_use]
+    pub fn transposed(&self) -> Self {
+        let t = |p: Zr| Zr::new(p.r, p.z);
+        Self {
+            start: t(self.start),
+            moves: self
+                .moves
+                .iter()
+                .map(|m| Move {
+                    kind: m.kind,
+                    to: t(m.to),
+                })
+                .collect(),
+        }
+    }
+
     /// Iterates over the moves as `(from, move)`.
     pub fn segments(&self) -> impl Iterator<Item = (Zr, &Move)> + '_ {
         let mut prev = self.start;
