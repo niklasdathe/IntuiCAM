@@ -216,70 +216,10 @@
       "count": 200,
       "known_failures": [
         {
-          "seed": 73,
-          "check": "leftover",
-          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
-          "waits_on": "unscheduled: needs analysis"
-        },
-        {
           "seed": 100,
           "check": "leftover",
           "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
           "waits_on": "backlog 3a (stepped bores and internal rest machining)"
-        },
-        {
-          "seed": 123,
-          "check": "leftover",
-          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
-          "waits_on": "unscheduled: needs analysis"
-        },
-        {
-          "seed": 129,
-          "check": "leftover",
-          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
-          "waits_on": "unscheduled: needs analysis"
-        },
-        {
-          "seed": 133,
-          "check": "leftover",
-          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
-          "waits_on": "unscheduled: needs analysis"
-        },
-        {
-          "seed": 159,
-          "check": "leftover",
-          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
-          "waits_on": "unscheduled: needs analysis"
-        },
-        {
-          "seed": 165,
-          "check": "leftover",
-          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
-          "waits_on": "unscheduled: needs analysis"
-        },
-        {
-          "seed": 171,
-          "check": "leftover",
-          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
-          "waits_on": "unscheduled: needs analysis"
-        },
-        {
-          "seed": 189,
-          "check": "leftover",
-          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
-          "waits_on": "unscheduled: needs analysis"
-        },
-        {
-          "seed": 193,
-          "check": "leftover",
-          "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
-          "waits_on": "backlog 3a (stepped bores and internal rest machining)"
-        },
-        {
-          "seed": 199,
-          "check": "leftover",
-          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.0129 mm thick at most); cause not yet analysed, present on main before the thread work",
-          "waits_on": "unscheduled: needs analysis"
         }
       ]
     },
@@ -376,12 +316,6 @@
           "check": "leftover",
           "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
           "waits_on": "backlog 3a (stepped bores and internal rest machining)"
-        },
-        {
-          "seed": 49,
-          "check": "leftover",
-          "reason": "material left beyond the closed-form corner bound on a part with no bore (0.1136 mm thick at most); cause not yet analysed, present on main before the thread work",
-          "waits_on": "unscheduled: needs analysis"
         },
         {
           "seed": 51,
