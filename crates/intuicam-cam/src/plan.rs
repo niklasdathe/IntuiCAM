@@ -217,6 +217,10 @@ pub struct Plan {
     /// Set when the parting blade is too short and a web is left to be cut off by hand.
     #[serde(default)]
     pub partial_parting: Option<PartialParting>,
+    /// Set when the part has a bore and no drill in the library opens it: the bore is
+    /// left whole, so the edges of its mouth do not exist on the part made (issue #213).
+    #[serde(default)]
+    pub bore_unmade: bool,
 }
 
 /// A parting-off cut that stops short of the centre (or the bore wall) because the
@@ -1095,6 +1099,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     let mut bore_from: Option<f64> = None; // starting bore radius for rough/finish boring
     let mut bore_z_limit: Option<f64> = None; // axial limit when the drill stops short
     let mut holes: Vec<Hole> = Vec::new(); // drills actually run
+    let mut bore_unmade = false;
     if let Some(r_bore) = min_bore_radius(req.profile) {
         let tube_r = wp.stock_inner_radius;
         let tube_admits_bar =
@@ -1369,6 +1374,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 }
             }
             if holes.is_empty() && through.is_none() {
+                bore_unmade = true;
                 warnings.push(Finding::incomplete(format!(
                     "no drill in the library opens the Ø{:.3} bore; it is not machined",
                     2.0 * r_bore
@@ -2575,6 +2581,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         thread_zones,
         drilled_bores,
         partial_parting,
+        bore_unmade,
     })
 }
 
