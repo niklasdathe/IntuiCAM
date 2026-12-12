@@ -1,6 +1,6 @@
 # Plan: closed-loop verified machining (STEP in, proven program out)
 
-Status: plan, 2026-12-11. C0, C1, C2 and C3 are done (see "C0 result" … "C3 result" below); C4 onwards are not started. Tracks Niklas's ask: a STEP
+Status: plan, 2026-12-11. C0 to C4 are done (see "C0 result" … "C4 result" below); C5 onwards are not started. Tracks Niklas's ask: a STEP
 file goes in, IntuiCAM plans it and posts G-code, the program runs on the full
 ModuLathe v2 in the virtual LinuxCNC (`niklasdathe/linuxcnc-lathe-sim`), the run is
 checked for collisions against the real chuck, toolpost and slides, and at the end the
@@ -394,6 +394,59 @@ Renders and a 23 s video: `c3-*.png` and `c3-collision-check.mp4` (project files
 - Reference: the **ISO 13041-6 turning test piece** as a corpus part (dimensions and
   tolerances **unverified** until checked against a licensed copy).
 - **Time:** 3 sessions.
+
+**C4 result (2026-12-12).** `intuicam_cam::deviation::face_deviations` measures the final
+section cut from the trace against the exact section (PR 195) at stations every 0.02 mm
+along each face's meridian, along the nominal normal (lines: perpendicular, arcs: the
+radius through the station), material left positive, gouge negative. Per face it gives
+the range over every station and over its core (farther than 0.8 mm from the face's ends,
+the largest common nose radius: at the ends the planner's ISO 13715 edge breaks and the
+nose radius stand off by design), the area beyond 1 µm and the stations with nothing within
+1 mm (not machined, or a part still on the bar). Faces that are not of revolution are listed
+as not verified. Sizes go through the existing `verify_dimensions` (ISO 14405-1 two-point
+size: the scan-line diameter at each gauge station) with the PMI's ISO 286 classes on their
+linked faces and ISO 14253-1:2017 decisions; the uncertainty is the simulation's: the trace
+is LinuxCNC's own servo-rate position, so the cut surface stands off the executed path only
+by the Douglas–Peucker `s` on each side, `U = 2s = 1 µm` on a diameter.
+`polygon_section` gives parts known only as a polyline (bench parts) the same check.
+
+Gates (`crates/intuicam-project/tests/closed_loop_part.rs`, live on main and pull requests,
+recorded runs `tests/reference/closed_loop/c4_*` on every push):
+
+| Check | Result | Reference, bound |
+|---|---|---|
+| Collar shaft (`collar_shaft_fits_occt.step`, Ø20 h6 from its PMI), G54 X +0 | Ø19.9924…19.9931, **conforms**; journal faces −3.5 µm = the mid-zone aim | ISO 286-2 h6 over 18–30 mm: 0 / −13 µm |
+| G54 X +3.5 µm (radius) | Ø19.9994…20.0001, **indeterminate** | Ø grows by 2δ within U; ISO 14253-1 §5 |
+| G54 X +10 µm | Ø20.0124…20.0131, **does not conform** | same |
+| G54 X −5 µm | Ø19.9824…19.9831, **does not conform** | same |
+| Ø12 H7 bore of the collar shaft | not machined (no drill in the default set, the plan's own incomplete finding); its face has no surface within 1 mm, the size does not conform | plan finding |
+| Fillet head (`fillet_head_occt.step`), every face's core incl. the R2 fillet | −0.87 … +0.06 µm | post deviation + P + s = 5 µm |
+| R2 fillet solid z −2…0 | 576.611 vs 576.793 mm³ | π(136 + 16π − 8/3), lateral area × 5 µm = 0.92 mm³ |
+| Volume of each cut part vs Open CASCADE revolve | 1.0·10⁻⁵ (collar), 5.8·10⁻⁷ (fillet) | 10⁻⁴ (plan) |
+
+The deliberate errors were chosen for h6 at Ø20 (13 µm zone) and `U` = 1 µm, so that the
+three decision zones are each hit with margin; the plan's +10/+20/+50 µm would all land in
+non-conformance at this size. Open CASCADE builds a section edge within a fraction of a µm
+of parallel to the axis as an exact cylinder at one radius, which is why its volume of the
+collar shaft (journals tapered by 0.35 µm in the cut) differs by 10⁻⁵ from the polygon's
+exact Pappus volume, which it confirms on the planar section to 10⁻¹⁵.
+
+Bench cases (`crates/intuicam-bench/tests/closed_loop_bench.rs`, live only: a recorded run
+per case would add 0.5 MB each): the `paulimot-ci` parts planned for the ModuLathe v2,
+posted, run in LinuxCNC and cut from the trace, against IntuiCAM's readback of the same
+program (two independent implementations). Per case the sections differ by at most
+`(P + s)·L` (C2), every station away from face ends and the parting web deviates the same
+within `P + s`, and every size gets the same ISO 14253-1 decision. Seeds 0–11 (default; 11 min): 11 runs, seed 0 skipped because its
+program is not released (the bench's known holder collision of T7); sections differ by
+0.008–0.026 mm² against bounds of 0.23–2.4 mm², stations by at most 1.08 µm (bound 1.5 µm),
+all 70 sizes with the same decision.
+
+Not yet covered: ISO 1101 geometric tolerances (the PMI reader takes only size classes so
+far; form is met by construction with nominal kinematics), NIST MBE PMI models (nist.gov is
+not reachable from the cloud), the ISO 13041-6 test piece (needs a licensed copy), and the
+second setup (`G55`) of a flipped part.
+
+Renders and a 15 s video: `c4-*.png` and `c4-part-vs-model.mp4` (project files, PR).
 
 ### C5. One verdict, in CLI, bench, CI and app
 
