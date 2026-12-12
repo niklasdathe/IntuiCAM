@@ -434,20 +434,47 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
         .warnings
         .iter()
         .any(|w| w.starts_with("no drill in the library opens"));
-    let (left_area, left_depth) = if undrilled && !part.inner.is_empty() {
-        let z_min = part.inner.iter().map(|q| q.z).fold(f64::INFINITY, f64::min);
-        let r_max = part.inner.iter().map(|q| q.r).fold(0.0, f64::max);
+    let bore_left = undrilled && !part.inner.is_empty();
+    // An external groove no blade reaches is left uncut, and the plan says so (#207):
+    // then its box is held to that word (left whole) too, like an undrilled bore.
+    for g in &plan.uncut_grooves {
+        checks.push(CheckResult::skipped(
+            "groove",
+            "the plan's own Incomplete finding",
+            format!(
+                "groove z {:.2}…{:.2} down to r {:.2} left uncut: no blade reaches it, as the plan says",
+                g[0], g[1], g[2]
+            ),
+        ));
+    }
+    let (left_area, left_depth) = if bore_left || !plan.uncut_grooves.is_empty() {
+        let mut excused = Vec::new();
+        if bore_left {
+            let z_min = part.inner.iter().map(|q| q.z).fold(f64::INFINITY, f64::min);
+            let r_max = part.inner.iter().map(|q| q.r).fold(0.0, f64::max);
+            excused.push(intuicam_cam::config::rect(
+                z_min - 0.01,
+                1.0,
+                0.0,
+                r_max + 1e-3,
+            ));
+        }
+        for g in &plan.uncut_grooves {
+            // a little past each wall and the rim: the material the blade would have
+            // taken there stands in the corners the turning tool cannot reach either
+            excused.push(intuicam_cam::config::rect(
+                g[0] - 0.01,
+                g[1] + 0.01,
+                g[2] - 1e-3,
+                g[3] + 1e-3,
+            ));
+        }
         let wp = &plan.workpiece;
         let keep = intuicam_cam::config::union_all(
             wp.keep_after_turning()
                 .0
                 .into_iter()
-                .chain([intuicam_cam::config::rect(
-                    z_min - 0.01,
-                    1.0,
-                    0.0,
-                    r_max + 1e-3,
-                )])
+                .chain(excused)
                 .collect(),
         );
         let cuts: Vec<_> = plan
@@ -456,11 +483,13 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
             .map(|o| (o.outline.clone(), o.path.clone()))
             .collect();
         let (again, _) = intuicam_cam::simulate::verify(&wp.stock(), &wp.part(), &keep, &cuts);
-        checks.push(CheckResult::skipped(
-            "bore",
-            "the plan's own warning",
-            "no drill in the library: the bore is left whole, as the plan says".into(),
-        ));
+        if bore_left {
+            checks.push(CheckResult::skipped(
+                "bore",
+                "the plan's own warning",
+                "no drill in the library: the bore is left whole, as the plan says".into(),
+            ));
+        }
         (again.leftover_area, again.leftover_depth)
     } else {
         (v.leftover_area, v.leftover_depth)

@@ -713,9 +713,18 @@ impl IntuiCamApp {
                 .strong(),
             );
         }
+        // setup 2 starts from the part of setup 1, not from the bar (issue #273)
+        let stock_label = if self.setup2 {
+            self.job
+                .setups()
+                .map(intuicam_project::setup2_blank)
+                .unwrap_or_else(|_| "Blank".to_string())
+        } else {
+            "Bar stock".to_string()
+        };
         egui::ScrollArea::vertical().show(ui, |ui| {
             if ui
-                .selectable_label(self.selected.is_none(), "Bar stock")
+                .selectable_label(self.selected.is_none(), stock_label)
                 .clicked()
             {
                 self.selected = None;
