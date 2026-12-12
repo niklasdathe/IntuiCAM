@@ -16,6 +16,8 @@
 //! [`Project`] is what is saved: the settings and the part, as JSON. No I/O happens
 //! here; front ends read and write the bytes.
 
+pub mod verify;
+
 pub use intuicam_analysis::edges::{ChamferRequest, EdgeFinish, FinishedProfile, RoundRequest};
 use intuicam_analysis::{
     analyze_with_faces, finish_edges, finish_outer_edges, recognize_features, AnalysisError,
