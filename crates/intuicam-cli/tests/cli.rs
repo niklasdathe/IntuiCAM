@@ -526,3 +526,20 @@ fn partial_parting_can_be_turned_off() {
     assert!(!off.contains("PARTIAL PARTING"), "{off}");
     assert!(off.contains("the part is not cut off"), "{off}");
 }
+
+#[test]
+fn stock_diameter_that_is_not_a_size_is_refused() {
+    // Reference: none (input validation; regression for #305, where `nan` and `inf`
+    // panicked in the polygon arithmetic). The pattern is the other size options.
+    let step = root().join("assets/models/collar_shaft.step");
+    for bad in ["nan", "inf", "0", "1e308"] {
+        let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+            .args(["plan", step.to_str().unwrap(), "--stock-diameter", bad])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success(), "{bad} accepted");
+        assert!(!stderr.contains("panicked"), "{bad}: {stderr}");
+        assert!(stderr.contains("stock"), "{bad}: {stderr}");
+    }
+}
