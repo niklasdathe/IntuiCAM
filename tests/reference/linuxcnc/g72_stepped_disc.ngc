@@ -1,0 +1,14 @@
+(G72 facing roughing of a stepped disc: D24 x 4 hub, D50 x 6 flange from a D64 bar, radius mode)
+(D 0.2 finishing allowance, I 1 depth of cut, R 0.5 retract)
+o100 sub
+G0 X32 Z-10
+G1 X25
+G1 Z-4
+G1 X12
+G1 Z0
+G1 X0
+o100 endsub
+G18 G21 G90 G94 G40 F400
+G0 X32 Z2
+G72 Q100 X32 Z2 D0.2 I1 R0.5
+M2

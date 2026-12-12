@@ -9,7 +9,7 @@ use egui::{Color32, RichText, Ui};
 use intuicam_analysis::edges::{cone_corner, EdgeAction};
 use intuicam_analysis::features::Side;
 use intuicam_analysis::{FeatureKind, LatheSetup, PartAnalysis};
-use intuicam_cam::{FitRequest, OperationKind, OperationOverride, ThreadRequest};
+use intuicam_cam::{FitRequest, OperationKind, OperationOverride, RoughingStrategy, ThreadRequest};
 use intuicam_geom::lathe::Zr;
 use intuicam_post::{Dialect, PostOptions};
 use intuicam_project::{ChamferRequest, RoundRequest};
@@ -776,6 +776,32 @@ impl IntuiCamApp {
                         });
                     }
                 });
+                if kind == OperationKind::RoughTurning && op.roughing.is_some() {
+                    // plan-wide: the direction the passes of the main roughing run in
+                    let roughing = &mut self.job.settings.overrides.roughing;
+                    let shown = roughing.or(op.roughing).unwrap_or_default();
+                    ui.add_enabled_ui(o.enabled, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Strategy");
+                            egui::ComboBox::from_id_salt("rough_strategy")
+                                .selected_text(shown.label())
+                                .width(170.0)
+                                .show_ui(ui, |ui| {
+                                    for s in RoughingStrategy::ALL {
+                                        if ui.selectable_label(shown == s, s.label()).clicked() {
+                                            *roughing =
+                                                (s != RoughingStrategy::default()).then_some(s);
+                                        }
+                                    }
+                                });
+                        })
+                        .response
+                        .on_hover_text(
+                            "Longitudinal: passes along the axis, for shafts. Transverse: \
+                             passes towards the axis, for discs and flanges.",
+                        );
+                    });
+                }
                 if o != current {
                     let list = &mut self.job.settings.overrides.operations;
                     let blank = OperationOverride {
