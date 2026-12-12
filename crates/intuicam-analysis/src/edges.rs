@@ -56,6 +56,14 @@ pub const MATCH_TOL: f64 = 5e-3;
 /// Below this a length counts as zero (mm).
 const TOL: f64 = 1e-6;
 
+/// How far (mm) an edge may lie from the back face `z = −length` and still be one of
+/// its edges, which parting off makes: the model's accuracy (1 µm, as the planner's
+/// `MODEL_TOL`). A part read from a mesh that was moved off the world axes has its back
+/// face tens of nm off square (66 nm on bench seed 73), so its outer back edge missed a
+/// 1 nm test, was broken, and the finishing pass left the corner the break makes with
+/// the bar behind it (issue #211). No standard: a rule of this crate.
+const BACK_FACE_TOL: f64 = 1e-3;
+
 /// A chamfer the user asks for on one edge of the part.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ChamferRequest {
@@ -306,7 +314,7 @@ impl Chain {
                 Side::Inner
             },
             angle_deg: self.angle(i),
-            parted: (at.z + length).abs() <= 1e-6,
+            parted: (at.z + length).abs() <= BACK_FACE_TOL,
         }
     }
 
@@ -424,6 +432,49 @@ fn round_arc(q: Zr, u: Zr, v: Zr, t: f64, r: f64) -> Vec<Zr> {
             centre + Zr::new(ra.z * c - ra.r * s, ra.z * s + ra.r * c)
         })
         .collect()
+}
+
+/// [`finish_edges`] on the outer profile only, the bore left as modelled: for a part
+/// whose bore the plan cannot make (no drill in the library opens it). The edges of the
+/// bore's mouth do not exist on the part made, so breaking them (ISO 13715) would ask
+/// for a chamfer nothing cuts (issue #213). A chamfer or roundover asked for on the
+/// bore gets a note instead.
+#[must_use]
+pub fn finish_outer_edges(p: &TurnProfile, finish: &EdgeFinish) -> FinishedProfile {
+    let on_bore = |c: Zr| p.inner.iter().any(|q| q.distance(c) <= MATCH_TOL);
+    let mut notes = Vec::new();
+    let mut outer_only = finish.clone();
+    outer_only.chamfers.retain(|c| {
+        let keep = !on_bore(c.corner);
+        if !keep {
+            notes.push(format!(
+                "chamfer {} at z {:.3}, \u{d8}{:.3}: the bore is not machined, so the edge is not made",
+                c.designation(),
+                c.corner.z,
+                c.corner.diameter()
+            ));
+        }
+        keep
+    });
+    outer_only.rounds.retain(|c| {
+        let keep = !on_bore(c.corner);
+        if !keep {
+            notes.push(format!(
+                "roundover {} at z {:.3}, \u{d8}{:.3}: the bore is not machined, so the edge is not made",
+                c.designation(),
+                c.corner.z,
+                c.corner.diameter()
+            ));
+        }
+        keep
+    });
+    let mut bare = p.clone();
+    bare.inner.clear();
+    let mut f = finish_edges(&bare, &outer_only);
+    f.profile.inner.clone_from(&p.inner);
+    notes.append(&mut f.notes);
+    f.notes = notes;
+    f
 }
 
 /// Applies `finish` to the profile: the requested chamfers and roundovers, then (when
@@ -741,6 +792,83 @@ mod tests {
         let none = finish_edges(&p, &EdgeFinish::none());
         assert_eq!(none.profile, p);
         assert!(none.changes.is_empty());
+    }
+
+    // Reference: closed form (Pappus, as above) and ISO 13715 (the 0.2 mm break). A
+    // Ø30 × 20 part with a Ø14 blind bore no drill opens (issue #213): only the outer
+    // front edge is broken, c²/2 of section at r̄ = 15 − c/3; the bore and its mouth
+    // stay as modelled, and a chamfer asked for on the mouth is reported, not made.
+    #[test]
+    fn outer_finish_leaves_an_unmade_bore_and_its_mouth_sharp() {
+        let p = TurnProfile {
+            outer: vec![z(0.0, 7.0), z(0.0, 15.0), z(-20.0, 15.0), z(-20.0, 0.0)],
+            inner: vec![z(0.0, 7.0), z(-10.0, 7.0), z(-10.0, 0.0)],
+            length: 20.0,
+            max_radius: 15.0,
+            ..TurnProfile::default()
+        };
+        let c = DEFAULT_BREAK;
+        // the full finish breaks the mouth too
+        let full = finish_edges(&p, &EdgeFinish::default());
+        assert!(full
+            .changes
+            .iter()
+            .any(|ch| ch.corner.distance(z(0.0, 7.0)) < 1e-12));
+        let fin = EdgeFinish {
+            chamfers: vec![ChamferRequest {
+                corner: z(0.0, 7.0),
+                size: 0.5,
+            }],
+            ..EdgeFinish::default()
+        };
+        let f = finish_outer_edges(&p, &fin);
+        assert_eq!(f.changes.len(), 1, "{:?}", f.changes);
+        assert!(f.changes[0].corner.distance(z(0.0, 15.0)) < 1e-12);
+        assert_eq!(f.profile.inner, p.inner);
+        assert_eq!(f.profile.outer[0], z(0.0, 7.0));
+        let (area, vol) = removed(&p, &f.profile);
+        assert!((area - c * c / 2.0).abs() < 1e-12, "area {area}");
+        assert!(
+            (vol - pappus_corner(15.0, c, -1.0)).abs() < 1e-9,
+            "volume {vol}"
+        );
+        assert!(
+            f.notes
+                .iter()
+                .any(|n| n.starts_with("chamfer 0.5 × 45°") && n.contains("not machined")),
+            "{:?}",
+            f.notes
+        );
+    }
+
+    // Reference: none outside; regression test for issue #211 with the profile read from
+    // bench seed 73 moved off the world axes (Ø51 × 118.3): its back face runs from
+    // z −118.29999909 at the outside to −118.30006545 on the axis, 66 nm off square. Its
+    // outer back edge is still an edge parting off makes, so it is left, as on the part
+    // analysed where it was built; only the front edge is broken.
+    #[test]
+    fn a_back_face_nanometres_off_square_is_still_parted() {
+        let length = 118.300_065_454_674_58;
+        let p = TurnProfile {
+            outer: vec![
+                z(-2.447_865_627_530_632e-6, 0.0),
+                z(-8.437_351_618_928_446e-6, 25.500_076),
+                z(-118.299_999_090_680_07, 25.500_077),
+                z(-length, 0.0),
+            ],
+            length,
+            max_radius: 25.500_077,
+            ..TurnProfile::default()
+        };
+        let f = finish_edges(&p, &EdgeFinish::default());
+        assert_eq!(f.changes.len(), 1, "{:?}", f.changes);
+        assert!(f.changes[0].corner.z > -1e-3);
+        assert_eq!(f.profile.outer[f.profile.outer.len() - 2], p.outer[2]);
+        assert!(
+            f.notes.iter().any(|n| n.contains("parted off")),
+            "{:?}",
+            f.notes
+        );
     }
 
     // Reference: closed form as above, a 1 × 45° chamfer (A = 0.5 mm²) on the outer edge

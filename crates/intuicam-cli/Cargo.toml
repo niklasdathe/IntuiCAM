@@ -21,5 +21,6 @@ intuicam-cam.workspace = true
 intuicam-post.workspace = true
 clap.workspace = true
 serde_json.workspace = true
+intuicam-perf.workspace = true
 
 [dev-dependencies]
