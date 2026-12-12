@@ -641,12 +641,17 @@ fn build(
         cmds.push(json!({"command":"sketch.fillet","params":{"a":format!("l{a}"),"b":format!("l{b}"),"radius":fmt_num(re)}}));
     }
     cmds.push(json!({"command":"sketch.finish","params":{}}));
-    cmds.push(json!({"command":"solid.extrude","params":{"sketch":"Insert outline","distance":depth,"direction":"negative","operation":"cut","targets":["Holder"],"name":"Insert pocket"}}));
-    let mut ex = json!({"sketch":"Insert outline","distance":depth,"direction":"negative","name":"Insert","body_name":"Insert"});
-    if taper != 0.0 {
-        ex["taper"] = json!(format!("{} deg", fmt_num(taper)));
+    let tilted = matches!(insert, InsertModel::Blade { .. }) && ov.contains_key("ins_low");
+    if tilted {
+        tilted_blade(&mut p, &mut cmds, ov, mirror);
+    } else {
+        cmds.push(json!({"command":"solid.extrude","params":{"sketch":"Insert outline","distance":depth,"direction":"negative","operation":"cut","targets":["Holder"],"name":"Insert pocket"}}));
+        let mut ex = json!({"sketch":"Insert outline","distance":depth,"direction":"negative","name":"Insert","body_name":"Insert"});
+        if taper != 0.0 {
+            ex["taper"] = json!(format!("{} deg", fmt_num(taper)));
+        }
+        cmds.push(json!({"command":"solid.extrude","params":ex}));
     }
-    cmds.push(json!({"command":"solid.extrude","params":ex}));
     if let Some((hx, hy, d1)) = hole {
         cmds.push(json!({"command":"sketch.create","params":{"plane":"XY","name":"Insert hole"}}));
         cmds.push(json!({"command":"sketch.circle.center","params":{"center":[fmt_num(hx),fmt_num(hy)],"radius":fmt_num(d1/2.0)}}));
@@ -674,6 +679,66 @@ fn build(
 /// The plan is worked out with `s` running from the tip towards the shank; in the model
 /// the shank runs towards `−y`, so that seen from above (`+z`), tip up, `+x` is on the
 /// right as on the real tool. Negates the `y` of every point a command places.
+/// The tilt of a parting insert that leans front up in its blade, from what a caliper
+/// takes: `ins_l`·tan t + `s`·cos t = `h1` − `ins_low` (the drop from the tip's top to
+/// the insert's lowest point, its back bottom edge). Solved by fixed-point iteration
+/// on t = atan((c − s·cos t)/`ins_l`), which contracts fast for a long, thin insert.
+fn tilt_expression() -> String {
+    let mut t = "atan((h1 - ins_low - s) / ins_l)".to_string();
+    for _ in 0..4 {
+        t = format!("atan((h1 - ins_low - s * cos({t})) / ins_l)");
+    }
+    t
+}
+
+/// A parting insert that leans front up by `ins_tilt`, seen from the side: its front
+/// face square to the blade (vertical), top and underside at the tilt, back face square
+/// to them; tip on top at the origin. Its pocket clears the blade above its underside.
+fn tilted_blade(
+    p: &mut Vec<ModelParam>,
+    cmds: &mut Vec<Value>,
+    ov: &BTreeMap<String, f64>,
+    mirror: bool,
+) {
+    p.push(ModelParam {
+        name: "ins_low".into(),
+        value: ov["ins_low"],
+        unit: "mm",
+        comment: "Height of the parting insert's lowest point, its back bottom edge, above the shank's underside.".into(),
+        measured: true,
+    });
+    // derived, not measured: follows the measured heights
+    cmds.push(json!({"command":"parameters.add","params":{"name":"ins_tilt","expression":tilt_expression(),"comment":"Tilt of the parting insert, front up, from h1, ins_low, s and ins_l (derived, not measured)."}}));
+    // side view on YZ in the final frame: sketch x = world y = -(depth behind the tip)
+    let pts = json!([
+        ["0", "0"],
+        ["-ins_l", "-ins_l * tan(ins_tilt)"],
+        [
+            "-(ins_l - s * sin(ins_tilt))",
+            "-(ins_l * tan(ins_tilt) + s * cos(ins_tilt))"
+        ],
+        ["0", "-s / cos(ins_tilt)"]
+    ]);
+    let pocket = json!([
+        ["1 mm", "-s / cos(ins_tilt) - 1 mm * tan(ins_tilt)"],
+        [
+            "-(ins_l - s * sin(ins_tilt))",
+            "-(ins_l * tan(ins_tilt) + s * cos(ins_tilt))"
+        ],
+        ["-ins_l", "-ins_l * tan(ins_tilt)"],
+        ["-ins_l", "10 mm"],
+        ["1 mm", "10 mm"]
+    ]);
+    let off = if mirror { "-w / 2" } else { "w / 2" };
+    for (name, pts) in [("Insert pocket side", pocket), ("Insert side", pts)] {
+        cmds.push(json!({"command":"sketch.create","params":{"plane":"YZ","name":name,"offset":off,"_final_frame":true}}));
+        cmds.push(json!({"command":"sketch.line","params":{"points":pts,"closed":true,"_final_frame":true}}));
+        cmds.push(json!({"command":"sketch.finish","params":{}}));
+    }
+    cmds.push(json!({"command":"solid.extrude","params":{"sketch":"Insert pocket side","distance":"w","direction":"symmetric","operation":"cut","targets":["Holder"],"name":"Insert pocket"}}));
+    cmds.push(json!({"command":"solid.extrude","params":{"sketch":"Insert side","distance":"w","direction":"symmetric","name":"Insert","body_name":"Insert"}}));
+}
+
 fn flip_y(c: &mut Value) {
     fn neg(v: &mut Value) {
         *v = match v.take() {
@@ -727,8 +792,11 @@ fn flip_y(c: &mut Value) {
 ///   below the underside back to `l2`, where the underside steps down with a radius;
 /// - [`CLAMP_PARAMS`] (parting blades, all ten together): the top clamp;
 /// - `v_at` (with `v_d`, default 0.5 mm, unverified): a 90° locating V groove across
-///   the head's top, its bottom `v_at` behind the tip and `v_d` deep.
-pub const OPTIONAL_PARAMS: [&str; 24] = [
+///   the head's top, its bottom `v_at` behind the tip and `v_d` deep;
+/// - `ins_low` (parting blades): the insert leans front up; this is the height of its
+///   lowest point (back bottom edge) above the shank's underside, and the tilt follows
+///   from it with `h1`, `s` and `ins_l`.
+pub const OPTIONAL_PARAMS: [&str; 25] = [
     "right_shoulder_c",
     "left_shoulder_c",
     "right_neck_r",
@@ -753,6 +821,7 @@ pub const OPTIONAL_PARAMS: [&str; 24] = [
     "nose_h",
     "v_at",
     "v_d",
+    "ins_low",
 ];
 
 fn optional_features(
@@ -1017,7 +1086,21 @@ fn clamp(
     cmds.push(json!({"command":"sketch.finish","params":{}}));
     cmds.push(json!({"command":"solid.extrude","params":{"distance":"80 mm","direction":"symmetric","operation":"cut","targets":["Clamp"],"name":"Clamp side shape"}}));
     // clear of the insert
-    cmds.push(json!({"command":"solid.extrude","params":{"sketch":"Insert outline","distance":"20 mm","direction":"negative","operation":"cut","targets":["Clamp"],"name":"Clamp insert clearance"}}));
+    if ov.contains_key("ins_low") {
+        // a tilted insert: the clamp stays above the insert's top line
+        let below = json!([
+            ["1 mm", "1 mm * tan(ins_tilt)"],
+            ["-ins_l", "-ins_l * tan(ins_tilt)"],
+            ["-ins_l", "-20 mm"],
+            ["1 mm", "-20 mm"]
+        ]);
+        cmds.push(json!({"command":"sketch.create","params":{"plane":"YZ","name":"Clamp insert clearance","offset":"w / 2","_final_frame":true}}));
+        cmds.push(json!({"command":"sketch.line","params":{"points":below,"closed":true,"_final_frame":true}}));
+        cmds.push(json!({"command":"sketch.finish","params":{}}));
+        cmds.push(json!({"command":"solid.extrude","params":{"sketch":"Clamp insert clearance","distance":"w","direction":"symmetric","operation":"cut","targets":["Clamp"],"name":"Clamp insert clearance"}}));
+    } else {
+        cmds.push(json!({"command":"solid.extrude","params":{"sketch":"Insert outline","distance":"20 mm","direction":"negative","operation":"cut","targets":["Clamp"],"name":"Clamp insert clearance"}}));
+    }
     cmds.push(
         json!({"command":"appearance.assign","params":{"bodies":["Clamp"],"color":"#1f2326"}}),
     );
