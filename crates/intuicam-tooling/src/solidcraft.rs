@@ -49,6 +49,7 @@ use crate::iso::{Hand, HolderSpec, InsertShape, InsertSpec};
 use crate::library::ToolLibrary;
 use crate::tool::{Tool, ToolKind};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 /// The SolidCraft release the scripts are written for and checked against.
@@ -178,6 +179,30 @@ pub fn library_models(library: &ToolLibrary) -> Vec<ToolModel> {
         .collect()
 }
 
+/// Reads a measurement file (`{"name": "12.3 mm"}`, as [`ToolModel::measurements`]
+/// writes it) into values in mm.
+///
+/// # Errors
+///
+/// When it is not such a JSON object, or a value is not a number in mm.
+pub fn parse_measurements(text: &str) -> Result<BTreeMap<String, f64>, String> {
+    let map: serde_json::Map<String, Value> =
+        serde_json::from_str(text).map_err(|e| e.to_string())?;
+    map.into_iter()
+        .map(|(k, v)| {
+            let s = match &v {
+                Value::String(s) => s.trim().to_string(),
+                Value::Number(n) => n.to_string(),
+                _ => return Err(format!("{k}: not a length")),
+            };
+            let num = s.strip_suffix("mm").unwrap_or(&s).trim();
+            num.parse::<f64>()
+                .map(|x| (k.clone(), x))
+                .map_err(|_| format!("{k}: {s} is not a length in mm"))
+        })
+        .collect()
+}
+
 /// The insert's shape, fixed by its code (or, for a parting or threading tool, by the
 /// measured blade).
 enum InsertModel {
@@ -204,6 +229,20 @@ enum InsertModel {
 /// [`ModelError`] when the tool has no holder body, its codes do not decode, or its
 /// kind is not modelled.
 pub fn tool_model(tool: &Tool) -> Result<ToolModel, ModelError> {
+    tool_model_measured(tool, &BTreeMap::new())
+}
+
+/// The model of one tool with measured values: each entry of `measured` (mm) replaces
+/// the default of the parameter it names. A name that is not a default parameter turns
+/// on an optional feature, see [`OPTIONAL_PARAMS`]; other names are ignored.
+///
+/// # Errors
+///
+/// As [`tool_model`].
+pub fn tool_model_measured(
+    tool: &Tool,
+    measured: &BTreeMap<String, f64>,
+) -> Result<ToolModel, ModelError> {
     let body = tool
         .body()
         .ok_or_else(|| ModelError::NoBody(tool.id.clone()))?;
@@ -271,7 +310,15 @@ pub fn tool_model(tool: &Tool) -> Result<ToolModel, ModelError> {
         ),
         _ => return Err(ModelError::Kind(tool.id.clone())),
     };
-    Ok(build(tool, body, hand, g.nose_radius, kapr, &insert))
+    Ok(build(
+        tool,
+        body,
+        hand,
+        g.nose_radius,
+        kapr,
+        &insert,
+        measured,
+    ))
 }
 
 /// The insert's sketch outline, the corners to round (pairs of line numbers), its
@@ -305,6 +352,7 @@ fn build(
     re: f64,
     kapr: f64,
     insert: &InsertModel,
+    ov: &BTreeMap<String, f64>,
 ) -> ToolModel {
     // The nose has an outermost point on the corner side when κr ≥ 90° (its arc then
     // reaches the edge normal −x, or +x for a left hand); otherwise x = 0 is the nose
@@ -320,7 +368,7 @@ fn build(
     let mut add = |name: &str, value: f64, comment: String| {
         p.push(ModelParam {
             name: name.into(),
-            value: round(value),
+            value: ov.get(name).copied().unwrap_or_else(|| round(value)),
             unit: "mm",
             comment,
             measured: true,
@@ -362,7 +410,12 @@ fn build(
         format!("f (ISO 5610-1): caliper across from {corner} to the far side of the shank."),
     );
     let c_shift = sig * re; // corner-frame c = plan c + c_shift
-    let (head_s, left, right) = head_sides(body, re, c_shift);
+    let (head_s, mut left, mut right) = head_sides(body, re, c_shift);
+    for (name, side) in [("left", &mut left), ("right", &mut right)] {
+        if let Some(&v) = ov.get(&format!("{name}_straight_to")) {
+            side.straight_to = Some(v);
+        }
+    }
     add(
         "head_s",
         head_s,
@@ -415,7 +468,7 @@ fn build(
     let mut l = side_pts("left", &left);
     l.reverse();
     pts.extend(l);
-    cmds.push(json!({"command":"sketch.create","params":{"plane":"XY","name":"Head outline","offset":"h1 - h"}}));
+    cmds.push(json!({"command":"sketch.create","params":{"plane":"XY","name":"Head outline","offset":"h - h1"}}));
     cmds.push(json!({"command":"sketch.line","params":{"points":pts,"closed":true}}));
     cmds.push(json!({"command":"sketch.finish","params":{}}));
     cmds.push(json!({"command":"solid.extrude","params":{"distance":"h","direction":"negative","name":"Head","body_name":"Holder"}}));
@@ -424,7 +477,7 @@ fn build(
     } else {
         ("f - b", "f")
     };
-    cmds.push(json!({"command":"sketch.create","params":{"plane":"XY","name":"Shank outline","offset":"h1 - h"}}));
+    cmds.push(json!({"command":"sketch.create","params":{"plane":"XY","name":"Shank outline","offset":"h - h1"}}));
     cmds.push(
         json!({"command":"sketch.rectangle.two_point","params":{"p0":[lo,"l2"],"p1":[hi,"l1"]}}),
     );
@@ -546,6 +599,7 @@ fn build(
         cmds.push(json!({"command":"sketch.finish","params":{}}));
         cmds.push(json!({"command":"solid.extrude","params":{"sketch":"Insert hole","distance":depth,"direction":"negative","operation":"cut","targets":["Insert"],"name":"Insert screw hole"}}));
     }
+    optional_features(&mut p, &mut cmds, ov, mirror, hole);
     cmds.push(
         json!({"command":"appearance.assign","params":{"bodies":["Holder"],"color":"#3a3f46"}}),
     );
@@ -557,6 +611,95 @@ fn build(
         title: tool.name.clone(),
         params: p,
         commands: cmds,
+    }
+}
+
+/// Optional measured features, each turned on by naming its parameter in the
+/// measurement file:
+///
+/// - `head_h`, `head_step`: the top steps down to `head_h` (from the underside) ahead of
+///   `head_step`, measured from the shank's end;
+/// - `right_step_r`, `left_step_r`: the radius in the inside corner where the head
+///   steps into the shank on that side;
+/// - `h_screw` (with `screw_d`, default 4 mm, unverified): the insert's clamp screw head,
+///   its top `h_screw` above the shank's underside.
+pub const OPTIONAL_PARAMS: [&str; 6] = [
+    "head_h",
+    "head_step",
+    "right_step_r",
+    "left_step_r",
+    "h_screw",
+    "screw_d",
+];
+
+fn optional_features(
+    p: &mut Vec<ModelParam>,
+    cmds: &mut Vec<Value>,
+    ov: &BTreeMap<String, f64>,
+    mirror: bool,
+    hole: Option<(f64, f64, f64)>,
+) {
+    let v = |p: &[ModelParam], n: &str| p.iter().find(|q| q.name == n).map_or(0.0, |q| q.value);
+    let add = |p: &mut Vec<ModelParam>, name: &str, value: f64, comment: &str| {
+        p.push(ModelParam {
+            name: name.into(),
+            value,
+            unit: "mm",
+            comment: comment.into(),
+            measured: true,
+        });
+    };
+    if let (Some(&hh), Some(&hs)) = (ov.get("head_h"), ov.get("head_step")) {
+        add(
+            p,
+            "head_h",
+            hh,
+            "Height of the head's top above the shank's underside, ahead of head_step.",
+        );
+        add(
+            p,
+            "head_step",
+            hs,
+            "From the shank's end forward to where its top steps down to head_h.",
+        );
+        cmds.push(json!({"command":"sketch.create","params":{"plane":"XY","name":"Head top step","offset":"head_h - h1"}}));
+        cmds.push(json!({"command":"sketch.rectangle.two_point","params":{"p0":["-f - 30","-10"],"p1":["f + 30","l1 - head_step"]}}));
+        cmds.push(json!({"command":"sketch.finish","params":{}}));
+        cmds.push(json!({"command":"solid.extrude","params":{"distance":"h - head_h + 1 mm","direction":"positive","operation":"cut","targets":["Holder"],"name":"Head top"}}));
+    }
+    let (b, f, l2, h, h1) = (v(p, "b"), v(p, "f"), v(p, "l2"), v(p, "h"), v(p, "h1"));
+    let (lo, hi) = if mirror { (-f, b - f) } else { (f - b, f) };
+    for (side, x, outside) in [
+        ("right", hi, v(p, "right_max") > hi + 1e-6),
+        ("left", lo, v(p, "left_max") < lo - 1e-6),
+    ] {
+        let name = format!("{side}_step_r");
+        if let Some(&r) = ov.get(&name) {
+            add(p, &name, r, &format!("Radius in the inside corner where the head's {side} side steps into the shank."));
+            if outside {
+                // the inside vertical edge at the shoulder; a pick follows its edge
+                cmds.push(json!({"command":"solid.fillet","params":{"body":"Holder","edges":[[x, l2, h / 2.0 - h1]],"radius":name,"name":format!("{side} shoulder radius")}}));
+            }
+        }
+    }
+    if let (Some(&hs), Some((hx, hy, _))) = (ov.get("h_screw"), hole) {
+        add(
+            p,
+            "h_screw",
+            hs,
+            "Height of the clamp screw's head above the shank's underside.",
+        );
+        // a typical M2.5 clamp screw head, unverified, unless measured
+        let d = if let Some(&d) = ov.get("screw_d") {
+            add(p, "screw_d", d, "Clamp screw head diameter.");
+            json!("screw_d")
+        } else {
+            json!("4 mm")
+        };
+        cmds.push(json!({"command":"solid.cylinder","params":{"diameter":d,"height":"h_screw - h1","base":[fmt_num(hx),fmt_num(hy),"0"],"operation":"new","body_name":"Screw","name":"Clamp screw"}}));
+        cmds.push(
+            json!({"command":"appearance.assign","params":{"bodies":["Screw"],"color":"#8a8f96"}}),
+        );
     }
 }
 
