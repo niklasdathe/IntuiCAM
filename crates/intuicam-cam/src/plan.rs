@@ -1448,12 +1448,13 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         kr.clone(),
         gr.nose_radius,
         format!(
-            "strongest edge (εr {:.0}°); {} passes of ≤ {:.2} mm, {:.2} mm left for \
+            "strongest edge (εr {:.0}°); {}passes of ≤ {:.2} mm, {:.2} mm left for \
              finishing",
             gr.included_angle_deg,
+            // the default keeps the wording recorded programs carry in their comments
             match strategy {
-                RoughingStrategy::Longitudinal => "longitudinal",
-                RoughingStrategy::Transverse => "transverse",
+                RoughingStrategy::Longitudinal => "",
+                RoughingStrategy::Transverse => "transverse ",
             },
             rough_data.depth_of_cut,
             allowance
