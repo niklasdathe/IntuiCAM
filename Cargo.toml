@@ -36,10 +36,10 @@ intuicam-perf = { path = "crates/intuicam-perf" }
 
 # Geometry kernel and exchange: the shared solidcore crates (STEP, tessellation, modelling ops).
 # Not on crates.io yet, so pinned to one commit of the solidcore repository.
-solidcore-step = { git = "https://github.com/tangency-labs/solidcore", rev = "a03e09107ac550b2d37cf98204bc1ece325c2527" }
-solidcore-tess = { git = "https://github.com/tangency-labs/solidcore", rev = "a03e09107ac550b2d37cf98204bc1ece325c2527" }
-solidcore-ops = { git = "https://github.com/tangency-labs/solidcore", rev = "a03e09107ac550b2d37cf98204bc1ece325c2527" }
-solidcore-record = { git = "https://github.com/tangency-labs/solidcore", rev = "a03e09107ac550b2d37cf98204bc1ece325c2527" }
+solidcore-step = { git = "https://github.com/tangency-labs/solidcore", rev = "41c171a3cd8cff8fe011716084b2c2103e546435" }
+solidcore-tess = { git = "https://github.com/tangency-labs/solidcore", rev = "41c171a3cd8cff8fe011716084b2c2103e546435" }
+solidcore-ops = { git = "https://github.com/tangency-labs/solidcore", rev = "41c171a3cd8cff8fe011716084b2c2103e546435" }
+solidcore-record = { git = "https://github.com/tangency-labs/solidcore", rev = "41c171a3cd8cff8fe011716084b2c2103e546435" }
 
 # Shared third-party crates
 clap = { version = "4", features = ["derive"] }
