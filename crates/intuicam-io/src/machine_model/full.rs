@@ -39,7 +39,8 @@ use solidcore_step::write::product::{products, ExportBody, ExportProduct, Header
 use super::{kernel, modulathe_chuck_body, modulathe_chuck_jaw, ModelError};
 use crate::step::{mesh_brep, read_step_breps};
 
-type Matrix4 = [[f64; 4]; 4];
+/// A 4 × 4 matrix in the kernel's row-vector convention (`p' = p·A + t`).
+pub type Matrix4 = [[f64; 4]; 4];
 
 /// Kinematic group of an instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
@@ -122,6 +123,65 @@ impl Manifest {
     pub fn parse(json: &str) -> Result<Manifest, ModelError> {
         serde_json::from_str(json).map_err(|e| ModelError::Step(format!("manifest: {e}")))
     }
+
+    /// The pose the manifest's matrices stand at: the tool-tip reference, 20 mm outside the
+    /// `Toolpost60`'s `-X` face on its centre line in `Z` (module docs).
+    ///
+    /// # Errors
+    ///
+    /// [`ModelError::Kernel`] when the manifest has no `Toolpost60`.
+    pub fn model_pose(&self) -> Result<MachinePose, ModelError> {
+        let tp = self
+            .instances
+            .iter()
+            .find(|m| m.label == "Toolpost60")
+            .ok_or_else(|| ModelError::Kernel {
+                name: "Toolpost60".into(),
+                reason: "not in the manifest".into(),
+            })?;
+        Ok(MachinePose {
+            x: 0.5 * (tp.min[0] + tp.max[0]) - 50.0,
+            z: 0.5 * (tp.min[2] + tp.max[2]),
+            ..MachinePose::default()
+        })
+    }
+}
+
+/// The motion of `group` from the slides at `from` to the slides at `to` (row-vector
+/// matrix, applied after a matrix that places a part at `from`): the carriage moves by the
+/// `Z` difference, the cross slide by the `X` and `Z` differences, the spindle group turns
+/// about the spindle axis (`x = y = 0`) by `to.spindle_angle_rad - from.spindle_angle_rad`,
+/// counter-clockwise seen from `+Z`; the static and tailstock groups stand still. ISO 841
+/// axes. This is the twin's kinematics; `intuicam-io/tests/vismach_twin.rs` checks it
+/// against LinuxCNC's Vismach.
+#[must_use]
+pub fn group_motion(group: Group, from: &MachinePose, to: &MachinePose) -> Matrix4 {
+    let mut m = identity();
+    let (dx, dz) = (to.x - from.x, to.z - from.z);
+    match group {
+        Group::Static | Group::Tailstock => {}
+        Group::CarriageZ => m[3][2] = dz,
+        Group::CrossSlideX => {
+            m[3][0] = dx;
+            m[3][2] = dz;
+        }
+        Group::Spindle => {
+            let (s, c) = (to.spindle_angle_rad - from.spindle_angle_rad).sin_cos();
+            m[0] = [c, s, 0.0, 0.0];
+            m[1] = [-s, c, 0.0, 0.0];
+        }
+    }
+    m
+}
+
+/// `p · m` for a row-vector matrix.
+#[must_use]
+pub fn transform_point(m: &Matrix4, p: [f64; 3]) -> [f64; 3] {
+    let mut o = [0.0; 3];
+    for (j, oj) in o.iter_mut().enumerate() {
+        *oj = p[0] * m[0][j] + p[1] * m[1][j] + p[2] * m[2][j] + m[3][j];
+    }
+    o
 }
 
 /// An instance of a part in the assembly.
@@ -278,20 +338,7 @@ pub fn full_assembly_from(
             reference: Some(m.clone()),
         });
     }
-    // tool-tip reference: 20 mm outside the toolpost's -X face, on its centre line in Z
-    let tp = manifest
-        .instances
-        .iter()
-        .find(|m| m.label == "Toolpost60")
-        .ok_or_else(|| ModelError::Kernel {
-            name: "Toolpost60".into(),
-            reason: "not in the manifest".into(),
-        })?;
-    let model_pose = MachinePose {
-        x: 0.5 * (tp.min[0] + tp.max[0]) - 50.0,
-        z: 0.5 * (tp.min[2] + tp.max[2]),
-        ..MachinePose::default()
-    };
+    let model_pose = manifest.model_pose()?;
     // the native chuck, in the machine frame
     let mut native = vec![("chuck_body".to_string(), modulathe_chuck_body()?)];
     for k in 0..3 {
@@ -339,30 +386,10 @@ impl FullAssembly {
     #[must_use]
     pub fn matrix(&self, i: usize) -> Matrix4 {
         let inst = &self.instances[i];
-        let (dx, dz) = (
-            self.pose.x - self.model_pose.x,
-            self.pose.z - self.model_pose.z,
-        );
-        let mut m = inst.base;
-        match inst.group {
-            Group::Static | Group::Tailstock => {}
-            Group::CarriageZ => m[3][2] += dz,
-            Group::CrossSlideX => {
-                m[3][0] += dx;
-                m[3][2] += dz;
-            }
-            Group::Spindle => {
-                let (s, c) = self.pose.spindle_angle_rad.sin_cos();
-                let r = [
-                    [c, s, 0.0, 0.0],
-                    [-s, c, 0.0, 0.0],
-                    [0.0, 0.0, 1.0, 0.0],
-                    [0.0, 0.0, 0.0, 1.0],
-                ];
-                m = then(&m, &r);
-            }
-        }
-        m
+        then(
+            &inst.base,
+            &group_motion(inst.group, &self.model_pose, &self.pose),
+        )
     }
 
     /// The assembly as STEP (ISO 10303-21, AP242): the product `modulathe-v2` holding one

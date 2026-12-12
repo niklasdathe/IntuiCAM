@@ -23,7 +23,9 @@ pub mod mesh;
 pub mod stl;
 
 pub use aabb::Aabb;
-pub use distance::{mesh_distance_at, mesh_mesh_distance, MeshDistanceResult};
+pub use distance::{
+    mesh_distance_at, mesh_mesh_distance, prepared_distance, MeshDistanceResult, PreparedMesh,
+};
 pub use frame::Frame;
 pub use glam::{DMat3, DMat4, DQuat, DVec2, DVec3};
 pub use lathe::{Zr, ZrPolyline};
