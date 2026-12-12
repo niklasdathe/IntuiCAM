@@ -136,3 +136,30 @@ fn flip_turns_the_automatic_choice_round() {
     assert!((auto - 6.0).abs() < 0.05, "{auto}");
     assert!((flipped - 10.0).abs() < 0.05, "{flipped}");
 }
+
+#[test]
+fn separate_bodies_along_the_axis_are_refused() {
+    // Reference: closed form (#300). Ø10 × 10 and Ø16 × 10, 10 mm apart on one axis:
+    // the model has no surface over z ∈ (10, 20), so no section of one part can be
+    // drawn; a profile bridging the gap adds 10 × 6.5 mm² of half section the model
+    // doesn't have.
+    let body = |z0: f64, z1: f64, r: f64| {
+        let s = [(z0, 0.0), (z1, 0.0), (z1, r), (z0, r)].map(|(z, r)| Zr::new(z, r));
+        revolve(&s, 96, &Frame::from_z(DVec3::ZERO, DVec3::Z, DVec3::X))
+    };
+    let (a, b) = (body(0.0, 10.0, 5.0), body(20.0, 30.0, 8.0));
+    let mut mesh = a.clone();
+    let n = u32::try_from(mesh.positions.len()).unwrap();
+    mesh.positions.extend(b.positions);
+    mesh.triangles
+        .extend(b.triangles.iter().map(|t| t.map(|i| i + n)));
+    let chuck = MachineProfile::generic_fanuc().chuck;
+    let e = analyze(&mesh, &chuck, &AnalysisOptions::default()).expect_err("refused");
+    let msg = e.to_string();
+    assert!(
+        msg.contains("2 separate bodies") && msg.contains("10.000 mm apart"),
+        "{msg}"
+    );
+    // each body alone is a part
+    analyze(&a, &chuck, &AnalysisOptions::default()).unwrap();
+}

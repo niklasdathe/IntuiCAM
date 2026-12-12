@@ -61,10 +61,49 @@ pub enum AnalysisError {
     /// The part does not fit the machine.
     #[error("{0}")]
     DoesNotFit(String),
+    /// The model holds bodies that do not touch, one behind the other along the axis.
+    #[error(
+        "the model has {count} separate bodies along the axis, up to {gap:.3} mm apart: \
+         plan them one at a time"
+    )]
+    Separate {
+        /// How many bodies.
+        count: usize,
+        /// The widest gap between two of them (mm).
+        gap: f64,
+    },
     /// A setting is not a usable value (NaN, infinite, zero or negative where a size
     /// must be positive).
     #[error("{0}")]
     Setting(String),
+}
+
+/// Narrowest stretch of the axis (mm) with no surface that makes two bodies separate:
+/// far above a mesh's rounding, far below any real part's gap.
+const SEPARATE_GAP: f64 = 0.01;
+
+/// The stretches of `z` no triangle of `mesh` spans, wider than `min_gap`: the number of
+/// bodies they separate and the widest, if any.
+fn axial_gaps(mesh: &TriMesh, min_gap: f64) -> Option<(usize, f64)> {
+    let mut spans: Vec<(f64, f64)> = mesh
+        .triangles
+        .iter()
+        .map(|t| {
+            let z = t.map(|i| mesh.positions[i as usize].z);
+            (z[0].min(z[1]).min(z[2]), z[0].max(z[1]).max(z[2]))
+        })
+        .collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut reach = f64::NEG_INFINITY;
+    let (mut count, mut widest) = (1, 0.0_f64);
+    for (lo, hi) in spans {
+        if reach.is_finite() && lo - reach > min_gap {
+            count += 1;
+            widest = widest.max(lo - reach);
+        }
+        reach = reach.max(hi);
+    }
+    (count > 1).then_some((count, widest))
 }
 
 /// Largest part (mm) the analysis takes: 100 m, beyond the largest lathes built, and
@@ -212,6 +251,11 @@ pub fn analyze_with_faces(
     let mut warnings = profile.warnings.clone();
     warnings.extend(exact_warning);
     let local = mesh.to_local(&setup.frame);
+    // bodies one behind the other along the axis leave stretches of z no triangle spans:
+    // a profile would bridge them with surface the model does not have (#300)
+    if let Some((count, gap)) = axial_gaps(&local, SEPARATE_GAP) {
+        return Err(AnalysisError::Separate { count, gap });
+    }
     if let Some(off) = detail::off_profile(&local, &profile) {
         warnings.push(format!(
             "surface between z {:.2} and z {:.2} lies up to {:.2} mm inside the turned outline, \
