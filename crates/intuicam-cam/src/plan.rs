@@ -1938,6 +1938,26 @@ fn plan_setup_with_relief(
     {
         let width = f.z_front - f.z_back;
         let inside = f.side == Side::Inner;
+        // a second setup holds the part from the jaws' face back: an outside groove
+        // there is under or behind the jaws, out of the blade's reach (#303)
+        if !inside && wp.initial_stock.is_some() && f.z_back < wp.remnant_start() - 1e-6 {
+            let rim = f.d_front.max(f.d_back) / 2.0;
+            let slot = MultiPolygon(vec![crate::config::rect(f.z_back, f.z_front, 0.0, rim)]);
+            let left = wp
+                .stock()
+                .intersection(&slot)
+                .difference(&wp.part())
+                .unsigned_area();
+            if left > 0.05 {
+                warnings.push(Finding::incomplete(format!(
+                    "the {width:.2} mm groove at z {:.2} is left uncut: it lies behind \
+                     z {:.2}, under the jaws of this setup ({left:.2} mm² stays in it)",
+                    f.z_front,
+                    wp.remnant_start()
+                )));
+            }
+            continue;
+        }
         // a blade as wide as the groove within the width tolerance makes it in one
         // plunge; it is planned at the measured width so it fits between the walls
         let tol = req.quality.tolerance_at(width);
