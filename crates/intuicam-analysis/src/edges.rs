@@ -56,6 +56,14 @@ pub const MATCH_TOL: f64 = 5e-3;
 /// Below this a length counts as zero (mm).
 const TOL: f64 = 1e-6;
 
+/// How far (mm) an edge may lie from the back face `z = −length` and still be one of
+/// its edges, which parting off makes: the model's accuracy (1 µm, as the planner's
+/// `MODEL_TOL`). A part read from a mesh that was moved off the world axes has its back
+/// face tens of nm off square (66 nm on bench seed 73), so its outer back edge missed a
+/// 1 nm test, was broken, and the finishing pass left the corner the break makes with
+/// the bar behind it (issue #211). No standard: a rule of this crate.
+const BACK_FACE_TOL: f64 = 1e-3;
+
 /// A chamfer the user asks for on one edge of the part.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ChamferRequest {
@@ -306,7 +314,7 @@ impl Chain {
                 Side::Inner
             },
             angle_deg: self.angle(i),
-            parted: (at.z + length).abs() <= 1e-6,
+            parted: (at.z + length).abs() <= BACK_FACE_TOL,
         }
     }
 
@@ -828,6 +836,36 @@ mod tests {
             f.notes
                 .iter()
                 .any(|n| n.starts_with("chamfer 0.5 × 45°") && n.contains("not machined")),
+            "{:?}",
+            f.notes
+        );
+    }
+
+    // Reference: none outside; regression test for issue #211 with the profile read from
+    // bench seed 73 moved off the world axes (Ø51 × 118.3): its back face runs from
+    // z −118.29999909 at the outside to −118.30006545 on the axis, 66 nm off square. Its
+    // outer back edge is still an edge parting off makes, so it is left, as on the part
+    // analysed where it was built; only the front edge is broken.
+    #[test]
+    fn a_back_face_nanometres_off_square_is_still_parted() {
+        let length = 118.300_065_454_674_58;
+        let p = TurnProfile {
+            outer: vec![
+                z(-2.447_865_627_530_632e-6, 0.0),
+                z(-8.437_351_618_928_446e-6, 25.500_076),
+                z(-118.299_999_090_680_07, 25.500_077),
+                z(-length, 0.0),
+            ],
+            length,
+            max_radius: 25.500_077,
+            ..TurnProfile::default()
+        };
+        let f = finish_edges(&p, &EdgeFinish::default());
+        assert_eq!(f.changes.len(), 1, "{:?}", f.changes);
+        assert!(f.changes[0].corner.z > -1e-3);
+        assert_eq!(f.profile.outer[f.profile.outer.len() - 2], p.outer[2]);
+        assert!(
+            f.notes.iter().any(|n| n.contains("parted off")),
             "{:?}",
             f.notes
         );
