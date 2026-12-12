@@ -543,3 +543,22 @@ fn stock_diameter_that_is_not_a_size_is_refused() {
         assert!(stderr.contains("stock"), "{bad}: {stderr}");
     }
 }
+
+#[test]
+fn roughness_that_is_not_a_roughness_is_refused() {
+    // Reference: ISO 21920-2, Ra is a positive quantity (regression for #296: `nan`
+    // and `0` were accepted and `-1` read as an unknown flag).
+    let step = root().join("assets/models/collar_shaft.step");
+    for bad in ["nan", "0", "-1", "inf"] {
+        let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+            .args(["plan", step.to_str().unwrap(), "--ra", bad])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success(), "{bad} accepted");
+        assert!(
+            stderr.contains("--ra:") && stderr.contains("positive roughness"),
+            "{bad}: {stderr}"
+        );
+    }
+}
