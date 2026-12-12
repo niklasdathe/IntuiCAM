@@ -170,6 +170,56 @@ impl MachineTrace {
             .map(|w| w[1].sample.saturating_sub(w[0].sample).saturating_sub(1))
             .sum()
     }
+
+    /// Servo periods by which the trajectory planner's labels of a sample
+    /// (`motion.current-vel`, `motion.program-line`, `motion.motion-type`) lead its
+    /// position (`joint.N.pos-fb`): LinuxCNC interpolates the planner's points to the
+    /// joints (cubic interpolation) and the joints feed back a period later, so the
+    /// position reaches where the planner was a few periods afterwards (3 on the sim's
+    /// configs at 1 kHz). Found as the shift that best matches the planner's speed to
+    /// the speed of the positions (least squares, 0 to 10 periods; 0 when the trace has
+    /// no speed). Without it the last periods of a move are labelled with the next move:
+    /// the end of a plunge as the rapid that retracts (issue #286).
+    #[must_use]
+    pub fn label_lead(&self) -> usize {
+        let s = &self.samples;
+        if s.len() < 20 || s.iter().all(|q| q.vel_mm_s == 0.0) {
+            return 0;
+        }
+        let speed: Vec<f64> = s
+            .windows(2)
+            .map(|w| {
+                let dt = w[1].t_s - w[0].t_s;
+                if dt > 0.0 {
+                    (w[1].x_mm - w[0].x_mm).hypot(w[1].z_mm - w[0].z_mm) / dt
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let cost = |k: usize| -> f64 {
+            // speed[i - 1] is the speed into sample i
+            (11..s.len())
+                .map(|i| (s[i - k].vel_mm_s.abs() - speed[i - 1]).powi(2))
+                .sum()
+        };
+        (0..=10)
+            .min_by(|&a, &b| cost(a).total_cmp(&cost(b)))
+            .unwrap_or(0)
+    }
+
+    /// The trace with each sample's program line and motion type taken from `lead`
+    /// periods earlier ([`MachineTrace::label_lead`]), so that they name the move the
+    /// position belongs to. The first `lead` samples keep their own.
+    #[must_use]
+    pub fn with_labels_aligned(&self, lead: usize) -> MachineTrace {
+        let mut out = self.clone();
+        for i in lead..out.samples.len() {
+            out.samples[i].line = self.samples[i - lead].line;
+            out.samples[i].motion_type = self.samples[i - lead].motion_type;
+        }
+        out
+    }
 }
 
 /// Binds LinuxCNC machine coordinates to the machine twin's frame.
@@ -400,6 +450,55 @@ mod tests {
     // recorded trace `tests/reference/linuxcnc/01_facing_and_od_turn_g64p0.001.trace.csv.gz`
     // (sim commit e7f80b1). Regression test of the reader.
     const HEAD: &str = "sample,t_s,x_mm,z_mm,spindle_revs,spindle_deg,spindle_rpm,vel_mm_s,tool,line,motion_type,in_position\n";
+
+    // Reference: closed form. A move along Z whose planner speed ramps 0 → 5 → 0 mm/s
+    // (1 mm/s per period) and whose position follows the planner `k` periods late: the
+    // shift that matches the speeds is `k`, and after alignment the sample where the
+    // position stops carries the move's own line.
+    #[test]
+    fn label_lead_finds_a_known_lag() {
+        for k in [0usize, 1, 3, 5] {
+            let n = 60;
+            #[allow(clippy::cast_precision_loss)]
+            let v: Vec<f64> = (0..n)
+                .map(|i| {
+                    let i = i as f64;
+                    if !(10.0..=20.0).contains(&i) {
+                        0.0
+                    } else {
+                        5.0 - (i - 15.0).abs()
+                    }
+                })
+                .collect();
+            // planner position: integral of v; joints k periods late
+            let mut p = vec![0.0; n];
+            for i in 1..n {
+                p[i] = p[i - 1] + v[i] * 0.001;
+            }
+            #[allow(clippy::cast_precision_loss)]
+            let samples: Vec<TraceSample> = (0..n)
+                .map(|i| TraceSample {
+                    sample: i as u64,
+                    t_s: i as f64 * 0.001,
+                    x_mm: 0.0,
+                    z_mm: if i >= k { p[i - k] } else { 0.0 },
+                    spindle_revs: 0.0,
+                    spindle_rpm: 0.0,
+                    vel_mm_s: v[i],
+                    tool: 1,
+                    line: if i <= 20 { 7 } else { 8 },
+                    motion_type: if i <= 20 { 2 } else { 1 },
+                    in_position: false,
+                })
+                .collect();
+            let t = MachineTrace { samples };
+            assert_eq!(t.label_lead(), k);
+            let a = t.with_labels_aligned(k);
+            assert_eq!(a.samples[20 + k].line, 7);
+            assert_eq!(a.samples[20 + k].motion_type, 2);
+            assert_eq!(a.samples[21 + k].line, 8);
+        }
+    }
 
     #[test]
     fn reads_rows_by_header_name() {

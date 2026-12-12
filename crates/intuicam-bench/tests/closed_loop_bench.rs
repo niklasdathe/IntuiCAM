@@ -202,9 +202,30 @@ fn bench_parts_cut_in_linuxcnc_match_the_readback_face_by_face() {
             .partial_parting
             .as_ref()
             .map(|w| (w.cut_z, w.web_diameter / 2.0));
+        // The bound P + s holds normal to the cut surfaces; a station measures along the
+        // nominal normal, which crosses a cut surface tilted by θ (a thread flank, a plunge
+        // side) over (P + s)/cos θ (closed form: a band of normal width w met at θ). tan θ
+        // is the slope of the readback's deviation along the face (neighbour stations),
+        // so the station's bound is tol·√(1 + slope²) (issue #311).
+        let slope = |k: usize| -> f64 {
+            let st = &dr.stations;
+            let d = |i: usize| st[i].deviation_mm;
+            let mut m = 0.0f64;
+            for j in [k.wrapping_sub(1), k + 1] {
+                if j < st.len() && st[j].face_index == st[k].face_index {
+                    if let (Some(x), Some(y)) = (d(j), d(k)) {
+                        let ds = st[j].at.distance(st[k].at);
+                        if ds > 0.0 {
+                            m = m.max((x - y).abs() / ds);
+                        }
+                    }
+                }
+            }
+            m
+        };
         let mut worst = 0.0f64;
         let mut compared = 0usize;
-        for (a, b) in dt.stations.iter().zip(&dr.stations) {
+        for (k, (a, b)) in dt.stations.iter().zip(&dr.stations).enumerate() {
             assert_eq!((a.face_index, a.at), (b.face_index, b.at));
             let f = dt.face(a.face_index).unwrap();
             let end = a.at.distance(f.from).min(a.at.distance(f.to));
@@ -218,6 +239,7 @@ fn bench_parts_cut_in_linuxcnc_match_the_readback_face_by_face() {
                 (Some(x), Some(y)) => {
                     compared += 1;
                     worst = worst.max((x - y).abs());
+                    let tol = tol * slope(k).hypot(1.0);
                     if (x - y).abs() > tol {
                         fail(format!(
                             "face {} at ({:.3}, {:.3}): trace {x:.5} vs readback {y:.5} mm",

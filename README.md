@@ -102,6 +102,7 @@ Try the hosted web preview directly in your browser at **[niklasdathe.github.io/
 ```bash
 cargo run --release -p intuicam-app                                          # desktop app
 cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step -o part.nc
+cargo run --release -p intuicam-cli -- verify part.step --lathe-sim ../linuxcnc-lathe-sim --linuxcnc ../linuxcnc  # run it on the ModuLathe in LinuxCNC, one verdict
 cd crates/intuicam-app && trunk serve --release                               # web app
 ```
 
