@@ -14,6 +14,10 @@
 //! `group_motion` (pose → group transform), and must agree within 0.01 mm
 //! (`docs/plans/closed-loop-verification.md`, C1 gate).
 //!
+//! For the spindle group the gate adds Vismach's own single-precision angle resolution
+//! (`vismach_angle_resolution_mm`): a live run reaches over 1,000 revolutions, where `f32`
+//! keeps the angle to about 0.06° (one unit in the last place of 8,500 rad).
+//!
 //! `INTUICAM_VISMACH_POSES` points the test at another recording, e.g. one made live in CI
 //! from a fresh LinuxCNC run.
 
@@ -41,6 +45,17 @@ fn group(name: &str) -> Group {
 fn vec3(v: &Value) -> [f64; 3] {
     let a = v.as_array().expect("array");
     [0, 1, 2].map(|i| a[i].as_f64().expect("number"))
+}
+
+/// Vismach's own resolution of the spindle angle at a marker of radius `r`: `glRotatef`
+/// takes the angle as a single-precision float and Mesa turns it into a rotation in single
+/// precision, so after many revolutions the angle is only known to about one unit in the
+/// last place of `θ` (radians) in `f32`, which is allowed; this is the reference's
+/// limit, not the twin's (whose angle is `f64`).
+fn vismach_angle_resolution_mm(r: f64, theta_rad: f64) -> f64 {
+    let t = theta_rad.abs().max(1.0);
+    let ulp = 2f64.powi(t.log2().floor() as i32 - 23);
+    ulp * r
 }
 
 fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -123,8 +138,14 @@ fn check(recording: &str) {
             let d = dist(placed, vis);
             let w = worst.entry(g.name()).or_default();
             *w = w.max(d);
+            let tol = if *g == Group::Spindle {
+                TOLERANCE_MM
+                    + vismach_angle_resolution_mm(p[0].hypot(p[1]), twin_pose.spindle_angle_rad)
+            } else {
+                TOLERANCE_MM
+            };
             assert!(
-                d <= TOLERANCE_MM,
+                d <= tol,
                 "{name} ({}): twin {placed:?} vs Vismach {vis:?}, {d:.5} mm, at x {} z {} revs {}",
                 g.name(),
                 pose["x_pos"],
