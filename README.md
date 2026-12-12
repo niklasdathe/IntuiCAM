@@ -37,9 +37,13 @@ Windows, macOS, Linux and in the browser (WebAssembly).
 All screenshots use the default machine, the ModuLathe v2 (its Ø125 three-jaw chuck,
 1-position toolpost), with the Paulimot 12 mm set plus MK2/ER drills.
 
-**The machine as a native B-rep.** The complete ModuLathe v2, all 75 parts of the MIT
-FreeCAD model plus the chuck, read and placed by IntuiCAM without a C++ kernel
-(`intuicam machine-model --full`); every part is within 1 % of Open CASCADE.
+**The machine as a native B-rep.** The complete ModuLathe v2, every part of the MIT
+FreeCAD assembly, the 32 parts it leaves out (X stepper, display and electronics, head-to-bed
+rods, spindle belt, tailstock quill, live centre and handwheel) and the chuck, read and
+placed by IntuiCAM without a C++ kernel (`intuicam machine-model --full`); every upstream
+part is within 1 % of Open CASCADE. Drawn from the 109 meshes of that export, as kept in
+linuxcnc-lathe-sim, with the slides in the start pose
+(`scripts/assembly_render/`).
 
 ![The ModuLathe v2 assembly as a native B-rep in the start pose](docs/images/modulathe-v2-assembly.png)
 
@@ -52,8 +56,8 @@ run-out note, and every sharp edge is broken to ISO 13715.
 **Seven operations, planned automatically, each one editable.** Select an operation to
 see its passes in the lathe half-plane with the insert, its holder and the ModuLathe's
 stepped jaw, and change its tool, vc, fn or ap in the Edit panel; every edit re-plans,
-re-simulates and reads the program back. The simulation checks every cut: gouge
-6.4·10⁻⁷ mm² (rounding), 0.067 mm² of material left.
+re-simulates and reads the program back. The simulation checks every cut: no gouge, 0.067 mm² of
+material left.
 
 ![Toolpaths: rough turning with the Edit panel](docs/images/toolpath-edit.png)
 
@@ -78,19 +82,20 @@ z −60 to be sawn off by hand.
 ![Toolpaths: partial parting off with the Paulimot set](docs/images/partial-parting.png)
 
 **G-code that has been read back.** The LinuxCNC program for the ModuLathe is parsed by an
-independent reader and simulated again: 135 motions, no problems. The cycle time is 453 s,
-including the stops for the five manual tool changes.
+independent reader and simulated again: 168 motions, no problems. The cycle time is 589 s,
+including the seven stops for manual tool changes.
 
 ![G-code view: read back and simulated, no problems](docs/images/gcode-verified.png)
 
 **A test bench of generated parts.** `intuicam-bench` plans random parts, posts them for
 Fanuc and LinuxCNC, reads the programs back and draws the chuck, the holders and the
-deepest collision. Here on the ModuLathe chuck: left a part that passes; right a known
-failure, where the parting holder T7 runs 0.74 mm into the material
-(`cargo run --release -p intuicam-bench -- render --seed 0 --profile paulimot-ci --machine modulathe-v2 --out case.svg`;
+deepest collision. Here on the ModuLathe chuck: left seed 5, a part that passes; right
+seed 16, a known failure of the corpus, where the set's drills and boring bar cannot finish
+the Ø10 blind hole and more material is left than the nose radius explains
+(`cargo run --release -p intuicam-bench -- render --seed 16 --profile paulimot-ci --machine modulathe-v2 --out case.svg`;
 the corpus itself stays on the generic Fanuc lathe).
 
-![Bench renders: a passing part and a holder collision](docs/images/bench-renders.png)
+![Bench renders: a passing part and a part with material left](docs/images/bench-renders.png)
 
 The same programs run on a virtual LinuxCNC lathe (AXIS and Vismach) in
 [linuxcnc-lathe-sim](https://github.com/niklasdathe/linuxcnc-lathe-sim).
