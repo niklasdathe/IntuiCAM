@@ -180,7 +180,6 @@ pub struct VerifyOptions {
     pub deviation: DeviationOptions,
 }
 
-
 /// The whole result.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct VerifyReport {

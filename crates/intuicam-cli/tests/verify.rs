@@ -411,3 +411,26 @@ fn rapid_into_the_bar_is_refused_live() {
         .expect("the rapid into the bar");
     assert_eq!(hit["line"], line);
 }
+
+// Reference: LinuxCNC's recorded run of the R2 fillet head (the C4 fillet gate holds on it:
+// every face's core within the post's deviation + P + s, the fillet solid within its
+// closed-form volume) and the plan's readback, which finds no collision. The run check
+// must agree: no critical finding, the parting blade's retract from its own groove
+// included (issue #286: the trace's labels lead its positions by 3 servo periods).
+#[test]
+fn fillet_head_recorded_run_is_not_refused() {
+    let part = root().join("tests/reference/step/fillet_head_occt.step");
+    let trace = corpus().join("c4_fillet_head.csv.gz");
+    let (_, r) = verify(
+        "c4_fillet_head",
+        &part,
+        &["--trace", trace.to_str().unwrap()],
+    );
+    assert!(critical(&r).is_empty(), "{:#?}", critical(&r));
+    let want = if sim().is_some() {
+        "proven_with_findings"
+    } else {
+        "not_verified"
+    };
+    assert_eq!(r["verdict"], want);
+}
