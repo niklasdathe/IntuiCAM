@@ -26,7 +26,7 @@ use crate::bore::{bore_sections, drill_point_height, drill_reach_z};
 use crate::config::ConfigSpace;
 use crate::finding::Finding;
 use crate::ops::{self, CLEARANCE};
-use crate::overrides::{self, PlanOverrides};
+use crate::overrides::{self, PlanOverrides, RoughingStrategy};
 use crate::path::{Spindle, Toolpath};
 use crate::shape::{blade_outline, tool_outline, turning_outline};
 use crate::simulate::{verify_with, Cut, Verification};
@@ -183,6 +183,10 @@ pub struct Operation {
     /// cutting data.
     #[serde(default)]
     pub edited: bool,
+    /// For the main external roughing: the direction its passes run in (STEP-NC writes
+    /// it as the strategy's feed direction). `None` for every other operation.
+    #[serde(default)]
+    pub roughing: Option<crate::overrides::RoughingStrategy>,
 }
 
 /// The result of planning.
@@ -882,6 +886,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             time_s,
             thread: None,
             edited: false,
+            roughing: None,
         })
     };
     let mut push = |kind: OperationKind,
@@ -1414,7 +1419,12 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         &rough.tool.holder_parts(),
         gr.nose_radius,
     );
-    let mut roughing = ops::rough_turn(
+    let strategy = ov.roughing.unwrap_or_default();
+    let rough_passes = match strategy {
+        RoughingStrategy::Longitudinal => ops::rough_turn,
+        RoughingStrategy::Transverse => ops::rough_face,
+    };
+    let mut roughing = rough_passes(
         &cs_r,
         wp.stock_radius,
         0.0,
@@ -1444,8 +1454,16 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         kr.clone(),
         gr.nose_radius,
         format!(
-            "strongest edge (εr {:.0}°); passes of ≤ {:.2} mm, {:.2} mm left for finishing",
-            gr.included_angle_deg, rough_data.depth_of_cut, allowance
+            "strongest edge (εr {:.0}°); {}passes of ≤ {:.2} mm, {:.2} mm left for \
+             finishing",
+            gr.included_angle_deg,
+            // the default keeps the wording recorded programs carry in their comments
+            match strategy {
+                RoughingStrategy::Longitudinal => "",
+                RoughingStrategy::Transverse => "transverse ",
+            },
+            rough_data.depth_of_cut,
+            allowance
         ),
     );
 
@@ -2271,13 +2289,26 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             warnings.push(Finding::info(format!("{} left out by override", k.label())));
         }
     }
+    let strategy_edited = strategy != RoughingStrategy::default();
+    // the main external roughing (rest roughing with the finishing tool comes after it)
+    if let Some(op) = operations
+        .iter_mut()
+        .find(|o| o.kind == OperationKind::RoughTurning && !o.internal)
+    {
+        op.roughing = Some(strategy);
+        if strategy_edited && ov.for_kind(op.kind).is_none_or(|o| !o.enabled) {
+            op.edited = true;
+            op.reason.push_str(" (edited)");
+        }
+    }
     for op in &mut operations {
         let Some(o) = ov.for_kind(op.kind).filter(|o| o.enabled) else {
             continue;
         };
         let tool_taken = o.tool_id.as_deref() == Some(op.tool_id.as_str());
         let allowance_taken = allowance_edited && op.kind == OperationKind::RoughTurning;
-        if o.changes_data() || tool_taken || allowance_taken {
+        let strategy_taken = strategy_edited && op.roughing.is_some();
+        if o.changes_data() || tool_taken || allowance_taken || strategy_taken {
             op.edited = true;
             op.reason.push_str(" (edited)");
         }
