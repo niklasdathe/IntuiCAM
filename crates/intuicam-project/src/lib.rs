@@ -134,6 +134,9 @@ pub enum JobError {
     /// back, found what the findings say.
     #[error("the program is not released, the simulation found: {}", list(.0))]
     NotReleased(Vec<Finding>),
+    /// The part has no such setup (a second one is planned only when the part needs it).
+    #[error("the part has no setup {0}")]
+    NoSetup(u8),
 }
 
 /// Whether `plan` may be posted: not when it has a critical finding, unless
@@ -189,6 +192,59 @@ pub fn post_checked(
     let program = tracing::info_span!("post")
         .in_scope(|| post_with_notes(&flagged, machine, dialect, opts, notes));
     Ok((program, readback))
+}
+
+/// Posts setup `number` (1 = `G54`, 2 = `G55`) of `multi` with [`post_checked`], or
+/// `None` when it has no such setup. Setup 1 keeps the program number and name of
+/// [`Settings::post`]; setup 2 takes the next number and the name with `_OP2`, and is
+/// checked against the chuck of the datum transfer (the bored soft jaws). Each setup
+/// names its own work offset (ISO 6983-1 `G54` / `G55`).
+///
+/// # Errors
+///
+/// Those of [`post_checked`] for that setup.
+pub fn post_setup(
+    multi: &MultiSetupPlan,
+    number: u8,
+    settings: &Settings,
+    notes: &[String],
+) -> Option<Result<(Program, CheckReport), JobError>> {
+    let (setup, machine, opts) = match number {
+        1 => (
+            &multi.op1,
+            settings.machine.clone(),
+            PostOptions {
+                work_offset: Some(multi.op1.work_offset),
+                ..settings.post.clone()
+            },
+        ),
+        2 => {
+            let op2 = multi.op2.as_ref()?;
+            let mut machine = settings.machine.clone();
+            if let Some(dt) = &multi.datum_transfer {
+                machine.chuck = dt.op2_chuck.clone();
+            }
+            (
+                op2,
+                machine,
+                PostOptions {
+                    program_number: settings.post.program_number + 1,
+                    program_name: format!("{}_OP2", settings.post.program_name),
+                    work_offset: Some(op2.work_offset),
+                    ..settings.post.clone()
+                },
+            )
+        }
+        _ => return None,
+    };
+    Some(post_checked(
+        &setup.plan,
+        &machine,
+        settings.dialect(),
+        &opts,
+        notes,
+        settings.release_unverified,
+    ))
 }
 
 /// Reads `program` back with the independent reader and simulates what it read
@@ -307,6 +363,8 @@ type SetupsKey = (
     intuicam_tooling::workholding::StockForm,
 );
 type PostKey = (Dialect, PostOptions, MachineProfile, bool);
+/// Each setup's posted program, setup 1 first.
+type SetupPrograms = Vec<Result<Posted, JobError>>;
 
 /// A posted program and what reading it back found.
 #[derive(Debug, Clone)]
@@ -339,6 +397,7 @@ pub struct Job {
     plan: Option<Cached<PlanKey, Plan>>,
     setups: Option<Cached<SetupsKey, MultiSetupPlan>>,
     program: Option<Cached<PostKey, Posted>>,
+    setup_programs: Option<Cached<(SetupsKey, PostKey), SetupPrograms>>,
     runs: Runs,
 }
 
@@ -360,6 +419,7 @@ impl Job {
         self.analysis = None;
         self.plan = None;
         self.setups = None;
+        self.setup_programs = None;
         self.program = None;
     }
 
@@ -432,6 +492,7 @@ impl Job {
             self.analysis = Some(Cached { key, value });
             self.plan = None;
             self.setups = None;
+            self.setup_programs = None;
         }
         self.analysis
             .as_ref()
@@ -576,10 +637,14 @@ impl Job {
             ..options
         };
         let fits = resolve_fits(&s.fits, a);
-        plan_multi_setup_with(
+        // both setups are planned for the profile with its edges finished, as
+        // `Job::plan` is (issue #262)
+        let finished = finish_edges(&a.profile, &s.edges);
+        let features = recognize_features(&finished.profile);
+        let mut multi = plan_multi_setup_with(
             &PlanRequest {
-                profile: &a.profile,
-                features: &a.features,
+                profile: &finished.profile,
+                features: &features,
                 stock: &a.stock,
                 material: &s.material,
                 machine: &s.machine,
@@ -592,7 +657,19 @@ impl Job {
             &s.overrides,
             &s.op2_overrides,
         )
-        .map_err(JobError::from)
+        .map_err(JobError::from)?;
+        let mut edge_findings: Vec<Finding> = edge_summary(&finished, &s.edges)
+            .map(Finding::info)
+            .into_iter()
+            .collect();
+        edge_findings.extend(finished.notes.iter().map(|n| Finding::quality(n.clone())));
+        multi
+            .op1
+            .plan
+            .warnings
+            .extend(edge_findings.iter().cloned());
+        multi.warnings.extend(edge_findings);
+        Ok(multi)
     }
 
     /// [`Job::multi_setup_plan`] with the default options (a second setup when the
@@ -605,8 +682,23 @@ impl Job {
     /// Those of [`Job::multi_setup_plan`].
     pub fn setups(&mut self) -> Result<&MultiSetupPlan, JobError> {
         self.analysis()?;
+        let key = self.setups_key();
+        if self.setups.as_ref().is_none_or(|c| c.key != key) {
+            let value = self.multi_setup_plan(MultiSetupOptions::default());
+            self.setups = Some(Cached { key, value });
+            self.setup_programs = None;
+        }
+        self.setups
+            .as_ref()
+            .expect("set above")
+            .value
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    fn setups_key(&self) -> SetupsKey {
         let s = &self.settings;
-        let key = (
+        (
             (
                 s.material.clone(),
                 s.machine.clone(),
@@ -620,15 +712,84 @@ impl Job {
             ),
             s.op2_overrides.clone(),
             s.analysis.stock.form,
-        );
-        if self.setups.as_ref().is_none_or(|c| c.key != key) {
-            let value = self.multi_setup_plan(MultiSetupOptions::default());
-            self.setups = Some(Cached { key, value });
+        )
+    }
+
+    fn post_key(&self) -> PostKey {
+        (
+            self.settings.dialect(),
+            self.settings.post.clone(),
+            self.settings.machine.clone(),
+            self.settings.release_unverified,
+        )
+    }
+
+    /// Whether the part is made in two setups ([`Job::setups`] has a second one): then
+    /// the programs to run are [`Job::setup_program`] 1 and 2, and [`Job::plan`] /
+    /// [`Job::program`] are the part made in one setup only.
+    #[must_use]
+    pub fn has_second_setup(&mut self) -> bool {
+        self.setups().is_ok_and(|m| m.op2.is_some())
+    }
+
+    /// The program of setup `number` (1 = `G54`, 2 = `G55`) of [`Job::setups`], posted
+    /// as [`post_setup`] posts it (the CLI's `--multi-setup` does the same) and
+    /// re-posted if the setups or the post settings changed. Each program is read back
+    /// and simulated ([`post_checked`]) and released on its own.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Job::setups`], [`JobError::NoSetup`] for a setup that is not
+    /// planned, and [`JobError::NotReleased`] as for [`Job::program`].
+    pub fn setup_program(&mut self, number: u8) -> Result<&Program, JobError> {
+        self.setup_posted(number).map(|p| &p.program)
+    }
+
+    /// What reading [`Job::setup_program`] back and simulating it found.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Job::setup_program`].
+    pub fn setup_readback(&mut self, number: u8) -> Result<&CheckReport, JobError> {
+        self.setup_posted(number).map(|p| &p.readback)
+    }
+
+    fn setup_posted(&mut self, number: u8) -> Result<&Posted, JobError> {
+        self.setups()?;
+        let key = (self.setups_key(), self.post_key());
+        if self.setup_programs.as_ref().is_none_or(|c| c.key != key) {
+            let multi = self
+                .setups
+                .as_ref()
+                .and_then(|c| c.value.as_ref().ok())
+                .expect("planned above");
+            let notes = self
+                .analysis
+                .as_ref()
+                .and_then(|c| c.value.as_ref().ok())
+                .map(|a| a.warnings.clone())
+                .unwrap_or_default();
+            let value = [1, 2]
+                .into_iter()
+                .filter_map(|n| {
+                    post_setup(multi, n, &self.settings, &notes)
+                        .map(|r| r.map(|(program, readback)| Posted { program, readback }))
+                })
+                .collect::<Vec<_>>();
+            self.runs.post += u32::try_from(value.len()).unwrap_or(0);
+            self.setup_programs = Some(Cached {
+                key,
+                value: Ok(value),
+            });
         }
-        self.setups
+        self.setup_programs
             .as_ref()
             .expect("set above")
             .value
+            .as_ref()
+            .expect("posted above")
+            .get(usize::from(number).wrapping_sub(1))
+            .ok_or(JobError::NoSetup(number))?
             .as_ref()
             .map_err(Clone::clone)
     }
@@ -715,12 +876,7 @@ impl Job {
 
     fn posted(&mut self) -> Result<&Posted, JobError> {
         self.plan()?;
-        let key = (
-            self.settings.dialect(),
-            self.settings.post.clone(),
-            self.settings.machine.clone(),
-            self.settings.release_unverified,
-        );
+        let key = self.post_key();
         if self.program.as_ref().is_none_or(|c| c.key != key) {
             let p = self
                 .plan
