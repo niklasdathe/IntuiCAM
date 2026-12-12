@@ -773,7 +773,8 @@ impl RunCheck {
 }
 
 /// [`machine_collisions`] (when a scene is given), [`stock_collisions`] and
-/// [`trace_findings`] on one run.
+/// [`trace_findings`] on one run, its program lines and motion types first aligned with
+/// the positions ([`MachineTrace::with_labels_aligned`]).
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn check_run(
@@ -787,6 +788,9 @@ pub fn check_run(
     travel: &Travel,
     opts: &RunCheckOptions,
 ) -> RunCheck {
+    // the labels name the move the position belongs to (issue #286)
+    let aligned = trace.with_labels_aligned(trace.label_lead());
+    let trace = &aligned;
     let mut out = RunCheck::default();
     if let Some(scene) = scene {
         let (f, stats) = machine_collisions(scene, kin, trace, opts);
