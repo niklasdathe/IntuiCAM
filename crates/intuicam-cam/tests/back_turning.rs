@@ -100,10 +100,10 @@ fn left_within(p: &Plan, z0: f64, z1: f64, r0: f64, r1: f64) -> f64 {
 // the collar's back face are cut to the corner: what a nose radius leaves in a square
 // inside corner is r²(1 − π/4) (quarter square less inscribed quarter circle), 0.0343
 // mm² for CCMT060204 (rε 0.4, ISO 1832:2017 code 04 = 0.4 mm). The step is 20 mm long
-// here: the holder trails 16.6 mm behind the insert (measured, SCLCL1212-06) and the
-// bar left for the chuck stands 3.5 mm behind the part (parting blade 3 mm + 0.5 mm),
-// so the insert reaches z' = L − 12.7 from the collar face; a 15 mm step is reached only
-// partly (see `short_step_is_reported_not_hidden`).
+// here: the holder trails 15.55 mm behind the nose centre (caliper-measured,
+// SCLCL1212-06, #277) and the bar left for the chuck stands 3.5 mm behind the part
+// (the generic library's 3 mm parting blade + 0.5 mm), so a 15 mm step is reached only partly (see
+// `short_step_is_reported_not_hidden`).
 #[test]
 fn back_turning_squares_the_collar_back_face_to_the_nose_corner() {
     let lib = library_with_left_hand();
@@ -232,9 +232,9 @@ fn without_a_left_hand_tool_the_leftover_is_reported() {
 
 // Reference: closed form for what must be finished, none outside for what is left. On
 // the multi-setup test's 15 mm step the bar left for the chuck starts at z = -53.5 (L 50
-// + blade 3 + 0.5) and the holder trails 16.6 mm behind the nose (measured,
-// SCLCL1212-06), so with the nose on the collar's back face (z = -35) the holder ends at
-// -51.6, clear of the bar: the face, from the collar's rim down to the nose corner, is
+// + blade 3 + 0.5) and the holder trails 15.55 mm behind the nose (caliper-measured,
+// SCLCL1212-06, #277), so with the nose on the collar's back face (z = -35) the holder
+// ends at -50.55, clear of the bar: the face, from the collar's rim down to the nose corner, is
 // reachable and must be finished (#199: the contour used to be dropped whole because its
 // far end was blocked). Further back the holder meets the bar, so a strip of the floor
 // stays; its size is a regression value, and the plan must say it is left. Here the
@@ -268,7 +268,8 @@ fn short_step_without_room_finishes_what_it_reaches() {
         face < 1e-3,
         "the collar's back face is reachable: {face:.4} mm² left"
     );
-    // regression: 0.30 mm² of floor at z -37.4 … -40.75 (4.37 before #199)
+    // regression: 0.12 mm² of floor with the caliper-measured holder (0.30 with the
+    // photo's body, 4.37 before #199)
     assert!(
         a > 0.1 && a < 0.5,
         "the unreachable strip of floor is left: {a:.2}"
