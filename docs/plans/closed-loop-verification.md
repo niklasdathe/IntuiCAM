@@ -183,7 +183,9 @@ come with C3.
   IntuiCAM's side and from the STLs on Vismach's: 20 grid poses and 25 rows of a recorded
   trace, worst **2.0 µm** (spindle group, from Vismach's single-precision angle at about 200
   revolutions), all others below 0.03 µm; gate 10 µm (`tests/vismach_twin.rs`). The LinuxCNC CI
-  job repeats it on a live trace of a posted program. Side-by-side renders:
+  job repeats it on a live trace of a posted program, which reaches 1,355 revolutions: there
+  Vismach's `f32` angle is off by 13 µm at the key's corner, so the spindle markers get one
+  unit in the last place of the `f32` angle at their radius on top of the 10 µm. Side-by-side renders:
   three.js twin against Vismach at three poses.
 - **Contact gate.** The sim's STLs placed by the twin at every 5 mm point of the ini's soft
   limits (and the spindle in 15° steps): mesh distance (`intuicam-geom::prepared_distance`,
