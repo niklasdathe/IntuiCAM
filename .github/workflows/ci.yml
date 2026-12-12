@@ -117,7 +117,7 @@ jobs:
           # the virtual LinuxCNC machines and the run_sim.py / read_ini.py harness live in
           # their own repo; bump this commit to pick up sim changes
           git init lathe-sim && cd lathe-sim
-          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 347b99be2bb8dd7f916244509cc382e80da12b53
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 592c1de71a676c630029084fb90735ce4f5d90ef
           git checkout FETCH_HEAD
       - name: Posted programs and machine limits match LinuxCNC
         run: |
