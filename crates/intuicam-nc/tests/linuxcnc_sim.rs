@@ -1701,7 +1701,9 @@ fn modulathe_scene(sim: &Path) -> intuicam_nc::MachineScene {
         .unwrap(),
     )
     .unwrap();
-    let designed: Vec<(String, String)> = ["contacts", "flush"]
+    // designed contacts, flush pairs and the known faults with an open issue (contacts.json;
+    // the C1 gate reports the known faults on every run)
+    let designed: Vec<(String, String)> = ["contacts", "flush", "known_faults"]
         .iter()
         .flat_map(|k| decl[*k].as_array().unwrap().iter())
         .map(|c| {
