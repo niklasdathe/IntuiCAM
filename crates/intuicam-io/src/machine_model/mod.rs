@@ -267,6 +267,13 @@ pub fn modulathe_chuck_jaw(name: &str, grip_radius: f64, angle: f64) -> Result<B
 /// material. Only the section `x = 0` was measured: **unverified** elsewhere.
 const HEAD_BORE_RADIUS: f64 = 26.0;
 
+/// How far the tool block (`Toolpost60`, with its blade) stands along `+X` from where the
+/// upstream assembly leaves it (mm): bolted two holes further out on the TopPlate's M8 grid,
+/// so that the tool reaches the chuck within the cross slide's stroke (issue #260; the
+/// upstream pose leaves the tip at most 37 mm off the axis). The full assembly applies the
+/// same shift (`full_assembly_occt.py`, `TOOLPOST_SHIFT_X`).
+pub const MODULATHE_TOOLPOST_SHIFT_X: f64 = 40.0;
+
 /// Builds ModuLathe v2: spindle, head, bed, the three-jaw Ø125 chuck with its jaws gripping
 /// at `grip_radius` (mm, the radius of the bar or part; the jaws' gripping faces stand
 /// there), the Z carriage (`MiddlePlate`), the cross slide (`TopPlate`), the tool block
@@ -274,7 +281,8 @@ const HEAD_BORE_RADIUS: f64 = 26.0;
 ///
 /// Dimensions are Open CASCADE boxes of the upstream parts placed by `Assembly.FCStd`
 /// (`tests/reference/machines/modulathe_v2/assembly_occt.json`; the assembly's solver left
-/// 1e-4 mm of noise, dropped here). The carriage, cross slide, tool block, head, bed and
+/// 1e-4 mm of noise, dropped here), the tool block moved by [`MODULATHE_TOOLPOST_SHIFT_X`].
+/// The carriage, cross slide, tool block, head, bed and
 /// tailstock are their bounding boxes (the real parts hold holes and pockets, so volumes
 /// are 84 to 99 % of the box's). **Unverified:** the tool's overhang from the block (20 mm,
 /// the convention of [`MachineAssembly`]); the tailstock's position (it slides) and quill
@@ -358,7 +366,10 @@ pub fn modulathe_v2(grip_radius: f64) -> Result<MachineModel, ModelError> {
             [150.0, -65.0, -36.0],
         )?,
     );
-    let (tp_lo, tp_hi) = ([-10.0, -65.0, -96.0], [50.0, -5.0, -36.0]);
+    let (tp_lo, tp_hi) = (
+        [-10.0 + MODULATHE_TOOLPOST_SHIFT_X, -65.0, -96.0],
+        [50.0 + MODULATHE_TOOLPOST_SHIFT_X, -5.0, -36.0],
+    );
     add(
         "toolpost",
         AssemblyComponentKind::TurretBody,

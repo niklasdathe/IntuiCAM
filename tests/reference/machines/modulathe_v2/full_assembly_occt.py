@@ -46,20 +46,32 @@ GROUPS = {
     **_g("spindle", "Spindle125_50_45", "SpindleGear60GT3", "ShaftKey4x4"),
     # Z carriage (MiddlePlate) and everything bolted to it: Z ballnut + housing, the four
     # HGH20CA blocks on the Z rails, the four HGW15CC blocks the cross slide rails run in,
-    # the X screw with its end support and motor, bellows and guards
+    # the X ball nut housing (its 2 counterbored M5 holes on the plate's, in the plate's
+    # 7 mm channel), bellows and guards
     **_g("carriage_z", "MiddlePlate", "DFU1605Nut", "DSG16H_", "HGH20CA", "HGH20CA001",
          "HGH20CA002", "HGH20CA003", "HGW15CC", "HGW15CC001", "HGW15CC002", "HGW15CC003",
-         "SFU1204_X", "BF10", "HM10_57", "MiddlePlateBellow1", "MiddlePlateBellow002",
+         "BallNutMount2M5", "MiddlePlateBellow1", "MiddlePlateBellow002",
          "MiddlePlateBellow2", "MiddlePlateBellow3", "MiddlePlateGuard1", "MiddlePlateGuard2"),
-    # cross slide (TopPlate) rides on the carriage: its rails, X ballnut mount, toolpost, tool
-    **_g("cross_slide_x", "TopPlate", "RailHGR15_300", "RailHGR15_301", "BallNutMount2M5",
-         "Toolpost60", "ToolParting20", "TopPlateGuardLong1", "TopPlateGuardLong2",
+    # cross slide (TopPlate) rides on the carriage: its rails, the X screw with its end
+    # support BF10 and motor mount HM10-57 (both on the TopPlate's tapped holes at x 140 and
+    # -116.5, z -22.5 / 23.5; issue #260), toolpost, tool
+    **_g("cross_slide_x", "TopPlate", "RailHGR15_300", "RailHGR15_301", "SFU1204_X", "BF10",
+         "HM10_57", "Toolpost60", "ToolParting20", "TopPlateGuardLong1", "TopPlateGuardLong2",
          "TopPlateGuardShort1", "TopPlateGuardShort2"),
     **_g("tailstock", "Tailstock100", "TailstockPlate", "HGH20CA004", "HGH20CA005",
          "HGH20CA006", "HGH20CA007"),
 }
 # links whose upstream placement is the file origin (never mounted upstream); flagged, not moved
 UNPLACED = {"BallNut1204"}
+# Deviation from the upstream assembly (issue #260): the toolpost (and the blade it holds) is
+# bolted 40 mm further along +X, on the TopPlate's own M8 grid (holes at x 20, 40, 80 ...
+# on z -49.6; the cube's holes at its x 0, 20, 40 then sit on 40 and 80 instead of 20 and
+# 40). With the X screw on the cross slide the slide's stroke is 122 mm (HM10-57 meets the
+# end of the MiddlePlate pocket, the short guard meets the HGW15CC blocks); at the upstream
+# toolpost position the tool tip could not leave the axis by more than 37 mm, i.e. never
+# clear the Ø125 chuck. Shifted, the tip reaches X -45 .. 77.
+TOOLPOST_SHIFT_X = 40.0
+SHIFTED = {"Toolpost60", "ToolParting20"}
 
 
 # Parts that the solidcore STEP reader (the kernel) refuses as OCCT writes them; the STEP file
@@ -153,6 +165,8 @@ def main(d, out, manifest):
         lp, lq = placement(prop(blob, "Placement"))
         lt = trsf(lp, lq)
         iso = to_iso(lt)
+        if link in SHIFTED:
+            iso[0][3] += TOOLPOST_SHIFT_X
         # the instance in ISO 841: apply the 3x4 directly
         t = gp_Trsf()
         t.SetValues(*[iso[i][j] for i in range(3) for j in range(4)])
@@ -168,7 +182,9 @@ def main(d, out, manifest):
                       "group": GROUPS.get(link, "static"), "solids": n,
                       **({"workaround": WORKAROUNDS[stem]} if stem in WORKAROUNDS else {}),
                       **({"warning": "upstream link placement is the document origin (not mounted)"}
-                         if link in UNPLACED else {}), "volume": g.Mass(),
+                         if link in UNPLACED else {}),
+                      **({"deviation": "moved %+g mm in X on the TopPlate's bolt grid (issue #260)"
+                          % TOOLPOST_SHIFT_X} if link in SHIFTED else {}), "volume": g.Mass(),
                       "centroid": [c.X(), c.Y(), c.Z()],
                       "min": [lo.X(), lo.Y(), lo.Z()], "max": [hi.X(), hi.Y(), hi.Z()]})
     open(manifest, "w").write(json.dumps({"reader": "Open CASCADE (OCP %s)" % __import__("OCP").__version__,
