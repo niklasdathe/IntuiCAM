@@ -415,14 +415,14 @@ recorded runs `tests/reference/closed_loop/c4_*` on every push):
 
 | Check | Result | Reference, bound |
 |---|---|---|
-| Collar shaft (`collar_shaft_fits_occt.step`, Ø20 h6 from its PMI), G54 X +0 | Ø19.9924…19.9931, **conforms**; journal faces −3.5 µm = the mid-zone aim | ISO 286-2 h6 over 18–30 mm: 0 / −13 µm |
-| G54 X +3.5 µm (radius) | Ø19.9994…20.0001, **indeterminate** | Ø grows by 2δ within U; ISO 14253-1 §5 |
-| G54 X +10 µm | Ø20.0124…20.0131, **does not conform** | same |
-| G54 X −5 µm | Ø19.9824…19.9831, **does not conform** | same |
+| Collar shaft (`collar_shaft_fits_occt.step`, Ø20 h6 from its PMI), G54 X +0 | Ø19.9924…19.9932, **conforms**; journal faces −3.5 µm = the mid-zone aim | ISO 286-2 h6 over 18–30 mm: 0 / −13 µm |
+| G54 X +3.5 µm (radius) | Ø19.9994…20.0002, **indeterminate** | Ø grows by 2δ within U; ISO 14253-1 §5 |
+| G54 X +10 µm | Ø20.0124…20.0132, **does not conform** | same |
+| G54 X −5 µm | Ø19.9824…19.9832, **does not conform** | same |
 | Ø12 H7 bore of the collar shaft | not machined (no drill in the default set, the plan's own incomplete finding); its face has no surface within 1 mm, the size does not conform | plan finding |
 | Fillet head (`fillet_head_occt.step`), every face's core incl. the R2 fillet | −0.87 … +0.06 µm | post deviation + P + s = 5 µm |
 | R2 fillet solid z −2…0 | 576.611 vs 576.793 mm³ | π(136 + 16π − 8/3), lateral area × 5 µm = 0.92 mm³ |
-| Volume of each cut part vs Open CASCADE revolve | 1.0·10⁻⁵ (collar), 5.8·10⁻⁷ (fillet) | 10⁻⁴ (plan) |
+| Volume of each cut part vs Open CASCADE revolve | 0.95·10⁻⁵ (collar), 5.8·10⁻⁷ (fillet) | 10⁻⁴ (plan) |
 
 The deliberate errors were chosen for h6 at Ø20 (13 µm zone) and `U` = 1 µm, so that the
 three decision zones are each hit with margin; the plan's +10/+20/+50 µm would all land in

@@ -360,7 +360,7 @@ up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_ph
 
 - **What:** Open CASCADE's volume (`BRepPrimAPI_MakeRevol` + `BRepGProp::VolumeProperties`)
   of the part section cut from each C4 run, the independent reference of
-  `occt_volume_check` (plan bound 0.01 %; measured 1e-5, because Open CASCADE builds a
+  `occt_volume_check` (plan bound 0.01 %; measured 0.95e-5, because Open CASCADE builds a
   section edge within a fraction of a µm of parallel to the axis as an exact cylinder at
   one radius, while the cut journal tapers by 0.35 µm).
 - **Source:** `python3 -I c4_occt_volumes.py <dir> > c4_occt_volumes.json` on the

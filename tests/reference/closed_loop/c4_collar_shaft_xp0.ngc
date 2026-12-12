@@ -14,13 +14,13 @@
 (INCOMPLETE: PARTIAL PARTING: tool qa-1212 reaches 9.5 mm, the bar needs)
 (16.0 mm; a web of D13.0 mm remains at z -60.00 <3.0 mm cut width>. Cut)
 (it off by hand <saw> after the program.)
-(INCOMPLETE: bore D12.009 z -0.20?-10.00: 58.8 mm2 left <not machined: no)
-(matching drill: none of D12.009 ? 0.200, and no bar can open it>)
+(INCOMPLETE: bore D12.009 z 0.00...-10.00: 60.0 mm2 left <not machined:)
+(no matching drill: none of D12.009 +/- 0.200, and no bar can open it>)
 (INCOMPLETE: the plan uses 3 tools, the 1-position toolpost <manual)
 (change> holds 1: reload tools during the program)
 (NOTE: 1-position toolpost <manual change> stops the program 3 times for)
 (the operator to change tools)
-(NOTE: edges: 4 sharp edge<s> broken 0.2 x 45deg <ISO 13715 -0.1 / -0.3>)
+(NOTE: edges: 3 sharp edge<s> broken 0.2 x 45deg <ISO 13715 -0.1 / -0.3>)
 (QUALITY: 1 sharp edge<s> of the back face are left as parted off: break)
 (them in a second setup or by hand <ISO 13715 -0.1 / -0.3>)
 G7 G18 G21 G40 G80 G90 G95
@@ -138,18 +138,18 @@ G03 X17.774 Z-0.121 I-0.012 K-0.4
 G01 X19.767 Z-1.121
 G03 X19.994 Z-1.398 I-0.287 K-0.279
 G01 Z-21.198
-G03 X19.906 Z-21.383 I-0.4 K-0.002
+G03 X19.906 Z-21.383 I-0.413 K0.001
 G01 X17.001 Z-23.899
 Z-24.
 X18.824
-G03 X19.374 Z-24.121 I-0.012 K-0.4
+G03 X19.374 Z-24.121 I-0.014 K-0.405
 G01 X19.767 Z-24.321
 G03 X19.994 Z-24.598 I-0.287 K-0.279
 G01 Z-30.
 X28.824
 G03 X29.374 Z-30.121 I-0.012 K-0.4
 G01 X29.774 Z-30.321
-G03 X30.001 Z-30.598 I-0.287 K-0.279
+G03 X30.001 Z-30.598 I-0.292 K-0.281
 G01 Z-62.9
 X34.001
 G00 X36.
