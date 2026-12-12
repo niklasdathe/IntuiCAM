@@ -113,11 +113,33 @@ pub fn twin_meshes(sim: &Path) -> Result<Vec<(String, Moves, TriMesh)>, String> 
     Ok(out)
 }
 
-/// The 3D scene of `meshes` with the designed contacts left out.
+/// The pairs of the twin that overlap through a fault of the model with an open issue
+/// (`known_faults` of the contact list): left out of the check like the C3 gate does, and
+/// named in every report so they stay visible.
+pub fn known_faults() -> Vec<String> {
+    let decl: serde_json::Value = serde_json::from_str(MODULATHE_CONTACTS).unwrap_or_default();
+    decl["known_faults"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            format!(
+                "{} / {} (issue #{}): {}",
+                c["a"].as_str().unwrap_or("?"),
+                c["b"].as_str().unwrap_or("?"),
+                c["issue"],
+                c["why"].as_str().unwrap_or("")
+            )
+        })
+        .collect()
+}
+
+/// The 3D scene of `meshes` with the designed contacts, flush pairs and known model
+/// faults left out.
 pub fn twin_scene(meshes: &[(String, Moves, TriMesh)]) -> Result<MachineScene, String> {
     let decl: serde_json::Value =
         serde_json::from_str(MODULATHE_CONTACTS).map_err(|e| e.to_string())?;
-    let designed: Vec<(String, String)> = ["contacts", "flush"]
+    let designed: Vec<(String, String)> = ["contacts", "flush", "known_faults"]
         .iter()
         .filter_map(|k| decl[*k].as_array())
         .flatten()
@@ -362,6 +384,11 @@ pub fn run(mut job: Job, a: &VerifyRunArgs) -> Result<Verdict, String> {
     let md = markdown(&job, &report, work_zero, &names, a);
     write(&a.out.join("report.md"), &md)?;
     print!("{}", summary(&report));
+    if scene.is_some() {
+        for f in known_faults() {
+            println!("known     model fault left out of the 3D check: {f}");
+        }
+    }
     eprintln!("report: {}", a.out.join("report.md").display());
     Ok(report.verdict())
 }
@@ -429,6 +456,19 @@ fn markdown(
             st.time_s,
             st.summary
         );
+    }
+    if r.stages.iter().any(|st| {
+        st.id == intuicam_project::verify::StageId::Machine && st.summary.starts_with("3D")
+    }) {
+        let faults = known_faults();
+        if !faults.is_empty() {
+            s.push_str(
+                "\nKnown faults of the machine model, left out of the 3D check until fixed:\n\n",
+            );
+            for f in faults {
+                let _ = writeln!(s, "- {f}");
+            }
+        }
     }
     s.push_str("\n## Findings\n\n");
     let mut any = false;
