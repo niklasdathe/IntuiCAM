@@ -353,7 +353,12 @@ fn box_components_hold_the_upstream_parts() {
         ("tailstock_plate", "TailstockPlate"),
         ("tailstock_body", "Tailstock100"),
     ] {
-        let (occt_vol, lo, hi) = occt_part(link);
+        let (occt_vol, mut lo, mut hi) = occt_part(link);
+        if link == "Toolpost60" {
+            // bolted further out on the TopPlate's grid than upstream (issue #260)
+            lo[0] += intuicam_io::machine_model::MODULATHE_TOOLPOST_SHIFT_X;
+            hi[0] += intuicam_io::machine_model::MODULATHE_TOOLPOST_SHIFT_X;
+        }
         let (want_lo, want_hi) = machine_box(lo, hi);
         let (got_lo, got_hi) = bounds(&meshes.iter().find(|(n, _)| n == name).unwrap().1);
         for k in 0..3 {
