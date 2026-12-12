@@ -88,3 +88,113 @@ fn the_setups_stage_equals_the_planner_and_takes_the_second_setups_edits() {
     );
     assert!(fin2.edited && (fin2.cutting.feed_per_rev - f).abs() < 1e-12);
 }
+
+// Reference: ISO 6983-1:2009 work offsets (`G54` for setup 1, `G55` for setup 2) and,
+// for equality, the CLI's `--multi-setup` posting (`post_setup`, the same function the
+// CLI calls; checked by hand byte for byte on the shaft of issue #248). Otherwise a
+// regression test: what the app shows and exports for a two-setup part (#248).
+#[test]
+fn each_setup_is_posted_read_back_and_named_by_its_work_offset() {
+    let mut job = double_ended_shaft();
+    assert!(job.has_second_setup());
+    let multi = job.multi_setup_plan(MultiSetupOptions::default()).unwrap();
+    let notes = job.analysis().unwrap().warnings.clone();
+    for n in [1u8, 2] {
+        let (direct, _) = intuicam_project::post_setup(&multi, n, &job.settings, &notes)
+            .unwrap()
+            .unwrap();
+        let program = job.setup_program(n).unwrap().clone();
+        assert_eq!(
+            program.text, direct.text,
+            "setup {n} differs from the CLI's"
+        );
+        let g = if n == 1 { "G54" } else { "G55" };
+        assert!(
+            program.text.lines().any(|l| l.trim() == g),
+            "setup {n}: no {g}"
+        );
+        let other = if n == 1 { "G55" } else { "G54" };
+        assert!(!program.text.lines().any(|l| l.trim() == other));
+        let rb = job.setup_readback(n).unwrap();
+        assert!(rb.motions > 0 && !rb.findings.iter().any(|f| f.is_critical()));
+    }
+    // setup 2 takes the next program number and the name with `_OP2`, as the CLI's
+    let name = job.settings.post.program_name.clone();
+    assert!(job
+        .setup_program(2)
+        .unwrap()
+        .text
+        .contains(&format!("{name}_OP2")));
+    assert!(matches!(
+        job.setup_program(3),
+        Err(intuicam_project::JobError::NoSetup(3))
+    ));
+
+    // kept until an input changes, then posted again from the new setups
+    let posts = job.runs().post;
+    job.setup_program(1).unwrap();
+    job.setup_program(2).unwrap();
+    assert_eq!(job.runs().post, posts);
+    job.settings
+        .op2_overrides
+        .operations
+        .push(OperationOverride {
+            kind: OperationKind::FinishTurning,
+            feed_per_rev: Some(0.08),
+            ..OperationOverride::default()
+        });
+    let edited = job.setup_program(2).unwrap().text.clone();
+    assert_ne!(edited, job.setup_program(1).unwrap().text);
+    assert!(job.runs().post > posts);
+    assert!(
+        edited.contains("F0.08"),
+        "the edit is not in setup 2's program"
+    );
+
+    // a part made in one setup has no second program
+    let p = Zr::new;
+    let mut plain = Job::new(Settings::default());
+    plain.set_part(
+        "plain shaft",
+        revolve(
+            &[p(0.0, 0.0), p(0.0, 10.0), p(-30.0, 10.0), p(-30.0, 0.0)],
+            96,
+            &Frame::WORLD,
+        ),
+    );
+    assert!(!plain.has_second_setup());
+    assert!(matches!(
+        plain.setup_program(2),
+        Err(intuicam_project::JobError::NoSetup(2))
+    ));
+}
+
+// Reference: ISO 13715:2019, the default edge break 0.2 × 45° (`−0.1 / −0.3`): the
+// front edge at (z 0, r 10) is broken to (0, 9.8) – (−0.2, 10) in setup 1 as in the
+// one-setup plan, and the plans say so (issue #262).
+#[test]
+fn both_setups_are_planned_with_the_edges_finished() {
+    let mut job = double_ended_shaft();
+    let one = job.plan().unwrap().clone();
+    let multi = job.setups().unwrap().clone();
+    let near = |s: &[Zr], z: f64, r: f64| {
+        s.iter()
+            .any(|q| (q.z - z).abs() < 1e-6 && (q.r - r).abs() < 1e-6)
+    };
+    for (what, section) in [
+        ("one setup", &one.workpiece.section),
+        ("setup 1", &multi.op1.plan.workpiece.section),
+    ] {
+        assert!(
+            near(section, 0.0, 9.8) && near(section, -0.2, 10.0),
+            "{what}: front edge not broken: {section:?}"
+        );
+    }
+    let summary = |w: &[intuicam_cam::Finding]| {
+        w.iter()
+            .map(ToString::to_string)
+            .find(|t| t.starts_with("edges:"))
+    };
+    assert!(summary(&one.warnings).is_some());
+    assert_eq!(summary(&multi.op1.plan.warnings), summary(&one.warnings));
+}
