@@ -300,6 +300,12 @@ type PlanKey = (
     PlanOverrides,
     bool,
 );
+/// The plan's inputs, the second setup's edits and the stock form.
+type SetupsKey = (
+    PlanKey,
+    PlanOverrides,
+    intuicam_tooling::workholding::StockForm,
+);
 type PostKey = (Dialect, PostOptions, MachineProfile, bool);
 
 /// A posted program and what reading it back found.
@@ -331,6 +337,7 @@ pub struct Job {
     callouts: Vec<ToleranceCallout>,
     analysis: Option<Cached<AnalysisKey, PartAnalysis>>,
     plan: Option<Cached<PlanKey, Plan>>,
+    setups: Option<Cached<SetupsKey, MultiSetupPlan>>,
     program: Option<Cached<PostKey, Posted>>,
     runs: Runs,
 }
@@ -352,6 +359,7 @@ impl Job {
         self.exact_faces.clear();
         self.analysis = None;
         self.plan = None;
+        self.setups = None;
         self.program = None;
     }
 
@@ -423,6 +431,7 @@ impl Job {
                 .map_err(JobError::from);
             self.analysis = Some(Cached { key, value });
             self.plan = None;
+            self.setups = None;
         }
         self.analysis
             .as_ref()
@@ -562,6 +571,44 @@ impl Job {
             &s.op2_overrides,
         )
         .map_err(JobError::from)
+    }
+
+    /// [`Job::multi_setup_plan`] with the default options (a second setup when the
+    /// part needs one, [`SetupStrategy::Auto`]), kept until the plan's inputs, the
+    /// second setup's edits ([`Settings::op2_overrides`]) or the stock form change, so
+    /// that a front end can ask for it on every frame.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Job::multi_setup_plan`].
+    pub fn setups(&mut self) -> Result<&MultiSetupPlan, JobError> {
+        self.analysis()?;
+        let s = &self.settings;
+        let key = (
+            (
+                s.material.clone(),
+                s.machine.clone(),
+                s.tools.clone(),
+                s.quality,
+                s.threads.clone(),
+                s.fits.clone(),
+                s.edges.clone(),
+                s.overrides.clone(),
+                s.partial_parting,
+            ),
+            s.op2_overrides.clone(),
+            s.analysis.stock.form,
+        );
+        if self.setups.as_ref().is_none_or(|c| c.key != key) {
+            let value = self.multi_setup_plan(MultiSetupOptions::default());
+            self.setups = Some(Cached { key, value });
+        }
+        self.setups
+            .as_ref()
+            .expect("set above")
+            .value
+            .as_ref()
+            .map_err(Clone::clone)
     }
 
     /// Exports the job's workingsteps as ISO 14649-12:2005(E) / -121:2005(E) STEP-NC
