@@ -1558,7 +1558,7 @@ impl IntuiCamApp {
                         .show(ui, safety_notice_body);
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.label("Source & licence (MIT OR Apache-2.0):");
+                        ui.label("Source (proprietary licence, all rights reserved):");
                         ui.hyperlink_to(
                             "github.com/niklasdathe/IntuiCAM",
                             "https://github.com/niklasdathe/IntuiCAM",
@@ -1648,7 +1648,7 @@ fn safety_notice_body(ui: &mut Ui) {
     ui.add_space(8.0);
     ui.label(RichText::new("No warranty (AS IS)").strong());
     ui.label(
-        "IntuiCAM is provided strictly \"AS IS\", without warranty of any kind (MIT OR Apache-2.0). \
+        "IntuiCAM is provided strictly \"AS IS\", without warranty of any kind (see LICENSE). \
          Built-in simulation, readback, and clearance checks are incomplete models and cannot \
          guarantee collision-free or safe machining.",
     );
