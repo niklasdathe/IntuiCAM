@@ -12,10 +12,13 @@
 //!   clamp, a thread lead that differs from the plan.
 //!
 //! * [`trace`] reads LinuxCNC's servo-rate run trace and maps it onto the machine twin.
+//! * [`closed_loop`] checks every collision along that run: the slides against the
+//!   machine in 3D, the tool and holder against the bar and chuck, the soft limits.
 //!
 //! No I/O; the crate builds for `wasm32-unknown-unknown`.
 
 pub mod check;
+pub mod closed_loop;
 pub mod limits;
 pub mod probe;
 pub mod read;
@@ -23,6 +26,10 @@ pub mod timing;
 pub mod trace;
 
 pub use check::{check, CheckReport, ToolTableEntry};
+pub use closed_loop::{
+    check_run, machine_collisions, stock_collisions, trace_findings, MachineBody, MachineScene,
+    Moves, RunCheck, RunCheckOptions, RunFinding, RunFindingKind,
+};
 pub use limits::{
     arc_bounds, check_limits, check_program_3d_clearance, tool_envelopes, LimitsReport,
     MachineSetup, ToolEnvelope, ToolOffset,

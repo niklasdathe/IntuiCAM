@@ -34,6 +34,18 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgtk-3-dev
       - run: cargo test --workspace --locked
+      - name: Fetch the machine meshes (niklasdathe/linuxcnc-lathe-sim, pinned as below)
+        if: runner.os == 'Linux'
+        run: |
+          git init lathe-sim && cd lathe-sim
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git ddd09c18355037a85ff44b29d76a577a6e52c45b
+          git checkout FETCH_HEAD
+      - name: Recorded LinuxCNC runs against the ModuLathe meshes (closed loop C2, C3)
+        if: runner.os == 'Linux'
+        run: >
+          LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
+          cargo test -p intuicam-nc --test linuxcnc_sim --locked --
+          recorded_ mesh_distances_agree_with_open_cascade --nocapture
 
   lint:
     runs-on: ubuntu-latest
@@ -117,7 +129,7 @@ jobs:
           # the virtual LinuxCNC machines and the run_sim.py / read_ini.py harness live in
           # their own repo; bump this commit to pick up sim changes
           git init lathe-sim && cd lathe-sim
-          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 592c1de71a676c630029084fb90735ce4f5d90ef
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git ddd09c18355037a85ff44b29d76a577a6e52c45b
           git checkout FETCH_HEAD
       - name: Posted programs and machine limits match LinuxCNC
         run: |

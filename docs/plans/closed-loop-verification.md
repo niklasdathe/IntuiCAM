@@ -1,6 +1,6 @@
 # Plan: closed-loop verified machining (STEP in, proven program out)
 
-Status: plan, 2026-12-11. C0, C1 and C2 are done (see "C0 result", "C1 result" and "C2 result" below); C3 onwards are not started. Tracks Niklas's ask: a STEP
+Status: plan, 2026-12-11. C0, C1, C2 and C3 are done (see "C0 result" … "C3 result" below; C3 with one known failure, issue #234); C4 onwards are not started. Tracks Niklas's ask: a STEP
 file goes in, IntuiCAM plans it and posts G-code, the program runs on the full
 ModuLathe v2 in the virtual LinuxCNC (`niklasdathe/linuxcnc-lathe-sim`), the run is
 checked for collisions against the real chuck, toolpost and slides, and at the end the
@@ -292,6 +292,69 @@ the program line (`motion.program-line`), machine time and a render of the pose.
   50 sampled poses: the BVH mesh distance agrees within the tessellation chord plus
   1 µm.
 - **Time:** 3 sessions.
+
+**C3 result (2026-12-12).** `intuicam_nc::closed_loop`:
+
+- **3D** (`machine_collisions`): every slide part (carriage, cross slide, toolpost; the sim's
+  Vismach STLs) against everything it moves against, by name minus the 19 designed contacts
+  and two pairs that are flush upstream but 0.2 µm apart in the single-precision STLs
+  (`contacts.json`, `flush`; the C1 gate now checks they stay under 1 µm): 1 556 pairs.
+  The spindle group is checked as each part's **revolved envelope** (`spindle_envelope`:
+  a stepped `(z, r)` section, 0.1 mm steps, from the largest vertex radius of the
+  triangles in each step; the distance to the axis is convex, so it peaks at a vertex; the
+  mesh of revolution is circumscribed), so a turning jaw is never missed between samples
+  and no rotation enters the continuity bound. **Continuity**: conservative advancement
+  (Mirtich 1996): a pair is measured again only when the relative displacement since its
+  last distance reaches that distance (bounding boxes first, the BVH mesh distance only when
+  close); inside an interval that could close the gap, it advances in steps of the current
+  distance until contact (1 µm) or the interval's end. Between two samples LinuxCNC moves
+  along a chord within `a·Δt²/8` = 0.06 µm of its path (500 mm/s², 1 ms). One finding per
+  pair: the first rapid within 1 mm of a part that does not slide (quality), the first
+  contact (critical), each with line, machine time interpolated inside the servo period,
+  X/Z and both witness points.
+- **2D** (`stock_collisions`): the plan's own simulation on the trace, with feeds with the
+  spindle stopped swept as rapids (`trace_cuts_by`); each kind of hit (rapid or stopped
+  spindle into material, holder, tool or holder in the chuck) is located at its first
+  sample by bisection over trace prefixes. Rapid-only stretches of a tool are now kept
+  (they remove nothing, but what they run into is a collision; the C2 gate is unchanged).
+- **Trace** (`trace_findings`): first sample beyond each soft limit, spindle reversal during
+  a feed. `check_run` runs all three.
+
+**The twin's setup.** The C2 recording ran with G54 X 25, Z 126.372: the part 25 mm off the
+twin's axis and far in front of its jaws, fine for removal but not a setup the 3D check can
+stand for. The C3 corpus runs with the plan's chuck face on the twin's jaw face and work
+`X0` on the axis (`G54 Z = −40 − chuck_face`, X 0).
+
+**Gate.**
+
+| Case (recorded LinuxCNC run, line marked `(EXPECT)`) | Finding | Closed form | Found |
+|---|---|---|---|
+| toolpost into the jaws, `G00 Z-30.` at X 15 | Toolpost60 / jaw envelope, 3D | Z −40 − 9 + 30 = −19.000 (middle jaw step at z −9, toolpost 30 mm ahead of the tip) | −18.999 |
+| cross slide into the tailstock, `G00 Z200.` at X 30 | top-plate guards / TailstockPlate, 3D | Z 344 − 133 − 40 = 171.000 | 170.999 |
+| rapid, tool into a jaw, `G00 Z-70.` at X 50 (toolpost clear of the jaws) | T1 / chuck, 2D | first contact of T1's parts with the plan's chuck section, −57.9996 | −58.036 |
+| rapid into the bar, `G00 X10.` at Z −10 | T1 / bar, 2D | X = bar radius − T1's lowest point − rε, 11.0004 | 10.963 |
+| feed with the spindle stopped, `M05` then `G01 X10.` | T1 / bar, 2D | same | 10.950 |
+
+All five at the right program line, within the plan's 0.1 mm: 1 µm in 3D, one servo sample
+(at most 0.05 mm at the 50 mm/s rapid) in 2D. Not in the corpus: a holder into a shoulder
+(the 2D holder check is the plan's, already covered by the bench), the carriage past a Z
+limit set too generously (needs a second ini) and a turret swing at a tool change (the
+ModuLathe has a one-position toolpost). Soft limits and spindle reversal are unit-tested on
+synthetic traces (LinuxCNC refuses a move beyond its limits).
+
+- Reference: **Open CASCADE** 8.0.1.1 `BRepExtrema_DistShapeShape` on the B-rep parts, 50
+  poses of slide parts approaching the tailstock and the headstock
+  (`tests/reference/closed_loop/occt_distances.*`): the mesh distance agrees within
+  0.015 µm (bound: chord 2 × 10 µm + 1 µm).
+- **Clean run, differential**: the C2 shaft's posted program on the twin's setup. Its
+  readback has no collision, and the run check finds none in 2D either; in 3D it finds the
+  **toolpost running into the jaws** on line 45 at Z −18.999 (closed form −19.000): the
+  twin centres the 60 mm toolpost on the tool tip in `Z`, so it reaches 30 mm past the tip
+  towards the chuck (**issue #234**, known failure, recorded as such in the corpus).
+- Speed: the whole corpus replays in 3.3 s (debug profile), the 3D walk of a 25 696-sample
+  run in about 1.2 s with 4 644 exact mesh distances.
+
+Renders and a 23 s video: `c3-*.png` and `c3-collision-check.mp4` (project files, PR).
 
 ### C4. Compare the cut part with the model
 
