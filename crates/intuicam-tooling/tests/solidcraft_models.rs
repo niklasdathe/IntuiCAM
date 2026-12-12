@@ -143,6 +143,24 @@ fn every_model_builds_inserts_match_iso_and_the_frame_holds() {
             m.id,
             imax[2]
         );
+        // a tilted parting insert (ins_low measured) reaches the measured heights: its
+        // lowest point ins_low over the underside, its back end ins_l behind the tip.
+        // Reference: the caliper values themselves; the tilt solves
+        // ins_l·tan t + s·cos t = h1 − ins_low (closed form for the side view)
+        if let Some(low) = m.param("ins_low") {
+            assert!(
+                (imin[2] - (low.value - p("h1"))).abs() < 1e-4,
+                "{}: insert low point {}",
+                m.id,
+                imin[2]
+            );
+            assert!((imin[1] + p("ins_l")).abs() < 1e-4, "{}: insert back", m.id);
+            assert!(
+                (imax[0] - imin[0] - p("w")).abs() < 1e-6,
+                "{}: insert width",
+                m.id
+            );
+        }
         // beside the corner, the corner on x = 0
         let t = tool(&m.id);
         if let ToolKind::Turning { holder, .. } = &t.kind {

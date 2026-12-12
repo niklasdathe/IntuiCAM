@@ -1,7 +1,7 @@
 {
   "h": "11.9 mm",
   "b": "11.9 mm",
-  "h1": "11.9 mm",
+  "h1": "12.9 mm",
   "l1": "101.1 mm",
   "l2": "30.8 mm",
   "f": "12.4 mm",
@@ -18,7 +18,7 @@
   "right_full_at": "21.1 mm",
   "w": "3.5 mm",
   "ins_l": "12 mm",
-  "s": "4 mm",
+  "s": "2.5 mm",
   "head_h": "10.9 mm",
   "head_step": "65 mm",
   "clamp_in": "0.1 mm",
@@ -31,5 +31,6 @@
   "nose_h": "13 mm",
   "clamp_gap": "1 mm",
   "clamp_c": "1 mm",
-  "v_at": "30.4 mm"
+  "v_at": "30.4 mm",
+  "ins_low": "7.9 mm"
 }
