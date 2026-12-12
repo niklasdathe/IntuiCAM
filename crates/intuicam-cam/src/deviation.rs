@@ -381,6 +381,29 @@ pub fn face_deviations(
     report
 }
 
+/// A section of straight pieces from a closed `(z, r)` polygon (a part known only as a
+/// mesh or a polyline, such as a bench part): edge `i` from `section[i]` to `section[i+1]`
+/// becomes face `i`. Edges on the axis are left out.
+#[must_use]
+pub fn polygon_section(section: &[Zr]) -> ExactSection {
+    let n = section.len();
+    let pieces = (0..n)
+        .filter_map(|i| {
+            let (a, b) = (section[i], section[(i + 1) % n]);
+            (a.distance(b) > 1e-9 && a.r.max(b.r) > 1e-9).then_some(
+                intuicam_geom::exact::SectionPiece {
+                    face_index: i,
+                    shape: SectionShape::Line { a, b },
+                },
+            )
+        })
+        .collect();
+    ExactSection {
+        pieces,
+        not_of_revolution: Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
