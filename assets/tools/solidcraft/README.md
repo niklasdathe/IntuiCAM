@@ -79,6 +79,7 @@ Optional features, turned on by adding their names to a measurement file:
 | `clamp_gap`, `clamp_c` | (top clamp) the gap between the head's top and the clamp's underside; the chamfer on the clamp's back top edge |
 | `v_at` (`v_d`) | (parting blade) tip back to the bottom of the locating V groove across the head's top (its depth, default 0.5 mm, unverified) |
 | `ins_low` | (parting blade) the insert leans front up: height of its lowest point (back bottom edge) above the shank's underside; the tilt `ins_tilt` follows from it, `h1`, `s` and `ins_l` |
+| `ins_step_at` (`ins_step_h`) | (parting insert) tip back to the small step on the insert's top (its height, default 0.3 mm, unverified) |
 | `clamp_h`, `nose_h` | (top clamp) the clamp's top and its nose's front top edge above the shank's underside |
 | `clamp_to`, `slope_to`, `nose_to` | (top clamp) tip back to the clamp's back end, to where its top starts to slope down, to the nose's front |
 | `h_screw` (`screw_d`) | the clamp screw head's top above the shank's underside (its diameter, default 4 mm) |
