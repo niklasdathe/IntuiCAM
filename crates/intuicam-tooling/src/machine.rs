@@ -568,9 +568,10 @@ impl MachineProfile {
             // machine zero = tool tip on the axis at the stock face, jaw face at Z -40):
             // inside the mechanical travel measured on the assembly model with the machine
             // twin (linuxcnc-lathe-sim#11). The X nut mount meets the X screw support
-            // at X +78, the Z nut its fixed bearing block at Z -95 and the rear stop at
-            // Z +337, so X -5 .. 75, Z -90 .. 310. The 136 mm cross-slide stroke of the
-            // README (the stroke kept in `x`) reaches behind the axis to about X -58, which no
+            // at X +78, the Z nut its fixed bearing block at Z -125 and the rear stop at
+            // Z +307, so X -5 .. 75, Z -120 .. 280 (with the tool tip in the toolpost's
+            // chuck-side face, issue #234; 30 mm less than with the tip on its centre).
+            // The 136 mm cross-slide stroke of the README (the stroke kept in `x`) reaches behind the axis to about X -58, which no
             // rear tool uses here, so the soft limits hold 80 mm of it.
             travel: Some(Travel {
                 x: 136.0,
@@ -580,8 +581,8 @@ impl MachineProfile {
                     max: 75.0,
                 }),
                 z_limits: Some(AxisLimits {
-                    min: -90.0,
-                    max: 310.0,
+                    min: -120.0,
+                    max: 280.0,
                 }),
             }),
             // Sanou 125 mm K11-type three-jaw chuck (ModuLathe v2 README), Machineryhouse
