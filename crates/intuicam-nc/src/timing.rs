@@ -1,6 +1,7 @@
 //! Dynamic cycle-time estimation using axis velocity/acceleration limits,
 //! trapezoidal/triangular velocity profiles, circular centripetal acceleration limits,
-//! closed-form `G96` constant surface speed integration, and optional spindle ramps.
+//! closed-form `G96` constant surface speed integration, and optional spindle ramps
+//! (at-speed waits and the `G95` feed following a lagging spindle).
 //!
 //! No I/O; builds cleanly for `wasm32-unknown-unknown`.
 //!
@@ -37,7 +38,11 @@ pub struct SegmentTiming {
 pub struct CycleTimeReport {
     /// Total slide motion duration across all segments (s).
     pub motion_s: f64,
-    /// Additional spindle speed-ramp duration when `spindle_accel_rpm_s` is known (s).
+    /// Time feed moves stand still waiting for the spindle to reach speed, when
+    /// `spindle_accel_rpm_s` is known (s). As in LinuxCNC (`spindle.N.at-speed`), a feed
+    /// move waits after a spindle start or speed change, and under `G96` after a rapid;
+    /// rapids do not wait, so a spin-up during them costs nothing. The slower feed while a
+    /// lagging spindle follows `G96` is in `motion_s`.
     pub spindle_ramp_s: f64,
     /// Total tool-change dwell across tool switches (`tool_changes * tool_change_time`, s).
     pub tool_change_s: f64,
@@ -153,6 +158,343 @@ pub fn css_linear_time(
     (t, v_peak, false)
 }
 
+/// Speed command a `G95` linear move follows: fixed rpm or `G96` constant surface speed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RevCommand {
+    /// `G97 S`: fixed speed (rpm).
+    Rpm(f64),
+    /// `G96 S`: surface speed `vc` (m/min) clamped at `max_rpm` (rpm).
+    Css {
+        /// Surface speed (m/min).
+        vc_m_min: f64,
+        /// Speed clamp (rpm).
+        max_rpm: f64,
+    },
+}
+
+impl RevCommand {
+    fn rpm_at(self, r: f64) -> f64 {
+        match self {
+            Self::Rpm(n) => n.abs(),
+            Self::Css { vc_m_min, max_rpm } => {
+                let ra = r.abs();
+                if ra > 1e-9 {
+                    (1000.0 * vc_m_min / (2.0 * PI * ra)).min(max_rpm)
+                } else {
+                    max_rpm
+                }
+            }
+        }
+    }
+}
+
+/// Result of [`per_rev_linear_time_with_ramp`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RampedMove {
+    /// Duration (s).
+    pub time_s: f64,
+    /// Highest feed velocity on the move (`mm/s`).
+    pub peak_vel_mm_s: f64,
+    /// `true` when the axis acceleration limit decides the whole move.
+    pub triangular: bool,
+    /// Actual spindle speed at the end of the move (rpm).
+    pub end_rpm: f64,
+}
+
+/// Duration of a straight `G95` feed move whose feed follows the **actual** spindle
+/// speed, when the spindle can change speed only at `alpha_rpm_s` (rpm/s, a linear
+/// ramp in both directions) and starts the move at `start_rpm`.
+///
+/// While the commanded speed changes no faster than `alpha_rpm_s`, the spindle tracks
+/// it and the move is the constant surface speed integral of [`css_linear_time`]. Where
+/// `G96` asks for more (`|dn/dt| = K·|dr/ds|·v / r²` with `K = 1000·vc/(2π)`, which
+/// grows as the tool nears the axis), the spindle runs on the ramp `n(t) = n₀ ± α·t`,
+/// the path follows `s(t) = f/60·(n₀·t ± α·t²/2)` (capped at `v_lim`), until the ramp
+/// meets the command again. The axis acceleration term is added as in
+/// [`css_linear_time`].
+///
+/// References: LinuxCNC `G95`/`G96` semantics (the feed per revolution is scaled by the
+/// spindle speed feedback `spindle.N.speed-in`; LinuxCNC manual, G-code section `G95`,
+/// and HAL `spindle` pins); the closed form of a linear speed ramp (constant angular
+/// acceleration). The spindle's first-order lag (a few ms on the sim machines) is not
+/// modelled.
+#[must_use]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub fn per_rev_linear_time_with_ramp(
+    dr: f64,
+    dz: f64,
+    r0: f64,
+    cmd: RevCommand,
+    feed_mm_rev: f64,
+    v_lim: f64,
+    a_lim: f64,
+    alpha_rpm_s: f64,
+    start_rpm: f64,
+) -> RampedMove {
+    let dist = dr.hypot(dz);
+    let r1 = r0 + dr;
+    let none = RampedMove {
+        time_s: 0.0,
+        peak_vel_mm_s: 0.0,
+        triangular: true,
+        end_rpm: start_rpm,
+    };
+    if dist <= 1e-12 || feed_mm_rev <= 0.0 || v_lim <= 0.0 {
+        return none;
+    }
+    let f60 = feed_mm_rev / 60.0;
+    let vel = |n: f64| (f60 * n.max(0.0)).min(v_lim);
+    let r_of = |s: f64| (r0 + dr * s / dist).abs();
+    let n_c = |s: f64| cmd.rpm_at(r_of(s));
+    let alpha = alpha_rpm_s;
+    if !(alpha > 0.0 && alpha.is_finite()) {
+        // instant spindle: the ideal integral
+        let (t, vp, tri) = match cmd {
+            RevCommand::Css { vc_m_min, max_rpm } => {
+                css_linear_time(dr, dz, r0, r1, vc_m_min, max_rpm, feed_mm_rev, v_lim, a_lim)
+            }
+            RevCommand::Rpm(n) => trapezoidal_time(dist, vel(n), a_lim),
+        };
+        return RampedMove {
+            time_s: t,
+            peak_vel_mm_s: vp,
+            triangular: tri,
+            end_rpm: n_c(dist),
+        };
+    }
+    let drds = dr.abs() / dist;
+    // Rate the command asks of the spindle at radius `r` while tracking (rpm/s).
+    let (k_css, cap) = match cmd {
+        RevCommand::Css { vc_m_min, max_rpm } => (1000.0 * vc_m_min / (2.0 * PI), max_rpm),
+        RevCommand::Rpm(n) => (0.0, n.abs()),
+    };
+    let r_clamp = if k_css > 0.0 {
+        k_css / cap
+    } else {
+        f64::INFINITY
+    };
+    let demand = |r: f64| -> f64 {
+        if k_css <= 0.0 || drds <= 1e-12 || r <= r_clamp {
+            0.0
+        } else {
+            k_css * drds / (r * r) * vel(k_css / r)
+        }
+    };
+    // Radius below which tracking fails (demand > alpha), above the clamp: demand falls
+    // with r, so bisect.
+    let r_star = if k_css > 0.0 && drds > 1e-12 && demand(r_clamp * (1.0 + 1e-12)) > alpha {
+        let (mut lo, mut hi) = (r_clamp, 2.0 * r_clamp);
+        while demand(hi) > alpha {
+            hi *= 2.0;
+        }
+        for _ in 0..200 {
+            let mid = 0.5 * (lo + hi);
+            if demand(mid) > alpha {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        hi
+    } else {
+        r_clamp
+    };
+    // s where the path reaches radius `r` (only meaningful when r lies on the move).
+    let s_at_r = |r: f64| -> f64 {
+        if dr.abs() <= 1e-15 {
+            dist
+        } else {
+            ((r - r0.abs()) / (r1.abs() - r0.abs()) * dist).clamp(0.0, dist)
+        }
+    };
+    let inward = r1.abs() < r0.abs();
+
+    let mut s = 0.0_f64;
+    let mut n = start_rpm.max(0.0);
+    let mut t = 0.0_f64;
+    let v_start = vel(n);
+    let mut v_peak = v_start;
+    let tol = |x: f64| 1e-9 * x.abs().max(1.0);
+    for _ in 0..64 {
+        if s >= dist - 1e-12 {
+            break;
+        }
+        let nc = n_c(s);
+        let r = r_of(s);
+        let tracking_ok = k_css <= 0.0
+            || r_star <= r_clamp
+            || dr.abs() <= 1e-15
+            || if inward {
+                r > r_star + tol(r_star) || r <= r_clamp
+            } else {
+                r < r_clamp - tol(r_clamp) || r >= r_star
+            };
+        if (n - nc).abs() <= tol(nc) && tracking_ok {
+            // tracking: up to where the demand first exceeds alpha
+            let s_exit = if k_css <= 0.0 || r_star <= r_clamp || dr.abs() <= 1e-15 {
+                dist
+            } else if inward {
+                if r >= r_star {
+                    s_at_r(r_star)
+                } else {
+                    dist // at or below the clamp: stays clamped
+                }
+            } else if r <= r_clamp {
+                s_at_r(r_clamp)
+            } else {
+                dist
+            };
+            let s_exit = s_exit.max(s);
+            let seg = s_exit - s;
+            if seg > 1e-12 {
+                let dt = match cmd {
+                    RevCommand::Css { vc_m_min, max_rpm } => {
+                        let ra = r0 + dr * s / dist;
+                        let rb = r0 + dr * s_exit / dist;
+                        let k = seg / dist;
+                        css_linear_time(
+                            rb - ra,
+                            dz * k,
+                            ra,
+                            rb,
+                            vc_m_min,
+                            max_rpm,
+                            feed_mm_rev,
+                            v_lim,
+                            0.0,
+                        )
+                        .0
+                    }
+                    RevCommand::Rpm(_) => seg / vel(nc).max(1e-12),
+                };
+                t += dt;
+            }
+            v_peak = v_peak.max(vel(nc)).max(vel(n_c(s_exit)));
+            s = s_exit;
+            n = n_c(s);
+            continue;
+        }
+        // lag regime: linear ramp towards the command
+        let sigma = if (n - nc).abs() <= tol(nc) {
+            // on the command where it outruns the spindle: CSS speeds up inwards
+            if inward {
+                1.0
+            } else {
+                -1.0
+            }
+        } else if nc > n {
+            1.0
+        } else {
+            -1.0
+        };
+        let n_v = v_lim / f60; // speed at which the feed reaches v_lim
+                               // distance travelled after time tau on the ramp
+        let ramp_s = |tau: f64| -> f64 {
+            if sigma > 0.0 {
+                if n >= n_v {
+                    v_lim * tau
+                } else {
+                    let tv = (n_v - n) / alpha;
+                    if tau <= tv {
+                        f60 * (n * tau + 0.5 * alpha * tau * tau)
+                    } else {
+                        f60 * (n * tv + 0.5 * alpha * tv * tv) + v_lim * (tau - tv)
+                    }
+                }
+            } else if n <= n_v {
+                let u = tau.min(n / alpha);
+                f60 * (n * u - 0.5 * alpha * u * u)
+            } else {
+                let tv = (n - n_v) / alpha;
+                if tau <= tv {
+                    v_lim * tau
+                } else {
+                    let u = tau - tv;
+                    v_lim * tv + f60 * (n_v * u - 0.5 * alpha * u * u)
+                }
+            }
+        };
+        // time to finish the move on the ramp (bisection on the monotone ramp_s)
+        let remaining = dist - s;
+        let t_max_dec = if sigma < 0.0 {
+            n / alpha
+        } else {
+            f64::INFINITY
+        };
+        let mut hi = 1e-3_f64;
+        while hi < t_max_dec && ramp_s(hi) < remaining && hi < 1e7 {
+            hi *= 2.0;
+        }
+        let (mut lo_t, mut hi_t) = (0.0, hi.min(t_max_dec));
+        for _ in 0..200 {
+            let mid = 0.5 * (lo_t + hi_t);
+            if ramp_s(mid) < remaining {
+                lo_t = mid;
+            } else {
+                hi_t = mid;
+            }
+        }
+        let t_end = hi_t;
+        // first meeting with the command: sigma·(n_c(s(t)) − n(t)) ≤ 0
+        let gap = |tau: f64| sigma * (n_c(s + ramp_s(tau)) - (n + sigma * alpha * tau));
+        let steps = 512;
+        let mut t_meet = None;
+        let mut prev = 0.0;
+        for i in 1..=steps {
+            let tau = t_end * f64::from(i) / f64::from(steps);
+            if gap(tau) <= 0.0 {
+                let (mut a, mut b) = (prev, tau);
+                for _ in 0..200 {
+                    let m = 0.5 * (a + b);
+                    if gap(m) <= 0.0 {
+                        b = m;
+                    } else {
+                        a = m;
+                    }
+                }
+                t_meet = Some(b);
+                break;
+            }
+            prev = tau;
+        }
+        let tau = t_meet.unwrap_or(t_end);
+        let ds = ramp_s(tau).min(remaining);
+        let n_new = n + sigma * alpha * tau;
+        v_peak = v_peak.max(vel(n_new));
+        t += tau;
+        s += ds;
+        n = if t_meet.is_some() { n_c(s) } else { n_new };
+        if t_meet.is_none() {
+            break;
+        }
+    }
+    let v_end = vel(n);
+    if a_lim <= 0.0 || !a_lim.is_finite() {
+        return RampedMove {
+            time_s: t,
+            peak_vel_mm_s: v_peak,
+            triangular: false,
+            end_rpm: n,
+        };
+    }
+    let min_ramp_dist = 0.5 * (v_start * v_start + v_end * v_end) / a_lim;
+    if dist < min_ramp_dist {
+        let (tt, vp, tri) = trapezoidal_time(dist, v_peak, a_lim);
+        return RampedMove {
+            time_s: tt,
+            peak_vel_mm_s: vp,
+            triangular: tri,
+            end_rpm: n,
+        };
+    }
+    RampedMove {
+        time_s: t + 0.5 * (v_start + v_end) / a_lim,
+        peak_vel_mm_s: v_peak,
+        triangular: false,
+        end_rpm: n,
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Kinematics {
     vx: f64,
@@ -263,7 +605,12 @@ pub fn estimate_cycle_time(program: &NcProgram, machine: &MachineProfile) -> Cyc
     let mut motion_s = 0.0;
     let mut peak_vel_mm_s: f64 = 0.0;
     let mut spindle_ramp_s = 0.0;
-    let mut prev_rpm = 0.0;
+    let alpha = k.spindle_accel.filter(|a| *a > 0.0 && a.is_finite());
+    // Actual spindle speed (rpm) and LinuxCNC's "wait for at-speed before the next feed
+    // move" flag (set by a spindle start or speed change, and by a rapid under G96).
+    let mut actual_rpm = 0.0_f64;
+    let mut wait_next_feed = false;
+    let mut last_spindle: Option<(bool, Option<SpindleSpeed>)> = None;
     let mut tool_changes = 0usize;
     let mut last_tool: Option<u32> = None;
 
@@ -274,20 +621,38 @@ pub fn estimate_cycle_time(program: &NcProgram, machine: &MachineProfile) -> Cyc
                 last_tool = Some(t);
             }
         }
-        let target_rpm = if m.spindle.running {
-            k.rpm_at(m.spindle.speed, m.from.r)
-        } else {
-            0.0
-        };
-        if let Some(alpha) = k.spindle_accel {
-            if alpha > 0.0 && alpha.is_finite() {
-                spindle_ramp_s += (target_rpm - prev_rpm).abs() / alpha;
-            }
+        let state = (m.spindle.running, m.spindle.speed);
+        if last_spindle != Some(state) {
+            wait_next_feed = true;
+            last_spindle = Some(state);
         }
-        prev_rpm = target_rpm;
+        let cmd_at = |r: f64| {
+            if m.spindle.running {
+                k.rpm_at(m.spindle.speed, r)
+            } else {
+                0.0
+            }
+        };
+        let is_feed = !matches!(m.kind, MotionKind::Rapid);
+        if is_feed && wait_next_feed {
+            let target = cmd_at(m.from.r);
+            if let Some(a) = alpha {
+                spindle_ramp_s += (target - actual_rpm).abs() / a;
+            }
+            actual_rpm = target;
+            wait_next_feed = false;
+        }
+        if alpha.is_none() {
+            actual_rpm = cmd_at(m.from.r);
+        }
+        let css_active = matches!(m.spindle.speed, Some(SpindleSpeed::Css { .. }));
+        let start_rpm = actual_rpm;
+        let mut end_rpm: Option<f64> = None;
+        let mut motion_time = 0.0_f64;
 
         let mut push_seg = |dist: f64, time_s: f64, v_peak: f64, triangular: bool| {
             motion_s += time_s;
+            motion_time += time_s;
             peak_vel_mm_s = peak_vel_mm_s.max(v_peak);
             segments.push(SegmentTiming {
                 line: m.line,
@@ -328,19 +693,64 @@ pub fn estimate_cycle_time(program: &NcProgram, machine: &MachineProfile) -> Cyc
                             let (t, vp, tri) = trapezoidal_time(dist, v, a_lim);
                             push_seg(dist, t, vp, tri);
                         }
-                        (FeedMode::PerRevolution, Some(SpindleSpeed::Css { vc, max_rpm })) => {
+                        (FeedMode::PerRevolution, Some(SpindleSpeed::Css { vc, max_rpm }))
+                            if m.spindle.running =>
+                        {
                             let cap = max_rpm.unwrap_or(k.eff_max_rpm).min(k.eff_max_rpm);
                             let v_cap = v_axis.min(k.max_feed_mm_s);
-                            let (t, vp, tri) = css_linear_time(
-                                dr, dz, m.from.r, m.to.r, vc, cap, feed, v_cap, a_lim,
-                            );
-                            push_seg(dist, t, vp, tri);
+                            if let Some(a) = alpha {
+                                let rm = per_rev_linear_time_with_ramp(
+                                    dr,
+                                    dz,
+                                    m.from.r,
+                                    RevCommand::Css {
+                                        vc_m_min: vc,
+                                        max_rpm: cap.max(1.0),
+                                    },
+                                    feed,
+                                    v_cap,
+                                    a_lim,
+                                    a,
+                                    start_rpm,
+                                );
+                                end_rpm = Some(rm.end_rpm);
+                                push_seg(dist, rm.time_s, rm.peak_vel_mm_s, rm.triangular);
+                            } else {
+                                let (t, vp, tri) = css_linear_time(
+                                    dr, dz, m.from.r, m.to.r, vc, cap, feed, v_cap, a_lim,
+                                );
+                                push_seg(dist, t, vp, tri);
+                            }
                         }
                         (FeedMode::PerRevolution, speed) => {
-                            let rpm = k.rpm_at(speed, 0.5 * (m.from.r + m.to.r));
-                            let v = (feed * rpm / 60.0).min(k.max_feed_mm_s).min(v_axis);
-                            let (t, vp, tri) = trapezoidal_time(dist, v, a_lim);
-                            push_seg(dist, t, vp, tri);
+                            let rpm = if m.spindle.running {
+                                k.rpm_at(speed, 0.5 * (m.from.r + m.to.r))
+                            } else {
+                                0.0
+                            };
+                            let v_cap = v_axis.min(k.max_feed_mm_s);
+                            match alpha {
+                                Some(a) if (start_rpm - rpm).abs() > 1e-9 * rpm.max(1.0) => {
+                                    let rm = per_rev_linear_time_with_ramp(
+                                        dr,
+                                        dz,
+                                        m.from.r,
+                                        RevCommand::Rpm(rpm),
+                                        feed,
+                                        v_cap,
+                                        a_lim,
+                                        a,
+                                        start_rpm,
+                                    );
+                                    end_rpm = Some(rm.end_rpm);
+                                    push_seg(dist, rm.time_s, rm.peak_vel_mm_s, rm.triangular);
+                                }
+                                _ => {
+                                    let v = (feed * rpm / 60.0).min(v_cap);
+                                    let (t, vp, tri) = trapezoidal_time(dist, v, a_lim);
+                                    push_seg(dist, t, vp, tri);
+                                }
+                            }
                         }
                     }
                 }
@@ -434,6 +844,24 @@ pub fn estimate_cycle_time(program: &NcProgram, machine: &MachineProfile) -> Cyc
                     cur = mv.to;
                 }
             }
+        }
+
+        // the spindle keeps ramping towards the command while the slides move
+        let target_end = cmd_at(m.to.r);
+        actual_rpm = match (alpha, end_rpm) {
+            (_, Some(n)) => n,
+            (Some(a), None) => {
+                let step = a * motion_time;
+                if target_end > start_rpm {
+                    (start_rpm + step).min(target_end)
+                } else {
+                    (start_rpm - step).max(target_end)
+                }
+            }
+            (None, None) => target_end,
+        };
+        if matches!(m.kind, MotionKind::Rapid) && css_active && m.spindle.running {
+            wait_next_feed = true;
         }
     }
 
@@ -529,5 +957,119 @@ M2
         assert!((arc_seg.peak_vel_mm_s - (1000.0_f64).sqrt()).abs() < 1e-6);
         // S0 -> S2000 at 2000 rpm/s takes 1.0 s
         assert!((rep.spindle_ramp_s - 1.0).abs() < 1e-9);
+    }
+
+    const K150: f64 = 1000.0 * 150.0 / (2.0 * PI);
+
+    // Reference: closed form of a linear spindle ramp (constant angular acceleration α):
+    // while tracking G96 (n = K/r, K = 1000·vc/2π) the spindle is asked for
+    // |dn/dt| = f·K²/(60·r³), which exceeds α below r* = (f·K²/(60·α))^(1/3). From there
+    // n(t) = n* + α·t and s(t) = f/60·(n*·t + α·t²/2) until n reaches the D clamp, then
+    // the move runs at the clamp. Facing Ø40 → Ø4, vc 150 m/min, f 0.2, D2500, α 1500.
+    #[test]
+    fn css_facing_with_linear_spindle_ramp_matches_closed_form() {
+        let (f, cap, alpha) = (0.2, 2500.0, 1500.0);
+        let r_star = (f * K150 * K150 / (60.0 * alpha)).cbrt();
+        let n_star = K150 / r_star;
+        let r_clamp = K150 / cap;
+        assert!(r_star > r_clamp); // the spindle does fall behind before the clamp
+        let t_track = 60.0 * PI * (20.0 * 20.0 - r_star * r_star) / (1000.0 * 150.0 * f);
+        let t_ramp = (cap - n_star) / alpha;
+        let d_ramp = f / 60.0 * (n_star * t_ramp + 0.5 * alpha * t_ramp * t_ramp);
+        let r_e = r_star - d_ramp;
+        assert!(r_e < r_clamp && r_e > 2.0);
+        let t_cap = (r_e - 2.0) / (f * cap / 60.0);
+        let expected = t_track + t_ramp + t_cap;
+
+        let cmd = RevCommand::Css {
+            vc_m_min: 150.0,
+            max_rpm: cap,
+        };
+        let rm =
+            per_rev_linear_time_with_ramp(-18.0, 0.0, 20.0, cmd, f, 1e9, 0.0, alpha, K150 / 20.0);
+        assert!(
+            (rm.time_s - expected).abs() < 1e-9,
+            "{} vs {expected}",
+            rm.time_s
+        );
+        assert!((rm.end_rpm - cap).abs() < 1e-9);
+        // the ideal spindle is faster by the lag alone
+        let (ideal, _, _) = css_linear_time(-18.0, 0.0, 20.0, 2.0, 150.0, cap, f, 1e9, 0.0);
+        assert!(rm.time_s > ideal);
+    }
+
+    // Reference: the same closed form outwards. From r = 2 mm at the D2500 clamp the
+    // command starts to fall at r_clamp = K/2500, faster than α = 1500 rpm/s can follow;
+    // the spindle runs down n(t) = 2500 − α·t over s(t) = f/60·(2500·t − α·t²/2) until
+    // n(t) = K/(r_clamp + s(t)) (solved here by Newton's method on that equation alone),
+    // then tracks G96 (∫ 2π·r·60/(1000·vc·f) dr) to r = 20 mm.
+    #[test]
+    fn css_outward_with_linear_spindle_ramp_matches_closed_form() {
+        let (f, cap, alpha) = (0.2, 2500.0, 1500.0);
+        let r_c = K150 / cap;
+        let s_of = |t: f64| f / 60.0 * (cap * t - 0.5 * alpha * t * t);
+        let g = |t: f64| (cap - alpha * t) * (r_c + s_of(t)) - K150;
+        let dg =
+            |t: f64| -alpha * (r_c + s_of(t)) + (cap - alpha * t) * f / 60.0 * (cap - alpha * t);
+        let mut tm = 0.4; // the root past t = 0 (g changes sign between 0.35 s and 0.4 s)
+        for _ in 0..100 {
+            tm -= g(tm) / dg(tm);
+        }
+        assert!(g(tm).abs() < 1e-9 && tm > 0.3);
+        let r_m = r_c + s_of(tm);
+        assert!(r_m < 20.0);
+        let expected = (r_c - 2.0) / (f * cap / 60.0)
+            + tm
+            + 60.0 * PI * (20.0 * 20.0 - r_m * r_m) / (1000.0 * 150.0 * f);
+        let rm = per_rev_linear_time_with_ramp(
+            18.0,
+            0.0,
+            2.0,
+            RevCommand::Css {
+                vc_m_min: 150.0,
+                max_rpm: cap,
+            },
+            f,
+            1e9,
+            0.0,
+            alpha,
+            cap,
+        );
+        assert!(
+            (rm.time_s - expected).abs() < 1e-9,
+            "{} vs {expected}",
+            rm.time_s
+        );
+        assert!((rm.end_rpm - K150 / 20.0).abs() < 1e-6);
+    }
+
+    // Reference: LinuxCNC HAL pin `spindle.N.at-speed` (LinuxCNC manual, motion
+    // component): motion waits for it before the first feed move after a spindle start
+    // or speed change, and under CSS at every rapid-to-feed transition; rapids do not
+    // wait, so a spin-up overlaps them. Linear ramp: 0 → 1000 rpm at 2000 rpm/s = 0.5 s.
+    #[test]
+    fn spindle_ramp_waits_before_feed_but_overlaps_rapids() {
+        let m = test_machine();
+        let direct = "G21 G18 G90 G7 G95\nT1 M6\nG0 X20 Z1\nM3 S1000\nG1 Z-10 F0.1\nM2\n";
+        let rep = estimate_cycle_time(&read(direct, Dialect::LinuxCnc).unwrap(), &m);
+        assert!((rep.spindle_ramp_s - 0.5).abs() < 1e-12);
+        // a 100 mm rapid (2.1 s) after M3 hides the 0.5 s spin-up
+        let hidden =
+            "G21 G18 G90 G7 G95\nT1 M6\nG0 X20 Z1\nM3 S1000\nG0 Z101\nG0 Z1\nG1 Z-10 F0.1\nM2\n";
+        let rep = estimate_cycle_time(&read(hidden, Dialect::LinuxCnc).unwrap(), &m);
+        assert!(rep.spindle_ramp_s.abs() < 1e-12);
+        // G96: a rapid to Ø10 asks for 4775 rpm (capped 2500) and the feed waits for the rest
+        let css = "G21 G18 G90 G7 G95\nT1 M6\nG0 X40 Z1\nG96 S150 D2500 M3\nG1 Z0 F0.1\nG0 X10\nG1 Z-1\nM2\n";
+        let rep = estimate_cycle_time(&read(css, Dialect::LinuxCnc).unwrap(), &m);
+        let start = K150 / 20.0;
+        // first feed: 0 -> start; the rapid (15 mm, 0.6 s) ramps by 1200 rpm, the rest waits
+        let rapid_t = trapezoidal_time(15.0, 50.0, 500.0).0;
+        let after_rapid = (start + 2000.0 * rapid_t).min(2500.0);
+        let expected = start / 2000.0 + (2500.0 - after_rapid) / 2000.0;
+        assert!(
+            (rep.spindle_ramp_s - expected).abs() < 1e-9,
+            "{} vs {expected}",
+            rep.spindle_ramp_s
+        );
     }
 }
