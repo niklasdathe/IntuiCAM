@@ -127,7 +127,7 @@ jobs:
           if arch -x86_64 /usr/bin/true 2>/dev/null; then
             arch -x86_64 ./bin/intuicam --version
             arch -x86_64 ./bin/intuicam plan assets/models/collar_shaft.step -o smoke-x86.nc
-            grep -q '^M30' smoke-x86.nc
+            grep -Eq '^M(02|30)[[:space:]]*$' smoke-x86.nc
           else
             echo "::warning::Rosetta not available on this runner; x86_64 slice not executed"
           fi

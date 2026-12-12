@@ -18,8 +18,8 @@
 
 pub use intuicam_analysis::edges::{ChamferRequest, EdgeFinish, FinishedProfile, RoundRequest};
 use intuicam_analysis::{
-    analyze_with_faces, finish_edges, recognize_features, AnalysisError, AnalysisOptions,
-    PartAnalysis,
+    analyze_with_faces, finish_edges, finish_outer_edges, recognize_features, AnalysisError,
+    AnalysisOptions, PartAnalysis,
 };
 use intuicam_cam::{
     plan_multi_setup_with, plan_setup, verify_plan_dimensions, Finding, Plan, PlanError,
@@ -174,8 +174,10 @@ pub fn post_checked(
     release_unverified: bool,
 ) -> Result<(Program, CheckReport), JobError> {
     release(plan, release_unverified)?;
-    let program = post_with_notes(plan, machine, dialect, opts, notes);
-    let readback = read_back(plan, &program, machine, opts.deviation());
+    let program = tracing::info_span!("post")
+        .in_scope(|| post_with_notes(plan, machine, dialect, opts, notes));
+    let readback = tracing::info_span!("readback")
+        .in_scope(|| read_back(plan, &program, machine, opts.deviation()));
     if !readback.findings.iter().any(Finding::is_critical) {
         return Ok((program, readback));
     }
@@ -184,7 +186,8 @@ pub fn post_checked(
     let mut flagged = plan.clone();
     flagged.warnings.extend(readback.findings.iter().cloned());
     release(&flagged, release_unverified)?;
-    let program = post_with_notes(&flagged, machine, dialect, opts, notes);
+    let program = tracing::info_span!("post")
+        .in_scope(|| post_with_notes(&flagged, machine, dialect, opts, notes));
     Ok((program, readback))
 }
 
@@ -297,6 +300,12 @@ type PlanKey = (
     PlanOverrides,
     bool,
 );
+/// The plan's inputs, the second setup's edits and the stock form.
+type SetupsKey = (
+    PlanKey,
+    PlanOverrides,
+    intuicam_tooling::workholding::StockForm,
+);
 type PostKey = (Dialect, PostOptions, MachineProfile, bool);
 
 /// A posted program and what reading it back found.
@@ -328,6 +337,7 @@ pub struct Job {
     callouts: Vec<ToleranceCallout>,
     analysis: Option<Cached<AnalysisKey, PartAnalysis>>,
     plan: Option<Cached<PlanKey, Plan>>,
+    setups: Option<Cached<SetupsKey, MultiSetupPlan>>,
     program: Option<Cached<PostKey, Posted>>,
     runs: Runs,
 }
@@ -349,6 +359,7 @@ impl Job {
         self.exact_faces.clear();
         self.analysis = None;
         self.plan = None;
+        self.setups = None;
         self.program = None;
     }
 
@@ -415,10 +426,12 @@ impl Job {
         if self.analysis.as_ref().is_none_or(|c| c.key != key) {
             let part = self.part.as_ref().ok_or(JobError::NoPart)?;
             self.runs.analysis += 1;
-            let value =
-                analyze_with_faces(part, &self.exact_faces, &key.1, &key.0).map_err(JobError::from);
+            let value = tracing::info_span!("analysis")
+                .in_scope(|| analyze_with_faces(part, &self.exact_faces, &key.1, &key.0))
+                .map_err(JobError::from);
             self.analysis = Some(Cached { key, value });
             self.plan = None;
+            self.setups = None;
         }
         self.analysis
             .as_ref()
@@ -429,14 +442,24 @@ impl Job {
     }
 
     /// The analysed profile with its edges finished as [`Settings::edges`] asks: what
-    /// is planned.
+    /// is planned. Once a plan for these edges found that no drill opens the bore, the
+    /// bore is left as modelled ([`finish_outer_edges`]), as that plan was made.
     ///
     /// # Errors
     ///
     /// Those of [`Job::analysis`].
     pub fn finished(&mut self) -> Result<FinishedProfile, JobError> {
         let edges = self.settings.edges.clone();
-        Ok(finish_edges(&self.analysis()?.profile, &edges))
+        let bore_unmade = self
+            .plan
+            .as_ref()
+            .is_some_and(|c| c.key.6 == edges && c.value.as_ref().is_ok_and(|p| p.bore_unmade));
+        let profile = &self.analysis()?.profile;
+        Ok(if bore_unmade {
+            finish_outer_edges(profile, &edges)
+        } else {
+            finish_edges(profile, &edges)
+        })
     }
 
     /// The plan, recomputed if the analysis or material, machine, tools, quality,
@@ -468,37 +491,50 @@ impl Job {
                 .and_then(|c| c.value.as_ref().ok())
                 .expect("analysed above");
             self.runs.plan += 1;
-            let finished = finish_edges(&a.profile, &key.6);
-            let features = recognize_features(&finished.profile);
+            let _span = tracing::info_span!("plan").entered();
             let fits = resolve_fits(&key.5, a);
-            let value = plan_setup(
-                &PlanRequest {
-                    profile: &finished.profile,
-                    features: &features,
-                    stock: &a.stock,
-                    material: &key.0,
-                    machine: &key.1,
-                    tools: &key.2,
-                    quality: key.3,
-                    fits: &fits,
-                    threads: &key.4,
-                },
-                &SetupPlanOptions {
-                    stock_form: self.settings.analysis.stock.form,
-                    overrides: key.7.clone(),
-                    partial_parting: key.8,
-                    ..SetupPlanOptions::default()
-                },
-            )
-            .map(|mut p| {
-                if let Some(summary) = edge_summary(&finished, &key.6) {
-                    p.warnings.push(Finding::info(summary));
-                }
-                p.warnings
-                    .extend(finished.notes.iter().map(|n| Finding::quality(n.clone())));
-                p
-            })
-            .map_err(JobError::from);
+            let plan_for = |finished: &FinishedProfile| {
+                let features = recognize_features(&finished.profile);
+                plan_setup(
+                    &PlanRequest {
+                        profile: &finished.profile,
+                        features: &features,
+                        stock: &a.stock,
+                        material: &key.0,
+                        machine: &key.1,
+                        tools: &key.2,
+                        quality: key.3,
+                        fits: &fits,
+                        threads: &key.4,
+                    },
+                    &SetupPlanOptions {
+                        stock_form: self.settings.analysis.stock.form,
+                        overrides: key.7.clone(),
+                        partial_parting: key.8,
+                        ..SetupPlanOptions::default()
+                    },
+                )
+            };
+            let mut finished = finish_edges(&a.profile, &key.6);
+            let mut value = plan_for(&finished);
+            // no drill opens the bore: its mouth's edges are not made, so they are not
+            // broken either (issue #213); planned again with the bore as modelled
+            if value.as_ref().is_ok_and(|p| p.bore_unmade)
+                && finished.profile.inner != a.profile.inner
+            {
+                finished = finish_outer_edges(&a.profile, &key.6);
+                value = plan_for(&finished);
+            }
+            let value = value
+                .map(|mut p| {
+                    if let Some(summary) = edge_summary(&finished, &key.6) {
+                        p.warnings.push(Finding::info(summary));
+                    }
+                    p.warnings
+                        .extend(finished.notes.iter().map(|n| Finding::quality(n.clone())));
+                    p
+                })
+                .map_err(JobError::from);
             self.plan = Some(Cached { key, value });
             self.program = None;
         }
@@ -557,6 +593,44 @@ impl Job {
             &s.op2_overrides,
         )
         .map_err(JobError::from)
+    }
+
+    /// [`Job::multi_setup_plan`] with the default options (a second setup when the
+    /// part needs one, [`SetupStrategy::Auto`]), kept until the plan's inputs, the
+    /// second setup's edits ([`Settings::op2_overrides`]) or the stock form change, so
+    /// that a front end can ask for it on every frame.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Job::multi_setup_plan`].
+    pub fn setups(&mut self) -> Result<&MultiSetupPlan, JobError> {
+        self.analysis()?;
+        let s = &self.settings;
+        let key = (
+            (
+                s.material.clone(),
+                s.machine.clone(),
+                s.tools.clone(),
+                s.quality,
+                s.threads.clone(),
+                s.fits.clone(),
+                s.edges.clone(),
+                s.overrides.clone(),
+                s.partial_parting,
+            ),
+            s.op2_overrides.clone(),
+            s.analysis.stock.form,
+        );
+        if self.setups.as_ref().is_none_or(|c| c.key != key) {
+            let value = self.multi_setup_plan(MultiSetupOptions::default());
+            self.setups = Some(Cached { key, value });
+        }
+        self.setups
+            .as_ref()
+            .expect("set above")
+            .value
+            .as_ref()
+            .map_err(Clone::clone)
     }
 
     /// Exports the job's workingsteps as ISO 14649-12:2005(E) / -121:2005(E) STEP-NC

@@ -8,7 +8,7 @@
 use intuicam_analysis::{recognize_features, StockSpec, TurnProfile};
 use intuicam_cam::{
     plan_setup, MoveKind, OperationKind, OperationOverride, Plan, PlanOverrides, PlanRequest,
-    SetupPlanOptions, Severity,
+    RoughingStrategy, SetupPlanOptions, Severity,
 };
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolKind, ToolLibrary};
@@ -139,6 +139,7 @@ fn rough_turning_follows_linuxcnc_g71_with_ap_and_allowance_overridden() {
             ..edit(OperationKind::RoughTurning)
         }],
         finish_allowance: Some(d),
+        ..PlanOverrides::default()
     });
     let op = p
         .operations
@@ -181,6 +182,103 @@ fn rough_turning_follows_linuxcnc_g71_with_ap_and_allowance_overridden() {
     assert!(passes.windows(2).all(|w| w[1] - w[0] <= ap + 1e-9));
     // and the allowance is what roughing leaves
     assert!(op.reason.contains("0.20 mm left for finishing"));
+}
+
+// Reference: LinuxCNC's G72 cycle (tests/reference/linuxcnc/g72_stepped_disc.canon):
+// every roughing pass runs along −X at a constant Z, stepping by at most I towards the
+// chuck; its geometry against LinuxCNC is checked in tests/g72_linuxcnc.rs. Here: the
+// planner runs that pattern when asked, says so, and the finished part is the same
+// (the finishing pass, not the roughing, makes the contour), with no gouge.
+#[test]
+fn transverse_roughing_runs_g72_passes_and_finishes_the_same_part() {
+    let base = shaft_plan(PlanOverrides::default());
+    let ap = 1.5;
+    let p = shaft_plan(PlanOverrides {
+        operations: vec![OperationOverride {
+            depth_of_cut: Some(ap),
+            ..edit(OperationKind::RoughTurning)
+        }],
+        roughing: Some(RoughingStrategy::Transverse),
+        ..PlanOverrides::default()
+    });
+    let rough = |p: &Plan| {
+        p.operations
+            .iter()
+            .find(|o| o.kind == OperationKind::RoughTurning)
+            .cloned()
+            .expect("roughing")
+    };
+    let (b, t) = (rough(&base), rough(&p));
+    assert_eq!(b.roughing, Some(RoughingStrategy::Longitudinal));
+    assert!(!b.edited);
+    assert_eq!(t.roughing, Some(RoughingStrategy::Transverse));
+    assert!(
+        t.edited && t.reason.contains("transverse passes"),
+        "{}",
+        t.reason
+    );
+
+    // long cutting moves: radial (constant z, towards the axis) or axial (constant r)
+    let passes = |o: &intuicam_cam::Operation| {
+        let (mut radial, mut axial) = (Vec::new(), 0);
+        for (a, m) in o.path.segments() {
+            if !matches!(m.kind, MoveKind::Feed { .. }) {
+                continue;
+            }
+            if (a.z - m.to.z).abs() < 1e-12 && a.r - m.to.r > 1.0 {
+                radial.push(m.to.z);
+            } else if (a.r - m.to.r).abs() < 1e-12 && a.z - m.to.z > 1.0 {
+                axial += 1;
+            }
+        }
+        (radial, axial)
+    };
+    let (radial, axial) = passes(&t);
+    // 40 mm of shaft in steps of ≤ 1.5 mm: at least ⌈40/1.5⌉ = 27 radial passes; the
+    // few axial moves left are the contour pass's along the diameters
+    assert!(radial.len() >= 27, "{}", radial.len());
+    assert!(axial <= 3, "{axial}");
+    for w in radial.windows(2) {
+        assert!(w[0] > w[1] && w[0] - w[1] <= ap + 1e-9, "{w:?}");
+    }
+    let (radial_b, axial_b) = passes(&b);
+    assert!(radial_b.is_empty() && axial_b >= 3);
+
+    // no worse than the longitudinal plan in any respect the simulation measures (both
+    // carry the same sub-µm finishing contact, which roughing does not cause)
+    let (vb, vt) = (&base.verification, &p.verification);
+    assert!(vt.gouge_depth <= vb.gouge_depth + 1e-9, "{vt:?}");
+    assert!(vt.rapid_collision_area < 1e-9, "{vt:?}");
+    assert!(
+        vt.holder_collision_depth <= vb.holder_collision_depth + 1e-9,
+        "{vt:?}"
+    );
+    assert!(!p.warnings.iter().any(|w| w.severity == Severity::Critical));
+
+    // ISO 14649-12 unidirectional_turning: its fifth attribute, feed_direction, is −x
+    // for the transverse roughing and −z for the longitudinal
+    let strategy_feed = |plan: &Plan| -> Vec<String> {
+        let text = intuicam_cam::StepNcProject::from_plan("SHAFT", plan).to_part21();
+        let dirs: std::collections::HashMap<String, String> = text
+            .lines()
+            .filter_map(|l| {
+                let (id, rest) = l.split_once("=DIRECTION('FEED_DIRECTION',")?;
+                Some((id.to_string(), rest.trim_end_matches(");").to_string()))
+            })
+            .collect();
+        text.lines()
+            .filter_map(|l| l.split_once("=UNIDIRECTIONAL_TURNING(").map(|x| x.1))
+            .filter_map(|args| dirs.get(args.split(',').nth(4)?).cloned())
+            .collect()
+    };
+    assert_eq!(strategy_feed(&p), ["(-1.000,0.000,0.000)"]);
+    assert_eq!(strategy_feed(&base), ["(0.000,0.000,-1.000)"]);
+    assert!(
+        (p.verification.leftover_area - base.verification.leftover_area).abs() < 1e-3,
+        "{} against {}",
+        p.verification.leftover_area,
+        base.verification.leftover_area
+    );
 }
 
 // Reference: kinematic roughness Ra = f²/(32·rε) (Sandvik Coromant turning formulas;
@@ -256,6 +354,7 @@ fn invalid_numbers_keep_the_planners_values() {
             ..edit(OperationKind::FinishTurning)
         }],
         finish_allowance: Some(50.0),
+        ..PlanOverrides::default()
     });
     let get = |p: &Plan| {
         p.operations

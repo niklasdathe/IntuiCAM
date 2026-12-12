@@ -6,6 +6,7 @@ license = "MIT OR Apache-2.0"
 description = "Lathe toolpath generation, operation planning and material-removal simulation for IntuiCAM"
 
 [dependencies]
+tracing.workspace = true
 intuicam-geom.workspace = true
 intuicam-tooling.workspace = true
 intuicam-analysis.workspace = true

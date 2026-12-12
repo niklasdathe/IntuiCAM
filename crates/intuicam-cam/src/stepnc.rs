@@ -68,6 +68,11 @@ pub struct StepNcWorkingstep {
     /// Thread pitch for single-point threading operations (mm).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_pitch_mm: Option<f64>,
+    /// Feed direction `(x, y, z)` of a roughing strategy
+    /// ([`crate::RoughingStrategy::feed_direction`]): the `feed_direction` of its
+    /// `unidirectional_turning`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feed_direction: Option<[f64; 3]>,
 }
 
 /// Cylindrical / carried blank rawpiece description.
@@ -492,8 +497,24 @@ fn emit_operation_and_tech<F: FnMut() -> usize>(
             ));
         }
         _ => {
+            // ISO 14649-12:2005 unidirectional_turning: the four attributes of
+            // turning_machining_strategy (overcut_length, allow_multiple_passes,
+            // cutting_depth, variable_feedrate), then feed_direction, back_path_direction,
+            // lift_direction, stepover_direction, lift_height, lift_feed, stepover_feed
+            // (attribute order per the STEP Tools STEP-NC ARM reference, entity
+            // unidirectional_turning; not yet checked against the standard's text)
+            let feed = ws.feed_direction.map_or_else(
+                || "$".to_string(),
+                |[x, y, z]| {
+                    let dir_id = alloc();
+                    lines.push(format!(
+                        "#{dir_id}=DIRECTION('FEED_DIRECTION',({x:.3},{y:.3},{z:.3}));"
+                    ));
+                    format!("#{dir_id}")
+                },
+            );
             lines.push(format!(
-                "#{strat_id}=UNIDIRECTIONAL_TURNING($,.T.,({ap:.3}),$,$,$,$,$,$,$,$);"
+                "#{strat_id}=UNIDIRECTIONAL_TURNING($,.T.,({ap:.3}),$,{feed},$,$,$,$,$,$);"
             ));
         }
     }
@@ -736,6 +757,7 @@ fn workingstep_from_op(
         },
         nose_radius_mm: op.nose_radius,
         internal: op.internal,
+        feed_direction: op.roughing.map(crate::RoughingStrategy::feed_direction),
         nominal_diameter_mm,
         feature_length_mm,
         cutting_width_mm,
