@@ -250,7 +250,7 @@ In order; each item names its reference, as in the phase tables above.
    that, either the same wasm build in a native web-view shell or eframe built natively
    for Android/iOS; pick by measurement, not by guess. Open questions: a touch layout
    for the Part and lathe views (no hover, small screens); STEP import from the phone's
-   files (`rfd` is not available on mobile); memory and speed of large meshes on a phone
+   files (the browser's file picker works; `rfd` has no native Android/iOS dialog); memory and speed of large meshes on a phone
    (backlog 8 budgets per device class); whether G-code is posted on the phone or only
    viewed; store signing and accounts. **Reference:** no ISO standard governs app
    packaging; the platform rules (W3C Web App Manifest, Apple App Store and Google Play
