@@ -9,7 +9,12 @@
 //! intuicam plan part.step --edge-break 0.3 --chamfer z0:d20:0.5 --round z-30:d30:1 -o part.nc
 //! intuicam materials | machines | tools
 //! intuicam machine-model --machine modulathe-v2 --step out.step --stl-dir stl/
+//! intuicam verify part.step --lathe-sim ../linuxcnc-lathe-sim --linuxcnc ../linuxcnc --out verify/
+//! intuicam verify part.step --trace run.csv.gz --lathe-sim ../linuxcnc-lathe-sim
 //! ```
+
+mod verify_cmd;
+mod verify_render;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -53,6 +58,18 @@ enum Command {
     /// Write a machine's native B-rep model as STEP (assembly) and STL (one file per
     /// component), in the ISO 841 machine-part frame, millimetres.
     MachineModel(MachineModelArgs),
+    /// Plan and post a part, run it on the machine in LinuxCNC (or replay a recorded run)
+    /// and give one verdict: proven, proven with findings, not verified (exit 3) or
+    /// refused (exit 4). Takes every option of `plan`.
+    Verify(Box<VerifyArgs>),
+}
+
+#[derive(clap::Args)]
+struct VerifyArgs {
+    #[command(flatten)]
+    plan: PlanArgs,
+    #[command(flatten)]
+    run: verify_cmd::VerifyRunArgs,
 }
 
 #[derive(clap::Args)]
@@ -250,7 +267,17 @@ fn parse_edge(text: &str) -> Option<(intuicam_geom::lathe::Zr, f64)> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Command::Verify(a) = &cli.command {
+        return match build_job(&a.plan).and_then(|job| verify_cmd::run(job, &a.run)) {
+            Ok(v) => ExitCode::from(verify_cmd::exit_code(v)),
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let result = match cli.command {
+        Command::Verify(_) => unreachable!("handled above"),
         Command::Plan(a) if a.timings => {
             let recorder = intuicam_perf::recorder::Recorder::new();
             let start = std::time::Instant::now();
@@ -476,6 +503,18 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
 }
 
 fn plan(a: &PlanArgs) -> Result<(), String> {
+    let mut job = build_job(a)?;
+    let an = job.analysis().map_err(|e| e.to_string())?.clone();
+    print_analysis_summary(&job, &an);
+
+    match a.multi_setup {
+        MultiSetupArg::Off => run_single_setup(a, &mut job),
+        MultiSetupArg::Auto | MultiSetupArg::Two => run_multi_setup(a, &mut job, &an),
+    }
+}
+
+/// The job `a` describes: the part read and every setting applied.
+fn build_job(a: &PlanArgs) -> Result<Job, String> {
     let name = a.input.to_string_lossy().to_string();
     let bytes = read(&a.input)?;
     let mut job = if name.to_ascii_lowercase().ends_with(".intuicam") {
@@ -645,14 +684,7 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
             .retain(|o| o.diameter_um != fit.diameter_um || o.side() != fit.side());
         s.fits.push(fit);
     }
-
-    let an = job.analysis().map_err(|e| e.to_string())?.clone();
-    print_analysis_summary(&job, &an);
-
-    match a.multi_setup {
-        MultiSetupArg::Off => run_single_setup(a, &mut job),
-        MultiSetupArg::Auto | MultiSetupArg::Two => run_multi_setup(a, &mut job, &an),
-    }
+    Ok(job)
 }
 
 fn print_analysis_summary(job: &Job, an: &PartAnalysis) {

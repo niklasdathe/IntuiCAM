@@ -50,6 +50,11 @@ jobs:
           LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
           cargo test -p intuicam-nc --test linuxcnc_sim --locked --
           recorded_ mesh_distances_agree_with_open_cascade --nocapture
+      - name: One verdict through the command line on the recorded runs (closed loop C5)
+        if: runner.os == 'Linux'
+        run: >
+          LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
+          cargo test -p intuicam-cli --test verify --locked -- --nocapture
 
   lint:
     runs-on: ubuntu-latest
@@ -195,6 +200,10 @@ jobs:
         run: >
           LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
           cargo test -p intuicam-bench --test closed_loop_bench --locked -- --nocapture
+      - name: intuicam verify, the whole loop live on LinuxCNC (closed loop C5)
+        run: >
+          LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
+          cargo test -p intuicam-cli --test verify --locked -- --nocapture
 
   bench:
     name: bench corpus (issue #184)

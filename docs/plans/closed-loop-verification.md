@@ -1,6 +1,6 @@
 # Plan: closed-loop verified machining (STEP in, proven program out)
 
-Status: plan, 2026-12-11. C0 to C4 are done (see "C0 result" … "C4 result" below); C5 onwards are not started. Tracks Niklas's ask: a STEP
+Status: plan, 2026-12-11. C0 to C5 are done (see "C0 result" … "C5 result" below; C5's bench check and app action are open); C6 onwards are not started. Tracks Niklas's ask: a STEP
 file goes in, IntuiCAM plans it and posts G-code, the program runs on the full
 ModuLathe v2 in the virtual LinuxCNC (`niklasdathe/linuxcnc-lathe-sim`), the run is
 checked for collisions against the real chuck, toolpost and slides, and at the end the
@@ -476,6 +476,62 @@ Renders and a 15 s video: `c4-*.png` and `c4-part-vs-model.mp4` (project files, 
 - The sabotage corpus from C3 and the deliberate errors from C4 are **refused** through
   the CLI, not only in unit tests.
 - **Time:** 2 sessions.
+
+**C5 result (2026-12-12).** `intuicam_project::verify` runs five stages on a job, the
+program as run and its trace, and gives one verdict (strongest first: **refused**, **not
+verified**, **proven with findings**, **proven**):
+
+| Stage | Checks | From |
+|---|---|---|
+| plan | the plan's findings | planner |
+| program read back | the program as run, read back and simulated | readback |
+| run on the machine | trace present, every motion line reached, no missed servo period, no LinuxCNC error | C0 |
+| machine and collisions | 3D slides vs machine, tool/holder vs bar and chuck (2D), soft limits, spindle | C3 |
+| part against model | faces vs the exact section, sizes per ISO 14405-1 / ISO 14253-1:2017 | C2, C4 |
+
+Every finding carries the program line (`motion.program-line`), its block, the machine time
+and `X`/`Z`. A size or face finding is located at the last feed sample that passes its spot.
+A size the plan's own simulation also fails (the undrilled Ø12 H7 bore, a part left on the
+bar) is the plan's finding: incomplete, not refused. A face beyond its general tolerance
+(ISO 2768-1 or the job's tighter one), away from its corners and the parting web, is
+critical. No I/O and no clocks in the core: the front end passes a clock for stage times.
+
+`intuicam verify part.step` takes every `plan` option, then replays `--trace run.csv[.gz]`
+(with `--program` for a run of another program on the same plan) or runs LinuxCNC live
+(`--linuxcnc DIR --lathe-sim DIR`, one instance at a time through a lock file). It writes
+`report.json`, `report.md` and one render per located finding: the half-section with the
+model, the material the run leaves, the last 4 s of tool path, the tool and the spot,
+plus a deviation inset for part findings; for a machine contact also a 3D pose of the twin
+(software z-buffer in the CLI, the two parts in colour and seen through what hides them,
+the spindle turned so the part hit stands at the contact). After the first machine contact
+only the contacts of the same 2 ms are drawn; later ones are listed. Exit status 0 for
+proven (with findings), 3 not verified, 4 refused.
+
+Gates (`crates/intuicam-cli/tests/verify.rs`; recorded runs on every push with the pinned
+sim meshes, live on main and pull requests):
+
+| Run | Verdict | Reference |
+|---|---|---|
+| 5 C3 sabotage programs (recorded) | **refused**, the first critical run finding on the `(EXPECT)` line, its block quoted | C3 closed forms |
+| C3 clean shaft program (recorded) | proven with findings (the plan's tool-reload note) | readback, C3 #234 |
+| Collar shaft G54 X +0 / +3.5 µm (recorded) | proven with findings (plan's bore and partial parting; +3.5: both h6 in the uncertainty zone) | ISO 286-2, ISO 14253-1 |
+| Collar shaft G54 X +10 / −5 µm (recorded) | **refused**: both Ø20 h6 journals out of tolerance, located on lines 140 and 148 at X 10.0 | same |
+| Fillet head (recorded and live) | proven with findings (partial parting web) | C4 fillet gate |
+| Rapid into the bar (live) | **refused** on its `(EXPECT)` line | C3 |
+
+Without the sim meshes the 3D stage cannot run and a clean run is **not verified**
+(tested). Run times: about 2.5 s for the collar shaft's 40 s run (1,556 part pairs).
+
+Found on the way: issue #286. The run check refused the fillet head's parting retract
+as a rapid into material (1 µm). The trace's planner labels (`motion.program-line`,
+`motion-type`, `current-vel`) lead `joint.N.pos-fb` by 3 servo periods (cubic joint
+interpolation plus feedback), so the end of the plunge was labelled as the retract.
+`MachineTrace::label_lead` finds the shift by least squares of planner speed against
+position speed (3 on every recorded run), and `check_run` aligns the labels first.
+
+Open in C5: the bench `closed-loop-*` check per corpus case, the app's "Verify on machine"
+action (backlog 8), and the verdict in the release gate of `plan`.
+
 
 ### C6. Threads in the loop (with backlog 5)
 
