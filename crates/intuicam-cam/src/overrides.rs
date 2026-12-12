@@ -32,6 +32,53 @@ pub struct PlanOverrides {
     /// Radial allowance roughing leaves for the external finishing cut (mm); `None` =
     /// planner's choice.
     pub finish_allowance: Option<f64>,
+    /// How external roughing steps through the material; `None` = planner's choice
+    /// ([`RoughingStrategy::Longitudinal`]).
+    pub roughing: Option<RoughingStrategy>,
+}
+
+/// The direction external roughing passes run in.
+///
+/// Process names per DIN 8589-1:2003 (turning): longitudinal turning (*Längsdrehen*,
+/// feed parallel to the axis) and transverse turning (*Querdrehen*, feed across it). In
+/// ISO 14649-12:2005 both are an `unidirectional_turning` strategy, told apart by its
+/// `feed_direction` (see [`RoughingStrategy::feed_direction`]). The pass patterns are
+/// those of LinuxCNC's `G71` and `G72` roughing cycles, which the tests compare against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoughingStrategy {
+    /// Passes along −z at decreasing radius (`G71`): the usual choice for shafts.
+    #[default]
+    Longitudinal,
+    /// Passes along −x (towards the axis) at decreasing z (`G72`, a facing cycle): for
+    /// short parts of large diameter, discs and flanges, where the radial stock is
+    /// larger than the axial.
+    Transverse,
+}
+
+impl RoughingStrategy {
+    /// Every strategy, in the order the app lists them.
+    pub const ALL: [Self; 2] = [Self::Longitudinal, Self::Transverse];
+
+    /// Name for the user.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Longitudinal => "Longitudinal (G71)",
+            Self::Transverse => "Transverse / facing (G72)",
+        }
+    }
+
+    /// The tool's feed direction as an ISO 14649-12 `direction` `(x, y, z)` in the
+    /// turning coordinate system (ISO 841: `z` along the spindle, `x` radial):
+    /// `(0, 0, −1)` longitudinal, `(−1, 0, 0)` transverse.
+    #[must_use]
+    pub fn feed_direction(self) -> [f64; 3] {
+        match self {
+            Self::Longitudinal => [0.0, 0.0, -1.0],
+            Self::Transverse => [-1.0, 0.0, 0.0],
+        }
+    }
 }
 
 impl PlanOverrides {
@@ -44,7 +91,7 @@ impl PlanOverrides {
     /// `true` when nothing is edited.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.operations.is_empty() && self.finish_allowance.is_none()
+        self.operations.is_empty() && self.finish_allowance.is_none() && self.roughing.is_none()
     }
 }
 
