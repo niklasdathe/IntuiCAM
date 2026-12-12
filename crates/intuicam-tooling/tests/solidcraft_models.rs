@@ -189,9 +189,15 @@ fn every_model_builds_inserts_match_iso_and_the_frame_holds() {
                 _ => {}
             }
         }
-        // the holder: l1 from the tip, [-h1, h - h1] high
+        // the holder: l1 from the tip, [-h1, h - h1] high; a deeper blade head
+        // (head_d) hangs below the underside to h - h1 - head_d
+        let bottom = m
+            .params
+            .iter()
+            .find(|q| q.name == "head_d")
+            .map_or(-p("h1"), |q| p("h") - p("h1") - q.value);
         assert!((hmin[1] + p("l1")).abs() < 1e-6, "{}: l1", m.id);
-        assert!((hmin[2] + p("h1")).abs() < 1e-6, "{}: underside", m.id);
+        assert!((hmin[2] - bottom).abs() < 1e-6, "{}: underside", m.id);
         assert!((hmax[2] - (p("h") - p("h1"))).abs() < 1e-6, "{}: top", m.id);
     }
 }
