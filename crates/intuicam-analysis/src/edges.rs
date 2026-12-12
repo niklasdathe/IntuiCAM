@@ -426,6 +426,49 @@ fn round_arc(q: Zr, u: Zr, v: Zr, t: f64, r: f64) -> Vec<Zr> {
         .collect()
 }
 
+/// [`finish_edges`] on the outer profile only, the bore left as modelled: for a part
+/// whose bore the plan cannot make (no drill in the library opens it). The edges of the
+/// bore's mouth do not exist on the part made, so breaking them (ISO 13715) would ask
+/// for a chamfer nothing cuts (issue #213). A chamfer or roundover asked for on the
+/// bore gets a note instead.
+#[must_use]
+pub fn finish_outer_edges(p: &TurnProfile, finish: &EdgeFinish) -> FinishedProfile {
+    let on_bore = |c: Zr| p.inner.iter().any(|q| q.distance(c) <= MATCH_TOL);
+    let mut notes = Vec::new();
+    let mut outer_only = finish.clone();
+    outer_only.chamfers.retain(|c| {
+        let keep = !on_bore(c.corner);
+        if !keep {
+            notes.push(format!(
+                "chamfer {} at z {:.3}, \u{d8}{:.3}: the bore is not machined, so the edge is not made",
+                c.designation(),
+                c.corner.z,
+                c.corner.diameter()
+            ));
+        }
+        keep
+    });
+    outer_only.rounds.retain(|c| {
+        let keep = !on_bore(c.corner);
+        if !keep {
+            notes.push(format!(
+                "roundover {} at z {:.3}, \u{d8}{:.3}: the bore is not machined, so the edge is not made",
+                c.designation(),
+                c.corner.z,
+                c.corner.diameter()
+            ));
+        }
+        keep
+    });
+    let mut bare = p.clone();
+    bare.inner.clear();
+    let mut f = finish_edges(&bare, &outer_only);
+    f.profile.inner.clone_from(&p.inner);
+    notes.append(&mut f.notes);
+    f.notes = notes;
+    f
+}
+
 /// Applies `finish` to the profile: the requested chamfers and roundovers, then (when
 /// [`EdgeFinish::deburr`] is on) a break of [`EdgeFinish::break_size`] on every other
 /// sharp convex edge ([`Corner::is_sharp`]).
@@ -741,6 +784,53 @@ mod tests {
         let none = finish_edges(&p, &EdgeFinish::none());
         assert_eq!(none.profile, p);
         assert!(none.changes.is_empty());
+    }
+
+    // Reference: closed form (Pappus, as above) and ISO 13715 (the 0.2 mm break). A
+    // Ø30 × 20 part with a Ø14 blind bore no drill opens (issue #213): only the outer
+    // front edge is broken, c²/2 of section at r̄ = 15 − c/3; the bore and its mouth
+    // stay as modelled, and a chamfer asked for on the mouth is reported, not made.
+    #[test]
+    fn outer_finish_leaves_an_unmade_bore_and_its_mouth_sharp() {
+        let p = TurnProfile {
+            outer: vec![z(0.0, 7.0), z(0.0, 15.0), z(-20.0, 15.0), z(-20.0, 0.0)],
+            inner: vec![z(0.0, 7.0), z(-10.0, 7.0), z(-10.0, 0.0)],
+            length: 20.0,
+            max_radius: 15.0,
+            ..TurnProfile::default()
+        };
+        let c = DEFAULT_BREAK;
+        // the full finish breaks the mouth too
+        let full = finish_edges(&p, &EdgeFinish::default());
+        assert!(full
+            .changes
+            .iter()
+            .any(|ch| ch.corner.distance(z(0.0, 7.0)) < 1e-12));
+        let fin = EdgeFinish {
+            chamfers: vec![ChamferRequest {
+                corner: z(0.0, 7.0),
+                size: 0.5,
+            }],
+            ..EdgeFinish::default()
+        };
+        let f = finish_outer_edges(&p, &fin);
+        assert_eq!(f.changes.len(), 1, "{:?}", f.changes);
+        assert!(f.changes[0].corner.distance(z(0.0, 15.0)) < 1e-12);
+        assert_eq!(f.profile.inner, p.inner);
+        assert_eq!(f.profile.outer[0], z(0.0, 7.0));
+        let (area, vol) = removed(&p, &f.profile);
+        assert!((area - c * c / 2.0).abs() < 1e-12, "area {area}");
+        assert!(
+            (vol - pappus_corner(15.0, c, -1.0)).abs() < 1e-9,
+            "volume {vol}"
+        );
+        assert!(
+            f.notes
+                .iter()
+                .any(|n| n.starts_with("chamfer 0.5 × 45°") && n.contains("not machined")),
+            "{:?}",
+            f.notes
+        );
     }
 
     // Reference: closed form as above, a 1 × 45° chamfer (A = 0.5 mm²) on the outer edge
