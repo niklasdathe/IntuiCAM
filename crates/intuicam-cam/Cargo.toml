@@ -2,7 +2,8 @@
 name = "intuicam-cam"
 version = "0.1.0"
 edition = "2021"
-license = "MIT OR Apache-2.0"
+license.workspace = true
+publish.workspace = true
 description = "Lathe toolpath generation, operation planning and material-removal simulation for IntuiCAM"
 
 [dependencies]

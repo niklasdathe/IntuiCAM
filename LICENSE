@@ -1,0 +1,40 @@
+IntuiCAM Proprietary Licence (All Rights Reserved)
+
+Copyright (c) 2026 Niklas Connor Dathe. All rights reserved.
+
+1. Scope. This licence covers everything in this repository (source code,
+   documentation, configurations, scripts, models, images, test data and other
+   files), and every version of it published on or after 12 December 2026,
+   except the third-party material named in section 5 (together, "the Software").
+
+2. No licence granted. The Software is proprietary. No right or licence is
+   granted to anyone, by implication, estoppel or otherwise. Without the prior
+   written permission of the copyright holder you may not use, run, copy,
+   modify, merge, translate, publish, distribute, sublicense, sell, rent or
+   lend the Software, in whole or in part, create derivative works of it, or
+   use it to train or evaluate machine-learning models.
+
+3. Viewing on GitHub. While this repository is public, you may view it, and
+   fork it on GitHub, only to the extent that GitHub's Terms of Service
+   require. That gives no further right to use, run, modify or distribute the
+   Software, inside or outside GitHub.
+
+4. Earlier versions. Versions of the Software published before 12 December 2026
+   under the MIT License or the Apache License 2.0 (at your option) stay available under that licence to anyone who
+   received them under it. This licence applies to all later versions.
+
+5. Third-party material. Material written by others, listed in THIRD_PARTY_NOTICES.md and in the SOURCE.md files under tests/reference/, assets/ and crates/ (for example the ModuLathe v2 geometry by Maxim Kachurovskiy, MIT License), and the Rust crates this project depends on (see Cargo.lock), keeps its own licence and copyright notices,
+   which this licence does not change and which must be kept with it.
+
+6. Permissions. To ask for permission, contact the copyright holder through
+   https://github.com/niklasdathe. A permission is valid only if it is given
+   in writing by the copyright holder.
+
+7. No warranty. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
+   EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OF IT. THE SOFTWARE CAN
+   DRIVE MACHINE TOOLS; ANY USE OF IT IS AT YOUR OWN RISK.
+

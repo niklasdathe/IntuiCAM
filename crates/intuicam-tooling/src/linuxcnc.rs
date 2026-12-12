@@ -541,7 +541,7 @@ pub fn generate_sim_ini(machine: &MachineProfile, opts: &SimIniOptions) -> Strin
     let _ = writeln!(
         out,
         "# Virtual LinuxCNC lathe configuration for {}\n\
-         # Generated from MachineProfile {:?} (MIT OR Apache-2.0).\n",
+         # Generated from MachineProfile {:?} by IntuiCAM.\n",
         machine.name, machine.id
     );
     let _ = writeln!(out, "[EMC]");

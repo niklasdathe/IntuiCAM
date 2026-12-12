@@ -47,7 +47,7 @@ guessing. Where no standard exists, say so.
 - STEP import, tessellation and B-rep work reuse solidcore crates
   (`solidcore-step`, `-tess`, `-ops`, `-record`) via `intuicam-io`.
 - Front ends (app, CLI, SolidCraft plugin) are thin.
-- **Four-repo boundary**: `IntuiCAM` stays pure Rust (`MIT OR Apache-2.0`) with zero heavy
+- **Four-repo boundary**: `IntuiCAM` stays pure Rust (proprietary, all rights reserved; see `LICENSE`) with zero heavy
   non-Rust simulator baggage (only minimal text `.ini`/headless fixtures or CI-fetched
   external oracles; no Vismach models, large machine meshes, or Docker images). Rust
   `IntuiGUI` shares `IntuiCAM`'s 3D viewport/kinematic crates over a thin local IPC/HAL
