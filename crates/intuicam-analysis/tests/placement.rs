@@ -85,3 +85,54 @@ fn a_chamfered_end_faces_the_tailstock_wherever_the_part_sits() {
         );
     }
 }
+
+#[test]
+fn flip_turns_the_automatic_choice_round() {
+    // Reference: the option's meaning (turn the part end for end in the chuck) and
+    // ISO 841 (Z towards the tailstock: "end for end" puts the other end at z = 0).
+    // #298: on a Ø12 × 20 + Ø20 × 20 shaft the size rule and the undercut rule
+    // disagree, and flipping the size rule's choice was the automatic choice again.
+    let mut s: Vec<Zr> = [
+        (0.0, 0.0),
+        (0.0, 6.0),
+        (20.0, 6.0),
+        (20.0, 10.0),
+        (40.0, 10.0),
+        (40.0, 0.0),
+    ]
+    .iter()
+    .map(|(z, r)| Zr::new(*z, *r))
+    .collect();
+    let area: f64 = s
+        .iter()
+        .zip(s.iter().cycle().skip(1))
+        .map(|(a, b)| a.z * b.r - b.z * a.r)
+        .sum();
+    if area < 0.0 {
+        s.reverse();
+    }
+    let mesh = revolve(&s, 128, &Frame::from_z(DVec3::ZERO, DVec3::Z, DVec3::X));
+    let chuck = MachineProfile::generic_fanuc().chuck;
+    let front_r = |flip: bool| {
+        let a = analyze(
+            &mesh,
+            &chuck,
+            &AnalysisOptions {
+                flip,
+                ..AnalysisOptions::default()
+            },
+        )
+        .unwrap();
+        // the largest radius in the front 15 mm
+        a.profile
+            .outer
+            .iter()
+            .filter(|q| q.z > -15.0)
+            .map(|q| q.r)
+            .fold(0.0, f64::max)
+    };
+    let (auto, flipped) = (front_r(false), front_r(true));
+    // automatically the diameters grow towards the chuck: Ø12 at the front
+    assert!((auto - 6.0).abs() < 0.05, "{auto}");
+    assert!((flipped - 10.0).abs() < 0.05, "{flipped}");
+}

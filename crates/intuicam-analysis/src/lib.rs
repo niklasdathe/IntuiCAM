@@ -159,7 +159,9 @@ pub fn analyze_with_faces(
         Some(d) => axis::fit_axis_with_direction(mesh, d),
         None => detect_axis(mesh)?,
     };
-    let (mut setup, basis) = setup::orient_with_basis(mesh, &axis, options.flip);
+    // the automatic choice first, all of its rules; the user's flip turns that round
+    // (#298: flipping an intermediate rule's choice was undone by the next rule)
+    let (mut setup, basis) = setup::orient_with_basis(mesh, &axis, false);
     let mut profile = extract_profile(&mesh.to_local(&setup.frame));
     if matches!(basis, setup::Basis::Shape | setup::Basis::Alike) {
         // shoulders must face the tailstock, where a tool cutting towards the chuck
@@ -189,6 +191,10 @@ pub fn analyze_with_faces(
                 None => {}
             }
         }
+    }
+    if options.flip {
+        setup = setup.reversed("flipped by the user".into());
+        profile = extract_profile(&mesh.to_local(&setup.frame));
     }
     let mut exact_warning = None;
     let mut exact_section = None;
