@@ -83,9 +83,10 @@ impl std::fmt::Display for WorkOffset {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AxialDatum {
-    /// Bored soft-jaw internal shoulder locating the Op1 finished front face at `z_2 = -L`.
+    /// Bored soft-jaw internal step locating a shoulder of the part: the Op1 finished
+    /// front face at `z_2 = -L`, or the shoulder at the back end of the gripped cylinder.
     JawStepBackstop {
-        /// Axial coordinate of the backstop face in Op2 frame (`-L`, mm).
+        /// Axial coordinate of the backstop face in Op2 frame (mm).
         z_back_mm: f64,
     },
     /// Probe touch (`G38.2`) on the parted Op2 front face after clamping.
@@ -116,6 +117,11 @@ pub struct DatumTransfer {
     pub jaw_type: JawType,
     /// Soft-jaw / collet chuck geometry configured for Op2.
     pub op2_chuck: Chuck,
+    /// Why the selected grip does not hold the part (#303): no cylinder of setup 2 can
+    /// be gripped without the end behind it entering the jaws or the chuck body.
+    /// `None` when it holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grip_problem: Option<String>,
 }
 
 /// Options controlling multi-setup planning.
@@ -169,6 +175,54 @@ pub struct SetupPlan {
     pub clamping: ClampingEvaluation,
     /// Human-readable summary of workholding and operations.
     pub note: String,
+}
+
+/// The clamping label of a setup, as its findings grade it (#303).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClampingVerdict {
+    /// Every DIN EN 1550 / VDI 3106 check meets its target.
+    Ok,
+    /// The part is held, but a safety factor or the grip length is below its target
+    /// (a quality finding).
+    BelowTarget,
+    /// The part is not held safely: a critical workholding finding refuses the program.
+    Unsafe,
+}
+
+impl ClampingVerdict {
+    /// The label the CLI prints.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ok => "OK",
+            Self::BelowTarget => "BELOW TARGET",
+            Self::Unsafe => "UNSAFE",
+        }
+    }
+}
+
+impl SetupPlan {
+    /// The setup's clamping label, from the same findings that gate its release: a
+    /// critical workholding finding makes it [`ClampingVerdict::Unsafe`], a target the
+    /// evaluation misses [`ClampingVerdict::BelowTarget`].
+    #[must_use]
+    pub fn clamping_verdict(&self) -> ClampingVerdict {
+        let workholding = |w: &&Finding| w.message.starts_with("workholding");
+        if self
+            .plan
+            .warnings
+            .iter()
+            .filter(workholding)
+            .any(Finding::is_critical)
+        {
+            ClampingVerdict::Unsafe
+        } else if !self.clamping.clamping_ok || self.plan.warnings.iter().any(|w| workholding(&w)) {
+            ClampingVerdict::BelowTarget
+        } else {
+            ClampingVerdict::Ok
+        }
+    }
 }
 
 /// Full single- or two-setup process plan with carried in-process stock.
@@ -336,8 +390,156 @@ pub fn multipolygon_to_rings(mp: &MultiPolygon<f64>) -> Vec<Vec<Zr>> {
         .collect()
 }
 
+/// Radial clearance (mm) the jaw-step bore keeps around the end of the part behind the
+/// gripped cylinder (shop estimate, **unverified**: no standard gives one).
+const TAIL_RADIAL_CLEARANCE: f64 = 0.5;
+
+/// Smallest radial jaw-step face (mm) that seats a part's shoulder axially (shop
+/// estimate, **unverified**).
+const MIN_BACKSTOP_STEP: f64 = 0.5;
+
+/// Axial width (mm) of a shoulder's edge break that the jaw step's corner relief takes
+/// (ISO 13715 edges of a few tenths of a millimetre; the width is a shop estimate,
+/// **unverified**).
+const SHOULDER_EDGE: f64 = 0.5;
+
+/// Largest overlap (mm²) of the gripped part with the placed jaws and chuck body that
+/// counts as touching only: the polygon arithmetic's noise, not a collision.
+const GRIP_OVERLAP_TOL: f64 = 0.01;
+
+/// One way to hold setup 2: soft jaws bored to one cylinder of the part.
+struct GripOption {
+    score: f64,
+    dia: f64,
+    /// `z` of the axial datum: the shoulder at the cylinder's back end, or the back face.
+    z_seat: f64,
+    grip: f64,
+    step: f64,
+    /// Why this grip does not hold the part, `None` when it does.
+    problem: Option<String>,
+}
+
+/// The placed soft jaw and chuck body for a grip of `grip` mm at `z_seat` on Ø`dia`.
+fn placed_jaws(chuck: &Chuck, dia: f64, z_seat: f64, grip: f64, step: f64) -> MultiPolygon<f64> {
+    let z_face = z_seat + grip;
+    let jaw = soft_jaw_profile(grip, 22.0, grip + 16.0, step);
+    let at = |pts: &[Zr], dr: f64| -> Polygon<f64> {
+        crate::config::polygon(
+            &pts.iter()
+                .map(|p| Zr::new(p.z + z_face, p.r + dr))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let mut parts = vec![at(&jaw, 0.5 * dia)];
+    if chuck.body.len() >= 3 {
+        parts.push(at(&chuck.body, 0.0));
+    }
+    crate::config::union_all(parts)
+}
+
+/// Builds the grip on Ø`dia` (`z_back..z_front`, setup 2 frame): bored soft jaws over the
+/// cylinder from its back end forward, the jaw step seating the shoulder there (or the
+/// part's back face when the cylinder reaches it). The end of the part behind the
+/// shoulder must pass through the jaw step's bore and stay clear of the chuck body.
+///
+/// Reference: closed form, a bored soft jaw grips only the surface of its bore's
+/// diameter over the grip length (VDI 3106 clamping on the gripped diameter); the
+/// clearance values are shop estimates (**unverified**).
+#[allow(clippy::too_many_arguments)]
+fn grip_option(
+    profile: &TurnProfile,
+    section: &Polygon<f64>,
+    chuck: &Chuck,
+    dia: f64,
+    z_front: f64,
+    z_back: f64,
+    grip_wanted: f64,
+    explicit: bool,
+) -> GripOption {
+    use geo::Area;
+    let part_l = profile.length;
+    let r = 0.5 * dia;
+    let touches_back = (z_back + part_l).abs() < 2.0;
+    let z_seat = if touches_back { -part_l } else { z_back };
+    let seg_len = (z_front - z_seat).max(0.0);
+    // the end behind the shoulder: the largest radius the jaw step's bore has to pass
+    // (the shoulder's own edge break, within SHOULDER_EDGE of the seat, lies in the
+    // jaw step's corner relief)
+    let tail_r = profile
+        .outer
+        .iter()
+        .filter(|p| p.z < z_seat - SHOULDER_EDGE)
+        .map(|p| p.r)
+        .fold(0.0_f64, f64::max);
+    let tail_len = (z_seat + part_l).max(0.0);
+    let step = if tail_len < 1e-6 {
+        2.5
+    } else {
+        (r - tail_r - TAIL_RADIAL_CLEARANCE).min(2.5)
+    };
+    // the chuck body stops the jaws' reach: the end behind the seat must fit in front of it
+    let body_depth = if chuck.body.len() >= 3 {
+        -chuck
+            .body
+            .iter()
+            .map(|p| p.z)
+            .fold(f64::NEG_INFINITY, f64::max)
+    } else {
+        f64::INFINITY
+    };
+    let room = body_depth - tail_len - 1.0;
+    let full = grip_wanted.min(seg_len).max(4.0);
+    let fitted = if explicit { full } else { full.min(room) };
+    let mut problem = None;
+    let mut grip = fitted;
+    if fitted < 4.0 {
+        grip = full;
+        problem = Some(format!(
+            "the end behind it (z {:.2}…{z_seat:.2}) is {tail_len:.1} mm long, and the chuck \
+             body {body_depth:.1} mm behind the jaws' face leaves no room for it",
+            -part_l
+        ));
+    } else if tail_len > 1e-6 && step < MIN_BACKSTOP_STEP {
+        problem = Some(format!(
+            "the end behind it (z {:.2}…{:.2}) reaches Ø{:.2}, too close to Ø{dia:.2} for a jaw \
+             step to seat the shoulder at z {z_seat:.2}",
+            -part_l,
+            z_seat,
+            2.0 * tail_r
+        ));
+    } else {
+        let relief = MultiPolygon(vec![rect(z_seat - SHOULDER_EDGE, z_seat, 0.0, r)]);
+        let overlap = placed_jaws(chuck, dia, z_seat, grip, step.max(0.0))
+            .difference(&relief)
+            .intersection(&MultiPolygon(vec![section.clone()]))
+            .unsigned_area();
+        if overlap > GRIP_OVERLAP_TOL {
+            problem = Some(format!(
+                "the end behind it (z {:.2}…{z_seat:.2}, up to Ø{:.2}) runs {overlap:.1} mm² \
+                 into the jaws or the chuck body",
+                -part_l,
+                2.0 * tail_r
+            ));
+        }
+    }
+    let score = if touches_back { 1000.0 } else { 0.0 } + grip.min(25.0) * 10.0 + dia;
+    GripOption {
+        score,
+        dia,
+        z_seat,
+        grip,
+        step: step.max(0.0),
+        problem,
+    }
+}
+
 /// Selects the concentric OD clamping datum and soft-jaw configuration on the Op1-finished
 /// half of the part for holding Setup 2 (`G55`).
+///
+/// The bored soft jaws are placed over the cylinder they are bored to (#303), seated on
+/// its shoulder; a cylinder whose end behind does not pass the jaws and the chuck body is
+/// passed over. When no cylinder can be held, the best one is still placed where it is,
+/// and [`DatumTransfer::grip_problem`] says why it does not hold the part.
 #[must_use]
 pub fn select_op2_clamping(
     op2_profile: &TurnProfile,
@@ -346,8 +548,21 @@ pub fn select_op2_clamping(
     explicit_grip_length: Option<f64>,
 ) -> DatumTransfer {
     let part_l = op2_profile.length;
-    // Candidate OD cylinders in Op2 frame near the back (`z_2 = -L`, i.e. finished in Op1).
-    let mut best: Option<(f64, f64, f64)> = None; // (score, dia, len)
+    let section = crate::config::polygon(&op2_profile.section());
+    let default_grip = |dia: f64, seg_len: f64| {
+        (0.85 * seg_len)
+            .min((0.7 * dia).max(8.0))
+            .min((part_l * 0.45).max(6.0))
+            .max(5.0)
+    };
+    let wanted = |dia: f64, seg_len: f64| {
+        explicit_grip_length
+            .unwrap_or_else(|| default_grip(dia, seg_len))
+            .min(part_l - 2.0)
+            .max(4.0)
+    };
+    let mut held: Option<GripOption> = None;
+    let mut not_held: Option<GripOption> = None;
     for f in op2_features
         .iter()
         .filter(|f| f.kind == FeatureKind::Diameter && f.side == Side::Outer)
@@ -360,36 +575,65 @@ pub fn select_op2_clamping(
         if seg_len < 4.0 {
             continue;
         }
-        // Strongly prefer the cylinder abutting the back face `z_2 = -L` (seats dead-flat
-        // against the soft-jaw backstop while leaving front steps clear).
-        let touches_back = (f.z_back + part_l).abs() < 2.0;
-        let back_score = if touches_back { 1000.0 } else { 0.0 };
-        // Prefer larger diameter & adequate grip length once seated at the back.
-        let score = back_score + seg_len.min(25.0) * 10.0 + dia;
-        if best.is_none_or(|b| score > b.0) {
-            best = Some((score, dia, seg_len));
+        let o = grip_option(
+            op2_profile,
+            &section,
+            chuck,
+            dia,
+            f.z_front,
+            f.z_back,
+            wanted(dia, seg_len),
+            explicit_grip_length.is_some(),
+        );
+        let slot = if o.problem.is_none() {
+            &mut held
+        } else {
+            &mut not_held
+        };
+        if slot.as_ref().is_none_or(|b| o.score > b.score) {
+            *slot = Some(o);
         }
     }
-
-    let fallback_dia =
-        (2.0 * op2_profile.max_radius).clamp(chuck.min_grip_diameter, chuck.max_grip_diameter);
-    let (grip_dia, seg_len) =
-        best.map_or((fallback_dia, (part_l * 0.4).min(20.0)), |(_, d, l)| (d, l));
-
-    let default_grip = (0.85 * seg_len)
-        .min((0.7 * grip_dia).max(8.0))
-        .min((part_l * 0.45).max(6.0))
-        .max(5.0);
-    let op2_grip_len = explicit_grip_length
-        .unwrap_or(default_grip)
-        .min(part_l - 2.0)
-        .max(4.0);
+    let chosen = held.or(not_held).unwrap_or_else(|| {
+        // no cylinder at all: the largest diameter at the back face
+        let dia =
+            (2.0 * op2_profile.max_radius).clamp(chuck.min_grip_diameter, chuck.max_grip_diameter);
+        let seg_len = (part_l * 0.4).min(20.0);
+        let mut o = grip_option(
+            op2_profile,
+            &section,
+            chuck,
+            dia,
+            -part_l + seg_len,
+            -part_l,
+            wanted(dia, seg_len),
+            explicit_grip_length.is_some(),
+        );
+        o.problem.get_or_insert_with(|| {
+            format!("the part has no cylinder of Ø{dia:.2} for the soft jaws to grip")
+        });
+        o
+    });
+    let GripOption {
+        dia: grip_dia,
+        z_seat,
+        grip: op2_grip_len,
+        step,
+        problem,
+        ..
+    } = chosen;
+    let grip_problem = problem.map(|why| {
+        format!(
+            "workholding: no cylinder of setup 2 can be gripped in bored soft jaws: on \
+             Ø{grip_dia:.2} for {op2_grip_len:.1} mm from z {z_seat:.2}, {why}"
+        )
+    });
 
     let jaw_type = JawType::SoftBored {
         bore_diameter_mm: grip_dia,
         depth_mm: op2_grip_len,
     };
-    let jaw_poly = soft_jaw_profile(op2_grip_len, 22.0, op2_grip_len + 16.0, 2.5);
+    let jaw_poly = soft_jaw_profile(op2_grip_len, 22.0, op2_grip_len + 16.0, step);
     let base_wh = chuck.workholding_or_default();
     let op2_chuck = Chuck {
         min_grip_diameter: (grip_dia - 2.0).max(1.0),
@@ -409,11 +653,29 @@ pub fn select_op2_clamping(
         op1_work_offset: WorkOffset::G54,
         op2_work_offset: WorkOffset::G55,
         radial_datum_diameter_mm: grip_dia,
-        axial_datum: AxialDatum::JawStepBackstop { z_back_mm: -part_l },
+        axial_datum: AxialDatum::JawStepBackstop { z_back_mm: z_seat },
         op2_grip_length_mm: op2_grip_len,
         expected_tir_mm: 0.008, // bored soft jaws shop estimate (unverified)
         jaw_type,
         op2_chuck,
+        grip_problem,
+    }
+}
+
+/// `z` (setup 2 frame) of the axial datum the jaw step seats.
+fn datum_seat(datum: &DatumTransfer, part_l: f64) -> f64 {
+    match datum.axial_datum {
+        AxialDatum::JawStepBackstop { z_back_mm } => z_back_mm,
+        AxialDatum::ProbedFrontFace { .. } => -part_l,
+    }
+}
+
+impl DatumTransfer {
+    /// `z` (setup 2 frame) of the soft jaws' front face for a part `part_l` long: setup 2
+    /// cuts only in front of it.
+    #[must_use]
+    pub fn op2_jaw_face_z(&self, part_l: f64) -> f64 {
+        datum_seat(self, part_l) + self.op2_grip_length_mm
     }
 }
 
@@ -579,7 +841,8 @@ pub fn plan_multi_setup_finished(
     // clearance (`z_2 = -L + grip + clearance`); in Op1's frame (`z_1 = -L - z_2`) that
     // is everything behind `z_1 = -(grip + clearance)`. Op1 leaves what its right-hand
     // tools cannot reach there to Op2 instead of back turning it (#272).
-    let op2_reach_z1 = -(datum.op2_grip_length_mm + datum.op2_chuck.jaw_clearance);
+    let op2_jaw_face = datum.op2_jaw_face_z(part_l);
+    let op2_reach_z1 = -part_l - (op2_jaw_face + datum.op2_chuck.jaw_clearance);
 
     // 1. Plan Op1 (G54), reserving `back_face_allowance_mm` behind `-L` when parting off.
     let allow = opts.back_face_allowance_mm.max(0.2);
@@ -633,14 +896,16 @@ pub fn plan_multi_setup_finished(
     let op2_stock = StockSpec {
         form: StockForm::RoundBar,
         diameter: 2.0 * op1_plan.workpiece.stock_radius,
-        length: part_l + allow,
+        // the bar "in the chuck" is the gripped length only: from the jaw step's seat
+        // to the jaws' face (the end behind the seat passes through the jaw step)
+        length: allow - datum_seat(&datum, part_l),
         front_allowance: allow,
-        chuck_face_z: -part_l + datum.op2_grip_length_mm,
+        chuck_face_z: op2_jaw_face,
         parting_z: -part_l,
         fits_chuck: true,
         reason: format!(
-            "Op1 parted blank flipped 180° onto Ø{:.2} bored soft jaws ({:.1} mm grip, backstop at z=-{part_l:.2})",
-            datum.radial_datum_diameter_mm, datum.op2_grip_length_mm
+            "Op1 parted blank flipped 180° onto Ø{:.2} bored soft jaws ({:.1} mm grip, backstop at z={:.2})",
+            datum.radial_datum_diameter_mm, datum.op2_grip_length_mm, datum_seat(&datum, part_l)
         ),
     };
     let op2_wh = opts
@@ -678,8 +943,14 @@ pub fn plan_multi_setup_finished(
     op2_plan
         .warnings
         .extend(op2_edge_notes.into_iter().map(Finding::info));
-    let clamp2 =
+    if let Some(why) = &datum.grip_problem {
+        op2_plan.warnings.push(Finding::critical(why.clone()));
+    }
+    let mut clamp2 =
         evaluate_plan_clamping(&op2_plan, &op2_req, &op2_wh, datum.radial_datum_diameter_mm);
+    if datum.grip_problem.is_some() {
+        clamp2.clamping_ok = false;
+    }
     warnings.extend(op2_plan.warnings.clone());
 
     let final_rem = op2_plan.remaining_material();
@@ -1267,6 +1538,189 @@ mod tests {
             }),
             "expected EN 1550 critical finding for heavy jaws at high RPM, got: {:?}",
             fast_plan.warnings
+        );
+    }
+
+    /// A profile in the setup 1 frame, from `(z, r)` steps front to back.
+    fn stepped(steps: &[(f64, f64)]) -> TurnProfile {
+        let mut outer = Vec::new();
+        let mut z = 0.0;
+        for &(len, r) in steps {
+            outer.push(Zr::new(z, r));
+            z -= len;
+            outer.push(Zr::new(z, r));
+        }
+        let max_radius = steps.iter().map(|s| s.1).fold(0.0, f64::max);
+        TurnProfile {
+            outer,
+            inner: Vec::new(),
+            length: -z,
+            max_radius,
+            through_bore: false,
+            warnings: Vec::new(),
+        }
+    }
+
+    // Reference: closed form (#303). Setup 2 of a Ø24→Ø30 taper × 10 | Ø50 × 30 | Ø24 × 10
+    // (setup 1 frame) holds the Ø50 cylinder, z₂ ∈ [-40, -10]. Its shoulder at z₂ = -40 seats on
+    // the jaw step; the Ø30 end behind it is 10 mm long, and the ModuLathe v2 chuck body
+    // stands 26.0 mm behind the jaws' face (`MachineProfile::modulathe_chuck_body`,
+    // measured), so the grip is at most 26 - 10 - 1 = 15 mm: jaws over z₂ ∈ [-40, -25].
+    // The jaw step bore, r = 25 - 2.5 = 22.5, clears the Ø30 end (r = 15).
+    #[test]
+    fn op2_jaws_grip_the_chosen_cylinder_from_its_shoulder() {
+        // the Ø30 end tapers to Ø24 (no cylinder there for the jaws to prefer)
+        let mut prof = stepped(&[(10.0, 15.0), (30.0, 25.0), (10.0, 12.0)]);
+        prof.outer[0] = Zr::new(0.0, 12.0);
+        let machine = MachineProfile::modulathe_v2();
+        let op2 = reverse_turn_profile(&prof);
+        let dt = select_op2_clamping(&op2, &recognize_features(&op2), &machine.chuck, None);
+        assert!(dt.grip_problem.is_none(), "{:?}", dt.grip_problem);
+        assert!((dt.radial_datum_diameter_mm - 50.0).abs() < 1e-6);
+        let AxialDatum::JawStepBackstop { z_back_mm } = dt.axial_datum else {
+            panic!("{:?}", dt.axial_datum)
+        };
+        assert!((z_back_mm + 40.0).abs() < 1e-6, "seat {z_back_mm}");
+        assert!((dt.op2_grip_length_mm - 15.0).abs() < 1e-6);
+        assert!((dt.op2_jaw_face_z(50.0) + 25.0).abs() < 1e-6);
+
+        // setup 2 cuts only in front of its jaws and never touches them
+        let feats = recognize_features(&prof);
+        let stock = intuicam_analysis::size_stock(&prof, &machine.chuck, &Default::default());
+        let mat = builtin_material("c45").unwrap();
+        let lib = ToolLibrary::default_lathe();
+        let req = PlanRequest {
+            profile: &prof,
+            features: &feats,
+            stock: &stock,
+            material: &mat,
+            machine: &machine,
+            tools: &lib,
+            quality: Quality::default(),
+            threads: &[],
+            fits: &[],
+        };
+        let multi = plan_multi_setup(&req, &MultiSetupOptions::default()).unwrap();
+        let op2 = multi.op2.as_ref().expect("two setups");
+        let wp = &op2.plan.workpiece;
+        assert!(
+            (wp.chuck_face + 25.0).abs() < 1e-6,
+            "jaw face {}",
+            wp.chuck_face
+        );
+        assert!(
+            (wp.grip_length - 15.0).abs() < 1e-6,
+            "grip {}",
+            wp.grip_length
+        );
+        assert!(
+            op2.plan.verification.fixture_collision_area < 1e-3,
+            "setup 2 runs into its jaws: {:?}",
+            op2.plan.verification
+        );
+        for op in &op2.plan.operations {
+            let lowest = op.path.moves.iter().map(|m| m.to.z).fold(0.0, f64::min);
+            assert!(
+                lowest >= -25.0 + 1.5 - 1e-6,
+                "{:?} reaches z {lowest} under the jaws",
+                op.kind
+            );
+        }
+        assert!(!op2
+            .plan
+            .warnings
+            .iter()
+            .any(|w| w.is_critical() && w.message.starts_with("workholding")));
+    }
+
+    // Reference: closed form, on issue #303's repro part p319 (its setup 2 outline,
+    // rounded to 0.1 µm from the plan JSON of `intuicam plan p319.stl`): Ø53.66 over
+    // z₂ ∈ [-52.81, -11.09] and a profiled end behind it reaching Ø53.47, 34 mm long.
+    // Bored soft jaws grip only their bore's diameter, so they sit over Ø53.66 from its
+    // shoulder at z₂ = -52.81, not at the back face (-86.77). The end behind is longer
+    // than the 26.0 mm the ModuLathe v2 chuck body leaves behind the jaws' face
+    // (`MachineProfile::modulathe_chuck_body`, measured), so no grip holds the part, and
+    // the plan says so instead of printing "OK".
+    #[test]
+    fn op2_grip_on_a_profiled_end_is_refused_with_its_reason() {
+        let outer: Vec<Zr> = [
+            (0.0, 19.119),
+            (-0.2, 19.319),
+            (-1.3162, 19.319),
+            (-1.3162, 26.3605),
+            (-1.5162, 26.5605),
+            (-10.8892, 26.5605),
+            (-10.8892, 26.6321),
+            (-11.0892, 26.8321),
+            (-52.8096, 26.8321),
+            (-53.0357, 26.6338),
+            (-53.1685, 25.6246),
+            (-53.6346, 24.4993),
+            (-54.3761, 23.5331),
+            (-55.3423, 22.7916),
+            (-56.4675, 22.3256),
+            (-57.6751, 22.1666),
+            (-58.8826, 22.3256),
+            (-60.0078, 22.7916),
+            (-60.9741, 23.5331),
+            (-61.7155, 24.4993),
+            (-62.1816, 26.2283),
+            (-62.2896, 26.6387),
+            (-62.5163, 26.7368),
+            (-67.7163, 23.9187),
+            (-67.7163, 26.5731),
+            (-67.7727, 26.6495),
+            (-67.8624, 26.6182),
+            (-72.2069, 20.2567),
+            (-72.3721, 19.002),
+            (-72.6571, 19.0272),
+            (-72.922, 18.8559),
+            (-73.6267, 16.8289),
+            (-74.6307, 16.0585),
+            (-75.7998, 15.5743),
+            (-77.0545, 15.4091),
+            (-78.1756, 17.6489),
+            (-78.3176, 17.7414),
+            (-78.468, 17.6632),
+            (-79.4783, 16.0585),
+            (-80.4074, 18.3574),
+            (-80.6294, 18.4073),
+            (-81.2526, 17.8329),
+            (-81.7369, 19.6294),
+            (-81.8446, 20.0384),
+            (-81.8766, 20.06),
+            (-81.9021, 20.031),
+            (-81.9021, 15.7001),
+            (-85.113, 15.7001),
+            (-85.113, 20.0567),
+            (-85.313, 20.2567),
+            (-86.5738, 20.2567),
+            (-86.7738, 20.0567),
+        ]
+        .iter()
+        .map(|&(z, r)| Zr::new(z, r))
+        .collect();
+        let op2 = TurnProfile {
+            outer,
+            inner: Vec::new(),
+            length: 86.7738,
+            max_radius: 26.8321,
+            through_bore: false,
+            warnings: Vec::new(),
+        };
+        let machine = MachineProfile::modulathe_v2();
+        let dt = select_op2_clamping(&op2, &recognize_features(&op2), &machine.chuck, None);
+        assert!((dt.radial_datum_diameter_mm - 53.6642).abs() < 1e-3);
+        let AxialDatum::JawStepBackstop { z_back_mm } = dt.axial_datum else {
+            panic!("{:?}", dt.axial_datum)
+        };
+        assert!((z_back_mm + 52.81).abs() < 0.05, "seat {z_back_mm}");
+        let why = dt
+            .grip_problem
+            .expect("the profiled end cannot pass the chuck");
+        assert!(
+            why.contains("no cylinder of setup 2 can be gripped"),
+            "{why}"
         );
     }
 }
