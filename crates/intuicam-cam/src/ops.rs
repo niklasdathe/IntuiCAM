@@ -1,5 +1,5 @@
 //! Toolpath generators for the turning operations of ISO 14649-12: facing, contouring
-//! (rough, by longitudinal passes, and finish), grooving, drilling and parting off.
+//! (rough, by longitudinal or transverse passes, and finish), grooving, drilling and parting off.
 //!
 //! Every generator works in a [`ConfigSpace`]: positions are those of the tool's
 //! reference point and every cutting move stays outside the obstacle.
@@ -87,7 +87,43 @@ pub fn rough_turn(
         ap,
         feed,
         false,
+        true,
     )
+}
+
+/// Transverse roughing (the pattern of a G72 cycle): passes along −x (towards the axis)
+/// at decreasing z, each from above the bar down to the obstacle, lifted off at 45°.
+///
+/// The same generator as [`rough_turn`], run in the transposed configuration space
+/// ([`ConfigSpace::transposed`]): a G72 cycle is a G71 cycle with the roles of the axes
+/// exchanged (LinuxCNC documentation, "G72 Facing Roughing Cycle": "the same as G71
+/// but cuts along the X axis"). `ap` is the axial depth per pass; `z_front`,
+/// `stock_radius`, `z_limit` and `r_min` mean what they mean for [`rough_turn`].
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn rough_face(
+    cs: &ConfigSpace,
+    stock_radius: f64,
+    z_front: f64,
+    z_limit: f64,
+    nose_radius: f64,
+    r_min: f64,
+    ap: f64,
+    feed: f64,
+) -> Toolpath {
+    rough_levels(
+        &cs.transposed(),
+        z_front,
+        stock_radius,
+        r_min,
+        nose_radius,
+        z_limit,
+        ap,
+        feed,
+        false,
+        false,
+    )
+    .transposed()
 }
 
 /// Rest roughing: only the pocket passes of [`rough_turn`] (behind an obstacle, entered
@@ -115,9 +151,15 @@ pub fn rough_pockets(
         ap,
         feed,
         true,
+        true,
     )
 }
 
+/// The passes of [`rough_turn`] (`pockets_only` false) or [`rough_pockets`]. With
+/// `front_floor` the front passes stop at the floor the obstacle has just behind the
+/// front face (a G71 type I profile, monotonic from its start); without it (the
+/// transposed space of [`rough_face`], where the profile's start is the bar's surface
+/// and its floor rises towards the axis) every level is tried from the front.
 #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 fn rough_levels(
     cs: &ConfigSpace,
@@ -129,6 +171,7 @@ fn rough_levels(
     ap: f64,
     feed: f64,
     pockets_only: bool,
+    front_floor: bool,
 ) -> Toolpath {
     let z_start = z_front + nose_radius + CLEARANCE;
     let top = stock_radius + nose_radius + CLEARANCE;
@@ -149,7 +192,7 @@ fn rough_levels(
     if !floor.is_finite() {
         return p;
     }
-    let floor = floor.max(r_min) + 1e-6;
+    let mut floor = floor.max(r_min) + 1e-6;
     // Pockets behind the front obstacle go deeper: the lowest the tool may stand anywhere
     // along the part, sampled every half millimetre.
     let mut deepest = floor;
@@ -159,6 +202,14 @@ fn rough_levels(
             deepest = deepest.min(lo.max(r_min) + 1e-6);
         }
         z -= 0.5;
+    }
+    if !front_floor {
+        // every level may be open from the front: each pass finds its own end, and a
+        // level blocked in front ends the front passes (below)
+        // a hair above the deepest point: where that point is a corner of the obstacle
+        // (the remnant's front edge), the polygonal nose stands up to ARC_TOLERANCE
+        // proud of the flat beside it, and a level on the flat would stop at the corner
+        floor = deepest + crate::shape::ARC_TOLERANCE;
     }
     // the lowest level whose pass ran in from the front, and how far: pockets behind
     // an obstacle are entered from above at this height

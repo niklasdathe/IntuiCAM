@@ -26,7 +26,7 @@ use crate::bore::{bore_sections, drill_point_height, drill_reach_z};
 use crate::config::ConfigSpace;
 use crate::finding::Finding;
 use crate::ops::{self, CLEARANCE};
-use crate::overrides::{self, PlanOverrides};
+use crate::overrides::{self, PlanOverrides, RoughingStrategy};
 use crate::path::{Spindle, Toolpath};
 use crate::shape::{blade_outline, tool_outline, turning_outline};
 use crate::simulate::{verify_with, Cut, Verification};
@@ -183,6 +183,10 @@ pub struct Operation {
     /// cutting data.
     #[serde(default)]
     pub edited: bool,
+    /// For the main external roughing: the direction its passes run in (STEP-NC writes
+    /// it as the strategy's feed direction). `None` for every other operation.
+    #[serde(default)]
+    pub roughing: Option<crate::overrides::RoughingStrategy>,
 }
 
 /// The result of planning.
@@ -213,6 +217,15 @@ pub struct Plan {
     /// Set when the parting blade is too short and a web is left to be cut off by hand.
     #[serde(default)]
     pub partial_parting: Option<PartialParting>,
+    /// Threads (their designation, e.g. `M24-6g`) the plan does not cut because no
+    /// 60° threading tool of the library fits their pitch (or enters the bore); each
+    /// has its incomplete finding among the warnings (issue #256).
+    #[serde(default)]
+    pub threads_without_tool: Vec<String>,
+    /// Set when the part has a bore and no drill in the library opens it: the bore is
+    /// left whole, so the edges of its mouth do not exist on the part made (issue #213).
+    #[serde(default)]
+    pub bore_unmade: bool,
 }
 
 /// A parting-off cut that stops short of the centre (or the bore wall) because the
@@ -932,6 +945,7 @@ fn plan_setup_with_relief(
             time_s,
             thread: None,
             edited: false,
+            roughing: None,
         })
     };
     let mut push = |kind: OperationKind,
@@ -1144,6 +1158,8 @@ fn plan_setup_with_relief(
     let mut bore_from: Option<f64> = None; // starting bore radius for rough/finish boring
     let mut bore_z_limit: Option<f64> = None; // axial limit when the drill stops short
     let mut holes: Vec<Hole> = Vec::new(); // drills actually run
+    let mut bore_unmade = false;
+    let mut threads_without_tool: Vec<String> = Vec::new();
     if let Some(r_bore) = min_bore_radius(req.profile) {
         let tube_r = wp.stock_inner_radius;
         let tube_admits_bar =
@@ -1418,6 +1434,7 @@ fn plan_setup_with_relief(
                 }
             }
             if holes.is_empty() && through.is_none() {
+                bore_unmade = true;
                 warnings.push(Finding::incomplete(format!(
                     "no drill in the library opens the Ø{:.3} bore; it is not machined",
                     2.0 * r_bore
@@ -1462,7 +1479,12 @@ fn plan_setup_with_relief(
         &rough.tool.holder_parts(),
         gr.nose_radius,
     );
-    let mut roughing = ops::rough_turn(
+    let strategy = ov.roughing.unwrap_or_default();
+    let rough_passes = match strategy {
+        RoughingStrategy::Longitudinal => ops::rough_turn,
+        RoughingStrategy::Transverse => ops::rough_face,
+    };
+    let mut roughing = rough_passes(
         &cs_r,
         wp.stock_radius,
         0.0,
@@ -1492,8 +1514,16 @@ fn plan_setup_with_relief(
         kr.clone(),
         gr.nose_radius,
         format!(
-            "strongest edge (εr {:.0}°); passes of ≤ {:.2} mm, {:.2} mm left for finishing",
-            gr.included_angle_deg, rough_data.depth_of_cut, allowance
+            "strongest edge (εr {:.0}°); {}passes of ≤ {:.2} mm, {:.2} mm left for \
+             finishing",
+            gr.included_angle_deg,
+            // the default keeps the wording recorded programs carry in their comments
+            match strategy {
+                RoughingStrategy::Longitudinal => "",
+                RoughingStrategy::Transverse => "transverse ",
+            },
+            rough_data.depth_of_cut,
+            allowance
         ),
     );
 
@@ -2024,6 +2054,7 @@ fn plan_setup_with_relief(
             .find(fits)
             .and_then(|t| Some((t, t.geometry().ok()?)))
         else {
+            threads_without_tool.push(th.to_string());
             warnings.push(Finding::incomplete(if th.internal {
                 format!(
                     "{th}: no internal 60° threading tool for pitch {} that enters Ø{:.3}",
@@ -2319,13 +2350,26 @@ fn plan_setup_with_relief(
             warnings.push(Finding::info(format!("{} left out by override", k.label())));
         }
     }
+    let strategy_edited = strategy != RoughingStrategy::default();
+    // the main external roughing (rest roughing with the finishing tool comes after it)
+    if let Some(op) = operations
+        .iter_mut()
+        .find(|o| o.kind == OperationKind::RoughTurning && !o.internal)
+    {
+        op.roughing = Some(strategy);
+        if strategy_edited && ov.for_kind(op.kind).is_none_or(|o| !o.enabled) {
+            op.edited = true;
+            op.reason.push_str(" (edited)");
+        }
+    }
     for op in &mut operations {
         let Some(o) = ov.for_kind(op.kind).filter(|o| o.enabled) else {
             continue;
         };
         let tool_taken = o.tool_id.as_deref() == Some(op.tool_id.as_str());
         let allowance_taken = allowance_edited && op.kind == OperationKind::RoughTurning;
-        if o.changes_data() || tool_taken || allowance_taken {
+        let strategy_taken = strategy_edited && op.roughing.is_some();
+        if o.changes_data() || tool_taken || allowance_taken || strategy_taken {
             op.edited = true;
             op.reason.push_str(" (edited)");
         }
@@ -2599,6 +2643,8 @@ fn plan_setup_with_relief(
             thread_zones,
             drilled_bores,
             partial_parting,
+            bore_unmade,
+            threads_without_tool,
         },
         wants_relief,
     ))
@@ -2798,6 +2844,22 @@ pub fn axis_findings(operations: &[Operation]) -> Vec<Finding> {
 /// (parting off), and the fault this guards against (issue #190) ran 20 mm past.
 pub const AXIS_OVERRUN: f64 = 0.5;
 
+/// The gouge of a simulation in words, judged the way [`simulation_findings`] judges
+/// it: a cut no deeper than [`COLLISION_DEPTH`] is the rounding of the polygon
+/// arithmetic along the finished faces (issue #214: 0.34 nm on Sample 1), not a cut
+/// into the part, and reads "no gouge". A deeper one gives its area with its depth.
+#[must_use]
+pub fn gouge_summary(v: &Verification) -> String {
+    if v.gouge_depth <= COLLISION_DEPTH {
+        "no gouge".to_owned()
+    } else {
+        format!(
+            "gouge {:.4} mm², up to {:.3} mm deep",
+            v.gouge_area, v.gouge_depth
+        )
+    }
+}
+
 /// The critical findings of a simulation, the `source` naming what was simulated (the
 /// plan's toolpaths, the posted program read back).
 #[must_use]
@@ -2881,6 +2943,40 @@ impl Plan {
 mod tests {
     use super::*;
     use intuicam_analysis::stock::StockForm;
+
+    fn verification(gouge_area: f64, gouge_depth: f64) -> Verification {
+        Verification {
+            gouge_area,
+            gouge_depth,
+            rapid_collision_area: 0.0,
+            rapid_collision_depth: 0.0,
+            leftover_area: 0.0,
+            leftover_depth: 0.0,
+            holder_collision_area: 0.0,
+            holder_collision_depth: 0.0,
+            fixture_collision_area: 0.0,
+            fixture_collision_depth: 0.0,
+        }
+    }
+
+    // Reference: no outside authority; regression test for issue #214. The values are
+    // the ones measured on Sample 1 (default_lathe, main efd37b9): 2.15e-6 mm² over
+    // 3.36e-7 mm depth, far below the 1 µm model tolerance.
+    #[test]
+    fn sub_nanometre_rounding_is_not_reported_as_a_gouge() {
+        let v = verification(2.15e-6, 3.36e-7);
+        assert_eq!(gouge_summary(&v), "no gouge");
+        assert!(simulation_findings(&v, "plan").is_empty());
+        // At the limit it is still rounding; past it the area and depth are shown.
+        assert_eq!(
+            gouge_summary(&verification(1e-3, COLLISION_DEPTH)),
+            "no gouge"
+        );
+        assert_eq!(
+            gouge_summary(&verification(0.0213, 0.05)),
+            "gouge 0.0213 mm², up to 0.050 mm deep"
+        );
+    }
 
     fn bar(length: f64) -> Workpiece {
         let zr = |z, r| Zr { z, r };
