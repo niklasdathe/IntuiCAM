@@ -221,6 +221,28 @@ fn gunzip(path: &Path) -> String {
     s
 }
 
+/// A program's words without its comments: what LinuxCNC executes. The header's notes may
+/// change wording without changing the run.
+fn words(program: &str) -> Vec<String> {
+    program
+        .lines()
+        .map(|l| {
+            let mut out = String::new();
+            let mut depth = 0;
+            for c in l.chars() {
+                match c {
+                    '(' => depth += 1,
+                    ')' if depth > 0 => depth -= 1,
+                    _ if depth == 0 => out.push(c),
+                    _ => {}
+                }
+            }
+            out.trim().to_string()
+        })
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
 fn recorded(name: &str) -> (String, String) {
     let dir = root().join("tests/reference/closed_loop");
     (
@@ -361,8 +383,8 @@ fn collar_shaft_recorded_runs() {
     for dx in COLLAR_SHIFTS {
         let (csv, ngc) = recorded(&shift_name(dx));
         assert_eq!(
-            ngc,
-            j.program().unwrap().text,
+            words(&ngc),
+            words(&j.program().unwrap().text),
             "the recorded program is the one posted today"
         );
         let r = c4(&mut j, &csv, g54);
@@ -379,8 +401,8 @@ fn fillet_head_recorded_run() {
     let g54 = twin_g54(j.plan().unwrap());
     let (csv, ngc) = recorded("c4_fillet_head");
     assert_eq!(
-        ngc,
-        j.program().unwrap().text,
+        words(&ngc),
+        words(&j.program().unwrap().text),
         "the recorded program is the one posted today"
     );
     let r = c4(&mut j, &csv, g54);
