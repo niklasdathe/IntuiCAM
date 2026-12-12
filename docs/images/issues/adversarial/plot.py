@@ -8,7 +8,11 @@ title=sys.argv[4] if len(sys.argv)>4 else prog
 pts=[tuple(map(float,p.split(','))) for p in loop.split()]
 fig,ax=plt.subplots(figsize=(12,6),dpi=110)
 P=pts+[pts[0]]
-ax.fill([p[0] for p in P],[p[1] for p in P],color='#bbb',label='part (model)')
+import os
+sr=os.environ.get('STOCK_R')
+if sr:
+    sr=float(sr); ax.fill([-70,10,10,-70],[0,0,sr,sr],color='#f4d58d',alpha=.6,label=f'bar stock (r {sr:g})')
+ax.fill([p[0] for p in P],[p[1] for p in P],color='#888',alpha=.7,label='part (model)')
 x=z=None; mode=0; segs=[]
 for line in open(prog):
     s=re.sub(r'\(.*?\)','',line).upper().strip()
@@ -39,6 +43,6 @@ ax.axhline(0,color='k',lw=0.6,ls='-.')
 ax.plot([],[],'r--',label='rapid G0'); ax.plot([],[],'b-',label='feed G1'); ax.plot([],[],'g-',label='arc G2/G3')
 if len(sys.argv)>5 and sys.argv[5]: ax.set_xlim(*map(float,sys.argv[5].split(',')))
 if len(sys.argv)>6 and sys.argv[6]: ax.set_ylim(*map(float,sys.argv[6].split(',')))
-ax.set_aspect('equal',adjustable='datalim'); ax.grid(alpha=.3)
+ax.set_aspect('equal',adjustable='box' if len(sys.argv)>5 else 'datalim'); ax.grid(alpha=.3)
 ax.set_xlabel('Z (mm)'); ax.set_ylabel('X/2 = radius (mm)'); ax.set_title(title,fontsize=10); ax.legend(loc='upper right',fontsize=8)
 fig.tight_layout(); fig.savefig(out); print(out)
