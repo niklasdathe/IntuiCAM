@@ -215,6 +215,17 @@ pub fn check(job: &mut Job, requested: bool, truth: Option<&TrueThread>) -> Opti
             "the part was analysed turned end for end, so the thread no longer runs into its undercut".into(),
         ));
     };
+    // the library has no threading tool for the pitch, and the plan says so (an
+    // incomplete finding): held to that word, as an unmade bore is (issue #256)
+    if let Ok(plan) = job.plan() {
+        if let Some(th) = plan.threads_without_tool.first() {
+            return Some(CheckResult::skipped(
+                NAME,
+                "the plan's own finding",
+                format!("{th}: no threading tool in the library for its pitch, as the plan says"),
+            ));
+        }
+    }
     let dialect = match job.settings.dialect() {
         intuicam_post::Dialect::Fanuc => intuicam_nc::Dialect::Fanuc,
         intuicam_post::Dialect::LinuxCnc => intuicam_nc::Dialect::LinuxCnc,
