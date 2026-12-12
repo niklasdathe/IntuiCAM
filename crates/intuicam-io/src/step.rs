@@ -233,7 +233,7 @@ pub fn fit_pcurve(
     unwrap(&mut uvs, &periods, domain);
     // the edge's point at `t`, projected from `from`: its parameters, if within the gap
     let on = |t: f64, from: [f64; 2]| -> Option<[f64; 2]> {
-        let p = c.point(t)?;
+        let p: [f64; 3] = c.point(t)?.into();
         let uv = newton(eval, p, from, range)?;
         (dist3(p, lift(uv)?) <= MAX_EDGE_GAP).then_some(uv)
     };
@@ -318,7 +318,9 @@ fn edge_gap(eval: &SurfaceEvaluator, c: &ExactCurve, [t0, t1]: [f64; 2]) -> Resu
     let uvs = follow(eval, c, &ts, MAX_EDGE_GAP)?;
     let mut gap: f64 = 0.0;
     for (&t, uv) in ts.iter().zip(uvs) {
-        if let (Some(p), Some((q, _, _))) = (c.point(t), eval.derivs(uv[0], uv[1])) {
+        if let (Some(p), Some((q, _, _))) =
+            (c.point(t).map(<[f64; 3]>::from), eval.derivs(uv[0], uv[1]))
+        {
             gap = gap.max(dist3(p, q));
         }
     }
@@ -344,7 +346,10 @@ fn follow(
     let range = knot_range(eval);
     let mut out: Vec<[f64; 2]> = Vec::with_capacity(ts.len());
     for &t in ts {
-        let p = c.point(t).ok_or("no point on the edge")?;
+        let p = c
+            .point(t)
+            .map(<[f64; 3]>::from)
+            .ok_or("no point on the edge")?;
         let near = out
             .last()
             .and_then(|&h| newton(eval, p, h, range))
