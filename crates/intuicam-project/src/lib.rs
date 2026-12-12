@@ -174,8 +174,10 @@ pub fn post_checked(
     release_unverified: bool,
 ) -> Result<(Program, CheckReport), JobError> {
     release(plan, release_unverified)?;
-    let program = post_with_notes(plan, machine, dialect, opts, notes);
-    let readback = read_back(plan, &program, machine, opts.deviation());
+    let program = tracing::info_span!("post")
+        .in_scope(|| post_with_notes(plan, machine, dialect, opts, notes));
+    let readback = tracing::info_span!("readback")
+        .in_scope(|| read_back(plan, &program, machine, opts.deviation()));
     if !readback.findings.iter().any(Finding::is_critical) {
         return Ok((program, readback));
     }
@@ -184,7 +186,8 @@ pub fn post_checked(
     let mut flagged = plan.clone();
     flagged.warnings.extend(readback.findings.iter().cloned());
     release(&flagged, release_unverified)?;
-    let program = post_with_notes(&flagged, machine, dialect, opts, notes);
+    let program = tracing::info_span!("post")
+        .in_scope(|| post_with_notes(&flagged, machine, dialect, opts, notes));
     Ok((program, readback))
 }
 
@@ -415,8 +418,9 @@ impl Job {
         if self.analysis.as_ref().is_none_or(|c| c.key != key) {
             let part = self.part.as_ref().ok_or(JobError::NoPart)?;
             self.runs.analysis += 1;
-            let value =
-                analyze_with_faces(part, &self.exact_faces, &key.1, &key.0).map_err(JobError::from);
+            let value = tracing::info_span!("analysis")
+                .in_scope(|| analyze_with_faces(part, &self.exact_faces, &key.1, &key.0))
+                .map_err(JobError::from);
             self.analysis = Some(Cached { key, value });
             self.plan = None;
         }
@@ -468,6 +472,7 @@ impl Job {
                 .and_then(|c| c.value.as_ref().ok())
                 .expect("analysed above");
             self.runs.plan += 1;
+            let _span = tracing::info_span!("plan").entered();
             let finished = finish_edges(&a.profile, &key.6);
             let features = recognize_features(&finished.profile);
             let fits = resolve_fits(&key.5, a);
