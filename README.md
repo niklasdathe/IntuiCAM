@@ -34,22 +34,32 @@ Windows, macOS, Linux and in the browser (WebAssembly).
 
 ## Screenshots
 
+All screenshots use the default machine, the ModuLathe v2 (its Ø125 three-jaw chuck,
+1-position toolpost), with the Paulimot 12 mm set plus MK2/ER drills.
+
+**The machine as a native B-rep.** The complete ModuLathe v2, all 75 parts of the MIT
+FreeCAD model plus the chuck, read and placed by IntuiCAM without a C++ kernel
+(`intuicam machine-model --full`); every part is within 1 % of Open CASCADE.
+
+![The ModuLathe v2 assembly as a native B-rep in the start pose](docs/images/modulathe-v2-assembly.png)
+
 **Pick a feature in 3D.** Click the Ø30 collar of Sample 1 and choose an ISO 261
-thread (M30×1.5-6g); the plan gains a threading pass with a 60° insert and a DIN 76-1
+thread (M30×1.5-6g); the plan gains a threading pass with the LW1212R-04 60° holder and a DIN 76-1
 run-out note, and every sharp edge is broken to ISO 13715.
 
 ![Part view: a picked cylinder threaded M30×1.5](docs/images/part-3d-thread.png)
 
-**Nine operations, planned automatically, each one editable.** Select an operation to
-see its passes in the lathe half-plane with the insert in position, and change its
-tool, vc, fn or ap in the Edit panel; every edit re-plans, re-simulates and reads the
-program back. The simulation checks every cut: gouge 1.6·10⁻⁶ mm² (rounding),
-0.054 mm² of material left.
+**Seven operations, planned automatically, each one editable.** Select an operation to
+see its passes in the lathe half-plane with the insert, its holder and the ModuLathe's
+stepped jaw, and change its tool, vc, fn or ap in the Edit panel; every edit re-plans,
+re-simulates and reads the program back. The simulation checks every cut: gouge
+6.4·10⁻⁷ mm² (rounding), 0.067 mm² of material left.
 
 ![Toolpaths: rough turning with the Edit panel](docs/images/toolpath-edit.png)
 
-**Bores from the drill up.** Sample 2, a sleeve: a Ø14 drill opens the bore, the 93°
-boring bar roughs and finishes it, and an ID grooving tool cuts the undercut.
+**Bores from the drill up.** Sample 2, a sleeve: Ø18 and Ø16 stub drills open the bore,
+the SWUCR1012J06 boring bar roughs and finishes it. The set has no internal grooving
+blade, so the 3 mm undercut is reported as not machined.
 
 ![Toolpaths: rough boring of the threaded sleeve](docs/images/toolpath-boring.png)
 
@@ -67,15 +77,18 @@ z −60 to be sawn off by hand.
 
 ![Toolpaths: partial parting off with the Paulimot set](docs/images/partial-parting.png)
 
-**G-code that has been read back.** The posted program is parsed by an independent
-reader and simulated again: 242 motions, no problems. The cycle time is 87 s.
+**G-code that has been read back.** The LinuxCNC program for the ModuLathe is parsed by an
+independent reader and simulated again: 135 motions, no problems. The cycle time is 453 s,
+including the stops for the five manual tool changes.
 
 ![G-code view: read back and simulated, no problems](docs/images/gcode-verified.png)
 
 **A test bench of generated parts.** `intuicam-bench` plans random parts, posts them for
 Fanuc and LinuxCNC, reads the programs back and draws the chuck, the holders and the
-deepest collision. Left a part that passes; right a known failure, where the parting
-holder T7 runs 0.74 mm into the material (`cargo run --release -p intuicam-bench -- render --seed 0 --profile paulimot-ci --out case.svg`).
+deepest collision. Here on the ModuLathe chuck: left a part that passes; right a known
+failure, where the parting holder T7 runs 0.74 mm into the material
+(`cargo run --release -p intuicam-bench -- render --seed 0 --profile paulimot-ci --machine modulathe-v2 --out case.svg`;
+the corpus itself stays on the generic Fanuc lathe).
 
 ![Bench renders: a passing part and a holder collision](docs/images/bench-renders.png)
 
