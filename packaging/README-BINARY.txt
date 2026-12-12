@@ -27,4 +27,4 @@ Unsigned builds
              xattr -dr com.apple.quarantine IntuiCAM.app intuicam intuicam-app
   Windows: SmartScreen > More info > Run anyway.
 
-Licence: MIT OR Apache-2.0 (LICENSE-MIT, LICENSE-APACHE).
+Licence: proprietary, all rights reserved (LICENSE, THIRD_PARTY_NOTICES.md).
