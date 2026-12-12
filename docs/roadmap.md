@@ -242,6 +242,21 @@ In order; each item names its reference, as in the phase tables above.
    DXF, SVG, CLI and app (D5); bench and CI (D6); inspection and operation drawings,
    after backlog 9 C4 (D7). About 10–12 sessions to D6; D2 waits for the roundover work.
 
+11. **Phone app** (proposed, issue #254): IntuiCAM on iOS and Android phones and
+   tablets. Starting point: the core and the eframe app already build for
+   `wasm32-unknown-unknown` in CI (`web` job, trunk) and the web app is deployed to
+   GitHub Pages, so the cheapest first step is that build made installable as a
+   progressive web app (manifest, offline cache, touch input). Store packaging after
+   that, either the same wasm build in a native web-view shell or eframe built natively
+   for Android/iOS; pick by measurement, not by guess. Open questions: a touch layout
+   for the Part and lathe views (no hover, small screens); STEP import from the phone's
+   files (the browser's file picker works; `rfd` has no native Android/iOS dialog); memory and speed of large meshes on a phone
+   (backlog 8 budgets per device class); whether G-code is posted on the phone or only
+   viewed; store signing and accounts. **Reference:** no ISO standard governs app
+   packaging; the platform rules (W3C Web App Manifest, Apple App Store and Google Play
+   guidelines) are the authority, and the phone build must post byte-identical programs
+   to the desktop build on the bench corpus (rule 1, known working implementation).
+
 ### Backlog 3a — Stepped bores and internal rest machining
 
 **Observed failure and root cause.** In the web app with the extended Paulimot
