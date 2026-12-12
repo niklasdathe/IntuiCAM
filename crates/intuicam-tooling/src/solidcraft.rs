@@ -413,8 +413,9 @@ fn build(
     let c_shift = sig * re; // corner-frame c = plan c + c_shift
     let (head_s, mut left, mut right) = head_sides(body, re, c_shift);
     for (name, side) in [("left", &mut left), ("right", &mut right)] {
-        if let Some(&v) = ov.get(&format!("{name}_straight_to")) {
-            side.straight_to = Some(v);
+        // a measurement file decides whether a side has a straight stretch
+        if !ov.is_empty() {
+            side.straight_to = ov.get(&format!("{name}_straight_to")).copied();
         }
     }
     add(
