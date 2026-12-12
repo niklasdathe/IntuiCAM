@@ -1433,3 +1433,233 @@ fn posted_program_run_is_recorded_at_the_servo_rate() {
     }
     assert_eq!(order, res.tools_seen);
 }
+
+/// Volume (mm³) of the solid a `(z, r)` region sweeps about the axis: Pappus, `2π · r̄ · A`.
+fn revolved_volume(region: &geo::MultiPolygon<f64>) -> f64 {
+    use geo::{Area, Centroid};
+    let a = region.unsigned_area();
+    if a == 0.0 {
+        return 0.0;
+    }
+    std::f64::consts::TAU * region.centroid().map_or(0.0, |c| c.y()) * a
+}
+
+fn window(region: &geo::MultiPolygon<f64>, z0: f64, z1: f64, r_max: f64) -> geo::MultiPolygon<f64> {
+    use geo::BooleanOps;
+    let rect = geo::Rect::new(
+        geo::coord! { x: z0, y: 0.0 },
+        geo::coord! { x: z1, y: r_max },
+    );
+    region.intersection(&geo::MultiPolygon(vec![rect.to_polygon()]))
+}
+
+// Closed-loop phase C2 gate (docs/plans/closed-loop-verification.md): the part cut from
+// LinuxCNC's own trajectory.
+// Reference 1, closed forms: a Ø20 shaft with a 2 × 45° chamfer from the plan's bar; in
+// z ∈ [−35, −5] the material left is the cylinder r = 10, π·10²·30 by Pappus (and the bar
+// less it is removed); on the chamfer's flank z ∈ [−1.6, −0.4] the frustum
+// π·h/3·(R² + R·r + r²). Within 0.01 % (the plan's own gate).
+// Reference 2, two independent implementations: IntuiCAM's readback of the posted program
+// and LinuxCNC's executed trajectory. The two final sections differ by at most
+// (P + s)·L: the program's `G64 P` tolerance plus the trace simplification, times the
+// trace's feed length.
+#[test]
+fn part_cut_from_the_trace_matches_closed_forms_and_the_readback() {
+    let Some((lcnc, sim)) = live_env() else {
+        eprintln!("skipped live virtual sim test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
+        return;
+    };
+    let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ini_path = sim_ini_path(&sim, "modulathe-v2");
+    let (p, machine) = c2_part();
+    let prog = post(&p, &machine, PostDialect::LinuxCnc, &PostOptions::default());
+    let nc = read(&prog.text, Dialect::LinuxCnc).unwrap();
+    let lim = check_limits(&nc, &machine, None);
+    let (fx, fz) = (lim.feasible_x_zero.unwrap(), lim.feasible_z_zero.unwrap());
+    let g54 = Zr::new(0.5 * (fz.min + fz.max), 0.5 * (fx.min + fx.max));
+
+    let trace_path = std::env::temp_dir().join(format!("intuicam-c2-{}.csv", std::process::id()));
+    let trace_arg = trace_path.to_string_lossy().to_string();
+    let res = run_virtual_sim_with_args(
+        &lcnc,
+        &ini_path,
+        &prog.text,
+        Some(&prog.linuxcnc_tool_table()),
+        g54,
+        100.0,
+        &["--trace", &trace_arg],
+    );
+    assert!(res.ok && res.errors.is_empty(), "{res:?}");
+    let csv = std::fs::read_to_string(&trace_path).expect("trace CSV");
+    let _ = std::fs::remove_file(&trace_path);
+    if let Ok(keep) = std::env::var("INTUICAM_KEEP_C2_TRACE") {
+        std::fs::write(&keep, &csv).unwrap();
+        std::fs::write(format!("{keep}.ngc"), &prog.text).unwrap();
+        std::fs::write(format!("{keep}.g54"), format!("{} {}\n", g54.z, g54.r)).unwrap();
+    }
+    c2_gate(&p, &machine, &prog.text, &csv, g54);
+}
+
+// The same C2 gate on a recorded run (docs/plans/closed-loop-verification.md §8: recorded
+// traces are replayed on every push). The trace, program and G54 were recorded with
+// `INTUICAM_KEEP_C2_TRACE` from the live test above against linuxcnc-lathe-sim at the
+// commit pinned in CI; see tests/reference/SOURCE.md.
+#[test]
+fn recorded_trace_cuts_the_part_within_the_closed_forms_and_the_readback() {
+    use std::io::Read;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/linuxcnc/traces");
+    let mut csv = String::new();
+    flate2::read::GzDecoder::new(
+        std::fs::File::open(dir.join("c2_chamfered_shaft.csv.gz")).expect("recorded trace"),
+    )
+    .read_to_string(&mut csv)
+    .unwrap();
+    let program = std::fs::read_to_string(dir.join("c2_chamfered_shaft.ngc")).unwrap();
+    let g54_text = std::fs::read_to_string(dir.join("c2_chamfered_shaft.g54")).unwrap();
+    let v: Vec<f64> = g54_text
+        .split_whitespace()
+        .map(|w| w.parse().unwrap())
+        .collect();
+    let (p, machine) = c2_part();
+    c2_gate(&p, &machine, &program, &csv, Zr::new(v[0], v[1]));
+}
+
+/// The C2 part: a Ø20 × 40 shaft with a 2 × 45° chamfer, planned for the ModuLathe v2.
+fn c2_part() -> (Plan, MachineProfile) {
+    let machine = MachineProfile::modulathe_v2();
+    let section: Vec<Zr> = [
+        (-40.0, 0.0),
+        (-40.0, 10.0),
+        (-2.0, 10.0),
+        (0.0, 8.0),
+        (0.0, 0.0),
+    ]
+    .iter()
+    .map(|&(z, r)| Zr::new(z, r))
+    .collect();
+    let mesh = revolve(&section, 256, &Frame::default());
+    let p = plan_part(&mesh, &machine, "c45", &[]);
+    (p, machine)
+}
+
+/// Cuts the part from a LinuxCNC trace of `program` and checks it against the closed forms
+/// and the readback (see the live test above for the references).
+fn c2_gate(p: &Plan, machine: &MachineProfile, program: &str, csv: &str, g54: Zr) {
+    use geo::{Area, BooleanOps};
+    let prog = post(p, machine, PostDialect::LinuxCnc, &PostOptions::default());
+    let tools: Vec<intuicam_nc::ToolTableEntry> = prog
+        .tools
+        .iter()
+        .map(|t| intuicam_nc::ToolTableEntry {
+            number: t.number,
+            nose_radius: t.nose_radius,
+            orientation: t.orientation,
+        })
+        .collect();
+    let readback = intuicam_nc::check(p, program, Dialect::LinuxCnc, machine, &tools, 0.0);
+    let readback_left = readback.material.clone().expect("readback material");
+    let nc = read(program, Dialect::LinuxCnc).unwrap();
+    let tol = nc.path_tolerance_mm.expect("the post sets G64 P");
+    let trace = intuicam_nc::MachineTrace::parse(csv).unwrap();
+    assert_eq!(
+        trace.dropped_samples(),
+        0,
+        "a real-time run that missed servo periods"
+    );
+    let first_line = i32::try_from(nc.motions.first().expect("motions").line).unwrap();
+    let (v, left, cuts) = intuicam_nc::simulate_trace(p, &trace, &tools, g54, first_line);
+    assert_eq!(cuts.unknown_tool_samples_moving, 0, "{cuts:?}");
+    eprintln!("readback verification {:?}", readback.verification);
+    eprintln!(
+        "trace: {} samples -> {} points in {} cuts; verification {v:?}",
+        cuts.samples,
+        cuts.points,
+        cuts.cuts.len()
+    );
+
+    if let Ok(path) = std::env::var("INTUICAM_C2_DUMP") {
+        // for renders: both final sections and the trace's tool reference paths
+        let rings = |m: &geo::MultiPolygon<f64>| -> Vec<Vec<(f64, f64)>> {
+            m.0.iter()
+                .flat_map(|poly| std::iter::once(poly.exterior()).chain(poly.interiors()))
+                .map(|r| r.coords().map(|c| (c.x, c.y)).collect())
+                .collect()
+        };
+        let paths: Vec<Vec<(f64, f64, bool)>> = cuts
+            .cuts
+            .iter()
+            .map(|c| {
+                c.path
+                    .segments()
+                    .map(|(_, m)| (m.to.z, m.to.r, m.kind.cuts()))
+                    .collect()
+            })
+            .collect();
+        let dump = serde_json::json!({
+            "trace": rings(&left), "readback": rings(&readback_left), "paths": paths,
+        });
+        std::fs::write(path, dump.to_string()).unwrap();
+    }
+    // The trace's cut against the plan: nothing deeper than the program may stand off the
+    // plan by design (post deviation), plus LinuxCNC's blend P and the simplification s.
+    let allowed = PostOptions::default().deviation() + tol + intuicam_nc::trace::TRACE_SIMPLIFY_MM;
+    for (what, depth) in [
+        ("gouge", v.gouge_depth),
+        ("leftover", v.leftover_depth),
+        ("rapid collision", v.rapid_collision_depth),
+        ("holder collision", v.holder_collision_depth),
+        ("fixture collision", v.fixture_collision_depth),
+    ] {
+        assert!(depth <= allowed, "{what} {depth} mm > {allowed} mm: {v:?}");
+    }
+
+    // closed forms
+    let bar = p.workpiece.stock_radius;
+    let cyl = window(&left, -35.0, -5.0, bar + 1.0);
+    let (got, want) = (revolved_volume(&cyl), std::f64::consts::PI * 100.0 * 30.0);
+    eprintln!("cylinder z -35..-5: {got:.4} mm³, Pappus {want:.4} mm³");
+    assert!((got - want).abs() <= 1e-4 * want, "{got} vs {want}");
+    let removed = window(&p.workpiece.stock(), -35.0, -5.0, bar + 1.0).difference(&cyl);
+    let (got_r, want_r) = (
+        revolved_volume(&removed),
+        std::f64::consts::PI * (bar * bar - 100.0) * 30.0,
+    );
+    assert!(
+        (got_r - want_r).abs() <= 1e-4 * want_r,
+        "removed {got_r} vs {want_r}"
+    );
+    // the chamfer's flank, away from its two corners by more than the nose radius: the
+    // post fits arcs through the planned corner points, which the readback gate covers
+    let cham = window(&left, -1.6, -0.4, bar + 1.0);
+    let (r0, r1) = (8.4, 9.6); // r = 8 − z on the flank
+    let (got_c, want_c) = (
+        revolved_volume(&cham),
+        std::f64::consts::PI * 1.2 / 3.0 * (r1 * r1 + r1 * r0 + r0 * r0),
+    );
+    let rb_c = revolved_volume(&window(&readback_left, -1.6, -0.4, bar + 1.0));
+    eprintln!("chamfer flank z -1.6..-0.4: trace {got_c:.4} mm³, readback {rb_c:.4}, frustum {want_c:.4} mm³");
+    // The written program may stand off the plan by the post's deviation (arc tolerance
+    // plus word rounding), LinuxCNC's blend by P and the trace simplification by s: each
+    // shifts the flank's lateral surface π(r0 + r1)·√2·h by at most that distance.
+    let lateral = std::f64::consts::PI * (r0 + r1) * 1.2 * std::f64::consts::SQRT_2;
+    let flank_bound = lateral
+        * (PostOptions::default().deviation() + tol + intuicam_nc::trace::TRACE_SIMPLIFY_MM);
+    eprintln!("chamfer flank bound {flank_bound:.4} mm³ (lateral {lateral:.2} mm²)");
+    assert!((got_c - want_c).abs() <= flank_bound, "{got_c} vs {want_c}");
+
+    // against the readback
+    let feed_len: f64 = cuts
+        .cuts
+        .iter()
+        .flat_map(|c| {
+            c.path
+                .segments()
+                .filter(|(_, m)| m.kind.cuts())
+                .map(|(a, m)| a.distance(m.to))
+        })
+        .sum();
+    let bound = (tol + intuicam_nc::trace::TRACE_SIMPLIFY_MM) * feed_len;
+    let diff = left.xor(&readback_left).unsigned_area();
+    eprintln!("trace vs readback: symmetric difference {diff:.6} mm², bound (P + s)·L = {bound:.6} mm² (L = {feed_len:.1} mm)");
+    assert!(diff <= bound, "{diff} > {bound}");
+}

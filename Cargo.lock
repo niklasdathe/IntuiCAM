@@ -1972,6 +1972,7 @@ dependencies = [
 name = "intuicam-nc"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "geo",
  "intuicam-analysis",
  "intuicam-cam",
