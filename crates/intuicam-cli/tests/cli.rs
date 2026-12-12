@@ -562,3 +562,31 @@ fn roughness_that_is_not_a_roughness_is_refused() {
         );
     }
 }
+
+#[test]
+fn a_cylinder_carries_one_thread() {
+    // Reference: ISO 965-1 / ISO 261, one designation per threaded feature (#301): the
+    // same thread twice is cut once, another pitch on the same cylinder replaces it.
+    let step = root().join("assets/models/collar_shaft.step");
+    let run = |threads: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_intuicam"));
+        c.args(["plan", step.to_str().unwrap(), "--tools", "generic-25mm"]);
+        for t in threads {
+            c.args(["--thread", t]);
+        }
+        let o = c.output().unwrap();
+        let stdout = String::from_utf8_lossy(&o.stdout).to_string();
+        assert!(o.status.success(), "{stdout}");
+        stdout
+    };
+    let ops = |s: &str| s.lines().filter(|l| l.contains("Threading")).count();
+    let twice = run(&["M20x1.5-6g", "M20x1.5-6g"]);
+    assert_eq!(ops(&twice), 1, "{twice}");
+    assert!(
+        twice.contains("asked twice for the same cylinder"),
+        "{twice}"
+    );
+    let other = run(&["M20x1.5", "M20x1"]);
+    assert_eq!(ops(&other), 1, "{other}");
+    assert!(other.contains("M20x1-6g replaces M20x1.5-6g"), "{other}");
+}

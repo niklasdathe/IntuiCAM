@@ -766,7 +766,36 @@ fn plan_setup_with_relief(
     let mut placed = Vec::new();
     for t in req.threads {
         match threading::place(t, req.features) {
-            Ok(p) => placed.push((*t, p)),
+            Ok(p) => {
+                // a cylinder carries one thread (ISO 965-1 / ISO 261: one designation per
+                // threaded feature): a repeat is dropped, another designation on the
+                // same cylinder replaces the earlier one, as a fit given twice does (#301)
+                let same_cylinder = |(o, q): &(ThreadRequest, threading::Placement)| {
+                    o.thread.internal == t.thread.internal
+                        && (q.model_radius - p.model_radius).abs() < 1e-3
+                        && (q.front - p.front).abs() < 1e-3
+                        && (q.back - p.back).abs() < 1e-3
+                };
+                if let Some(i) = placed.iter().position(same_cylinder) {
+                    let old = placed[i].0.thread;
+                    if old == t.thread {
+                        warnings.push(Finding::info(format!(
+                            "{}: asked twice for the same cylinder; cut once",
+                            t.thread
+                        )));
+                    } else {
+                        warnings.push(Finding::info(format!(
+                            "{} replaces {old} on the Ø{:.3} cylinder: a cylinder carries one \
+                             thread",
+                            t.thread,
+                            2.0 * p.model_radius
+                        )));
+                    }
+                    placed[i] = (*t, p);
+                } else {
+                    placed.push((*t, p));
+                }
+            }
             Err(e) => warnings.push(Finding::incomplete(e)),
         }
     }
