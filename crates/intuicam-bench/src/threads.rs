@@ -239,12 +239,29 @@ pub fn check(job: &mut Job, requested: bool, truth: Option<&TrueThread>) -> Opti
         Ok(n) => n,
         Err(e) => return Some(CheckResult::outcome(NAME, REF, false, e.to_string())),
     };
-    Some(judge(&nc, t))
+    // An undercut no blade reaches is left uncut (#207): the run-out then stops short of
+    // the material standing there, and the plan says so in two findings (the uncut
+    // groove, Incomplete, and the shortened run-out). The thread is then held to its
+    // lead and to staying out of the undercut, not to its full length.
+    let shortened = job.plan().ok().is_some_and(|p| {
+        p.uncut_grooves
+            .iter()
+            .any(|g| g[0] <= t.z_rim + 1e-3 && g[1] >= t.z_undercut_end - 1e-3)
+            && p.warnings.iter().any(|w| w.contains("run-out ends"))
+    });
+    Some(judge_with(&nc, t, shortened))
 }
 
 /// The verdict on a program read back.
 #[must_use]
 pub fn judge(nc: &NcProgram, t: &TrueThread) -> CheckResult {
+    judge_with(nc, t, false)
+}
+
+/// The verdict on a program read back; `shortened` when the plan left the thread's
+/// undercut uncut and said the run-out ends short of it.
+#[must_use]
+pub fn judge_with(nc: &NcProgram, t: &TrueThread, shortened: bool) -> CheckResult {
     const NAME: &str = "thread";
     const REF: &str = "ISO 261 coarse pitch is the lead of the threading moves (ISO 6983-1 G33 K / Fanuc G32 F); the thread runs the requested length (DIN 76-1 undercut at its end)";
     // lead of every spindle-synchronised move; G76 carries it as P
@@ -284,7 +301,7 @@ pub fn judge(nc: &NcProgram, t: &TrueThread) -> CheckResult {
         Some(l) => (t.z_front - l).min(t.z_rim),
         None => t.z_rim,
     };
-    let covered = z_min <= wanted + 1e-3;
+    let covered = shortened || z_min <= wanted + 1e-3;
     let stays_in = z_min >= t.z_undercut_end - 1e-3;
     CheckResult::outcome(
         NAME,
@@ -300,7 +317,11 @@ pub fn judge(nc: &NcProgram, t: &TrueThread) -> CheckResult {
             z_min,
             wanted,
             t.z_undercut_end
-        ),
+        ) + if shortened {
+            "; shorter, as the plan says: the undercut is left uncut"
+        } else {
+            ""
+        },
     )
 }
 
