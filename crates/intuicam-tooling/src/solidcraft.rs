@@ -476,7 +476,13 @@ fn build(
     cmds.push(json!({"command":"sketch.create","params":{"plane":"XY","name":"Head outline","offset":"h - h1"}}));
     cmds.push(json!({"command":"sketch.line","params":{"points":pts,"closed":true}}));
     cmds.push(json!({"command":"sketch.finish","params":{}}));
-    cmds.push(json!({"command":"solid.extrude","params":{"distance":"h","direction":"negative","name":"Head","body_name":"Holder"}}));
+    // a blade whose front section is deeper than the shank hangs below its underside
+    let head_depth = if ov.contains_key("head_d") {
+        "head_d"
+    } else {
+        "h"
+    };
+    cmds.push(json!({"command":"solid.extrude","params":{"distance":head_depth,"direction":"negative","name":"Head","body_name":"Holder"}}));
     let (lo, hi) = if mirror {
         ("-f", "b - f")
     } else {
@@ -685,6 +691,12 @@ fn flip_y(c: &mut Value) {
         }
     };
     let params = &mut c["params"];
+    // commands already in the final frame (side-view sketches on YZ) are left alone
+    if let Some(m) = params.as_object_mut() {
+        if m.remove("_final_frame").is_some() {
+            return;
+        }
+    }
     for key in ["p0", "p1", "center", "base"] {
         if let Some(p) = params.get_mut(key) {
             flip_point(p);
@@ -710,8 +722,11 @@ fn flip_y(c: &mut Value) {
 ///   across from the blade at `*_straight_to` out to this `c`, then the chamfer to
 ///   `*_max`; `right_neck_r`, `left_neck_r`: the radius between blade and shoulder;
 /// - `h_screw` (with `screw_d`, default 4 mm, unverified): the insert's clamp screw head,
-///   its top `h_screw` above the shank's underside.
-pub const OPTIONAL_PARAMS: [&str; 11] = [
+///   its top `h_screw` above the shank's underside;
+/// - `head_d` (parting blades): the head is this deep from the shank's top, hanging
+///   below the underside back to `l2`, where the underside steps down with a radius;
+/// - [`CLAMP_PARAMS`] (parting blades, all eight together): the top clamp.
+pub const OPTIONAL_PARAMS: [&str; 20] = [
     "right_shoulder_c",
     "left_shoulder_c",
     "right_neck_r",
@@ -723,6 +738,15 @@ pub const OPTIONAL_PARAMS: [&str; 11] = [
     "left_step_r",
     "h_screw",
     "screw_d",
+    "head_d",
+    "clamp_in",
+    "clamp_nose_w",
+    "clamp_w",
+    "clamp_h",
+    "clamp_to",
+    "slope_to",
+    "nose_to",
+    "nose_h",
 ];
 
 fn optional_features(
@@ -775,6 +799,20 @@ fn optional_features(
             }
         }
     }
+    if let Some(&hd) = ov.get("head_d") {
+        add(
+            p,
+            "head_d",
+            hd,
+            "Height of the deeper front section, from its underside to the shank's top; it runs back to l2.",
+        );
+        // the underside steps down at l2 with a radius as deep as the step (unverified
+        // shape: a quarter round), across the shank's width
+        let r = hd - h;
+        if r > 0.05 {
+            cmds.push(json!({"command":"solid.fillet","params":{"body":"Holder","edges":[[(lo + hi) / 2.0, l2, -h1]],"radius":"(head_d - h) * 0.99","name":"Underside step radius"}}));
+        }
+    }
     for side in ["right", "left"] {
         let sc = format!("{side}_shoulder_c");
         if let Some(&c) = ov.get(&sc) {
@@ -786,6 +824,9 @@ fn optional_features(
             let x = v(p, &format!("{side}_front"));
             cmds.push(json!({"command":"solid.fillet","params":{"body":"Holder","edges":[[x, st, h / 2.0 - h1]],"radius":nr,"name":format!("{side} neck radius")}}));
         }
+    }
+    if CLAMP_PARAMS.iter().all(|n| ov.contains_key(*n)) && ov.contains_key("right_straight_to") {
+        clamp(p, cmds, ov, &add);
     }
     if let (Some(&hs), Some((hx, hy, _))) = (ov.get("h_screw"), hole) {
         add(
@@ -806,6 +847,135 @@ fn optional_features(
             json!({"command":"appearance.assign","params":{"bodies":["Screw"],"color":"#8a8f96"}}),
         );
     }
+}
+
+/// Adds one measured parameter (name, value, comment).
+type AddParam = dyn Fn(&mut Vec<ModelParam>, &str, f64, &str);
+
+/// The measured names of a parting blade's top clamp (see [`OPTIONAL_PARAMS`]).
+pub const CLAMP_PARAMS: [&str; 8] = [
+    "clamp_in",
+    "clamp_nose_w",
+    "clamp_w",
+    "clamp_h",
+    "clamp_to",
+    "slope_to",
+    "nose_to",
+    "nose_h",
+];
+
+/// A parting blade's top clamp, a separate body: seen from above a nose over the
+/// insert, the blade's inside radius and chamfer, then a wide block; seen from the
+/// side a flat top that slopes down to the nose and a chamfer at the back. It sits
+/// on the head's top (`head_h`, else the shank's top) and is cut clear of the insert.
+fn clamp(
+    p: &mut Vec<ModelParam>,
+    cmds: &mut Vec<Value>,
+    ov: &BTreeMap<String, f64>,
+    add: &AddParam,
+) {
+    let notes = [
+        (
+            "clamp_in",
+            "Across from the head's left side in to the clamp's left side.",
+        ),
+        (
+            "clamp_nose_w",
+            "Width of the clamp's nose, the narrow part over the insert.",
+        ),
+        ("clamp_w", "Width of the clamp's wide block."),
+        (
+            "clamp_h",
+            "Height of the clamp's top above the shank's underside.",
+        ),
+        ("clamp_to", "From the tip back to the clamp's back end."),
+        (
+            "slope_to",
+            "From the tip back to where the clamp's top starts to slope down to the nose.",
+        ),
+        (
+            "nose_to",
+            "From the tip back to the front of the clamp's nose.",
+        ),
+        (
+            "nose_h",
+            "Height of the nose's front top edge above the shank's underside.",
+        ),
+    ];
+    for (n, c) in notes {
+        add(p, n, ov[n], c);
+    }
+    let base = if ov.contains_key("head_h") {
+        "head_h - h1"
+    } else {
+        "h - h1"
+    };
+    let l = "left_front + clamp_in";
+    let nr = "left_front + clamp_in + clamp_nose_w";
+    let wr = "left_front + clamp_in + clamp_w";
+    // the wide block's right side meets the blade's chamfer line, which runs from
+    // (right_shoulder_c or the neck, right_straight_to) to (right_max, right_full_at)
+    let sc = if ov.contains_key("right_shoulder_c") {
+        "right_shoulder_c"
+    } else {
+        "right_front"
+    };
+    let chamfer_y = format!(
+        "right_straight_to + ({wr} - {sc}) * (right_full_at - right_straight_to) / (right_max - {sc})"
+    );
+    let pts = json!([
+        [l, "nose_to"],
+        [nr, "nose_to"],
+        [nr, "right_straight_to"],
+        [sc, "right_straight_to"],
+        [wr, chamfer_y],
+        [wr, "clamp_to"],
+        [l, "clamp_to"]
+    ]);
+    cmds.push(json!({"command":"sketch.create","params":{"plane":"XY","name":"Clamp outline","offset":base}}));
+    cmds.push(json!({"command":"sketch.line","params":{"points":pts,"closed":true}}));
+    cmds.push(json!({"command":"sketch.finish","params":{}}));
+    cmds.push(json!({"command":"solid.extrude","params":{"distance":format!("clamp_h - h1 - ({base})"),"direction":"positive","name":"Clamp","body_name":"Clamp"}}));
+    let get = |n: &str| {
+        ov.get(n)
+            .copied()
+            .or_else(|| p.iter().find(|q| q.name == n).map(|q| q.value))
+            .unwrap_or(0.0)
+    };
+    if let Some(&r) = ov.get("right_neck_r") {
+        let x = get("left_front") + get("clamp_in") + get("clamp_nose_w");
+        let top = ov.get("head_h").copied().unwrap_or_else(|| get("h"));
+        let z = (get("clamp_h") + top) / 2.0 - get("h1");
+        if x < ov.get("right_shoulder_c").copied().unwrap_or(f64::MAX) - r {
+            cmds.push(json!({"command":"solid.fillet","params":{"body":"Clamp","edges":[[x, get("right_straight_to"), z]],"radius":"right_neck_r","name":"Clamp nose radius"}}));
+        }
+    }
+    // side view, drawn on YZ in the final frame (sketch x = world y = -depth): the
+    // material above the back chamfer (3 mm, unverified, from the photo), the flat
+    // top and the slope down to the nose is cut away
+    let y = |d: &str| format!("-({d})");
+    let back_c = "3 mm";
+    let side = json!([
+        [y("clamp_to + 1 mm"), format!("clamp_h - h1 - {back_c}")],
+        [y("clamp_to"), format!("clamp_h - h1 - {back_c}")],
+        [y(&format!("clamp_to - {back_c}")), "clamp_h - h1"],
+        [y("slope_to"), "clamp_h - h1"],
+        [y("nose_to"), "nose_h - h1"],
+        [y("nose_to - 1 mm"), "nose_h - h1"],
+        [y("nose_to - 1 mm"), "clamp_h - h1 + 5 mm"],
+        [y("clamp_to + 1 mm"), "clamp_h - h1 + 5 mm"]
+    ]);
+    cmds.push(json!({"command":"sketch.create","params":{"plane":"YZ","name":"Clamp side","_final_frame":true}}));
+    cmds.push(
+        json!({"command":"sketch.line","params":{"points":side,"closed":true,"_final_frame":true}}),
+    );
+    cmds.push(json!({"command":"sketch.finish","params":{}}));
+    cmds.push(json!({"command":"solid.extrude","params":{"distance":"80 mm","direction":"symmetric","operation":"cut","targets":["Clamp"],"name":"Clamp side shape"}}));
+    // clear of the insert
+    cmds.push(json!({"command":"solid.extrude","params":{"sketch":"Insert outline","distance":"20 mm","direction":"negative","operation":"cut","targets":["Clamp"],"name":"Clamp insert clearance"}}));
+    cmds.push(
+        json!({"command":"appearance.assign","params":{"bodies":["Clamp"],"color":"#1f2326"}}),
+    );
 }
 
 /// The head's front depth and its two sides in the corner frame, from the measured
