@@ -386,21 +386,22 @@ pub fn modulathe_v2(grip_radius: f64) -> Result<MachineModel, ModelError> {
     );
 
     // The tool block's centre in the model is where the assembly leaves it; the tool tip
-    // is the block's face 20 mm from its -X side (the convention of `MachineAssembly`:
-    // pivot 50 mm from the tip, block +-30 about the pivot).
+    // is 20 mm outside its -X face, in its chuck-side (-Z) face (the convention of
+    // `MachineAssembly`: pivot 50 mm from the tip in X and 30 mm in Z, block +-30 about the
+    // pivot; issue #234).
     let c = from_assembly([
         0.5 * (tp_lo[0] + tp_hi[0]),
         0.5 * (tp_lo[1] + tp_hi[1]),
         0.5 * (tp_lo[2] + tp_hi[2]),
     ]);
-    let pivot_local = DVec3::new(50.0, 0.0, 0.0);
+    let pivot_local = DVec3::new(50.0, 0.0, 30.0);
     Ok(MachineModel {
         profile_id: "modulathe-v2".into(),
         components,
         pivot_local,
         model_pose: MachinePose {
             x: c[0] - pivot_local.x,
-            z: c[2],
+            z: c[2] - pivot_local.z,
             ..MachinePose::default()
         },
     })

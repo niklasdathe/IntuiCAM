@@ -5,7 +5,7 @@
    "a": "cross_slide_x/TopPlateGuardLong1",
    "b": "tailstock/TailstockPlate",
    "x": 0.0,
-   "z": 210.95,
+   "z": 180.95,
    "distance": 0.050002264937973565,
    "point_a": [
     90.00000000755013,
@@ -22,7 +22,7 @@
    "a": "cross_slide_x/TopPlateGuardLong1",
    "b": "tailstock/TailstockPlate",
    "x": 0.0,
-   "z": 210.7,
+   "z": 180.7,
    "distance": 0.30000226493797644,
    "point_a": [
     90.00000004529909,
@@ -39,7 +39,7 @@
    "a": "cross_slide_x/TopPlateGuardLong1",
    "b": "tailstock/TailstockPlate",
    "x": 0.0,
-   "z": 210.0,
+   "z": 180.0,
    "distance": 1.000002264937916,
    "point_a": [
     90.00000015099619,
@@ -56,7 +56,7 @@
    "a": "cross_slide_x/TopPlateGuardLong1",
    "b": "tailstock/TailstockPlate",
    "x": 0.0,
-   "z": 208.0,
+   "z": 178.0,
    "distance": 3.000002264937939,
    "point_a": [
     90.00000045298788,
@@ -73,7 +73,7 @@
    "a": "cross_slide_x/TopPlateGuardLong1",
    "b": "tailstock/TailstockPlate",
    "x": 0.0,
-   "z": 201.0,
+   "z": 171.0,
    "distance": 10.000002264937848,
    "point_a": [
     90.00000150995879,
@@ -90,7 +90,7 @@
    "a": "cross_slide_x/TopPlateGuardLong1",
    "b": "tailstock/TailstockPlate",
    "x": 40.0,
-   "z": 210.95,
+   "z": 180.95,
    "distance": 0.05000830477177999,
    "point_a": [
     90.00000000755105,
@@ -107,7 +107,7 @@
    "a": "cross_slide_x/TopPlateGuardLong1",
    "b": "tailstock/TailstockPlate",
    "x": 40.0,
-   "z": 210.7,
+   "z": 180.7,
    "distance": 0.30000830477178286,
    "point_a": [
     90.00000004530001,
@@ -124,7 +124,7 @@
    "a": "cross_slide_x/TopPlateGuardLong1",
    "b": "tailstock/TailstockPlate",
    "x": 40.0,
-   "z": 210.0,
+   "z": 180.0,
    "distance": 1.0000083047717228,
    "point_a": [
     90.0000001509971,
@@ -141,7 +141,7 @@
    "a": "cross_slide_x/TopPlateGuardLong1",
    "b": "tailstock/TailstockPlate",
    "x": 40.0,
-   "z": 208.0,
+   "z": 178.0,
    "distance": 3.0000083047717454,
    "point_a": [
     90.00000045298879,
@@ -158,7 +158,7 @@
    "a": "cross_slide_x/TopPlateGuardLong1",
    "b": "tailstock/TailstockPlate",
    "x": 40.0,
-   "z": 201.0,
+   "z": 171.0,
    "distance": 10.000008304771654,
    "point_a": [
     90.00000150995972,
@@ -175,7 +175,7 @@
    "a": "cross_slide_x/TopPlateGuardLong1",
    "b": "tailstock/TailstockPlate",
    "x": 75.0,
-   "z": 210.95,
+   "z": 180.95,
    "distance": 15.000084054439647,
    "point_a": [
     105.00000068358858,
@@ -192,7 +192,7 @@
    "a": "cross_slide_x/TopPlateGuardLong1",
    "b": "tailstock/TailstockPlate",
    "x": 75.0,
-   "z": 210.7,
+   "z": 180.7,
    "distance": 15.003000609964623,
    "point_a": [
     105.00000068358858,
@@ -209,7 +209,7 @@
    "a": "cross_slide_x/TopPlateGuardLong1",
    "b": "tailstock/TailstockPlate",
    "x": 75.0,
-   "z": 210.0,
+   "z": 180.0,
    "distance": 15.033297813758724,
    "point_a": [
     105.00000068358858,
@@ -226,7 +226,7 @@
    "a": "cross_slide_x/TopPlateGuardLong1",
    "b": "tailstock/TailstockPlate",
    "x": 75.0,
-   "z": 208.0,
+   "z": 178.0,
    "distance": 15.297061432050178,
    "point_a": [
     105.00000068358858,
@@ -243,7 +243,7 @@
    "a": "cross_slide_x/TopPlateGuardLong1",
    "b": "tailstock/TailstockPlate",
    "x": 75.0,
-   "z": 201.0,
+   "z": 171.0,
    "distance": 18.027763227909247,
    "point_a": [
     105.00000068358858,
@@ -260,7 +260,7 @@
    "a": "cross_slide_x/TopPlate",
    "b": "tailstock/Tailstock100",
    "x": 0.0,
-   "z": 214.45,
+   "z": 184.45,
    "distance": 0.050040413990474236,
    "point_a": [
     50.51334478447332,
@@ -277,7 +277,7 @@
    "a": "cross_slide_x/TopPlate",
    "b": "tailstock/Tailstock100",
    "x": 0.0,
-   "z": 214.2,
+   "z": 184.2,
    "distance": 0.3000404139904799,
    "point_a": [
     50.51334482222225,
@@ -294,7 +294,7 @@
    "a": "cross_slide_x/TopPlate",
    "b": "tailstock/Tailstock100",
    "x": 0.0,
-   "z": 213.5,
+   "z": 183.5,
    "distance": 1.0000404139904275,
    "point_a": [
     50.51334492791928,
@@ -311,7 +311,7 @@
    "a": "cross_slide_x/TopPlate",
    "b": "tailstock/Tailstock100",
    "x": 0.0,
-   "z": 211.5,
+   "z": 181.5,
    "distance": 3.0000404139904164,
    "point_a": [
     50.51334522991077,
@@ -328,7 +328,7 @@
    "a": "cross_slide_x/TopPlate",
    "b": "tailstock/Tailstock100",
    "x": 0.0,
-   "z": 204.5,
+   "z": 174.5,
    "distance": 10.000040413990236,
    "point_a": [
     50.51334628688099,
@@ -345,7 +345,7 @@
    "a": "cross_slide_x/TopPlate",
    "b": "tailstock/Tailstock100",
    "x": 40.0,
-   "z": 214.45,
+   "z": 184.45,
    "distance": 0.05004645382030162,
    "point_a": [
     50.51334478447423,
@@ -362,7 +362,7 @@
    "a": "cross_slide_x/TopPlate",
    "b": "tailstock/Tailstock100",
    "x": 40.0,
-   "z": 214.2,
+   "z": 184.2,
    "distance": 0.3000464538203073,
    "point_a": [
     50.51334482222317,
@@ -379,7 +379,7 @@
    "a": "cross_slide_x/TopPlate",
    "b": "tailstock/Tailstock100",
    "x": 40.0,
-   "z": 213.5,
+   "z": 183.5,
    "distance": 1.000046453820255,
    "point_a": [
     50.51334492792019,
@@ -396,7 +396,7 @@
    "a": "cross_slide_x/TopPlate",
    "b": "tailstock/Tailstock100",
    "x": 40.0,
-   "z": 211.5,
+   "z": 181.5,
    "distance": 3.000046453820244,
    "point_a": [
     50.51334522991168,
@@ -413,7 +413,7 @@
    "a": "cross_slide_x/TopPlate",
    "b": "tailstock/Tailstock100",
    "x": 40.0,
-   "z": 204.5,
+   "z": 174.5,
    "distance": 10.000046453820062,
    "point_a": [
     50.5133462868819,
@@ -430,7 +430,7 @@
    "a": "cross_slide_x/TopPlate",
    "b": "tailstock/Tailstock100",
    "x": 75.0,
-   "z": 214.45,
+   "z": 184.45,
    "distance": 0.0500517386714148,
    "point_a": [
     50.51334478447503,
@@ -447,7 +447,7 @@
    "a": "cross_slide_x/TopPlate",
    "b": "tailstock/Tailstock100",
    "x": 75.0,
-   "z": 214.2,
+   "z": 184.2,
    "distance": 0.3000517386714205,
    "point_a": [
     50.513344822223964,
@@ -464,7 +464,7 @@
    "a": "cross_slide_x/TopPlate",
    "b": "tailstock/Tailstock100",
    "x": 75.0,
-   "z": 213.5,
+   "z": 183.5,
    "distance": 1.000051738671368,
    "point_a": [
     50.51334492792098,
@@ -481,7 +481,7 @@
    "a": "cross_slide_x/TopPlate",
    "b": "tailstock/Tailstock100",
    "x": 75.0,
-   "z": 211.5,
+   "z": 181.5,
    "distance": 3.0000517386713,
    "point_a": [
     50.513345229912474,
@@ -498,7 +498,7 @@
    "a": "cross_slide_x/TopPlate",
    "b": "tailstock/Tailstock100",
    "x": 75.0,
-   "z": 204.5,
+   "z": 174.5,
    "distance": 10.000051738671175,
    "point_a": [
     50.513346286882694,
@@ -515,7 +515,7 @@
    "a": "cross_slide_x/TopPlateGuardShort2",
    "b": "tailstock/TailstockPlate",
    "x": 30.0,
-   "z": 210.95,
+   "z": 180.95,
    "distance": 0.049975300123506136,
    "point_a": [
     -90.0000152587892,
@@ -532,7 +532,7 @@
    "a": "cross_slide_x/TopPlateGuardShort2",
    "b": "tailstock/TailstockPlate",
    "x": 30.0,
-   "z": 210.7,
+   "z": 180.7,
    "distance": 0.29997529818213187,
    "point_a": [
     -90.0000152587892,
@@ -549,7 +549,7 @@
    "a": "cross_slide_x/TopPlateGuardShort2",
    "b": "tailstock/TailstockPlate",
    "x": 30.0,
-   "z": 210.0,
+   "z": 180.0,
    "distance": 0.9999752979104557,
    "point_a": [
     -90.0000152587892,
@@ -566,7 +566,7 @@
    "a": "cross_slide_x/TopPlateGuardShort2",
    "b": "tailstock/TailstockPlate",
    "x": 30.0,
-   "z": 208.0,
+   "z": 178.0,
    "distance": 2.999975297832843,
    "point_a": [
     -90.0000152587892,
@@ -583,7 +583,7 @@
    "a": "cross_slide_x/TopPlateGuardShort2",
    "b": "tailstock/TailstockPlate",
    "x": 30.0,
-   "z": 201.0,
+   "z": 171.0,
    "distance": 9.99997529780568,
    "point_a": [
     -90.0000152587892,
@@ -600,7 +600,7 @@
    "a": "carriage_z/HGH20CA001",
    "b": "tailstock/HGH20CA004",
    "x": 0.0,
-   "z": 212.45,
+   "z": 182.45,
    "distance": 0.04998474121094887,
    "point_a": [
     70.0,
@@ -617,7 +617,7 @@
    "a": "carriage_z/HGH20CA001",
    "b": "tailstock/HGH20CA004",
    "x": 0.0,
-   "z": 212.2,
+   "z": 182.2,
    "distance": 0.29998474121094887,
    "point_a": [
     70.0,
@@ -634,7 +634,7 @@
    "a": "carriage_z/HGH20CA001",
    "b": "tailstock/HGH20CA004",
    "x": 0.0,
-   "z": 211.5,
+   "z": 181.5,
    "distance": 0.9999847412109375,
    "point_a": [
     70.0,
@@ -651,7 +651,7 @@
    "a": "carriage_z/HGH20CA001",
    "b": "tailstock/HGH20CA004",
    "x": 0.0,
-   "z": 209.5,
+   "z": 179.5,
    "distance": 2.9999847412109375,
    "point_a": [
     70.0,
@@ -668,7 +668,7 @@
    "a": "carriage_z/HGH20CA001",
    "b": "tailstock/HGH20CA004",
    "x": 0.0,
-   "z": 202.5,
+   "z": 172.5,
    "distance": 9.999984741210938,
    "point_a": [
     70.0,
@@ -685,7 +685,7 @@
    "a": "carriage_z/MiddlePlateBellow3",
    "b": "static/Head",
    "x": 0.0,
-   "z": -50.0,
+   "z": -80.0,
    "distance": 0.05555010934260472,
    "point_a": [
     -80.00000000485637,
@@ -702,7 +702,7 @@
    "a": "carriage_z/MiddlePlateBellow3",
    "b": "static/Head",
    "x": 0.0,
-   "z": -49.5,
+   "z": -79.5,
    "distance": 0.5555501093426066,
    "point_a": [
     -80.00000004856777,
@@ -719,7 +719,7 @@
    "a": "carriage_z/MiddlePlateBellow3",
    "b": "static/Head",
    "x": 0.0,
-   "z": -48.0,
+   "z": -78.0,
    "distance": 2.055550109342598,
    "point_a": [
     -80.00000017970193,
@@ -736,7 +736,7 @@
    "a": "carriage_z/MiddlePlateBellow3",
    "b": "static/Head",
    "x": 0.0,
-   "z": -45.0,
+   "z": -75.0,
    "distance": 5.055550109342596,
    "point_a": [
     -80.00000044197027,
@@ -753,7 +753,7 @@
    "a": "carriage_z/MiddlePlateBellow3",
    "b": "static/Head",
    "x": 0.0,
-   "z": -40.0,
+   "z": -70.0,
    "distance": 10.055550109342573,
    "point_a": [
     -80.00000087908417,
@@ -770,7 +770,7 @@
    "a": "cross_slide_x/Toolpost60",
    "b": "tailstock/Tailstock100",
    "x": 10.0,
-   "z": 314.45,
+   "z": 284.45,
    "distance": 1.5008389044961814,
    "point_a": [
     30.00000586893056,
@@ -787,7 +787,7 @@
    "a": "cross_slide_x/Toolpost60",
    "b": "tailstock/Tailstock100",
    "x": 10.0,
-   "z": 314.2,
+   "z": 284.2,
    "distance": 1.5297112372448805,
    "point_a": [
     30.00000586893056,
@@ -804,7 +804,7 @@
    "a": "cross_slide_x/Toolpost60",
    "b": "tailstock/Tailstock100",
    "x": 10.0,
-   "z": 313.5,
+   "z": 283.5,
    "distance": 1.8027794693872963,
    "point_a": [
     30.00000586893056,
@@ -821,7 +821,7 @@
    "a": "cross_slide_x/Toolpost60",
    "b": "tailstock/Tailstock100",
    "x": 10.0,
-   "z": 311.5,
+   "z": 281.5,
    "distance": 3.354102187548705,
    "point_a": [
     30.000007152399377,
@@ -838,7 +838,7 @@
    "a": "cross_slide_x/Toolpost60",
    "b": "tailstock/Tailstock100",
    "x": 10.0,
-   "z": 304.5,
+   "z": 274.5,
    "distance": 10.111871977109692,
    "point_a": [
     30.000007152399377,

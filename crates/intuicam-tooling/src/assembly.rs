@@ -308,8 +308,10 @@ impl MachineAssembly {
         };
 
         let (turret_pivot_local, turret_body) = if profile.id == "modulathe-v2" {
-            // OCCT `Toolpost60Simple`: 60 × 60 × 60 mm tool block, tool extends 20 mm to -X.
-            let pivot = DVec3::new(50.0, 0.0, 0.0);
+            // OCCT `Toolpost60Simple`: 60 × 60 × 60 mm tool block, tool extends 20 mm to -X;
+            // the tip lies in the block's chuck-side face (-Z), as the upstream assembly
+            // holds its `ToolParting20` blade flush with that face (Niklas, issue #234).
+            let pivot = DVec3::new(50.0, 0.0, 30.0);
             let body = box_mesh(
                 DVec3::new(-30.0, -30.0, -30.0),
                 DVec3::new(30.0, 30.0, 30.0),
@@ -801,6 +803,10 @@ mod tests {
         };
         let mut post =
             MachineAssembly::from_profile(&MachineProfile::modulathe_v2(), 12.0, Some(ts));
+        // The pivot sits 50 mm from the tip in X and 30 mm in Z (the tip in the toolpost's
+        // chuck-side face, issue #234), so pose.z = pivot Z - 30.
+        let dz = post.turret_pivot_local.z;
+        assert_eq!(dz, 30.0);
         // Bar along -X out to X_local = -55.0 (L_bar = 55 mm) around pivot X = 50.0 (at pose.x = 0).
         // Minimum distance from (50, pose.z) to live-center (r <= 7, Z >= 95) is hypot(43, 40) = 58.7 > 55,
         // so the swept arc meets ONLY the flat tailstock body face at Z = 105.0 mm.
@@ -810,18 +816,20 @@ mod tests {
             DVec3::new(-55.0, -4.0, -4.0),
             DVec3::new(-30.0, 4.0, 4.0),
         );
-        // At pose.z = 55.0 (toolpost Z ∈ [25, 85], clear of chuck), swinging forward reaches
+        // At pivot Z = 55.0 (toolpost Z ∈ [25, 85], clear of chuck), swinging forward reaches
         // Z = 110.0 > body front 105.0 -> hits Tailstock!
-        let ts_crash = post.check_turret_index(0.0, 55.0, 0.0, std::f64::consts::PI, 36, None, 1);
+        let ts_crash =
+            post.check_turret_index(0.0, 55.0 - dz, 0.0, std::f64::consts::PI, 36, None, 1);
         assert!(ts_crash.has_collision(0.1), "{ts_crash:?}");
         assert_eq!(
             ts_crash.worst_pair().unwrap().fixed,
             AssemblyComponentKind::Tailstock
         );
-        // At pose.z = 47.5, toolpost corner-to-chuck clearance is 47.5 - 30*sqrt(2) = 5.074 mm,
+        // At pivot Z = 47.5, toolpost corner-to-chuck clearance is 47.5 - 30*sqrt(2) = 5.074 mm,
         // while bar corner-radius hypot(55, 4) = 55.145 mm gives exact continuous gap to
         // tailstock = 105.0 - (47.5 + hypot(55, 4)) = 2.355 mm (discrete 5° step: 2.361 mm).
-        let ts_clear = post.check_turret_index(0.0, 47.5, 0.0, std::f64::consts::PI, 36, None, 1);
+        let ts_clear =
+            post.check_turret_index(0.0, 47.5 - dz, 0.0, std::f64::consts::PI, 36, None, 1);
         let pair = ts_clear.worst_pair().unwrap();
         assert_eq!(pair.moving, AssemblyComponentKind::TurretStationTool(2));
         assert_eq!(pair.fixed, AssemblyComponentKind::Tailstock);
