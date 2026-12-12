@@ -18,11 +18,13 @@
 //! the carriage moves in `Z`; the cross slide (and toolpost) moves in `X` and `Z`; the
 //! tailstock and everything else stand still.
 //!
-//! Tool-tip reference point: the point 20 mm outside the toolpost's `-X` face on the
-//! tool-block centre line in `Z` (`x = x_centre - 50`, `z = z_centre` of the placed
-//! `Toolpost60` box), the same convention as [`super::modulathe_v2`]'s `model_pose` and
+//! Tool-tip reference point: the point 20 mm outside the toolpost's `-X` face, in its
+//! chuck-side (`-Z`) face (`x = x_centre - 50`, `z = z_min` of the placed `Toolpost60`
+//! box), where the upstream assembly holds its `ToolParting20` blade (flush with that face;
+//! chosen by the owner in issue #234: centred in `Z`, the block reached 30 mm past the tip
+//! towards the chuck). The same convention as [`super::modulathe_v2`]'s `model_pose` and
 //! [`MachineAssembly`](intuicam_tooling::assembly::MachineAssembly) (pivot 50 mm from the
-//! tip). [`FullAssembly::place_at`] with `pose = (0, 0)` puts that point on `X = 0, Z = 0`
+//! tip in `X` and 30 mm in `Z`). [`FullAssembly::place_at`] with `pose = (0, 0)` puts that point on `X = 0, Z = 0`
 //! (the spindle axis at the jaw front face). The upstream `ToolParting20` blade is longer
 //! (its cutting end lies at `x = -62.5` in the model pose, 32.5 mm beyond the reference);
 //! the reference is the profile's convention, **unverified** against the real tool.
@@ -125,7 +127,7 @@ impl Manifest {
     }
 
     /// The pose the manifest's matrices stand at: the tool-tip reference, 20 mm outside the
-    /// `Toolpost60`'s `-X` face on its centre line in `Z` (module docs).
+    /// `Toolpost60`'s `-X` face in its chuck-side face (module docs).
     ///
     /// # Errors
     ///
@@ -141,7 +143,7 @@ impl Manifest {
             })?;
         Ok(MachinePose {
             x: 0.5 * (tp.min[0] + tp.max[0]) - 50.0,
-            z: 0.5 * (tp.min[2] + tp.max[2]),
+            z: tp.min[2],
             ..MachinePose::default()
         })
     }

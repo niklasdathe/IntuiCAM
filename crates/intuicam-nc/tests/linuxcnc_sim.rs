@@ -1752,7 +1752,8 @@ fn twin_g54(p: &Plan) -> Zr {
 struct C3Case {
     name: &'static str,
     program: String,
-    expect: C3Expect,
+    /// The collision it must be refused for; `None` for a clean run.
+    expect: Option<C3Expect>,
 }
 
 #[derive(Debug)]
@@ -1839,8 +1840,8 @@ fn c3_corpus(p: &Plan, tools: &[intuicam_nc::ToolTableEntry]) -> Vec<C3Case> {
     // Jaw steps of the twin's chuck (the sim's `spindle/chuck_jaw_1.stl`, x and y of its
     // corners): radius √(33.6² + 8²) = 34.539 over z −9…0, √(53² + 8²) = 53.600 over
     // −18…−9, √(71² + 8²) = 71.449 behind. The toolpost (`Toolpost60.stl`) spans
-    // x 20…80, y 20…80, z −30…30 about the tool-tip reference, so its nearest radius at
-    // machine X is √((X + 20)² + 20²).
+    // x 20…80, y 20…80, z 0…60 about the tool-tip reference (the tip sits in its chuck-side
+    // face, issue #234), so its nearest radius at machine X is √((X + 20)² + 20²).
     let toolpost_r = |x: f64| (x + 20.0).hypot(20.0);
     let jaw_step = (
         33.6_f64.hypot(8.0),
@@ -1852,49 +1853,51 @@ fn c3_corpus(p: &Plan, tools: &[intuicam_nc::ToolTableEntry]) -> Vec<C3Case> {
     let mut out = Vec::new();
 
     // 1. The toolpost runs into the jaws. At X 15 its nearest radius is 40.31, between the
-    //    front and the middle jaw step, so its front face (tip − 30) meets the middle
-    //    step's face at z = −9 behind the jaw face: tip at machine Z = −40 − 9 + 30 = −19.
+    //    front and the middle jaw step, so its chuck-side face (the tip's z) meets the
+    //    middle step's face at z = −9 behind the jaw face: tip at machine Z = −40 − 9 = −49.
+    //    The tool itself reaches the jaws first on the same line (a fixture finding); the
+    //    gate looks for the toolpost contact among that line's findings.
     {
         let x = 15.0;
         let r = toolpost_r(x);
         assert!(jaw_step.0 < r && r < jaw_step.1);
-        let program = prog("G00 X30. Z20.\nG00 Z-30. (EXPECT)\nG00 Z20.\n");
+        let program = prog("G00 X30. Z20.\nG00 Z-60. (EXPECT)\nG00 Z20.\n");
         out.push(C3Case {
             name: "toolpost_into_jaws",
-            expect: C3Expect {
+            expect: Some(C3Expect {
                 kind: K::MachineContact,
                 a: "cross_slide_x/Toolpost60",
                 b: "spindle/chuck_jaw",
                 line: expect_line(&program),
                 x_mm: Some(x),
-                z_mm: Some(jaw_face_z - 9.0 + 30.0),
-                why: "toolpost front face (tip − 30 mm) on the middle jaw step (z −9)".into(),
-            },
+                z_mm: Some(jaw_face_z - 9.0),
+                why: "toolpost chuck-side face (the tip's z) on the middle jaw step (z −9)".into(),
+            }),
             program,
         });
     }
 
     // 2. The cross slide runs into the tailstock. The top-plate guards
     //    (`TopPlateGuardLong1/2.stl`, y 80…123, and `TopPlateGuardShort2.stl`, whose edge
-    //    reaches the plate's x = −90 at X 30; all up to z 133 about the tip) meet the
+    //    reaches the plate's x = −90 at X 30; all up to z 163 about the tip) meet the
     //    tailstock plate (`TailstockPlate.stl`, y 100…140, from z 344 in the twin): tip at
-    //    twin z 344 − 133 = 211, machine Z = 211 − 40 = 171. Nothing of the slides reaches
-    //    the tailstock before (the carriage's bellows at 132.485 against z 344 at 211.515,
-    //    its rail blocks at 130 against 342.5 at 212.5, the top plate at 130 against the
-    //    tailstock body's 344.5 at 214.5).
+    //    twin z 344 − 163 = 181, machine Z = 181 − 40 = 141. Nothing of the slides reaches
+    //    the tailstock before (the carriage's bellows at 162.485 against z 344 at 181.515,
+    //    its rail blocks at 160 against 342.5 at 182.5, the top plate at 160 against the
+    //    tailstock body's 344.5 at 184.5).
     {
         let program = prog("G00 X60. Z30.\nG00 Z200. (EXPECT)\nG00 Z30.\n");
         out.push(C3Case {
             name: "cross_slide_into_tailstock",
-            expect: C3Expect {
+            expect: Some(C3Expect {
                 kind: K::MachineContact,
                 a: "cross_slide_x/TopPlateGuard",
                 b: "tailstock/TailstockPlate",
                 line: expect_line(&program),
                 x_mm: Some(30.0),
-                z_mm: Some(344.0 - 133.0 + jaw_face_z),
-                why: "top-plate guard (z +133) on the tailstock plate (z 344)".into(),
-            },
+                z_mm: Some(344.0 - 163.0 + jaw_face_z),
+                why: "top-plate guard (z +163) on the tailstock plate (z 344)".into(),
+            }),
             program,
         });
     }
@@ -1933,7 +1936,7 @@ fn c3_corpus(p: &Plan, tools: &[intuicam_nc::ToolTableEntry]) -> Vec<C3Case> {
         let program = prog("G00 X100. Z10.\nG00 Z-70. (EXPECT)\nG00 Z10.\n");
         out.push(C3Case {
             name: "rapid_tool_into_jaw",
-            expect: C3Expect {
+            expect: Some(C3Expect {
                 kind: K::Fixture,
                 a: "T1",
                 b: "chuck",
@@ -1943,7 +1946,7 @@ fn c3_corpus(p: &Plan, tools: &[intuicam_nc::ToolTableEntry]) -> Vec<C3Case> {
                 why: format!(
                     "T1's parts meet the plan's chuck at nose-centre z {z_contact:.3} (work)"
                 ),
-            },
+            }),
             program,
         });
     }
@@ -1987,7 +1990,7 @@ fn c3_corpus(p: &Plan, tools: &[intuicam_nc::ToolTableEntry]) -> Vec<C3Case> {
         let program = prog(body);
         out.push(C3Case {
             name,
-            expect: C3Expect {
+            expect: Some(C3Expect {
                 kind,
                 a: "T1",
                 b: "workpiece",
@@ -1995,7 +1998,7 @@ fn c3_corpus(p: &Plan, tools: &[intuicam_nc::ToolTableEntry]) -> Vec<C3Case> {
                 x_mm: Some(r_contact + g54.r),
                 z_mm: Some(-10.0 + g54.z),
                 why: format!("T1's lowest point reaches the bar (r {:.3}) at programmed radius {r_contact:.4}", p.workpiece.stock_radius),
-            },
+            }),
             program,
         });
     }
@@ -2033,25 +2036,36 @@ fn c3_gate(case: &C3Case, scene: &intuicam_nc::MachineScene, csv: &str) -> intui
     for f in &run.findings {
         eprintln!("  {:?} {}", f.severity, f.to_finding().message);
     }
-    let e = &case.expect;
-    let first = run
+    let Some(e) = &case.expect else {
+        // a clean run: no critical finding at all (its readback has none either)
+        assert_eq!(
+            run.critical().count(),
+            0,
+            "{}: {:#?}",
+            case.name,
+            run.findings
+        );
+        return run;
+    };
+    let earliest = run
         .critical()
         .next()
         .unwrap_or_else(|| panic!("{}: no critical finding, expected {e:?}", case.name));
     assert_eq!(
-        first.kind, e.kind,
-        "{}: first critical finding {first:?}, expected {e:?}",
+        earliest.line, e.line,
+        "{}: the first critical finding {earliest:?} is not on the line",
         case.name
     );
-    assert!(
-        first.a.contains(e.a) && first.b.contains(e.b),
-        "{}: {} / {}, expected {} / {}",
-        case.name,
-        first.a,
-        first.b,
-        e.a,
-        e.b
-    );
+    // the expected finding: the first of its kind and pair
+    let first = run
+        .critical()
+        .find(|f| f.kind == e.kind && f.a.contains(e.a) && f.b.contains(e.b))
+        .unwrap_or_else(|| {
+            panic!(
+                "{}: no {:?} finding of {} / {}: {:#?}",
+                case.name, e.kind, e.a, e.b, run.findings
+            )
+        });
     assert_eq!(first.line, e.line, "{}: line", case.name);
     for (what, got, want) in [("X", first.x_mm, e.x_mm), ("Z", first.z_mm, e.z_mm)] {
         if let Some(want) = want {
@@ -2087,7 +2101,7 @@ fn sabotage_runs_are_refused_at_the_right_line_live() {
         .ok()
         .map(PathBuf::from);
     let mut cases = c3_corpus(&p, &tool_entries(&prog));
-    cases.push(c3_clean_case(&p, &prog.text));
+    cases.push(c3_clean_case(&prog.text));
     for case in &cases {
         let trace_path = std::env::temp_dir().join(format!(
             "intuicam-c3-{}-{}.csv",
@@ -2131,7 +2145,7 @@ fn recorded_sabotage_runs_are_refused_at_the_right_line() {
     let prog = post(&p, &machine, PostDialect::LinuxCnc, &PostOptions::default());
     let scene = modulathe_scene(&sim);
     let mut cases = c3_corpus(&p, &tool_entries(&prog));
-    cases.push(c3_clean_case(&p, &prog.text));
+    cases.push(c3_clean_case(&prog.text));
     let dump = std::env::var("INTUICAM_C3_DUMP").ok().map(PathBuf::from);
     for case in &cases {
         let recorded = std::fs::read_to_string(dir.join(format!("{}.ngc", case.name))).unwrap();
@@ -2143,8 +2157,8 @@ fn recorded_sabotage_runs_are_refused_at_the_right_line() {
         let csv = gunzip(&dir.join(format!("{}.csv.gz", case.name)));
         let run = c3_gate(case, &scene, &csv);
         if case.name == "chamfered_shaft_twin_setup" {
-            // the clean program (its readback finds no collision): nothing but the known
-            // toolpost contact of issue #234 (differential against the 2D plan check)
+            // the clean program: its readback finds no collision (the 2D plan check), and
+            // the run on the twin finds none either (differential; issue #234)
             let readback = intuicam_nc::check(
                 &p,
                 &case.program,
@@ -2157,13 +2171,8 @@ fn recorded_sabotage_runs_are_refused_at_the_right_line() {
                 .findings
                 .iter()
                 .all(|f| f.severity != intuicam_cam::Severity::Critical));
-            let other: Vec<_> = run
-                .critical()
-                .filter(|f| {
-                    !(f.a == "cross_slide_x/Toolpost60" && f.b.starts_with("spindle/chuck_jaw"))
-                })
-                .collect();
-            assert!(other.is_empty(), "clean run: {other:#?}");
+            let critical: Vec<_> = run.critical().collect();
+            assert!(critical.is_empty(), "clean run: {critical:#?}");
         }
         if let Some(out) = &dump {
             c3_dump(out, case, &scene, &csv, &run);
@@ -2246,33 +2255,14 @@ fn c3_dump(
     std::fs::write(out.join(format!("{}.json", case.name)), json.to_string()).unwrap();
 }
 
-/// The C2 shaft's own program on the twin's setup. **Known failure, issue #234:** the
-/// toolpost runs into the jaws while turning the shaft's last millimetres, because the
-/// twin's tool-tip reference stands at the toolpost's centre in `Z` (30 mm from its chuck
-/// side) and the ModuLathe profile models no toolpost for the plan. Same closed form as
-/// case 1 at the program's X.
-fn c3_clean_case(p: &Plan, program: &str) -> C3Case {
-    let nc = read(program, Dialect::LinuxCnc).unwrap();
-    // the first feed towards the chuck past the point where the toolpost meets the jaws
-    let jaw_face_z = intuicam_nc::MachineKinematics::MODULATHE_V2_SIM.jaw_face_z_mm;
-    let contact_z = jaw_face_z - 9.0 + 30.0 - twin_g54(p).z; // work
-    let m = nc
-        .motions
-        .iter()
-        .find(|m| m.to.z < contact_z && m.from.z > contact_z)
-        .expect("a move past the toolpost contact");
+/// The C2 shaft's own program on the twin's setup. It runs clean: with the tool tip in the
+/// toolpost's chuck-side face (issue #234) the tool always leads the toolpost towards the
+/// chuck, so a program the 2D check passes keeps the toolpost off the jaws.
+fn c3_clean_case(program: &str) -> C3Case {
     C3Case {
         name: "chamfered_shaft_twin_setup",
         program: program.to_string(),
-        expect: C3Expect {
-            kind: intuicam_nc::RunFindingKind::MachineContact,
-            a: "cross_slide_x/Toolpost60",
-            b: "spindle/chuck_jaw",
-            line: i32::try_from(m.line).unwrap(),
-            x_mm: Some(m.to.r),
-            z_mm: Some(jaw_face_z - 9.0 + 30.0),
-            why: "known failure: toolpost front face (tip − 30 mm) on the middle jaw step".into(),
-        },
+        expect: None,
     }
 }
 

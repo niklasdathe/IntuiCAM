@@ -1,6 +1,6 @@
 # Plan: closed-loop verified machining (STEP in, proven program out)
 
-Status: plan, 2026-12-11. C0, C1, C2 and C3 are done (see "C0 result" … "C3 result" below; C3 with one known failure, issue #234); C4 onwards are not started. Tracks Niklas's ask: a STEP
+Status: plan, 2026-12-11. C0, C1, C2 and C3 are done (see "C0 result" … "C3 result" below); C4 onwards are not started. Tracks Niklas's ask: a STEP
 file goes in, IntuiCAM plans it and posts G-code, the program runs on the full
 ModuLathe v2 in the virtual LinuxCNC (`niklasdathe/linuxcnc-lathe-sim`), the run is
 checked for collisions against the real chuck, toolpost and slides, and at the end the
@@ -329,8 +329,8 @@ stand for. The C3 corpus runs with the plan's chuck face on the twin's jaw face 
 
 | Case (recorded LinuxCNC run, line marked `(EXPECT)`) | Finding | Closed form | Found |
 |---|---|---|---|
-| toolpost into the jaws, `G00 Z-30.` at X 15 | Toolpost60 / jaw envelope, 3D | Z −40 − 9 + 30 = −19.000 (middle jaw step at z −9, toolpost 30 mm ahead of the tip) | −18.999 |
-| cross slide into the tailstock, `G00 Z200.` at X 30 | top-plate guards / TailstockPlate, 3D | Z 344 − 133 − 40 = 171.000 | 170.999 |
+| toolpost into the jaws, `G00 Z-60.` at X 15 | Toolpost60 / jaw envelope, 3D (after the tool's own 2D hit on the jaw face, same line) | Z −40 − 9 = −49.000 (middle jaw step at z −9, toolpost's chuck-side face at the tip) | −48.999 |
+| cross slide into the tailstock, `G00 Z200.` at X 30 | top-plate guards / TailstockPlate, 3D | Z 344 − 163 − 40 = 141.000 | 140.999 |
 | rapid, tool into a jaw, `G00 Z-70.` at X 50 (toolpost clear of the jaws) | T1 / chuck, 2D | first contact of T1's parts with the plan's chuck section, −57.9996 | −58.036 |
 | rapid into the bar, `G00 X10.` at Z −10 | T1 / bar, 2D | X = bar radius − T1's lowest point − rε, 11.0004 | 10.963 |
 | feed with the spindle stopped, `M05` then `G01 X10.` | T1 / bar, 2D | same | 10.950 |
@@ -347,10 +347,10 @@ synthetic traces (LinuxCNC refuses a move beyond its limits).
   (`tests/reference/closed_loop/occt_distances.*`): the mesh distance agrees within
   0.015 µm (bound: chord 2 × 10 µm + 1 µm).
 - **Clean run, differential**: the C2 shaft's posted program on the twin's setup. Its
-  readback has no collision, and the run check finds none in 2D either; in 3D it finds the
-  **toolpost running into the jaws** on line 45 at Z −18.999 (closed form −19.000): the
-  twin centres the 60 mm toolpost on the tool tip in `Z`, so it reaches 30 mm past the tip
-  towards the chuck (**issue #234**, known failure, recorded as such in the corpus).
+  readback has no collision, and the run check finds none in 2D or 3D. Until issue #234 the
+  twin centred the 60 mm toolpost on the tool tip in `Z`, so the toolpost reached 30 mm past
+  the tip towards the chuck and ran into the jaws on line 45; the tip now sits in the
+  toolpost's chuck-side face (like the upstream parting blade), in IntuiCAM and the sim.
 - Speed: the whole corpus replays in 3.3 s (debug profile), the 3D walk of a 25 696-sample
   run in about 1.2 s with 4 644 exact mesh distances.
 
