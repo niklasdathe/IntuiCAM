@@ -1379,6 +1379,13 @@ fn posted_program_run_is_recorded_at_the_servo_rate() {
     assert!(res.ok && res.errors.is_empty(), "{res:?}");
     let csv = std::fs::read_to_string(&trace_path).expect("trace CSV");
     let _ = std::fs::remove_file(&trace_path);
+    // CI keeps the trace for the live Vismach comparison of the machine twin (C1)
+    if let Ok(keep) = std::env::var("INTUICAM_KEEP_TRACE") {
+        std::fs::write(keep, &csv).expect("keep the trace");
+    }
+    // the trace reader of the machine twin reads the same file
+    let parsed = intuicam_nc::MachineTrace::parse(&csv).expect("trace reader");
+    assert_eq!(parsed.dropped_samples(), 0);
     let mut lines = csv.lines();
     let header: Vec<&str> = lines.next().unwrap().split(',').collect();
     let col = |name: &str| header.iter().position(|h| *h == name).unwrap();

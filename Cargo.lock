@@ -1956,6 +1956,7 @@ dependencies = [
  "intuicam-analysis",
  "intuicam-cam",
  "intuicam-geom",
+ "intuicam-nc",
  "intuicam-tooling",
  "log",
  "serde",
