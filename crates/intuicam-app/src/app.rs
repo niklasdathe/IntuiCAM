@@ -633,8 +633,9 @@ impl IntuiCamApp {
             ui.label(format!("Cycle time {:.0} s", plan.cycle_time_s));
             let v = &plan.verification;
             ui.label(format!(
-                "Simulation: gouge {:.1e} mm², material left {:.3} mm²",
-                v.gouge_area, v.leftover_area
+                "Simulation: {}, material left {:.3} mm²",
+                intuicam_cam::plan::gouge_summary(v),
+                v.leftover_area
             ));
             for w in &part_warnings {
                 ui.colored_label(warn, w);
