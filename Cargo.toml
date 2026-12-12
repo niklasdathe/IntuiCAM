@@ -32,6 +32,7 @@ intuicam-nc = { path = "crates/intuicam-nc" }
 intuicam-project = { path = "crates/intuicam-project" }
 intuicam-render = { path = "crates/intuicam-render" }
 intuicam-plugin = { path = "crates/intuicam-plugin" }
+intuicam-perf = { path = "crates/intuicam-perf" }
 
 # Geometry kernel and exchange: the shared solidcore crates (STEP, tessellation, modelling ops).
 # Not on crates.io yet, so pinned to one commit of the solidcore repository.
@@ -47,6 +48,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
 log = "0.4"
+# Stage spans: the core names its stages, the front end supplies the clock (docs/perf)
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 geo = { version = "0.34", default-features = false }
 bytemuck = { version = "1", features = ["derive"] }
 
