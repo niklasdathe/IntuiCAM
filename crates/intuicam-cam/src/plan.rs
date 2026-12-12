@@ -16,6 +16,7 @@ use intuicam_analysis::{Feature, FeatureKind, StockSpec, TurnProfile};
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::cutting::CuttingRequest;
 use intuicam_tooling::iso::{Hand, HolderSpec};
+use intuicam_tooling::slenderness::{youngs_modulus, Beam, Support, MAX_UNSUPPORTED_SLENDERNESS};
 use intuicam_tooling::{
     evaluate_clamping, recommend, Chuck, ClampingLoad, CuttingData, MachineProfile, Material,
     OperationClass, Quality, StockForm, Tool, ToolKind, ToolLibrary, WorkholdingSpec,
@@ -2569,6 +2570,12 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         &operations,
         2.0 * grip_radius,
     ));
+    warnings.extend(slenderness_findings(
+        &wp,
+        req.material,
+        &req.quality,
+        &operations,
+    ));
     let mut cycle = 0.0;
     let mut last: Option<&str> = None;
     for o in &operations {
@@ -2673,6 +2680,130 @@ pub fn workholding_findings(
         out.push(Finding::quality(format!(
             "workholding: jaw grip length {:.1} mm is below recommended {:.1} mm for Ø{:.1} stock",
             wp.grip_length, eval.min_recommended_grip_length_mm, grip_diameter_mm
+        )));
+    }
+    out
+}
+
+/// Radii where the line `z = const` crosses the closed `(z, r)` section, sorted.
+fn section_crossings(section: &[Zr], z: f64) -> Vec<f64> {
+    let n = section.len();
+    let mut rs = Vec::new();
+    for i in 0..n {
+        let (a, b) = (section[i], section[(i + 1) % n]);
+        if (a.z <= z) != (b.z <= z) {
+            let t = (z - a.z) / (b.z - a.z);
+            rs.push(a.r + t * (b.r - a.r));
+        }
+    }
+    rs.sort_by(f64::total_cmp);
+    rs
+}
+
+/// The slenderness guard (issue #210): how far the work stands out of the chuck, and
+/// how far the finishing cut bends it.
+///
+/// - Beyond [`MAX_UNSUPPORTED_SLENDERNESS`] (3 × D, US Army TC 9-524 page 7-30) the work
+///   needs a tailstock centre or a steady rest: a [`Finding::quality`] asks for it.
+/// - The finished part (the bar behind it up to the jaws) is a beam clamped at the jaw
+///   face ([`intuicam_tooling::slenderness`]); under the peak Kienzle force of the
+///   finishing passes it must bend less than half the diameter tolerance (the diameter
+///   grows by twice the deflection). If it does not, the plan is refused
+///   ([`Finding::critical`]), naming whether a tailstock centre would hold the tolerance.
+///
+/// The radial load is taken as the tangential force `Fc = kc·ap·f`: the passive force of
+/// a finishing cut with κr ≥ 45° is smaller (an upper bound, **unverified**: Kienzle
+/// gives no passive-force constants in the ISCAR table this crate uses).
+#[must_use]
+pub fn slenderness_findings(
+    wp: &Workpiece,
+    material: &Material,
+    quality: &Quality,
+    operations: &[Operation],
+) -> Vec<Finding> {
+    let finishing = operations.iter().filter(|o| {
+        matches!(
+            o.kind,
+            OperationKind::FinishTurning | OperationKind::BackTurning
+        )
+    });
+    let mut force: f64 = 0.0;
+    for op in finishing {
+        let (ap, f) = (op.cutting.depth_of_cut, op.cutting.feed_per_rev);
+        if ap > 1e-6 && f > 1e-6 {
+            let h = (f * 0.996).max(0.02); // hm = f·sin κr, κr ≈ 85–95°
+            force = force.max(material.specific_cutting_force(h) * ap * f);
+        }
+    }
+    slender_findings_under(wp, material, quality, force)
+}
+
+/// [`slenderness_findings`] for a given peak finishing force `force` (N).
+fn slender_findings_under(
+    wp: &Workpiece,
+    material: &Material,
+    quality: &Quality,
+    force: f64,
+) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let reach = -wp.chuck_face;
+    if reach <= 1e-6 || wp.stock_radius <= 0.0 {
+        return out;
+    }
+    let d_bar = 2.0 * wp.stock_radius;
+    let overhang = (wp.stock_front - wp.chuck_face).max(reach);
+    let ratio = overhang / d_bar;
+    let length = wp.length;
+    let diameters = |z: f64| -> (f64, f64) {
+        if z < -length {
+            return (d_bar, 2.0 * wp.stock_inner_radius);
+        }
+        let rs = section_crossings(&wp.section, z.min(-1e-9));
+        match (rs.first(), rs.last()) {
+            (Some(&lo), Some(&hi)) if hi > lo + 1e-9 => (2.0 * hi, 2.0 * lo.max(0.0)),
+            (_, Some(&hi)) => (2.0 * hi, 0.0),
+            _ => (d_bar, 0.0),
+        }
+    };
+    let (e, e_source) = youngs_modulus(material);
+    let beam = Beam::sample(reach, e, 800, |x| diameters(wp.chuck_face + x));
+    // the thinnest finished diameter holds the tightest general tolerance
+    let d_min = (0..=200)
+        .map(|i| diameters(-length * f64::from(i) / 200.0).0)
+        .fold(d_bar, f64::min)
+        .max(0.1);
+    let tol = quality.tolerance_at(d_min);
+    if force > 0.0 {
+        let (free, at) = beam.max_deflection(force, Support::ChuckOnly);
+        if 2.0 * free > tol {
+            let (held, _) = beam.max_deflection(force, Support::Tailstock);
+            let fix = if 2.0 * held <= tol {
+                format!(
+                    "a tailstock centre would cut it to {held:.3} mm: support the part and \
+                     plan it again"
+                )
+            } else {
+                format!(
+                    "even a tailstock centre leaves {held:.3} mm: it needs a steady rest or a \
+                     lighter finishing cut"
+                )
+            };
+            out.push(Finding::critical(format!(
+                "slender part: under the {force:.0} N finishing force it bends {free:.3} mm away \
+                 from the tool {:.0} mm out of the chuck (E {e:.0} N/mm², {e_source}), so \
+                 diameters grow by {:.3} mm, more than the ±{tol:.3} mm tolerance of Ø{d_min:.1}; \
+                 {fix}",
+                at,
+                2.0 * free
+            )));
+            return out;
+        }
+    }
+    if ratio > MAX_UNSUPPORTED_SLENDERNESS {
+        out.push(Finding::quality(format!(
+            "slender part: the bar stands {overhang:.0} mm out of the chuck, {ratio:.1} times its \
+             Ø{d_bar:.1}; beyond {MAX_UNSUPPORTED_SLENDERNESS:.0} times it needs a tailstock \
+             centre or a steady rest (US Army TC 9-524, p. 7-30), which this plan does not set up"
         )));
     }
     out
@@ -2919,6 +3050,41 @@ mod tests {
             gouge_summary(&verification(0.0213, 0.05)),
             "gouge 0.0213 mm², up to 0.050 mm deep"
         );
+    }
+
+    // Reference: cantilever with an end load, δ = F·L³/(3·E·I) (Roark 7th ed. Table 8.1
+    // case 1a), and ISO 2768-1 Table 1 class m, ±0.2 mm over 6–30 mm. A Ø20 C45 part held
+    // 200 mm out (I = 7854 mm⁴, E = 210 000 N/mm²) under 100 N bends 0.1617 mm, so its
+    // diameter grows by 0.323 mm > 0.2: refused; a tailstock centre cuts it to
+    // 0.0098·F·L³/(E·I) = 0.0048 mm. At 100 mm it bends 0.0202 mm (within tolerance) but
+    // stands 101/22 = 4.6 bar diameters out, beyond TC 9-524's 3 (page 7-30); at 50 mm,
+    // 51/22 = 2.3: nothing to say.
+    #[test]
+    fn slender_parts_are_refused_or_asked_to_be_supported() {
+        let c45 = intuicam_tooling::material::builtin_material("c45").unwrap();
+        let q = Quality::default();
+        let long = slender_findings_under(&bar(200.0), &c45, &q, 100.0);
+        assert_eq!(long.len(), 1, "{long:?}");
+        assert!(long[0].is_critical());
+        assert!(
+            long[0].message.contains("bends 0.162 mm"),
+            "{}",
+            long[0].message
+        );
+        assert!(long[0]
+            .message
+            .contains("a tailstock centre would cut it to 0.005 mm"));
+        let mid = slender_findings_under(&bar(100.0), &c45, &q, 100.0);
+        assert_eq!(mid.len(), 1, "{mid:?}");
+        assert!(!mid[0].is_critical());
+        assert!(mid[0].message.contains("4.6 times"), "{}", mid[0].message);
+        assert!(slender_findings_under(&bar(50.0), &c45, &q, 100.0).is_empty());
+        // a tighter tolerance than the bend refuses even the 100 mm part
+        let tight = Quality {
+            tolerance_mm: Some(0.02),
+            ..q
+        };
+        assert!(slender_findings_under(&bar(100.0), &c45, &tight, 100.0)[0].is_critical());
     }
 
     fn bar(length: f64) -> Workpiece {
