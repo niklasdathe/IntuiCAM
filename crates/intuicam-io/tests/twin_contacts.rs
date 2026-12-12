@@ -259,6 +259,22 @@ fn only_designed_contacts_touch_across_the_travel() {
         }
     }
 
+    // flush pairs (zero gap upstream, a fraction of a micrometre in the f32 STLs) stay
+    // below 1 µm somewhere on the grid, else the list is stale
+    if std::env::var("TWIN_POSES").is_err() {
+        for c in decl["flush"].as_array().unwrap() {
+            let key = (
+                c["a"].as_str().unwrap().to_string(),
+                c["b"].as_str().unwrap().to_string(),
+            );
+            let d = seen.get(&key).map_or(f64::INFINITY, |s| s.min_distance);
+            assert!(
+                d < 1e-3,
+                "flush pair {key:?} is {d} mm apart at the closest"
+            );
+        }
+    }
+
     // setup-dependent contacts, for the record (C3 checks them per program)
     for ((a, b), v) in &seen {
         let g = |k: &str| k.split('/').next().unwrap().to_string();

@@ -269,6 +269,24 @@ pub fn trace_cuts(
     work_zero: Zr,
     first_line: i32,
 ) -> TraceCuts {
+    trace_cuts_by(plan, trace, tools, work_zero, first_line, |s| {
+        matches!(s.motion_type, 1 | 4)
+    })
+}
+
+/// [`trace_cuts`] with the rule that tells which samples must not cut (swept as rapids,
+/// so material they meet is reported as a rapid collision). [`trace_cuts`] uses the
+/// motion type alone; the collision check of the run ([`crate::closed_loop`]) adds feeds
+/// with the spindle stopped.
+#[must_use]
+pub fn trace_cuts_by(
+    plan: &Plan,
+    trace: &MachineTrace,
+    tools: &[ToolTableEntry],
+    work_zero: Zr,
+    first_line: i32,
+    must_not_cut: impl Fn(&TraceSample) -> bool,
+) -> TraceCuts {
     let mut out = TraceCuts {
         samples: trace.samples.len(),
         note: "spindle-synchronised moves are swept as feeds".into(),
@@ -285,7 +303,7 @@ pub fn trace_cuts(
     out.skipped_leading_samples = start.saturating_sub(1);
     for s in &trace.samples[start.saturating_sub(1)..] {
         let p = Zr::new(s.z_mm - work_zero.z, s.x_mm - work_zero.r);
-        let rapid = matches!(s.motion_type, 1 | 4);
+        let rapid = must_not_cut(s);
         match runs.last_mut() {
             Some((t, r, pts)) if *t == s.tool && *r == rapid => pts.push(p),
             Some((t, _, pts)) if *t == s.tool => {
@@ -304,7 +322,9 @@ pub fn trace_cuts(
                 .iter()
                 .find(|o| i64::from(o.tool_number) == i64::from(n));
             if let Some(op) = op {
-                if path.moves.iter().any(|m| m.kind.cuts()) {
+                // a stretch of rapids only is kept too: it removes nothing, but what it
+                // runs into is a collision
+                if !path.moves.is_empty() {
                     out.cuts.push(Cut {
                         outline: op.outline.clone(),
                         holder: op.holder.clone(),

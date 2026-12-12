@@ -20,5 +20,10 @@
   {"a": "carriage_z/BF10", "b": "cross_slide_x/TopPlate", "why": "X screw end support flush with the top plate's underside in the upstream model (zero gap)"},
   {"a": "carriage_z/MiddlePlate", "b": "cross_slide_x/BallNutMount2M5", "why": "X nut mount flush with the middle plate in the upstream model (zero gap)"},
   {"a": "carriage_z/MiddlePlateGuard1", "b": "cross_slide_x/BallNutMount2M5", "why": "X nut mount flush with the guard in the upstream model (zero gap)"}
+ ],
+ "flush_note": "Pairs that are flush in the upstream model (zero gap) but whose single-precision STLs stand a fraction of a micrometre apart, so zero distance never shows. The C1 gate checks they stay below 1 µm; the C3 run check leaves them out like the contacts.",
+ "flush": [
+  {"a": "carriage_z/HM10_57", "b": "cross_slide_x/TopPlate", "why": "X motor mount flush with the top plate's underside in the upstream model (0.20 µm in the f32 STLs)"},
+  {"a": "carriage_z/HM10_57", "b": "cross_slide_x/TopPlateGuardShort2", "why": "X motor mount flush with the short guard in the upstream model (0.27 µm in the f32 STLs)"}
  ]
 }
