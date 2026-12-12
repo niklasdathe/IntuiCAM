@@ -6,9 +6,10 @@
 
 The part files are the ones `full_assembly_occt.py` writes (not in the repository; ModuLathe
 by Maxim Kachurovskiy, MIT). Each part is placed by its manifest matrix (the model pose) and
-then moved with its group to the twin pose (x, z): the cross slide by (x + 30, 0, z + 79.5),
-the carriage by (0, 0, z + 79.5), from the model pose's tool-tip reference (x -30, z -79.5:
-20 mm outside the Toolpost60's -X face, in its chuck-side -Z face; IntuiCAM issue #234). Pairs are slide parts against
+then moved with its group to the twin pose (x, z): the cross slide by (x - X0, 0, z - Z0),
+the carriage by (0, 0, z - Z0), from the model pose's tool-tip reference (X0, Z0), 20 mm
+outside the Toolpost60's -X face, in its chuck-side -Z face (IntuiCAM issue #234; X0 = 10,
+Z0 = -79.5 since issue #260 bolted the toolpost 40 mm further out). Pairs are slide parts against
 static and tailstock parts that come close inside the soft limits; poses step towards their
 first contact.
 """
@@ -22,6 +23,8 @@ from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 parts_dir, manifest_path, out_path = sys.argv[1:4]
 manifest = {i["label"]: i for i in json.load(open(manifest_path))["instances"]}
 cache = {}
+_tp = manifest["Toolpost60"]
+X0, Z0 = 0.5 * (_tp["min"][0] + _tp["max"][0]) - 50.0, _tp["min"][2]
 
 
 def placed(label):
@@ -43,9 +46,9 @@ def placed(label):
 def moved(label, x, z):
     group, shape = placed(label)
     if group == "cross_slide_x":
-        v = gp_Vec(x + 30.0, 0.0, z + 79.5)
+        v = gp_Vec(x - X0, 0.0, z - Z0)
     elif group == "carriage_z":
-        v = gp_Vec(0.0, 0.0, z + 79.5)
+        v = gp_Vec(0.0, 0.0, z - Z0)
     else:
         return shape
     t = gp_Trsf()
@@ -58,7 +61,7 @@ STEPS = [0.05, 0.3, 1.0, 3.0, 10.0]
 pairs = [
     ("TopPlateGuardLong1", "TailstockPlate", [0.0, 40.0, 75.0], 344.0 - 163.0),
     ("TopPlate", "Tailstock100", [0.0, 40.0, 75.0], 344.5 - 160.0),
-    ("TopPlateGuardShort2", "TailstockPlate", [30.0], 344.0 - 163.0),
+    ("TopPlateGuardShort2", "TailstockPlate", [70.0], 344.0 - 163.0),  # its edge at x -90 (#260)
     ("HGH20CA001", "HGH20CA004", [0.0], 342.5 - 160.0),
     ("MiddlePlateBellow3", "Head", [0.0], None),
     ("Toolpost60", "Tailstock100", [10.0], 344.5 - 60.0),

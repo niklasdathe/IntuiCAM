@@ -387,7 +387,7 @@ up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_ph
 ## `closed_loop/occt_distances.{py,json}`
 
 - **What:** Open CASCADE's exact distance (`BRepExtrema_DistShapeShape`) between ModuLathe
-  v2 B-rep parts at 50 twin poses: slide parts (top plate and its guards, a carriage block,
+  v2 B-rep parts at 50 twin poses (re-measured after issue #260 moved the toolpost and so the model pose to X 10): slide parts (top plate and its guards, a carriage block,
   the Z bellows, the toolpost) approaching the tailstock and the headstock. The reference
   of `mesh_distances_agree_with_open_cascade` (C3 gate).
 - **Source:** `python3 -I occt_distances.py <parts> ../machines/modulathe_v2/full_assembly_occt.json
