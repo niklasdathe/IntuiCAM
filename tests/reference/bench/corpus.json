@@ -181,20 +181,7 @@
           "slender"
         ]
       },
-      "known_failures": [
-        {
-          "seed": 3,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 8,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        }
-      ]
+      "known_failures": []
     },
     {
       "name": "generic-200",
@@ -418,128 +405,7 @@
           "slender"
         ]
       },
-      "known_failures": [
-        {
-          "seed": 3,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 8,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 13,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 18,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 23,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 28,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 33,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 38,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 43,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 48,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 53,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 58,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 63,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 68,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 73,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 78,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 83,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 88,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 93,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 98,
-          "check": "refusal",
-          "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        }
-      ]
+      "known_failures": []
     }
   ]
 }
