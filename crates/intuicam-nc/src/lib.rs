@@ -35,4 +35,6 @@ pub use read::{read, Dialect, Motion, MotionKind, NcProgram, ReadError};
 pub use timing::{
     css_linear_time, estimate_cycle_time, trapezoidal_time, CycleTimeReport, SegmentTiming,
 };
-pub use trace::{MachineKinematics, MachineTrace, TraceError, TraceSample};
+pub use trace::{
+    simulate_trace, trace_cuts, MachineKinematics, MachineTrace, TraceCuts, TraceError, TraceSample,
+};

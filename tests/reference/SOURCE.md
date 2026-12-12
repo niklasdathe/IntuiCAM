@@ -270,3 +270,20 @@ up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_ph
   $LINUXCNC_DIR/lib/python/vismach.py --linuxcnc-commit <sha> --trace
   tests/reference/linuxcnc/01_facing_and_od_turn_g64p0.001.trace.csv.gz --rows 25 --out
   modulathe_v2_poses.json` in the sim repo.
+
+## `linuxcnc/traces/c2_chamfered_shaft.{csv.gz,ngc,g54}`
+
+- **What:** one run of LinuxCNC's real-time controller on the ModuLathe v2: the program
+  IntuiCAM posts for a Ø20 × 40 shaft with a 2 × 45° chamfer (`.ngc`), the G54 work zero
+  it ran with (`.g54`, `z r` in mm) and its 1 kHz trace (`.csv.gz`, 25 696 samples, columns
+  of the sim's `hal/trace.hal`). The recorded input of the closed-loop C2 gate
+  (`recorded_trace_cuts_the_part_within_the_closed_forms_and_the_readback` in
+  `crates/intuicam-nc/tests/linuxcnc_sim.rs`), replayed on every push.
+- **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at 592c1de on
+  LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 100 % feed, 2026-12-12,
+  saved by the live test `part_cut_from_the_trace_matches_closed_forms_and_the_readback`
+  with `INTUICAM_KEEP_C2_TRACE=<path>.csv` (then `gzip -9 -n`).
+- **Licence:** LinuxCNC is GPL-2.0; the trace is program *output* for our input. The
+  program is IntuiCAM output (MIT OR Apache-2.0).
+- **Regenerate** when the planner or post changes the program enough that the gate's
+  references no longer describe it: run the live test with `INTUICAM_KEEP_C2_TRACE` set.

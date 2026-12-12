@@ -44,6 +44,11 @@ pub struct CheckReport {
     pub verification: Option<Verification>,
     /// Motions read.
     pub motions: usize,
+    /// The material standing after the program read back, in the plan's `(z, r)` section
+    /// (what [`Plan::simulate_material`] leaves); compared with the material the LinuxCNC
+    /// trace leaves in [`crate::trace::simulate_trace`].
+    #[serde(skip)]
+    pub material: Option<geo::MultiPolygon<f64>>,
 }
 
 /// Largest sag (mm) of the chords an arc is simulated with: far below the 1 µm the
@@ -74,6 +79,7 @@ pub fn check(
                 ))],
                 verification: None,
                 motions: 0,
+                material: None,
             }
         }
     };
@@ -283,6 +289,7 @@ pub fn check(
         findings,
         verification: Some(v),
         motions: program.motions.len(),
+        material: Some(left),
     }
 }
 
@@ -374,7 +381,7 @@ fn lead_finding(
 
 /// The map from the programmed point to the tool's reference point (the nose centre of
 /// an insert, the tip of a drill), for the tool table's orientation.
-fn reference(t: &ToolTableEntry) -> Option<impl Fn(Zr) -> Zr> {
+pub(crate) fn reference(t: &ToolTableEntry) -> Option<impl Fn(Zr) -> Zr> {
     let r = t.nose_radius;
     let d = match t.orientation {
         0 | 9 => Zr::new(0.0, 0.0),

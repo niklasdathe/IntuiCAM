@@ -18,8 +18,15 @@
 
 use std::f64::consts::TAU;
 
+use geo::MultiPolygon;
+use intuicam_cam::simulate::{Cut, Verification};
+use intuicam_cam::{Plan, Toolpath};
+use intuicam_geom::lathe::{simplify, Zr};
 use intuicam_tooling::assembly::MachinePose;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+use crate::check::{reference, ToolTableEntry};
 
 /// One servo period of the run.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -208,6 +215,161 @@ impl MachineKinematics {
     pub fn to_machine(&self, p: [f64; 3]) -> [f64; 3] {
         [p[0], p[1], p[2] + self.jaw_face_z_mm]
     }
+}
+
+/// Largest distance (mm) a simplified trace may stand off the recorded samples: far below
+/// the 1 µm the program's words are written to and the `G64 P0.001` path tolerance, so the
+/// removal swept along it differs from the one swept along every sample by at most this.
+pub const TRACE_SIMPLIFY_MM: f64 = 0.0005;
+
+/// How the trace was turned into cuts.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TraceCuts {
+    /// The cuts, in run order: one per stretch of one tool.
+    #[serde(skip)]
+    pub cuts: Vec<Cut>,
+    /// Samples read (all of them, tool 0 included).
+    pub samples: usize,
+    /// Points kept after simplification, over all cuts.
+    pub points: usize,
+    /// Leading samples left out (the move from the start position to the program's first
+    /// point).
+    pub skipped_leading_samples: usize,
+    /// Samples taken while no tool was in place, or with a tool the tool table or the plan
+    /// does not hold (left out of the removal).
+    pub unknown_tool_samples: usize,
+    /// Of those, the ones where the slides moved: a tool the removal does not know moved
+    /// (before the first tool change the machine stands at its start position).
+    pub unknown_tool_samples_moving: usize,
+    /// Samples of spindle-synchronised motion are not told apart in the trace (LinuxCNC
+    /// reports them as feed); a thread pass is swept like a feed, at the depth it
+    /// reached, as the readback sweeps `G76` at its root (C6 treats threads exactly).
+    pub note: String,
+}
+
+/// The run of `trace` as cuts on `plan`'s bar.
+///
+/// Each sample's machine position becomes the programmed point in work coordinates,
+/// `(z, r) = (z_mm, x_mm) − work_zero` (`work_zero` is the `G54` origin in machine
+/// coordinates, X as a radius; IntuiCAM's tool tables carry no length offsets, `X0 Z0`),
+/// then the tool's reference point by the tool table's orientation, exactly as
+/// [`crate::check`] moves the program it reads back. Consecutive samples of one tool and
+/// one kind (traverse: `motion_type` 1 and 4, otherwise feed) are simplified by
+/// Douglas–Peucker within [`TRACE_SIMPLIFY_MM`].
+///
+/// The leading samples up to the end of program line `first_line` (the program's first
+/// move, as `motion.program-line` reports it) are left out: they carry the machine from
+/// wherever it stood when the program started, which the program does not say and the
+/// readback does not know. Where it stood is the setup's matter (closed loop C3).
+#[must_use]
+pub fn trace_cuts(
+    plan: &Plan,
+    trace: &MachineTrace,
+    tools: &[ToolTableEntry],
+    work_zero: Zr,
+    first_line: i32,
+) -> TraceCuts {
+    let mut out = TraceCuts {
+        samples: trace.samples.len(),
+        note: "spindle-synchronised moves are swept as feeds".into(),
+        ..TraceCuts::default()
+    };
+    // runs of (tool, rapid?, points in work coordinates)
+    let mut runs: Vec<(i32, bool, Vec<Zr>)> = Vec::new();
+    let start = trace
+        .samples
+        .iter()
+        .position(|s| s.line > first_line)
+        .unwrap_or(trace.samples.len());
+    // the first kept move starts where the skipped one ended
+    out.skipped_leading_samples = start.saturating_sub(1);
+    for s in &trace.samples[start.saturating_sub(1)..] {
+        let p = Zr::new(s.z_mm - work_zero.z, s.x_mm - work_zero.r);
+        let rapid = matches!(s.motion_type, 1 | 4);
+        match runs.last_mut() {
+            Some((t, r, pts)) if *t == s.tool && *r == rapid => pts.push(p),
+            Some((t, _, pts)) if *t == s.tool => {
+                // a new kind starts where the last one ended
+                let last = *pts.last().expect("runs are never empty");
+                runs.push((s.tool, rapid, vec![last, p]));
+            }
+            _ => runs.push((s.tool, rapid, vec![p])),
+        }
+    }
+    let mut current: Option<(i32, Toolpath)> = None;
+    let flush = |current: &mut Option<(i32, Toolpath)>, out: &mut TraceCuts| {
+        if let Some((n, path)) = current.take() {
+            let op = plan
+                .operations
+                .iter()
+                .find(|o| i64::from(o.tool_number) == i64::from(n));
+            if let Some(op) = op {
+                if path.moves.iter().any(|m| m.kind.cuts()) {
+                    out.cuts.push(Cut {
+                        outline: op.outline.clone(),
+                        holder: op.holder.clone(),
+                        path,
+                    });
+                }
+            }
+        }
+    };
+    for (tool, rapid, pts) in runs {
+        let entry = u32::try_from(tool)
+            .ok()
+            .filter(|&n| n > 0)
+            .and_then(|n| tools.iter().find(|t| t.number == n))
+            .filter(|_| {
+                plan.operations
+                    .iter()
+                    .any(|o| i64::from(o.tool_number) == i64::from(tool))
+            });
+        let Some(to_ref) = entry.and_then(reference) else {
+            out.unknown_tool_samples += pts.len();
+            if pts.windows(2).any(|w| w[0].distance(w[1]) > 1e-9) {
+                out.unknown_tool_samples_moving += pts.len();
+            }
+            continue;
+        };
+        let pts: Vec<Zr> = simplify(&pts, TRACE_SIMPLIFY_MM)
+            .into_iter()
+            .map(&to_ref)
+            .collect();
+        out.points += pts.len();
+        if current
+            .as_ref()
+            .is_none_or(|(t, p)| *t != tool || p.end().distance(pts[0]) > 1e-9)
+        {
+            flush(&mut current, &mut out);
+            current = Some((tool, Toolpath::new(pts[0])));
+        }
+        let path = &mut current.as_mut().expect("set above").1;
+        for &q in &pts[1..] {
+            if rapid {
+                path.rapid(q);
+            } else {
+                // the feed value only labels the move here; the removal is geometric
+                path.feed(q, 0.0);
+            }
+        }
+    }
+    flush(&mut current, &mut out);
+    out
+}
+
+/// Simulates the run of `trace` on `plan`'s bar ([`Plan::simulate_material`]): the
+/// verification and the material left, with how the trace was turned into cuts.
+#[must_use]
+pub fn simulate_trace(
+    plan: &Plan,
+    trace: &MachineTrace,
+    tools: &[ToolTableEntry],
+    work_zero: Zr,
+    first_line: i32,
+) -> (Verification, MultiPolygon<f64>, TraceCuts) {
+    let cuts = trace_cuts(plan, trace, tools, work_zero, first_line);
+    let (v, left) = plan.simulate_material(&cuts.cuts);
+    (v, left, cuts)
 }
 
 #[cfg(test)]
