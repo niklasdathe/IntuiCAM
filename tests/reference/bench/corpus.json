@@ -189,21 +189,9 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 4,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 8,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 9,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         }
       ]
@@ -504,21 +492,9 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 4,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 8,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 9,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -528,21 +504,9 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 14,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 18,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 19,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -552,21 +516,9 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 24,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 28,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 29,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -576,21 +528,9 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 34,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 38,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 39,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -600,21 +540,9 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 44,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 48,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 49,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -624,21 +552,9 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 54,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 58,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 59,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -648,21 +564,9 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 64,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 68,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 69,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -672,21 +576,9 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 74,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 78,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 79,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -696,21 +588,9 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 84,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 88,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 89,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
@@ -720,21 +600,9 @@
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         },
         {
-          "seed": 94,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
           "seed": 98,
           "check": "refusal",
           "reason": "no minimum-wall guard: a 0.3-0.9 mm wall is planned and released",
-          "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
-        },
-        {
-          "seed": 99,
-          "check": "refusal",
-          "reason": "the analysis only warns beyond L/D 3 (no tailstock support is planned) and the plan is released at any slenderness",
           "waits_on": "unscheduled: planner guard not on the roadmap (docs/references.md item to open)"
         }
       ]
