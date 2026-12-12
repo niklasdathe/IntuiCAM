@@ -13,7 +13,7 @@ fi
 name="intuicam-${version}-${platform}"
 ver_plain="${version#v}"
 mkdir -p "dist/$name"
-cp LICENSE-MIT LICENSE-APACHE README.md packaging/README-BINARY.txt "dist/$name/"
+cp LICENSE THIRD_PARTY_NOTICES.md README.md packaging/README-BINARY.txt "dist/$name/"
 
 case "$platform" in
   linux-*)
