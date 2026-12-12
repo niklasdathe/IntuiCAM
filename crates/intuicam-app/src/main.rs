@@ -1,4 +1,4 @@
-//! IntuiCAM: the desktop app (`cargo run -p intuicam-app`) and the web app (`trunk serve`
+//! IntuiCAM: the desktop app (`cargo run -p intuicam-app [part.step]`) and the web app (`trunk serve`
 //! in `crates/intuicam-app`).
 
 mod app;
@@ -20,7 +20,14 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "IntuiCAM",
         options,
-        Box::new(|cc| Ok(Box::new(app::IntuiCamApp::new(cc)))),
+        Box::new(|cc| {
+            let mut app = app::IntuiCamApp::new(cc);
+            // `intuicam-app part.step` (or .stl, .intuicam) opens that file
+            if let Some(path) = std::env::args_os().nth(1) {
+                app.open_path(std::path::Path::new(&path));
+            }
+            Ok(Box::new(app))
+        }),
     )
 }
 

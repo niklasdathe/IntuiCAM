@@ -80,8 +80,11 @@ pub struct IntuiCamApp {
     thread_choice: Option<intuicam_tooling::MetricThread>,
     view2: View2,
     material: MaterialCache,
-    /// Plan the views were made for (cycle time and operation count as a cheap key).
-    plan_key: Option<(usize, u64)>,
+    /// Show and edit the second setup (`G55`, part flipped) instead of the first.
+    setup2: bool,
+    /// Plan the views were made for (setup, operation count and cycle time as a cheap
+    /// key).
+    plan_key: Option<(bool, usize, u64)>,
     message: Option<(String, bool)>,
     /// Whether the operator acknowledged the safety & liability notice this session.
     safety_acknowledged: bool,
@@ -112,6 +115,7 @@ impl IntuiCamApp {
             thread_choice: None,
             view2: View2::default(),
             material: MaterialCache::default(),
+            setup2: false,
             plan_key: None,
             message: None,
             safety_acknowledged: false,
@@ -124,6 +128,18 @@ impl IntuiCamApp {
         app
     }
 
+    /// Opens a part or project file given on the command line.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_path(&mut self, path: &std::path::Path) {
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        match std::fs::read(path) {
+            Ok(bytes) => self.load(&name, &bytes),
+            Err(e) => self.message = Some((format!("{}: {e}", path.display()), true)),
+        }
+    }
+
     fn load(&mut self, name: &str, bytes: &[u8]) {
         match load_bytes(&mut self.job, name, bytes) {
             Ok(warnings) => {
@@ -133,6 +149,7 @@ impl IntuiCamApp {
                 self.selected = None;
                 self.thread_choice = None;
                 self.view2.fitted = false;
+                self.setup2 = false;
                 self.plan_key = None;
                 self.message = (!warnings.is_empty()).then(|| (warnings.join("\n"), false));
             }
@@ -564,6 +581,57 @@ impl IntuiCamApp {
         });
     }
 
+    /// Why the part needs a second setup (`G55`, flipped), if it does: a step facing the
+    /// chuck that the first setup cannot turn
+    /// ([`intuicam_cam::multi_setup::needs_second_setup`]).
+    fn second_setup_reason(&mut self) -> Option<String> {
+        let a = self.job.analysis().ok()?;
+        intuicam_cam::multi_setup::needs_second_setup(&a.profile, &a.features)
+    }
+
+    /// Setup 1 / Setup 2 switch, shown when the part needs a second setup.
+    fn setup_switch(&mut self, ui: &mut Ui) {
+        let Some(reason) = self.second_setup_reason() else {
+            self.setup2 = false;
+            return;
+        };
+        let before = self.setup2;
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.setup2, false, "Setup 1 (G54)")
+                .on_hover_text("The part as it stands in the bar, parted off at the end");
+            ui.selectable_value(&mut self.setup2, true, "Setup 2 (G55, flipped)")
+                .on_hover_text(format!(
+                    "The parted part turned end for end in bored soft jaws: {reason}"
+                ));
+        });
+        if self.setup2 != before {
+            self.selected = None;
+            self.view2.fitted = false;
+        }
+        if self.setup2 {
+            if let Ok(Some(note)) = self
+                .job
+                .setups()
+                .map(|m| m.op2.as_ref().map(|s| s.note.clone()))
+            {
+                ui.weak(note);
+            }
+        }
+    }
+
+    /// The plan the panels show: the job's plan, or the second setup's.
+    fn shown_plan(&mut self) -> Result<intuicam_cam::Plan, String> {
+        if self.setup2 {
+            let setups = self.job.setups().map_err(|e| e.to_string())?;
+            return setups
+                .op2
+                .as_ref()
+                .map(|s| s.plan.clone())
+                .ok_or_else(|| "the part needs no second setup".to_string());
+        }
+        self.job.plan().cloned().map_err(|e| e.to_string())
+    }
+
     fn operations_panel(&mut self, ui: &mut Ui) {
         ui.heading("Operations");
         // what the analysis found about the part: details left out, units, an open surface
@@ -573,8 +641,9 @@ impl IntuiCamApp {
             .map(|a| a.warnings.clone())
             .unwrap_or_default();
         let warn = Color32::from_rgb(200, 90, 0);
-        let plan = match self.job.plan() {
-            Ok(p) => p.clone(),
+        self.setup_switch(ui);
+        let plan = match self.shown_plan() {
+            Ok(p) => p,
             Err(e) => {
                 ui.colored_label(Color32::from_rgb(200, 40, 40), format!("No plan: {e}"));
                 for w in &part_warnings {
@@ -651,7 +720,8 @@ impl IntuiCamApp {
         });
     }
 
-    /// Edit section of the selected operation: writes `settings.overrides`, which is part
+    /// Edit section of the selected operation: writes `settings.overrides` (or
+    /// `settings.op2_overrides` for the second setup), which is part
     /// of the job's plan cache key, so the plan and the stages after it recompute on the
     /// next frame like for any other settings edit.
     fn edit_section(&mut self, ui: &mut Ui, plan: &intuicam_cam::Plan) {
@@ -659,7 +729,11 @@ impl IntuiCamApp {
             .default_open(true)
             .show(ui, |ui| {
                 // plan-wide: radial allowance roughing leaves for the finishing cut
-                let ov = &mut self.job.settings.overrides;
+                let ov = if self.setup2 {
+                    &mut self.job.settings.op2_overrides
+                } else {
+                    &mut self.job.settings.overrides
+                };
                 ui.horizontal(|ui| {
                     ui.label("Finishing allowance");
                     opt_drag(ui, &mut ov.finish_allowance, 0.2, 0.0..=3.0, 0.01, " mm");
@@ -686,16 +760,15 @@ impl IntuiCamApp {
                     }
                     OperationKind::RestBoring | OperationKind::BackTurning => false,
                 };
-                let current = self
-                    .job
-                    .settings
-                    .overrides
-                    .for_kind(kind)
-                    .cloned()
-                    .unwrap_or(OperationOverride {
-                        kind,
-                        ..OperationOverride::default()
-                    });
+                let edits = if self.setup2 {
+                    &self.job.settings.op2_overrides
+                } else {
+                    &self.job.settings.overrides
+                };
+                let current = edits.for_kind(kind).cloned().unwrap_or(OperationOverride {
+                    kind,
+                    ..OperationOverride::default()
+                });
                 let mut o = current.clone();
                 ui.checkbox(&mut o.enabled, "Enabled").on_hover_text(
                     "Off leaves the operation out; the simulation reports what stays",
@@ -779,7 +852,11 @@ impl IntuiCamApp {
                 });
                 if kind == OperationKind::RoughTurning && op.roughing.is_some() {
                     // plan-wide: the direction the passes of the main roughing run in
-                    let roughing = &mut self.job.settings.overrides.roughing;
+                    let roughing = if self.setup2 {
+                        &mut self.job.settings.op2_overrides.roughing
+                    } else {
+                        &mut self.job.settings.overrides.roughing
+                    };
                     let shown = roughing.or(op.roughing).unwrap_or_default();
                     ui.add_enabled_ui(o.enabled, |ui| {
                         ui.horizontal(|ui| {
@@ -804,7 +881,11 @@ impl IntuiCamApp {
                     });
                 }
                 if o != current {
-                    let list = &mut self.job.settings.overrides.operations;
+                    let list = if self.setup2 {
+                        &mut self.job.settings.op2_overrides.operations
+                    } else {
+                        &mut self.job.settings.overrides.operations
+                    };
                     let blank = OperationOverride {
                         kind,
                         ..OperationOverride::default()
@@ -1315,14 +1396,18 @@ impl IntuiCamApp {
     }
 
     fn plan_tab(&mut self, ui: &mut Ui) {
-        let plan = match self.job.plan() {
-            Ok(p) => p.clone(),
+        let plan = match self.shown_plan() {
+            Ok(p) => p,
             Err(e) => {
-                ui.colored_label(Color32::RED, e.to_string());
+                ui.colored_label(Color32::RED, e);
                 return;
             }
         };
-        let key = (plan.operations.len(), plan.cycle_time_s.to_bits());
+        let key = (
+            self.setup2,
+            plan.operations.len(),
+            plan.cycle_time_s.to_bits(),
+        );
         if self.plan_key != Some(key) {
             self.material.clear();
             self.plan_key = Some(key);
