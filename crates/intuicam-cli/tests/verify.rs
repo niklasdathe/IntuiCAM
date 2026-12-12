@@ -317,3 +317,97 @@ fn collar_shaft_setup_errors_are_refused_through_the_cli() {
         }
     }
 }
+
+fn live() -> Option<(PathBuf, PathBuf)> {
+    let l = PathBuf::from(std::env::var_os("LINUXCNC_DIR")?);
+    let s = sim()?;
+    assert!(l.join("scripts/linuxcnc").exists(), "LINUXCNC_DIR={l:?}");
+    Some((l, s))
+}
+
+/// One LinuxCNC at a time: two instances share their real-time shared memory.
+static LIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+// The whole loop live: plan and post the R2 fillet head (C4's reference part, an Open
+// CASCADE-written AP242 file), run it on the ModuLathe v2 in LinuxCNC and verify. Reference:
+// the C4 fillet gate (closed form of the fillet's solid, the post's deviation) passes on
+// this part's run, the C3 check of the clean shaft finds no contact (issue #234), and the
+// plan's own simulation reports its findings (the partial parting web): the verdict is
+// proven with those findings at most, never refused, with the run complete.
+#[test]
+fn fillet_head_is_proven_live() {
+    let Some((lcnc, sim)) = live() else {
+        eprintln!("skipped live verify: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
+        return;
+    };
+    let _one = LIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let part = root().join("tests/reference/step/fillet_head_occt.step");
+    let out = out_dir("live_fillet_head");
+    let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+        .arg("verify")
+        .arg(&part)
+        .arg("--linuxcnc")
+        .arg(&lcnc)
+        .arg("--lathe-sim")
+        .arg(&sim)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    eprintln!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let r: Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
+    assert!(critical(&r).is_empty(), "{:#?}", critical(&r));
+    assert!(
+        r["verdict"] == "proven" || r["verdict"] == "proven_with_findings",
+        "{}",
+        r["verdict"]
+    );
+    assert!(r["samples"].as_u64().unwrap() > 1000);
+    assert!(out.join("trace.csv").exists());
+}
+
+// Live sabotage: the C3 corpus's rapid into the bar, run on LinuxCNC now rather than
+// replayed. Reference: as `sabotage_runs_are_refused_through_the_cli` (the `(EXPECT)` line).
+#[test]
+fn rapid_into_the_bar_is_refused_live() {
+    let Some((lcnc, sim)) = live() else {
+        eprintln!("skipped live verify: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
+        return;
+    };
+    let _one = LIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let part = c2_shaft_stl();
+    let program = corpus().join("rapid_into_bar.ngc");
+    let line = expect_line(&std::fs::read_to_string(&program).unwrap());
+    let out = out_dir("live_rapid_into_bar");
+    let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+        .arg("verify")
+        .arg(&part)
+        .args(["--tools", "generic-25mm", "--edge-break", "0", "--program"])
+        .arg(&program)
+        .arg("--linuxcnc")
+        .arg(&lcnc)
+        .arg("--lathe-sim")
+        .arg(&sim)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    eprintln!("{}", String::from_utf8_lossy(&o.stdout));
+    assert_eq!(o.status.code(), Some(4));
+    let r: Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
+    let hit = critical(&r)
+        .into_iter()
+        .find(|f| f["kind"] == "rapid_into_material")
+        .expect("the rapid into the bar");
+    assert_eq!(hit["line"], line);
+}
