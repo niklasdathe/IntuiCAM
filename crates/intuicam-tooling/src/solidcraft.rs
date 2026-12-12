@@ -1090,8 +1090,8 @@ fn clamp(
         // a tilted insert: the clamp's nose comes down onto the insert's top line, and
         // stays above it
         let fill = json!([
-            [y("nose_to"), format!("{base}")],
-            [y("ins_l"), format!("{base}")],
+            [y("nose_to"), base.to_string()],
+            [y("ins_l"), base.to_string()],
             [y("ins_l"), "-ins_l * tan(ins_tilt)"],
             [y("nose_to"), "-nose_to * tan(ins_tilt)"]
         ]);
