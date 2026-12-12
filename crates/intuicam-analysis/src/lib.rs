@@ -118,6 +118,10 @@ pub fn analyze(
     analyze_with_faces(mesh, &[], chuck, options)
 }
 
+/// Why a part with alike ends is turned as it is ([`setup::front_first`]).
+const FINER_REASON: &str = "the ends are alike in size; the end that is smaller first, such as \
+                            one with a chamfer, faces the tailstock, where this setup's tools reach it";
+
 /// [`analyze`] with the part's exact analytic faces (from its B-rep, in the mesh's world
 /// frame). When they give a complete turned section that agrees with the mesh profile
 /// ([`exact::MESH_AGREEMENT`]), the profile is built from it ([`exact::exact_profile`]);
@@ -149,7 +153,7 @@ pub fn analyze_with_faces(
     };
     let (mut setup, basis) = setup::orient_with_basis(mesh, &axis, options.flip);
     let mut profile = extract_profile(&mesh.to_local(&setup.frame));
-    if basis == setup::Basis::Shape {
+    if matches!(basis, setup::Basis::Shape | setup::Basis::Alike) {
         // shoulders must face the tailstock, where a tool cutting towards the chuck
         // reaches them: turn the part round when that hides less of it
         let here = setup::undercut_area(&profile.outer, profile.length);
@@ -165,6 +169,17 @@ pub fn analyze_with_faces(
             profile = extract_profile(&mesh.to_local(&setup.frame));
         } else if here < there - margin {
             setup.reason = reason.into();
+        } else if basis == setup::Basis::Alike {
+            // alike in size and undercut: the finer profile decides, never the sign of
+            // the fitted axis, which a rigid motion of the model can flip (#257)
+            match setup::front_first(&profile.outer, profile.length) {
+                Some(false) => {
+                    setup = setup.reversed(FINER_REASON.into());
+                    profile = extract_profile(&mesh.to_local(&setup.frame));
+                }
+                Some(true) => setup.reason = FINER_REASON.into(),
+                None => {}
+            }
         }
     }
     let mut exact_warning = None;
