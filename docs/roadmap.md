@@ -197,8 +197,10 @@ In order; each item names its reference, as in the phase tables above.
    the CI profiles are a ratchet whose known failures are listed in every report, as CI
    warnings and in the job summary); P2 back-simulated G-code with holders and chuck
    **done** (`readback-*`, `holder-collision-*`, `chuck-collision-*`, `travel-*` per
-   dialect, `intuicam-bench render`). Open from the known failures: a longer parting
-   blade for small thread undercuts (Paulimot), minimum-wall and slenderness guards, a
+   dialect, `intuicam-bench render`). An undercut no blade reaches under its shoulder is
+   left uncut with an Incomplete finding, the thread's run-out stopping short of it (#207).
+   Open from the known failures: the measured Paulimot blade (or a longer one) for small
+   thread undercuts, minimum-wall and slenderness guards, a
    groove no blade fits refused; then P3/P4 removal against tolerance, Ra from the
    simulation, forces; P5/P6 real-part corpus and operation order.
 7. **Releases**: a native build offered for download (Windows, macOS, Linux) beside
