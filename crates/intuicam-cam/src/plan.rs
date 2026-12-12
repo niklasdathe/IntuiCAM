@@ -270,6 +270,9 @@ pub enum PlanError {
     /// The contour could not be traced (degenerate geometry).
     #[error("could not trace the {0} contour")]
     NoContour(&'static str),
+    /// A setting is not a usable value.
+    #[error("{0}")]
+    Setting(String),
 }
 
 /// A planned drill's path and what it reaches.
@@ -532,6 +535,14 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
 ///
 /// [`PlanError`] when no tool in the library can rough or finish the outside.
 pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Result<Plan, PlanError> {
+    // Ra is a positive quantity (ISO 21920-2); NaN or 0 would drop the finishing feed to
+    // its floor without a word (#296)
+    let ra = req.quality.roughness_ra_um;
+    if !(ra.is_finite() && ra > 0.0) {
+        return Err(PlanError::Setting(format!(
+            "the roughness target Ra is {ra} µm: it must be a positive roughness in µm"
+        )));
+    }
     let (first, relief) = plan_setup_with_relief(req, setup_opts, 0.0)?;
     // Back turning stopped by the bar left for the chuck (#199): turn that bar down to
     // the part's back radius over a longer stretch, where the bar in front of the jaws
@@ -2531,6 +2542,30 @@ fn plan_setup_with_relief(
         }
     }
     warnings.extend(reported);
+
+    // a roughness the finishing feed cannot reach: the feed stops at its floor, and the
+    // plan says what that gives (Ra = f²/(32 rε), kinematic roughness) (#296)
+    let ra = req.quality.roughness_ra_um;
+    for op in operations.iter().filter(|o| {
+        matches!(
+            o.kind,
+            OperationKind::FinishTurning | OperationKind::FinishBoring
+        ) && !o.edited
+    }) {
+        if let Some(got) = op
+            .cutting
+            .expected_ra_um
+            .filter(|got| *got > ra * (1.0 + 1e-6))
+        {
+            warnings.push(Finding::quality(format!(
+                "{}: Ra {ra} µm asked, Ra {got:.2} µm is the best the rε {:.1} tool reaches \
+                 at its slowest finishing feed, f {:.3} mm/rev (Ra = f²/(32 rε))",
+                op.kind.label(),
+                op.nose_radius,
+                op.cutting.feed_per_rev
+            )));
+        }
+    }
 
     // simulation and time
     let cuts: Vec<Cut> = operations.iter().map(Operation::cut).collect();

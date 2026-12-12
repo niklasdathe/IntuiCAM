@@ -147,7 +147,7 @@ struct PlanArgs {
     #[arg(long)]
     tools: Option<String>,
     /// Target roughness Ra in µm (ISO 21920-2).
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     ra: Option<f64>,
     /// G-code dialect; by default the machine's.
     #[arg(long, value_enum)]
@@ -586,6 +586,9 @@ fn build_job(a: &PlanArgs) -> Result<Job, String> {
             .ok_or_else(|| format!("unknown tool library '{id}' (see `intuicam tools`)"))?;
     }
     if let Some(ra) = a.ra {
+        if !(ra > 0.0 && ra.is_finite()) {
+            return Err(format!("--ra: {ra} must be a positive roughness in µm"));
+        }
         s.quality.roughness_ra_um = ra;
     }
     if let Some(d) = a.dialect {
