@@ -102,6 +102,9 @@ enum Command {
         /// Take the options of this corpus profile (its tools and generator) instead.
         #[arg(long)]
         profile: Option<String>,
+        /// Machine profile id (e.g. `modulathe-v2`); the corpus uses `generic-fanuc`.
+        #[arg(long, default_value = "generic-fanuc")]
+        machine: String,
         /// The SVG file to write.
         #[arg(long)]
         out: PathBuf,
@@ -236,8 +239,16 @@ fn main() -> ExitCode {
             tools,
             no_tilt,
             profile,
+            machine,
             out,
         } => {
+            if !intuicam_tooling::MachineProfile::builtin()
+                .iter()
+                .any(|m| m.id == machine)
+            {
+                eprintln!("no machine {machine}");
+                return ExitCode::FAILURE;
+            }
             let mut opts = CaseOptions {
                 tools,
                 tilt: !no_tilt,
@@ -252,6 +263,7 @@ fn main() -> ExitCode {
                     }
                 }
             }
+            opts.machine = machine;
             let run = run_case(seed, &opts);
             if let Err(e) = std::fs::write(&out, intuicam_bench::svg::render(&run)) {
                 eprintln!("cannot write {}: {e}", out.display());
