@@ -1,6 +1,6 @@
 # Plan: closed-loop verified machining (STEP in, proven program out)
 
-Status: plan, 2026-12-11. C0 and C1 are done (see "C0 result" and "C1 result" below); C2 onwards are not started. Tracks Niklas's ask: a STEP
+Status: plan, 2026-12-11. C0, C1 and C2 are done (see "C0 result", "C1 result" and "C2 result" below); C3 onwards are not started. Tracks Niklas's ask: a STEP
 file goes in, IntuiCAM plans it and posts G-code, the program runs on the full
 ModuLathe v2 in the virtual LinuxCNC (`niklasdathe/linuxcnc-lathe-sim`), the run is
 checked for collisions against the real chuck, toolpost and slides, and at the end the
@@ -224,6 +224,38 @@ come with C3.
   likewise. The same section revolved and measured by Open CASCADE offline agrees in
   volume to 0.01 %.
 - **Time:** 2 sessions.
+
+**C2 result (2026-12-12).** `intuicam_nc::trace_cuts` turns a trace into toolpaths: the
+samples go to the work frame (machine − G54), to the tool's reference point by its
+orientation (`check::reference`, the same as the readback), and are simplified per run of
+one tool and kind (motion types 1 and 4 are rapids) by Douglas–Peucker at
+`TRACE_SIMPLIFY_MM` = 0.5 µm. Samples before the program's first programmed move are
+skipped: the sim starts at machine zero, which with a real G54 lies inside the bar (the
+start pose is a C3 matter). `simulate_trace` then runs the plan's own material removal
+(`Plan::simulate_material`) on them. The readback (`check`) now returns its material too.
+
+The gate runs on a Ø20 × 40 shaft with a 2 × 45° chamfer planned for the ModuLathe v2:
+live against LinuxCNC in the LinuxCNC CI job, and on the recorded run
+`tests/reference/linuxcnc/traces/c2_chamfered_shaft.*` on every push (0.1 s). Results:
+25 696 samples become 251 points in 3 cuts.
+
+| Check | Value | Bound |
+|---|---|---|
+| cylinder z −35…−5 vs Pappus π·10²·30 | 9 424.582 vs 9 424.778 mm³ (2·10⁻⁵) | 10⁻⁴ |
+| removed bar z −35…−5 vs Pappus | within 10⁻⁴ | 10⁻⁴ |
+| chamfer flank z −1.6…−0.4 vs frustum | 305.785 vs 305.815 mm³ | lateral area × (post deviation + P + s) = 0.480 mm³ |
+| trace vs readback, symmetric difference | 0.0071 mm² | (P + s)·L = 0.43 mm² (L = 284 mm) |
+| outer radius, trace vs readback | 0.27 µm | P + s = 2 µm |
+| gouge, holder, rapid, fixture depth on the trace | ≤ 0.76 µm, fixture 0 | post deviation + P + s = 5.5 µm |
+
+The chamfer is checked on its flank only, and against a bound from the tolerances rather
+than 0.01 %: the post fits arcs through the planned corners (arc tolerance 3 µm), so the
+program, and both simulations of it, differ from the drawn chamfer near its ends by
+design. Render: `docs/images/issues/c2-trace-cut.png` on branch `docs/issue-images`.
+
+Not yet covered, carried to C4/C5: the R2 fillet and the Open CASCADE volume cross-check,
+and the gate on every bench case on the ModuLathe profile (needs one recorded run per
+case).
 
 ### C3. Check every collision along the run
 
