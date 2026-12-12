@@ -1,0 +1,34 @@
+<!-- Page for render.js: loads the meshes listed in files.json, colours them by kinematic group, draws one orthographic view. -->
+<!doctype html><html><head><style>body{margin:0;background:#f4f4f0;font-family:Helvetica,Arial,sans-serif}
+#t{position:absolute;left:24px;top:12px;font-size:24px;font-weight:bold;color:#222}
+#l{position:absolute;left:38px;top:52px;font-size:17px;color:#333}#l span{display:inline-block;width:14px;height:14px;margin:0 6px 0 0;vertical-align:-1px}#l b{font-weight:normal;margin-right:14px}</style>
+<script type="importmap">{"imports":{"three":"./three/build/three.module.js","three/addons/":"./three/examples/jsm/"}}</script></head>
+<body><div id=t></div><div id=l></div><script type="module">
+import * as THREE from 'three';
+import {STLLoader} from 'three/addons/loaders/STLLoader.js';
+const P=new URLSearchParams(location.search);
+const W=1400,H=860;
+const files=await (await fetch('files.json')).json();
+const colours={carriage_z:'#d4a13c',cross_slide_x:'#2f7fc4',spindle:'#4a5462',static:'#7d8896',tailstock:'#3f8f4a'};
+const off={carriage_z:[0, 0, +P.get('z')], cross_slide_x:[+P.get('x'),0,+P.get('z')]};
+const r=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});r.setPixelRatio(1);r.setSize(W,H);r.setClearColor('#f4f4f0');document.body.appendChild(r.domElement);
+const scene=new THREE.Scene();scene.add(new THREE.AmbientLight(0xffffff,1.1));
+const d1=new THREE.DirectionalLight(0xffffff,1.6);d1.position.set(0.6,-1,0.8);scene.add(d1);
+const d2=new THREE.DirectionalLight(0xffffff,0.5);d2.position.set(-0.5,-0.3,-1);scene.add(d2);
+const L=new STLLoader();const box=new THREE.Box3();let n=0;
+for(const [g,list] of Object.entries(files)){for(const f of list){
+ const geo=await new Promise(res=>L.load(`models/${g}/${f}`,res));
+ const o=off[g]||[0,0,0];geo.translate(o[0],o[1],o[2]);geo.computeVertexNormals();
+ const mat=new THREE.MeshLambertMaterial({color:colours[g],flatShading:true,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1});
+ const m=new THREE.Mesh(geo,mat);scene.add(m);box.expandByObject(m);n++;
+ const e=new THREE.LineSegments(new THREE.EdgesGeometry(geo,35),new THREE.LineBasicMaterial({color:new THREE.Color(colours[g]).multiplyScalar(0.55)}));scene.add(e);
+}}
+const c=box.getCenter(new THREE.Vector3()),sz=box.getSize(new THREE.Vector3()).length();
+const dir=new THREE.Vector3(+P.get('dx'),+P.get('dy'),+P.get('dz')).normalize();
+const cam=new THREE.OrthographicCamera(-W/2,W/2,H/2,-H/2,-5000,5000);cam.up.set(0,-1,0);
+cam.position.copy(c).addScaledVector(dir,1500);cam.lookAt(c);cam.position.addScaledVector(new THREE.Vector3(0,-1,0).applyQuaternion(cam.quaternion),+(P.get("sy")||0));cam.zoom=+P.get('zoom')*W/sz;cam.updateProjectionMatrix();
+r.render(scene,cam);
+document.getElementById('t').textContent=P.get('title');
+document.getElementById('l').innerHTML=Object.entries(colours).map(([k,v])=>`<span style="background:${v}"></span><b>${k}</b>`).join('');
+window.DONE=n;
+</script></body></html>
