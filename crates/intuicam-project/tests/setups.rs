@@ -169,34 +169,46 @@ fn each_setup_is_posted_read_back_and_named_by_its_work_offset() {
     ));
 }
 
-// Reference: ISO 13715:2019, the default edge break 0.2 × 45° (`−0.1 / −0.3`): the
-// front edge at (z 0, r 10) is broken to (0, 9.8) – (−0.2, 10) in setup 1 as in the
-// one-setup plan, and the plans say so (issue #262).
+// Reference: ISO 13715:2019 edge break, as the job applies it (`EdgeFinish::default`:
+// 0.2 × 45° on every sharp convex edge). The first setup leaves the back face's edges
+// to parting off; the second setup, which faces that end, breaks them. Flipped
+// (z₂ = −L − z₁), the old back face's outer edge (Ø24 at z₁ = −50) is at z₂ = 0, r 12,
+// and a 0.2 × 45° break puts vertices at (0, 11.8) and (−0.2, 12) (issue #250).
 #[test]
-fn both_setups_are_planned_with_the_edges_finished() {
+fn the_second_setup_breaks_the_edges_parting_off_left() {
     let mut job = double_ended_shaft();
-    let one = job.plan().unwrap().clone();
-    let multi = job.setups().unwrap().clone();
-    let near = |s: &[Zr], z: f64, r: f64| {
-        s.iter()
-            .any(|q| (q.z - z).abs() < 1e-6 && (q.r - r).abs() < 1e-6)
+    let m = job.setups().unwrap().clone();
+    let op2 = m.op2.as_ref().expect("a second setup");
+    let section = &op2.plan.workpiece.section;
+    let has = |z: f64, r: f64| {
+        section
+            .iter()
+            .any(|p| (p.z - z).abs() < 1e-6 && (p.r - r).abs() < 1e-6)
     };
-    for (what, section) in [
-        ("one setup", &one.workpiece.section),
-        ("setup 1", &multi.op1.plan.workpiece.section),
-    ] {
-        assert!(
-            near(section, 0.0, 9.8) && near(section, -0.2, 10.0),
-            "{what}: front edge not broken: {section:?}"
-        );
-    }
-    let summary = |w: &[intuicam_cam::Finding]| {
-        w.iter()
-            .map(ToString::to_string)
-            .find(|t| t.starts_with("edges:"))
-    };
-    assert!(summary(&one.warnings).is_some());
-    assert_eq!(summary(&multi.op1.plan.warnings), summary(&one.warnings));
+    assert!(
+        has(0.0, 11.8) && has(-0.2, 12.0),
+        "no 0.2 × 45° break at the old back edge: {section:?}"
+    );
+    assert!(!has(0.0, 12.0), "the old back edge is still sharp");
+    assert!(op2
+        .plan
+        .warnings
+        .iter()
+        .any(|w| w.message.contains("setup 2 finishes")));
+    // setup 1 no longer tells the user to break them in a second setup
+    assert!(!m
+        .op1
+        .plan
+        .warnings
+        .iter()
+        .any(|w| w.message.contains("parted off")));
+    // with the break off, the edge stays square
+    job.settings.edges.deburr = false;
+    let plain = job.setups().unwrap().clone();
+    let s2 = &plain.op2.as_ref().unwrap().plan.workpiece.section;
+    assert!(s2
+        .iter()
+        .any(|p| p.z.abs() < 1e-6 && (p.r - 12.0).abs() < 1e-6));
 }
 
 // Reference: the part's own section: setup 2 grips the Ø20 front journal of setup 1

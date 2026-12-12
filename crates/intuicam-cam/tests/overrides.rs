@@ -192,6 +192,15 @@ fn rough_turning_follows_linuxcnc_g71_with_ap_and_allowance_overridden() {
 #[test]
 fn transverse_roughing_runs_g72_passes_and_finishes_the_same_part() {
     let base = shaft_plan(PlanOverrides::default());
+    // issue #252: the finishing pass grazes the part by 0.13 µm (4.7e-6 mm²), the
+    // rounding of the polygon arithmetic, far below the 1 µm model accuracy
+    // (COLLISION_DEPTH): no finding, and the app's line reads "no gouge"
+    assert!(base.verification.gouge_depth <= intuicam_cam::plan::COLLISION_DEPTH);
+    assert!(intuicam_cam::plan::simulation_findings(&base.verification, "plan").is_empty());
+    assert_eq!(
+        intuicam_cam::plan::gouge_summary(&base.verification),
+        "no gouge"
+    );
     let ap = 1.5;
     let p = shaft_plan(PlanOverrides {
         operations: vec![OperationOverride {
