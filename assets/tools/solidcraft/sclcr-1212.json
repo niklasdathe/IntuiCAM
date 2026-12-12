@@ -41,5 +41,6 @@
  {"command":"solid.extrude","params":{"direction":"negative","distance":"2.38","name":"Insert screw hole","operation":"cut","sketch":"Insert hole","targets":["Insert"]}},
  {"command":"solid.fillet","params":{"body":"Holder","edges":[[3.9499999999999993,-10.85,-6.199999999999999]],"name":"left shoulder radius","radius":"left_step_r"}},
  {"command":"appearance.assign","params":{"bodies":["Holder"],"color":"#3a3f46"}},
- {"command":"appearance.assign","params":{"bodies":["Insert"],"color":"#d4a017"}}
+ {"command":"appearance.assign","params":{"bodies":["Insert"],"color":"#d4a017"}},
+ {"command":"browser.visibility","params":{"folder":"sketches","visible":false}}
 ]}

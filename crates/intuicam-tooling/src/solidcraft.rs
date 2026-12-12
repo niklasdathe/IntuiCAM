@@ -665,6 +665,10 @@ fn build(
     cmds.push(
         json!({"command":"appearance.assign","params":{"bodies":["Insert"],"color":"#d4a017"}}),
     );
+    // the sketches stay in the history but out of the picture
+    cmds.push(
+        json!({"command":"browser.visibility","params":{"visible":false,"folder":"sketches"}}),
+    );
     for c in &mut cmds {
         flip_y(c);
     }

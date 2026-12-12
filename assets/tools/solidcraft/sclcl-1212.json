@@ -50,5 +50,6 @@
  {"command":"solid.cylinder","params":{"base":["-3.452674","-3.452674","0"],"body_name":"Screw","diameter":"4 mm","height":"h_screw - h1","name":"Clamp screw","operation":"new"}},
  {"command":"appearance.assign","params":{"bodies":["Screw"],"color":"#8a8f96"}},
  {"command":"appearance.assign","params":{"bodies":["Holder"],"color":"#3a3f46"}},
- {"command":"appearance.assign","params":{"bodies":["Insert"],"color":"#d4a017"}}
+ {"command":"appearance.assign","params":{"bodies":["Insert"],"color":"#d4a017"}},
+ {"command":"browser.visibility","params":{"folder":"sketches","visible":false}}
 ]}

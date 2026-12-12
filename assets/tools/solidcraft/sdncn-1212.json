@@ -34,5 +34,6 @@
  {"command":"sketch.finish","params":{}},
  {"command":"solid.extrude","params":{"direction":"negative","distance":"2.38","name":"Insert screw hole","operation":"cut","sketch":"Insert hole","targets":["Insert"]}},
  {"command":"appearance.assign","params":{"bodies":["Holder"],"color":"#3a3f46"}},
- {"command":"appearance.assign","params":{"bodies":["Insert"],"color":"#d4a017"}}
+ {"command":"appearance.assign","params":{"bodies":["Insert"],"color":"#d4a017"}},
+ {"command":"browser.visibility","params":{"folder":"sketches","visible":false}}
 ]}
