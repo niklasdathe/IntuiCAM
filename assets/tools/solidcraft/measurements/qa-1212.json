@@ -1,7 +1,7 @@
 {
   "h": "11.9 mm",
   "b": "11.9 mm",
-  "h1": "12 mm",
+  "h1": "11.9 mm",
   "l1": "101.1 mm",
   "l2": "30.8 mm",
   "f": "12.4 mm",
@@ -24,9 +24,12 @@
   "clamp_in": "0.1 mm",
   "clamp_nose_w": "2.4 mm",
   "clamp_w": "10.9 mm",
-  "clamp_h": "18.4 mm",
-  "clamp_to": "30.8 mm",
+  "clamp_h": "18.7 mm",
+  "clamp_to": "32.1 mm",
   "slope_to": "16.1 mm",
   "nose_to": "4.9 mm",
-  "nose_h": "13 mm"
+  "nose_h": "13 mm",
+  "clamp_gap": "1 mm",
+  "clamp_c": "1 mm",
+  "v_at": "30.4 mm"
 }
