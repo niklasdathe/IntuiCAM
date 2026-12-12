@@ -38,14 +38,15 @@ pub use dimension::{
 pub use finding::{Finding, Severity};
 pub use fit::FitRequest;
 pub use multi_setup::{
-    needs_second_setup, plan_multi_setup, plan_multi_setup_with, AxialDatum, DatumTransfer,
-    MultiSetupOptions, MultiSetupPlan, SetupPlan, SetupStrategy, WorkOffset,
+    needs_second_setup, plan_multi_setup, plan_multi_setup_finished, plan_multi_setup_with,
+    AxialDatum, DatumTransfer, MultiSetupOptions, MultiSetupPlan, SetupPlan, SetupStrategy,
+    WorkOffset,
 };
 pub use overrides::{OperationOverride, PlanOverrides, RoughingStrategy};
 pub use path::{Move, MoveKind, Spindle, Toolpath};
 pub use plan::{
-    axis_findings, plan, plan_setup, workholding_findings, Operation, OperationKind, Plan,
-    PlanError, PlanRequest, SetupPlanOptions, AXIS_OVERRUN,
+    axis_findings, plan, plan_setup, slenderness_findings, workholding_findings, Operation,
+    OperationKind, Plan, PlanError, PlanRequest, SetupPlanOptions, AXIS_OVERRUN,
 };
 pub use stepnc::{StepNcProject, StepNcRawpiece, StepNcSetup, StepNcTechnology, StepNcWorkingstep};
 pub use thread::{ThreadCycle, ThreadRequest};
