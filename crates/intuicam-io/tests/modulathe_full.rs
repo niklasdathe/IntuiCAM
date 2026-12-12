@@ -31,6 +31,9 @@ const MANIFEST: &str =
 /// Visible links of `Assembly.FCStd` (77 `App::Link` less the 2 hidden).
 const VISIBLE_LINKS: usize = 75;
 
+/// Instances `missing_parts_occt.py` adds (parts the upstream assembly does not link).
+const ADDED: usize = 32;
+
 fn washer_text() -> String {
     std::fs::read_to_string(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -87,8 +90,32 @@ fn bbox(m: &TriMesh) -> ([f64; 3], [f64; 3]) {
 #[test]
 fn manifest_counts_match_the_freecad_assembly() {
     let m = Manifest::parse(MANIFEST).expect("manifest");
-    assert_eq!(m.instances.len(), VISIBLE_LINKS);
+    let upstream = m.instances.iter().filter(|i| i.is_upstream_link()).count();
+    assert_eq!(upstream, VISIBLE_LINKS);
+    assert_eq!(m.instances.len(), VISIBLE_LINKS + ADDED);
     assert_eq!(m.hidden.len(), 2);
+    // every added instance says what it is, where its geometry comes from and under which
+    // licence, and how it was placed
+    for i in m.instances.iter().filter(|i| !i.is_upstream_link()) {
+        let o = i.origin.as_ref().expect("origin");
+        assert!(
+            ["upstream-body", "upstream-part", "generated"].contains(&o.kind.as_str()),
+            "{}: {}",
+            i.label,
+            o.kind
+        );
+        for (what, v) in [
+            ("what", &o.what),
+            ("source", &o.source),
+            ("license", &o.license),
+            ("placement", &o.placement),
+        ] {
+            assert!(!v.trim().is_empty(), "{}: empty {what}", i.label);
+        }
+        if o.kind != "generated" {
+            assert!(o.license.starts_with("MIT"), "{}: {}", i.label, o.license);
+        }
+    }
     assert!(m.instances.iter().all(|i| i.solids == 1));
     // every instance's matrix is a proper rigid motion (OCCT's, in the ISO 841 frame)
     for i in &m.instances {
@@ -184,8 +211,8 @@ fn every_instance_matches_occt() {
         return;
     };
     let mut asm = shared(&dir);
-    assert_eq!(asm.instances.len(), VISIBLE_LINKS + 4);
-    assert_eq!(asm.parts.len(), 60 + 4);
+    assert_eq!(asm.instances.len(), VISIBLE_LINKS + ADDED + 4);
+    assert_eq!(asm.parts.len(), 74 + 4);
     let model_pose = asm.model_pose;
     asm.place_at(model_pose);
     let chord = 0.02;
@@ -319,4 +346,82 @@ fn pose_zero_puts_the_tool_tip_on_the_axis_at_the_jaw_face() {
             assert!((d[k] - want[k]).abs() < 1e-6, "{l}: {d:?} vs {want:?}");
         }
     }
+}
+
+fn instance<'a>(
+    m: &'a Manifest,
+    label: &str,
+) -> &'a intuicam_io::machine_model::full::ManifestInstance {
+    m.instances
+        .iter()
+        .find(|i| i.label == label)
+        .unwrap_or_else(|| panic!("{label}"))
+}
+
+fn centre(i: &intuicam_io::machine_model::full::ManifestInstance, k: usize) -> f64 {
+    0.5 * (i.min[k] + i.max[k])
+}
+
+/// The added parts against closed forms and the standards their dimensions come from
+/// (Open CASCADE's volumes and boxes of the placed solids, from the manifest).
+#[test]
+fn added_parts_match_closed_forms_and_standards() {
+    let m = Manifest::parse(MANIFEST).expect("manifest");
+    let pi = std::f64::consts::PI;
+    // Reference: ISO 261 M12 nominal Ø12; a cylinder, V = π r² L. The rods pass through the
+    // head and bed holes (x ±55, z -140.5 / -245.5, upstream Head and Bed) from 1.5 mm past
+    // the top nut to 1.5 mm past the bottom nut.
+    let top_nut = instance(&m, "M12Nut");
+    for k in 1..=4 {
+        let rod = instance(&m, &format!("M12Rod{k}"));
+        let len = rod.max[1] - rod.min[1];
+        assert!(
+            (rod.volume - pi * 36.0 * len).abs() < 1e-6 * rod.volume,
+            "rod {k}"
+        );
+        assert!((rod.min[1] - (top_nut.min[1] - 1.5)).abs() < 1e-6);
+        assert!((rod.max[0] - rod.min[0] - 12.0).abs() < 1e-6);
+        let (x, z) = (centre(rod, 0), centre(rod, 2));
+        assert!(
+            (x.abs() - 55.0).abs() < 1e-6 && ((z + 140.5).abs() < 1e-6 || (z + 245.5).abs() < 1e-6)
+        );
+        let bottom = instance(&m, &format!("M12Nut_bottom{k}"));
+        assert!((rod.max[1] - (bottom.max[1] + 1.5)).abs() < 1e-6);
+    }
+    // Reference: ISO 296 / DIN 228-1 Morse taper No. 2 (gauge diameter 17.780, taper
+    // 1:20.020) over 75 mm, ISO 298 60° point. The live centre is the 60° cone to Ø20, the
+    // nose Ø20 × 10, the body Ø40 × 30 and the MT2 frustum: V by the cone and frustum
+    // formulas.
+    let (d, taper, l) = (17.780_f64, 1.0 / 20.020, 75.0);
+    let (rg, rs) = (d / 2.0, d / 2.0 - l * taper / 2.0);
+    let tip_h = 10.0 / (30.0_f64).to_radians().tan();
+    let frustum = pi / 3.0 * l * (rg * rg + rg * rs + rs * rs);
+    let v = pi / 3.0 * 100.0 * tip_h + pi * 100.0 * 10.0 + pi * 400.0 * 30.0 + frustum;
+    let lc = instance(&m, "LiveCentreMT2");
+    assert!((lc.volume - v).abs() < 1e-4 * v, "{} vs {v}", lc.volume);
+    // the point on the spindle axis, the gauge plane at the quill's front face
+    assert!(centre(lc, 0).abs() < 1e-6 && centre(lc, 1).abs() < 1e-6);
+    let quill = instance(&m, "TailstockQuill");
+    assert!((lc.min[2] + tip_h + 40.0 - quill.min[2]).abs() < 1e-6);
+    // the quill: Ø27 × 120 less the same MT2 socket
+    let vq = pi * 13.5 * 13.5 * 120.0 - frustum;
+    assert!(
+        (quill.volume - vq).abs() < 1e-3 * vq,
+        "{} vs {vq}",
+        quill.volume
+    );
+    // Reference: the upstream HM10-57 motor face (x -190.6, Ø38.1 pilot bore on the X screw
+    // axis y 114, z 0.5) and the upstream NEMA23 flange: the X motor's shaft end lies
+    // 20.6 mm past its flange, both on the screw axis
+    let xm = instance(&m, "NEMA23_X");
+    let screw = instance(&m, "SFU1204_X");
+    assert!((xm.max[0] - (-190.6 + 20.6)).abs() < 0.01, "{}", xm.max[0]);
+    assert!((centre(xm, 2) - centre(screw, 2)).abs() < 0.6);
+    let z_motor = instance(&m, "NEMA23_100mm");
+    assert!((xm.volume - z_motor.volume).abs() < 1e-9 * xm.volume);
+    // the X ball nut on the screw axis, its flats (30 mm, SFU1204) across the mount's height
+    let nut = instance(&m, "BallNut1204");
+    let mount = instance(&m, "BallNutMount2M5");
+    assert!((centre(nut, 1) - 114.0).abs() < 1e-6 && (centre(nut, 2) - 0.5).abs() < 0.6);
+    assert!((nut.min[1] - mount.min[1]).abs() < 1e-3 && (nut.max[1] - mount.max[1]).abs() < 1e-3);
 }
