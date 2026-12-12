@@ -25,6 +25,7 @@ pub mod library;
 pub mod linuxcnc;
 pub mod machine;
 pub mod material;
+pub mod solidcraft;
 pub mod station;
 pub mod thread;
 pub mod tolerance;

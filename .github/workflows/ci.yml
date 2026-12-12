@@ -59,6 +59,40 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+  solidcraft:
+    name: SolidCraft tool models
+    runs-on: ubuntu-latest
+    env:
+      SOLIDCRAFT: "0.62.0"
+      SOLIDCRAFT_SHA256: 95b8edbcf85d2e3674d302a0110df48987f32159c89395dffd6dd4b6f1bdb464
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Fetch SolidCraft's CLI (release asset, checked against its SHA-256)
+        run: |
+          f=solidcraft-cli-$SOLIDCRAFT-linux-x86_64.tar.gz
+          curl -sSfLO https://github.com/tangency-labs/solidcraft/releases/download/v$SOLIDCRAFT/$f
+          echo "$SOLIDCRAFT_SHA256  $f" | sha256sum -c
+          tar xzf $f
+          echo "SOLIDCRAFT_CLI=$PWD/solidcraft-cli-$SOLIDCRAFT-linux-x86_64/solidcraft-cli" >> "$GITHUB_ENV"
+      - name: The models build in SolidCraft and match ISO 1832 and closed forms
+        run: cargo test -p intuicam-tooling --test solidcraft_models --locked
+      - name: Designs, STEP files and renders from the measurement files
+        run: |
+          mkdir -p out
+          cd assets/tools/solidcraft
+          for f in *.json; do
+            id=${f%.json}
+            "$SOLIDCRAFT_CLI" run "$f" --params-file "measurements/$f" --save "../../../out/$id.sc" --out "../../../out/$id.step" --quiet
+            "$SOLIDCRAFT_CLI" snapshot --in "../../../out/$id.sc" --out "../../../out/$id.png" --width 600 --height 420 \
+              --camera '{"target":[0,20,-6],"yaw":-0.8,"pitch":0.6,"distance":75}' --no-grid || true
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: solidcraft-tool-models
+          path: out/
+
   web:
     name: wasm (core and app)
     runs-on: ubuntu-latest
