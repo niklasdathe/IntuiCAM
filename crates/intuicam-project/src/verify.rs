@@ -171,7 +171,7 @@ pub struct RunInput<'a> {
 }
 
 /// Thresholds.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VerifyOptions {
     /// Run check (C3).
@@ -180,14 +180,6 @@ pub struct VerifyOptions {
     pub deviation: DeviationOptions,
 }
 
-impl Default for VerifyOptions {
-    fn default() -> Self {
-        Self {
-            run: RunCheckOptions::default(),
-            deviation: DeviationOptions::default(),
-        }
-    }
-}
 
 /// The whole result.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -344,7 +336,7 @@ fn last_cut_near(trace: &MachineTrace, work_zero: Zr, at: Zr) -> Option<usize> {
     feeds()
         .filter(|(_, s)| d(s) <= best + 0.05)
         .map(|(k, _)| k)
-        .last()
+        .next_back()
 }
 
 /// Runs every stage on `job` and `input` (module docs). `clock` gives the wall time (s).
