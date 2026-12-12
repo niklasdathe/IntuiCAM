@@ -1,0 +1,1106 @@
+{
+  "derived_from": "docs/perf/data/2026-12-12-cloud-vm.json",
+  "commit": "23301a662566",
+  "rule": "guard = 1.5 x upper 95 % CI of the median, rounded up to 2 significant figures; target from Nielsen's response-time limits (docs/perf/budgets.md)",
+  "budgets": [
+    {
+      "case": "samples/collar_shaft",
+      "quantity": "pass",
+      "measured_median": 0.0876256235,
+      "guard": 0.14,
+      "target": null
+    },
+    {
+      "case": "samples/collar_shaft",
+      "quantity": "open",
+      "measured_median": 0.021438307,
+      "guard": 0.033,
+      "target": 1.0
+    },
+    {
+      "case": "samples/collar_shaft",
+      "quantity": "edit",
+      "measured_median": 0.0658662115,
+      "guard": 0.1,
+      "target": 0.1
+    },
+    {
+      "case": "samples/collar_shaft",
+      "quantity": "analysis",
+      "measured_median": 0.021438307,
+      "guard": 0.033,
+      "target": null
+    },
+    {
+      "case": "samples/collar_shaft",
+      "quantity": "plan",
+      "measured_median": 0.021178359,
+      "guard": 0.033,
+      "target": null
+    },
+    {
+      "case": "samples/collar_shaft",
+      "quantity": "post",
+      "measured_median": 0.0179659125,
+      "guard": 0.027,
+      "target": null
+    },
+    {
+      "case": "samples/collar_shaft",
+      "quantity": "readback",
+      "measured_median": 0.026651875999999998,
+      "guard": 0.041,
+      "target": null
+    },
+    {
+      "case": "samples/threaded_sleeve",
+      "quantity": "pass",
+      "measured_median": 0.0572401515,
+      "guard": 0.08700000000000001,
+      "target": null
+    },
+    {
+      "case": "samples/threaded_sleeve",
+      "quantity": "open",
+      "measured_median": 0.033926453,
+      "guard": 0.052000000000000005,
+      "target": 1.0
+    },
+    {
+      "case": "samples/threaded_sleeve",
+      "quantity": "edit",
+      "measured_median": 0.0228847415,
+      "guard": 0.035,
+      "target": 0.1
+    },
+    {
+      "case": "samples/threaded_sleeve",
+      "quantity": "analysis",
+      "measured_median": 0.033926453,
+      "guard": 0.052000000000000005,
+      "target": null
+    },
+    {
+      "case": "samples/threaded_sleeve",
+      "quantity": "plan",
+      "measured_median": 0.012627550000000001,
+      "guard": 0.02,
+      "target": null
+    },
+    {
+      "case": "samples/threaded_sleeve",
+      "quantity": "post",
+      "measured_median": 0.0037956064999999997,
+      "guard": 0.0058000000000000005,
+      "target": null
+    },
+    {
+      "case": "samples/threaded_sleeve",
+      "quantity": "readback",
+      "measured_median": 0.006464236999999999,
+      "guard": 0.0098,
+      "target": null
+    },
+    {
+      "case": "grooves/n1",
+      "quantity": "pass",
+      "measured_median": 0.0690917625,
+      "guard": 0.11,
+      "target": null
+    },
+    {
+      "case": "grooves/n1",
+      "quantity": "open",
+      "measured_median": 0.026525665,
+      "guard": 0.041,
+      "target": 1.0
+    },
+    {
+      "case": "grooves/n1",
+      "quantity": "edit",
+      "measured_median": 0.042523279,
+      "guard": 0.065,
+      "target": 1.0
+    },
+    {
+      "case": "grooves/n1",
+      "quantity": "analysis",
+      "measured_median": 0.026525665,
+      "guard": 0.041,
+      "target": null
+    },
+    {
+      "case": "grooves/n1",
+      "quantity": "plan",
+      "measured_median": 0.014849321499999998,
+      "guard": 0.023,
+      "target": null
+    },
+    {
+      "case": "grooves/n1",
+      "quantity": "post",
+      "measured_median": 0.0077388265000000005,
+      "guard": 0.012,
+      "target": null
+    },
+    {
+      "case": "grooves/n1",
+      "quantity": "readback",
+      "measured_median": 0.0198354335,
+      "guard": 0.03,
+      "target": null
+    },
+    {
+      "case": "grooves/n4",
+      "quantity": "pass",
+      "measured_median": 0.13912033299999998,
+      "guard": 0.21,
+      "target": null
+    },
+    {
+      "case": "grooves/n4",
+      "quantity": "open",
+      "measured_median": 0.029601722,
+      "guard": 0.045,
+      "target": 1.0
+    },
+    {
+      "case": "grooves/n4",
+      "quantity": "edit",
+      "measured_median": 0.10924582199999999,
+      "guard": 0.17,
+      "target": 1.0
+    },
+    {
+      "case": "grooves/n4",
+      "quantity": "analysis",
+      "measured_median": 0.029601722,
+      "guard": 0.045,
+      "target": null
+    },
+    {
+      "case": "grooves/n4",
+      "quantity": "plan",
+      "measured_median": 0.03141290049999999,
+      "guard": 0.048,
+      "target": null
+    },
+    {
+      "case": "grooves/n4",
+      "quantity": "post",
+      "measured_median": 0.0172053685,
+      "guard": 0.026000000000000002,
+      "target": null
+    },
+    {
+      "case": "grooves/n4",
+      "quantity": "readback",
+      "measured_median": 0.060743027000000005,
+      "guard": 0.092,
+      "target": null
+    },
+    {
+      "case": "grooves/n16",
+      "quantity": "pass",
+      "measured_median": 0.6239215339999999,
+      "guard": 0.9500000000000001,
+      "target": null
+    },
+    {
+      "case": "grooves/n16",
+      "quantity": "open",
+      "measured_median": 0.037018801500000004,
+      "guard": 0.057,
+      "target": 1.0
+    },
+    {
+      "case": "grooves/n16",
+      "quantity": "edit",
+      "measured_median": 0.5867116244999999,
+      "guard": 0.89,
+      "target": 1.0
+    },
+    {
+      "case": "grooves/n16",
+      "quantity": "analysis",
+      "measured_median": 0.037018801500000004,
+      "guard": 0.057,
+      "target": null
+    },
+    {
+      "case": "grooves/n16",
+      "quantity": "plan",
+      "measured_median": 0.23767031449999998,
+      "guard": 0.36,
+      "target": null
+    },
+    {
+      "case": "grooves/n16",
+      "quantity": "post",
+      "measured_median": 0.0569528855,
+      "guard": 0.08600000000000001,
+      "target": null
+    },
+    {
+      "case": "grooves/n16",
+      "quantity": "readback",
+      "measured_median": 0.291591577,
+      "guard": 0.44,
+      "target": null
+    },
+    {
+      "case": "grooves/n64",
+      "quantity": "pass",
+      "measured_median": 3.9817429435,
+      "guard": 6.1000000000000005,
+      "target": null
+    },
+    {
+      "case": "grooves/n64",
+      "quantity": "open",
+      "measured_median": 0.226635383,
+      "guard": 0.35000000000000003,
+      "target": 1.0
+    },
+    {
+      "case": "grooves/n64",
+      "quantity": "edit",
+      "measured_median": 3.757635157,
+      "guard": 5.800000000000001,
+      "target": 1.0
+    },
+    {
+      "case": "grooves/n64",
+      "quantity": "analysis",
+      "measured_median": 0.226635383,
+      "guard": 0.35000000000000003,
+      "target": null
+    },
+    {
+      "case": "grooves/n64",
+      "quantity": "plan",
+      "measured_median": 1.3182713659999998,
+      "guard": 2.0,
+      "target": null
+    },
+    {
+      "case": "grooves/n64",
+      "quantity": "post",
+      "measured_median": 0.2049406295,
+      "guard": 0.32,
+      "target": null
+    },
+    {
+      "case": "grooves/n64",
+      "quantity": "readback",
+      "measured_median": 2.230546212,
+      "guard": 3.5,
+      "target": null
+    },
+    {
+      "case": "mesh/k64",
+      "quantity": "pass",
+      "measured_median": 0.074860071,
+      "guard": 0.12,
+      "target": null
+    },
+    {
+      "case": "mesh/k64",
+      "quantity": "open",
+      "measured_median": 0.008919508,
+      "guard": 0.014,
+      "target": 1.0
+    },
+    {
+      "case": "mesh/k64",
+      "quantity": "edit",
+      "measured_median": 0.065844136,
+      "guard": 0.1,
+      "target": 1.0
+    },
+    {
+      "case": "mesh/k64",
+      "quantity": "analysis",
+      "measured_median": 0.008919508,
+      "guard": 0.014,
+      "target": null
+    },
+    {
+      "case": "mesh/k64",
+      "quantity": "plan",
+      "measured_median": 0.0211748515,
+      "guard": 0.032,
+      "target": null
+    },
+    {
+      "case": "mesh/k64",
+      "quantity": "post",
+      "measured_median": 0.017945438,
+      "guard": 0.028,
+      "target": null
+    },
+    {
+      "case": "mesh/k64",
+      "quantity": "readback",
+      "measured_median": 0.0266987075,
+      "guard": 0.041,
+      "target": null
+    },
+    {
+      "case": "mesh/k256",
+      "quantity": "pass",
+      "measured_median": 0.100803326,
+      "guard": 0.16,
+      "target": null
+    },
+    {
+      "case": "mesh/k256",
+      "quantity": "open",
+      "measured_median": 0.033888714,
+      "guard": 0.052000000000000005,
+      "target": 1.0
+    },
+    {
+      "case": "mesh/k256",
+      "quantity": "edit",
+      "measured_median": 0.0666166695,
+      "guard": 0.11,
+      "target": 1.0
+    },
+    {
+      "case": "mesh/k256",
+      "quantity": "analysis",
+      "measured_median": 0.033888714,
+      "guard": 0.052000000000000005,
+      "target": null
+    },
+    {
+      "case": "mesh/k256",
+      "quantity": "plan",
+      "measured_median": 0.0215312065,
+      "guard": 0.033,
+      "target": null
+    },
+    {
+      "case": "mesh/k256",
+      "quantity": "post",
+      "measured_median": 0.018073527,
+      "guard": 0.028,
+      "target": null
+    },
+    {
+      "case": "mesh/k256",
+      "quantity": "readback",
+      "measured_median": 0.026770679999999998,
+      "guard": 0.042,
+      "target": null
+    },
+    {
+      "case": "mesh/k1024",
+      "quantity": "pass",
+      "measured_median": 0.2021171005,
+      "guard": 0.31,
+      "target": null
+    },
+    {
+      "case": "mesh/k1024",
+      "quantity": "open",
+      "measured_median": 0.13512580149999998,
+      "guard": 0.21,
+      "target": 1.0
+    },
+    {
+      "case": "mesh/k1024",
+      "quantity": "edit",
+      "measured_median": 0.066599056,
+      "guard": 0.11,
+      "target": 1.0
+    },
+    {
+      "case": "mesh/k1024",
+      "quantity": "analysis",
+      "measured_median": 0.13512580149999998,
+      "guard": 0.21,
+      "target": null
+    },
+    {
+      "case": "mesh/k1024",
+      "quantity": "plan",
+      "measured_median": 0.021711047,
+      "guard": 0.033,
+      "target": null
+    },
+    {
+      "case": "mesh/k1024",
+      "quantity": "post",
+      "measured_median": 0.017968273,
+      "guard": 0.028,
+      "target": null
+    },
+    {
+      "case": "mesh/k1024",
+      "quantity": "readback",
+      "measured_median": 0.026806307,
+      "guard": 0.041,
+      "target": null
+    },
+    {
+      "case": "mesh/k4096",
+      "quantity": "pass",
+      "measured_median": 0.6023649419999999,
+      "guard": 0.93,
+      "target": null
+    },
+    {
+      "case": "mesh/k4096",
+      "quantity": "open",
+      "measured_median": 0.5349458585,
+      "guard": 0.8200000000000001,
+      "target": 1.0
+    },
+    {
+      "case": "mesh/k4096",
+      "quantity": "edit",
+      "measured_median": 0.0665452645,
+      "guard": 0.11,
+      "target": 1.0
+    },
+    {
+      "case": "mesh/k4096",
+      "quantity": "analysis",
+      "measured_median": 0.5349458585,
+      "guard": 0.8200000000000001,
+      "target": null
+    },
+    {
+      "case": "mesh/k4096",
+      "quantity": "plan",
+      "measured_median": 0.021758087500000002,
+      "guard": 0.034,
+      "target": null
+    },
+    {
+      "case": "mesh/k4096",
+      "quantity": "post",
+      "measured_median": 0.0179877765,
+      "guard": 0.028,
+      "target": null
+    },
+    {
+      "case": "mesh/k4096",
+      "quantity": "readback",
+      "measured_median": 0.026779841999999998,
+      "guard": 0.041,
+      "target": null
+    },
+    {
+      "case": "profile/m100",
+      "quantity": "pass",
+      "measured_median": 0.1928294815,
+      "guard": 0.3,
+      "target": null
+    },
+    {
+      "case": "profile/m100",
+      "quantity": "open",
+      "measured_median": 0.039894928499999996,
+      "guard": 0.061,
+      "target": 1.0
+    },
+    {
+      "case": "profile/m100",
+      "quantity": "edit",
+      "measured_median": 0.15252729,
+      "guard": 0.23,
+      "target": 1.0
+    },
+    {
+      "case": "profile/m100",
+      "quantity": "analysis",
+      "measured_median": 0.039894928499999996,
+      "guard": 0.061,
+      "target": null
+    },
+    {
+      "case": "profile/m100",
+      "quantity": "plan",
+      "measured_median": 0.0468273245,
+      "guard": 0.07100000000000001,
+      "target": null
+    },
+    {
+      "case": "profile/m100",
+      "quantity": "post",
+      "measured_median": 0.028366691,
+      "guard": 0.043000000000000003,
+      "target": null
+    },
+    {
+      "case": "profile/m100",
+      "quantity": "readback",
+      "measured_median": 0.07707088349999999,
+      "guard": 0.12,
+      "target": null
+    },
+    {
+      "case": "profile/m1000",
+      "quantity": "pass",
+      "measured_median": 1.3718368939999999,
+      "guard": 2.1,
+      "target": null
+    },
+    {
+      "case": "profile/m1000",
+      "quantity": "open",
+      "measured_median": 0.7090254535,
+      "guard": 1.1,
+      "target": 1.0
+    },
+    {
+      "case": "profile/m1000",
+      "quantity": "edit",
+      "measured_median": 0.6605210825,
+      "guard": 1.0,
+      "target": 1.0
+    },
+    {
+      "case": "profile/m1000",
+      "quantity": "analysis",
+      "measured_median": 0.7090254535,
+      "guard": 1.1,
+      "target": null
+    },
+    {
+      "case": "profile/m1000",
+      "quantity": "plan",
+      "measured_median": 0.198108518,
+      "guard": 0.3,
+      "target": null
+    },
+    {
+      "case": "profile/m1000",
+      "quantity": "post",
+      "measured_median": 0.12401613249999999,
+      "guard": 0.19,
+      "target": null
+    },
+    {
+      "case": "profile/m1000",
+      "quantity": "readback",
+      "measured_median": 0.33755525799999997,
+      "guard": 0.52,
+      "target": null
+    },
+    {
+      "case": "profile/m10000",
+      "quantity": "pass",
+      "measured_median": 9.2033023605,
+      "guard": 14.0,
+      "target": null
+    },
+    {
+      "case": "profile/m10000",
+      "quantity": "open",
+      "measured_median": 8.5162038245,
+      "guard": 13.0,
+      "target": 1.0
+    },
+    {
+      "case": "profile/m10000",
+      "quantity": "edit",
+      "measured_median": 0.6751045250000001,
+      "guard": 1.1,
+      "target": 1.0
+    },
+    {
+      "case": "profile/m10000",
+      "quantity": "analysis",
+      "measured_median": 8.5162038245,
+      "guard": 13.0,
+      "target": null
+    },
+    {
+      "case": "profile/m10000",
+      "quantity": "plan",
+      "measured_median": 0.20743040950000002,
+      "guard": 0.32,
+      "target": null
+    },
+    {
+      "case": "profile/m10000",
+      "quantity": "post",
+      "measured_median": 0.122268498,
+      "guard": 0.2,
+      "target": null
+    },
+    {
+      "case": "profile/m10000",
+      "quantity": "readback",
+      "measured_median": 0.34255948550000004,
+      "guard": 0.54,
+      "target": null
+    },
+    {
+      "case": "step/collar_shaft_fits_occt",
+      "quantity": "pass",
+      "measured_median": 0.2546507035,
+      "guard": 0.39,
+      "target": null
+    },
+    {
+      "case": "step/collar_shaft_fits_occt",
+      "quantity": "open",
+      "measured_median": 0.18640484,
+      "guard": 0.29,
+      "target": 1.0
+    },
+    {
+      "case": "step/collar_shaft_fits_occt",
+      "quantity": "edit",
+      "measured_median": 0.06707006600000001,
+      "guard": 0.11,
+      "target": 0.1
+    },
+    {
+      "case": "step/collar_shaft_fits_occt",
+      "quantity": "analysis",
+      "measured_median": 0.037671534000000007,
+      "guard": 0.057,
+      "target": null
+    },
+    {
+      "case": "step/collar_shaft_fits_occt",
+      "quantity": "plan",
+      "measured_median": 0.021517158,
+      "guard": 0.033,
+      "target": null
+    },
+    {
+      "case": "step/collar_shaft_fits_occt",
+      "quantity": "post",
+      "measured_median": 0.018160116,
+      "guard": 0.028,
+      "target": null
+    },
+    {
+      "case": "step/collar_shaft_fits_occt",
+      "quantity": "readback",
+      "measured_median": 0.0273125665,
+      "guard": 0.042,
+      "target": null
+    },
+    {
+      "case": "step/collar_shaft_fits_occt",
+      "quantity": "step.brep",
+      "measured_median": 0.1057769845,
+      "guard": 0.17,
+      "target": null
+    },
+    {
+      "case": "step/collar_shaft_fits_occt",
+      "quantity": "step.faces",
+      "measured_median": 5.5314999999999995e-6,
+      "guard": 8.7e-6,
+      "target": null
+    },
+    {
+      "case": "step/collar_shaft_fits_occt",
+      "quantity": "step.parse",
+      "measured_median": 0.00040342000000000004,
+      "guard": 0.00064,
+      "target": null
+    },
+    {
+      "case": "step/collar_shaft_fits_occt",
+      "quantity": "step.tessellate",
+      "measured_median": 0.042239016000000004,
+      "guard": 0.065,
+      "target": null
+    },
+    {
+      "case": "step/fillet_head_occt",
+      "quantity": "pass",
+      "measured_median": 0.2552776665,
+      "guard": 0.39,
+      "target": null
+    },
+    {
+      "case": "step/fillet_head_occt",
+      "quantity": "open",
+      "measured_median": 0.174188661,
+      "guard": 0.27,
+      "target": 1.0
+    },
+    {
+      "case": "step/fillet_head_occt",
+      "quantity": "edit",
+      "measured_median": 0.079448384,
+      "guard": 0.13,
+      "target": 0.1
+    },
+    {
+      "case": "step/fillet_head_occt",
+      "quantity": "analysis",
+      "measured_median": 0.074601201,
+      "guard": 0.12,
+      "target": null
+    },
+    {
+      "case": "step/fillet_head_occt",
+      "quantity": "plan",
+      "measured_median": 0.02692845,
+      "guard": 0.041,
+      "target": null
+    },
+    {
+      "case": "step/fillet_head_occt",
+      "quantity": "post",
+      "measured_median": 0.022369574500000003,
+      "guard": 0.034,
+      "target": null
+    },
+    {
+      "case": "step/fillet_head_occt",
+      "quantity": "readback",
+      "measured_median": 0.0299808885,
+      "guard": 0.046,
+      "target": null
+    },
+    {
+      "case": "step/fillet_head_occt",
+      "quantity": "step.brep",
+      "measured_median": 0.053200841,
+      "guard": 0.081,
+      "target": null
+    },
+    {
+      "case": "step/fillet_head_occt",
+      "quantity": "step.faces",
+      "measured_median": 3.4225e-6,
+      "guard": 5.7e-6,
+      "target": null
+    },
+    {
+      "case": "step/fillet_head_occt",
+      "quantity": "step.parse",
+      "measured_median": 0.00013165049999999998,
+      "guard": 0.00021,
+      "target": null
+    },
+    {
+      "case": "step/fillet_head_occt",
+      "quantity": "step.tessellate",
+      "measured_median": 0.0464424475,
+      "guard": 0.073,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n1",
+      "quantity": "pass",
+      "measured_median": 0.175260711,
+      "guard": 0.27,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n1",
+      "quantity": "open",
+      "measured_median": 0.1322351525,
+      "guard": 0.2,
+      "target": 1.0
+    },
+    {
+      "case": "step-grooves/n1",
+      "quantity": "edit",
+      "measured_median": 0.042594663,
+      "guard": 0.065,
+      "target": 1.0
+    },
+    {
+      "case": "step-grooves/n1",
+      "quantity": "analysis",
+      "measured_median": 0.029733789,
+      "guard": 0.045,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n1",
+      "quantity": "plan",
+      "measured_median": 0.0155246435,
+      "guard": 0.024,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n1",
+      "quantity": "post",
+      "measured_median": 0.007237021,
+      "guard": 0.011,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n1",
+      "quantity": "readback",
+      "measured_median": 0.019823122999999998,
+      "guard": 0.03,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n1",
+      "quantity": "step.brep",
+      "measured_median": 0.076857377,
+      "guard": 0.12,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n1",
+      "quantity": "step.faces",
+      "measured_median": 4.462000000000001e-6,
+      "guard": 7.1e-6,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n1",
+      "quantity": "step.parse",
+      "measured_median": 0.000173864,
+      "guard": 0.00029,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n1",
+      "quantity": "step.tessellate",
+      "measured_median": 0.0254812325,
+      "guard": 0.039,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n4",
+      "quantity": "pass",
+      "measured_median": 0.445307348,
+      "guard": 0.68,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n4",
+      "quantity": "open",
+      "measured_median": 0.334869132,
+      "guard": 0.51,
+      "target": 1.0
+    },
+    {
+      "case": "step-grooves/n4",
+      "quantity": "edit",
+      "measured_median": 0.1096819145,
+      "guard": 0.17,
+      "target": 1.0
+    },
+    {
+      "case": "step-grooves/n4",
+      "quantity": "analysis",
+      "measured_median": 0.040606137,
+      "guard": 0.062,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n4",
+      "quantity": "plan",
+      "measured_median": 0.031442408000000005,
+      "guard": 0.048,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n4",
+      "quantity": "post",
+      "measured_median": 0.0172596275,
+      "guard": 0.026000000000000002,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n4",
+      "quantity": "readback",
+      "measured_median": 0.060888593500000004,
+      "guard": 0.092,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n4",
+      "quantity": "step.brep",
+      "measured_median": 0.22614697,
+      "guard": 0.35000000000000003,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n4",
+      "quantity": "step.faces",
+      "measured_median": 0.0000102575,
+      "guard": 0.000017,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n4",
+      "quantity": "step.parse",
+      "measured_median": 0.0003001545,
+      "guard": 0.00048000000000000007,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n4",
+      "quantity": "step.tessellate",
+      "measured_median": 0.06718119750000001,
+      "guard": 0.11,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n16",
+      "quantity": "pass",
+      "measured_median": 1.3163864109999999,
+      "guard": 2.0,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n16",
+      "quantity": "open",
+      "measured_median": 0.869281615,
+      "guard": 1.4000000000000001,
+      "target": 1.0
+    },
+    {
+      "case": "step-grooves/n16",
+      "quantity": "edit",
+      "measured_median": 0.444848177,
+      "guard": 0.68,
+      "target": 1.0
+    },
+    {
+      "case": "step-grooves/n16",
+      "quantity": "analysis",
+      "measured_median": 0.072560349,
+      "guard": 0.12,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n16",
+      "quantity": "plan",
+      "measured_median": 0.10372422449999999,
+      "guard": 0.16,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n16",
+      "quantity": "post",
+      "measured_median": 0.0556318825,
+      "guard": 0.084,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n16",
+      "quantity": "readback",
+      "measured_median": 0.28471713249999997,
+      "guard": 0.44,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n16",
+      "quantity": "step.brep",
+      "measured_median": 0.595131539,
+      "guard": 0.9,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n16",
+      "quantity": "step.faces",
+      "measured_median": 0.0000418645,
+      "guard": 0.000069,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n16",
+      "quantity": "step.parse",
+      "measured_median": 0.0008022745,
+      "guard": 0.0014,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n16",
+      "quantity": "step.tessellate",
+      "measured_median": 0.1987230355,
+      "guard": 0.31,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n64",
+      "quantity": "pass",
+      "measured_median": 6.5415377335,
+      "guard": 10.0,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n64",
+      "quantity": "open",
+      "measured_median": 3.440321532,
+      "guard": 5.300000000000001,
+      "target": 1.0
+    },
+    {
+      "case": "step-grooves/n64",
+      "quantity": "edit",
+      "measured_median": 3.089364057,
+      "guard": 4.7,
+      "target": 1.0
+    },
+    {
+      "case": "step-grooves/n64",
+      "quantity": "analysis",
+      "measured_median": 0.3432320005,
+      "guard": 0.54,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n64",
+      "quantity": "plan",
+      "measured_median": 0.6019279875,
+      "guard": 0.92,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n64",
+      "quantity": "post",
+      "measured_median": 0.2050365295,
+      "guard": 0.32,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n64",
+      "quantity": "readback",
+      "measured_median": 2.2874966275000004,
+      "guard": 3.5,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n64",
+      "quantity": "step.brep",
+      "measured_median": 2.3121088805,
+      "guard": 3.6,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n64",
+      "quantity": "step.faces",
+      "measured_median": 0.0001558795,
+      "guard": 0.00025,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n64",
+      "quantity": "step.parse",
+      "measured_median": 0.0024424095,
+      "guard": 0.0039000000000000003,
+      "target": null
+    },
+    {
+      "case": "step-grooves/n64",
+      "quantity": "step.tessellate",
+      "measured_median": 0.7665557215000001,
+      "guard": 1.2000000000000002,
+      "target": null
+    }
+  ]
+}

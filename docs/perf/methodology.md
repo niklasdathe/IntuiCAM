@@ -104,3 +104,17 @@ Budgets are set from the measurements and from published response-time limits, i
 [`budgets.md`](budgets.md): a human-factors **target** (what a person should not
 notice) and a measured **guard** (what the current code does, plus a stated margin) so
 a regression shows before the target is reached.
+
+## Deviations from the pre-registered plan
+
+Recorded after the first run, the text above left as committed:
+
+- The groove set grows in length with *n* (8 + 4·*n* mm, Ø24), not at constant length:
+  64 grooves do not fit a short shaft.
+- Passes post the program even when the simulation finds something critical
+  (`Settings::release_unverified`), so every stage runs on every case.
+- The profile set did not vary what it was meant to: the analysis simplifies the wave
+  to about 440 points from *m* = 10³ up, so it grew the mesh instead (see H6 in
+  `results.md`). A future profile stress case should use features the analysis keeps.
+- Mesh input's "open" composite times the analysis only (the STL is read before the
+  pass).

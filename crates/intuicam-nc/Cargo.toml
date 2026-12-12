@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+tracing.workspace = true
 intuicam-geom.workspace = true
 intuicam-cam.workspace = true
 intuicam-tooling.workspace = true
