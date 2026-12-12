@@ -4,7 +4,7 @@
 no third-party data, only how to make them. A profile names a tool library, a seed
 range, a tilt flag and the generator options; the generator
 (`crates/intuicam-bench/src/generate.rs`, SplitMix64 seeds) builds the same part from
-the same seed on every platform. Licence: same as the repository (`MIT OR Apache-2.0`).
+the same seed on every platform. Licence: same as the repository (proprietary, see `LICENSE`).
 
 Run it with `intuicam-bench corpus [--profile NAME] [--ci] [--out results.json]`, or
 `cargo test -p intuicam-bench --test bench` (the profiles marked `"ci": true`).

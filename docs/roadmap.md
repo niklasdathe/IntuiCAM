@@ -46,7 +46,7 @@ Changed:
   deflection model that has never met a measured value is an opinion. They follow the
   first measured jobs, not precede them.
 - **Four-repository ecosystem split**:
-  - **IntuiCAM** (`MIT OR Apache-2.0`, pure Rust): host-independent CAM core, 2D/3D
+  - **IntuiCAM** (proprietary, pure Rust): host-independent CAM core, 2D/3D
     simulation, G-code post and readback; kept free of heavy non-Rust simulator
     baggage (only minimal text `.ini`/headless fixtures or CI-fetched external oracles —
     no Vismach models, large machine meshes, or Docker images inside `IntuiCAM`).
