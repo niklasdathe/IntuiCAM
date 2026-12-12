@@ -464,6 +464,7 @@ fn overrides_round_trip_and_old_projects_load() {
             depth_of_cut: None,
         }],
         finish_allowance: Some(0.3),
+        roughing: Some(intuicam_cam::RoughingStrategy::Transverse),
     };
     let p = Project::from_json(&j.to_project().to_json()).unwrap();
     assert_eq!(p.settings.overrides, j.settings.overrides);
