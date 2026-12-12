@@ -178,7 +178,24 @@ impl Scene {
         let (z0, z1, r0, r1) = self.bounds();
         let s = width / (z1 - z0);
         let head = 34.0;
-        let foot = if self.legend.is_empty() { 8.0 } else { 26.0 };
+        // Legend entries left to right, wrapped to a new row before they would run into
+        // the 10 mm scale bar at the bottom right.
+        let bar = 10.0 * s;
+        let mut slots = Vec::with_capacity(self.legend.len());
+        let (mut lx, mut row) = (10.0, 0_usize);
+        for (_, t) in &self.legend {
+            #[allow(clippy::cast_precision_loss)]
+            let w = 28.0 + 6.2 * t.chars().count() as f64;
+            if lx > 10.0 && lx + w > width - bar - 20.0 {
+                lx = 10.0;
+                row += 1;
+            }
+            slots.push((lx, row));
+            lx += w;
+        }
+        let rows = if self.legend.is_empty() { 0 } else { row + 1 };
+        #[allow(clippy::cast_precision_loss)]
+        let foot = 8.0 + 18.0 * rows as f64;
         let height = (r1 - r0) * s + head + foot;
         let x = |z: f64| (z - z0) * s;
         let y = |r: f64| head + (r1 - r) * s;
@@ -302,7 +319,6 @@ impl Scene {
         }
         o.push_str("</g>");
         // scale bar: 10 mm
-        let bar = 10.0 * s;
         let yb = height - 8.0;
         let _ = write!(
             o,
@@ -312,20 +328,16 @@ impl Scene {
             width - bar - 10.0,
             yb - 4.0
         );
-        let mut lx = 10.0;
-        for (c, t) in &self.legend {
+        for ((c, t), (lx, row)) in self.legend.iter().zip(&slots) {
+            #[allow(clippy::cast_precision_loss)]
+            let ly = height - 18.0 * (rows - row) as f64;
             let _ = write!(
                 o,
-                r##"<rect x="{lx:.1}" y="{:.1}" width="12" height="10" fill="{c}"/><text x="{:.1}" y="{:.1}" font-size="11" fill="#333">{}</text>"##,
-                height - 18.0,
+                r##"<rect x="{lx:.1}" y="{ly:.1}" width="12" height="10" fill="{c}"/><text x="{:.1}" y="{:.1}" font-size="11" fill="#333">{}</text>"##,
                 lx + 16.0,
-                height - 9.0,
+                ly + 9.0,
                 esc(t)
             );
-            #[allow(clippy::cast_precision_loss)]
-            {
-                lx += 28.0 + 6.2 * t.chars().count() as f64;
-            }
         }
         o.push_str("</svg>");
         o
@@ -336,4 +348,68 @@ fn esc(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The x positions of the legend's labels and the scale bar's left end, read back
+    /// from the SVG.
+    fn legend_xs(svg: &str) -> (Vec<f64>, f64) {
+        let num = |s: &str, key: &str| -> f64 {
+            s.find(key).map_or(f64::NAN, |i| {
+                s[i + key.len()..]
+                    .split('"')
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(f64::NAN)
+            })
+        };
+        let texts = svg
+            .split("<text ")
+            .skip(1)
+            .filter(|t| t.contains(r##"font-size="11" fill="#333""##))
+            .map(|t| num(t, r#"x=""#))
+            .collect();
+        let bar = svg
+            .split("<line ")
+            .find(|l| l.contains(r#"stroke-width="2""#))
+            .map_or(f64::NAN, |l| num(l, r#"x1=""#));
+        (texts, bar)
+    }
+
+    // Reference: none outside the code (a layout rule), so this is a regression test:
+    // the back-turning render's legend ran into the 10 mm scale bar.
+    #[test]
+    fn long_legends_wrap_before_the_scale_bar() {
+        let mut s = Scene::new("legend");
+        s.line(
+            &[Zr::new(0.0, 0.0), Zr::new(200.0, 10.0)],
+            "#000",
+            1.0,
+            false,
+        );
+        let labels = [
+            "part",
+            "material left before parting off",
+            "web and bar left for the chuck",
+            "back turning, SCLCL1212-06 left, turning (feed)",
+            "rapid",
+            "left-hand holder at its deepest cut",
+        ];
+        for t in labels {
+            s.legend("#888", t);
+        }
+        let (xs, bar) = legend_xs(&s.to_svg(1100.0));
+        assert_eq!(xs.len(), labels.len());
+        // Every label ends before the bar, at the 6.2 px per character of the layout.
+        for (x, t) in xs.iter().zip(labels) {
+            #[allow(clippy::cast_precision_loss)]
+            let end = x + 6.2 * t.chars().count() as f64;
+            assert!(end < bar, "{t}: ends at {end}, bar at {bar}");
+        }
+        // The last entry starts a second row at the left margin.
+        assert!((xs[5] - 26.0).abs() < 1e-9, "{xs:?}");
+    }
 }
