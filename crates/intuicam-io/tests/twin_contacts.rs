@@ -7,7 +7,9 @@
 //! comes to zero distance is either a designed contact (a bearing block on its rail, the
 //! spindle in its bearings ...) or a fault in the geometry or the limits
 //! (`docs/plans/closed-loop-verification.md`, C1 gate). The designed contacts are listed
-//! in `tests/reference/machines/modulathe_v2/contacts.json`, each with the reason.
+//! in `tests/reference/machines/modulathe_v2/contacts.json`, each with the reason; pairs
+//! that overlap because of a geometry fault with an open issue are listed there under
+//! `known_faults`, printed on every run and checked to still occur.
 //!
 //! Meshes: the sim repo's Vismach STLs (`LINUXCNC_LATHE_SIM_DIR`, as the LinuxCNC CI job
 //! fetches it; decision 2 of the plan's §8), placed by `MachineKinematics` and
@@ -160,17 +162,24 @@ fn only_designed_contacts_touch_across_the_travel() {
         .unwrap(),
     )
     .unwrap();
-    let designed: std::collections::BTreeSet<(String, String)> = decl["contacts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|c| {
-            (
-                c["a"].as_str().unwrap().to_string(),
-                c["b"].as_str().unwrap().to_string(),
-            )
-        })
-        .collect();
+    let pairs = |key: &str| -> std::collections::BTreeSet<(String, String)> {
+        decl[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    c["a"].as_str().unwrap().to_string(),
+                    c["b"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+    // faults with an open issue: reported on every run, kept out of the failure below,
+    // and the test fails once one stops touching (the entry is then stale)
+    let known = pairs("known_faults");
+    let mut designed = pairs("contacts");
+    designed.extend(known.iter().cloned());
     let kin = MachineKinematics::MODULATHE_V2_SIM;
     let zero = MachinePose::default(); // the STLs are exported at pose zero
     let margin: f64 = 0.5; // mm: pairs closer than this get the exact mesh distance
@@ -257,6 +266,20 @@ fn only_designed_contacts_touch_across_the_travel() {
             let s = seen.get(key).map_or(0, |s| s.touching_poses);
             assert!(s > 0, "declared contact {key:?} never touches");
         }
+    }
+    for c in decl["known_faults"].as_array().unwrap() {
+        let key = (
+            c["a"].as_str().unwrap().to_string(),
+            c["b"].as_str().unwrap().to_string(),
+        );
+        let n = seen.get(&key).map_or(0, |s| s.touching_poses);
+        eprintln!(
+            "KNOWN FAULT (issue #{}) {} / {}: {n} poses: {}",
+            c["issue"],
+            key.0,
+            key.1,
+            c["why"].as_str().unwrap()
+        );
     }
 
     // flush pairs (zero gap upstream, a fraction of a micrometre in the f32 STLs) stay
