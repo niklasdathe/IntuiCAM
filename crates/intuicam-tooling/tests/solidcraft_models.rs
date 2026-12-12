@@ -154,7 +154,30 @@ fn every_model_builds_inserts_match_iso_and_the_frame_holds() {
                 m.id,
                 imin[2]
             );
-            assert!((imin[1] + p("ins_l")).abs() < 1e-4, "{}: insert back", m.id);
+            // the tilt t, by bisection on ins_l·tan t + s·cos t = h1 − ins_low
+            let (mut lo, mut hi) = (0.0_f64, 0.7_f64);
+            for _ in 0..60 {
+                let t = (lo + hi) / 2.0;
+                if p("ins_l") * t.tan() + p("s") * t.cos() < p("h1") - low.value {
+                    lo = t;
+                } else {
+                    hi = t;
+                }
+            }
+            // a chip step (0.3 mm unless measured) lowers the top, whose back corner
+            // then lies h·cos t down the back face: h·sin t·cos t ahead of ins_l
+            let h = if m.param("ins_step_at").is_some() {
+                m.param("ins_step_h").map_or(0.3, |q| q.value)
+            } else {
+                0.0
+            };
+            let back = p("ins_l") - h * lo.sin() * lo.cos();
+            assert!(
+                (imin[1] + back).abs() < 1e-4,
+                "{}: insert back {}",
+                m.id,
+                imin[1]
+            );
             assert!(
                 (imax[0] - imin[0] - p("w")).abs() < 1e-6,
                 "{}: insert width",
