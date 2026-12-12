@@ -1924,7 +1924,7 @@ fn c3_corpus(p: &Plan, tools: &[intuicam_nc::ToolTableEntry]) -> Vec<C3Case> {
 
     // 2. The cross slide runs into the tailstock. The top-plate guards
     //    (`TopPlateGuardLong1/2.stl`, y 80…123, and `TopPlateGuardShort2.stl`, whose edge
-    //    reaches the plate's x = −90 at X 30; all up to z 163 about the tip) meet the
+    //    reaches the plate's x = −90 at X 70, issue #260; all up to z 163 about the tip) meet the
     //    tailstock plate (`TailstockPlate.stl`, y 100…140, from z 344 in the twin): tip at
     //    twin z 344 − 163 = 181, machine Z = 181 − 40 = 141. Nothing of the slides reaches
     //    the tailstock before (the carriage's bellows at 162.485 against z 344 at 181.515,
