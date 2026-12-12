@@ -1,8 +1,12 @@
 //! The complete ModuLathe v2 as a native B-rep assembly: every visible part of the
 //! upstream FreeCAD assembly (rails and bearing blocks, ballscrews and nuts, motors,
 //! couplers, bearings, brackets, handwheels, covers, cabinet, encoder, belt and pulleys,
-//! tailstock, toolpost ...), each read from its STEP file by the solidcore reader and placed
-//! by the instance matrices of the extraction manifest (`tests/reference/machines/
+//! tailstock, toolpost ...) and the parts it leaves out (the X stepper, the X ball nut in its
+//! mount, controller display and ESP32, handwheel encoders, power supplies, cabinet lid, the
+//! M12 head-to-bed rods, the spindle belt, tailstock quill, MT2 live centre and handwheel, a
+//! turning tool; added by `missing_parts_occt.py`, each with its [`Origin`]), each read from
+//! its STEP file by the solidcore reader and placed by the instance matrices of the
+//! extraction manifest (`tests/reference/machines/
 //! modulathe_v2/full_assembly_occt.json`, written by `full_assembly_occt.py` from
 //! `Assembly.FCStd`, MIT, github.com/kachurovskiy/modulathe), plus the native B-rep chuck of
 //! [`super::modulathe_v2`] (the upstream has none). The simplified [`super::modulathe_v2`]
@@ -103,6 +107,39 @@ pub struct ManifestInstance {
     /// Why the placement is not to be trusted, if upstream left the part unmounted.
     #[serde(default)]
     pub warning: Option<String>,
+    /// How the placement was decided, where it is not the upstream link's own.
+    #[serde(default)]
+    pub placement: Option<String>,
+    /// For instances that the upstream assembly does not link (added by
+    /// `missing_parts_occt.py`): `kind` (`upstream-body`, `upstream-part` or `generated`),
+    /// `what`, `source`, `license` and `placement`. `None` for the upstream links.
+    #[serde(default)]
+    pub origin: Option<Origin>,
+}
+
+/// Where an added instance comes from (see [`ManifestInstance::origin`]).
+#[derive(Debug, Clone, Deserialize)]
+pub struct Origin {
+    /// `upstream-body`: a body of an upstream part file that the assembly does not link;
+    /// `upstream-part`: an upstream part placed once more where the upstream documents it;
+    /// `generated`: built from a standard or closed form, nothing upstream models it.
+    pub kind: String,
+    /// What the part is.
+    pub what: String,
+    /// The upstream file and body, or the standards and data the dimensions come from.
+    pub source: String,
+    /// The licence of the geometry.
+    pub license: String,
+    /// How the placement was decided and how sure it is.
+    pub placement: String,
+}
+
+impl ManifestInstance {
+    /// Whether the instance is one of the upstream assembly's own links.
+    #[must_use]
+    pub fn is_upstream_link(&self) -> bool {
+        self.origin.is_none()
+    }
 }
 
 /// The manifest: the visible instances and the hidden links left out.

@@ -139,7 +139,7 @@ records where it came from and its licence.
   `12fb197bc0caeaf15062fc1c5869d2be6af981cf`, MIT (`modulathe_v2/LICENSE`).
 - **Not resolved / not inherited:** two links have `Visibility = false` and are not
   instanced (`BK10Axial`, `TailstockCover`); `BallNut1204` has the document origin as its
-  placement upstream (never mounted) and is kept there, flagged `warning`; the upstream has
+  placement upstream (never mounted); `missing_parts_occt.py` mounts it (below); the upstream has
   no chuck (the native chuck of `machine_model` is added). Groups were assigned from the
   positions and the upstream structure (static, spindle, carriage_z, cross_slide_x,
   tailstock); the bearings, motor pulley, encoder gear and belt rotate with their own shaft
@@ -152,6 +152,56 @@ records where it came from and its licence.
 - **Regenerate:** `python -I full_assembly_occt.py <dir with the FCStd files> <parts dir>
   full_assembly_occt.json` (OCP, outside the build). The tool-tip reference and tests are
   in `intuicam_io::machine_model::full`.
+
+## `machines/modulathe_v2/missing_parts_occt.py` (32 more instances in `full_assembly_occt.json`)
+
+- **What:** the parts the upstream `Assembly.FCStd` does not link, each instance with an
+  `origin` (`kind`, `what`, `source`, `license`, `placement`). Audit of upstream 12fb197: all
+  41 part files are used by the assembly; left out are the bodies inside them that it does
+  not link and the off-the-shelf parts nobody modelled.
+  - `upstream-body` (MIT, placed by the sibling rule: the bodies of one FCStd share its
+    frame; checked on the two spindle bearings `Head.FCStd` also holds, which land on the
+    assembly's bearing links to 0.01 mm): the 5" display NX8048P050 and the ESP32-WROOM-1 in
+    the controller case (`H5Mount`), the two handwheel encoders (`Handwheels`), the 48 V and
+    5 V power supplies (`Cabinet` bodies `Block48`, `Block5`) and the cabinet lid, the
+    spindle-lock holder (`Head` `StopHolder`).
+  - `upstream-part` (MIT): the X stepper, the same NEMA23-100 as Z, on HM10-57's motor face
+    (x −190.6, pilot in its Ø38.1 bore on the X screw axis; the README says "NEMA23
+    motors", the X motor's length is assumed equal to Z's); three more M12 nut and washer
+    pairs on the head and four under the bed (README: "use 4 M12 threaded rods with washers
+    and nuts to attach the head"; head and bed have the four through holes).
+    `BallNut1204` is mounted in `BallNutMount2M5` (its flange holes on r 16 match the
+    mount's tapped holes on r 16, the flats span the mount's 30 mm height).
+  - `generated` (MIT OR Apache-2.0, OCCT primitives): four M12 threaded rods (DIN 976-1,
+    nominal Ø12 per ISO 261, thread not modelled, length 342.6 from 1.5 mm past each nut);
+    the 9 mm GT3 spindle belt (Gates PowerGrip GT3 section: PLD 0.381, thickness 2.41, tooth
+    height 1.14; a toothless band between the pulley outside diameters and the belt back,
+    on the upstream pulley and gear centres, between the motor pulley's flanges); the
+    tailstock quill (Ø27 in the upstream Ø27.12 bore, 10 mm out, length estimated), MT2
+    revolving centre (ISO 296 / DIN 228-1: gauge Ø17.780, taper 1:20.020, 75 mm; ISO 298
+    60° point; body estimated) and handwheel (estimated: the vendor drawing of the
+    "MT2 tailstock 100mm, Type B" was not reachable); a turning tool SDJCR 2020K11 with
+    DCMT 11T304 (ISO 5608 h = b = 20, l1 = 125, κr 93°; ISO 1832 55°, IC 9.525, s 3.97,
+    rε 0.4; `f` 25 and the head length are `HolderBody::from_code`'s unverified values) on
+    Toolpost60's top beside the parting blade, where a 20 mm shank puts the cutting edge
+    on the axis (ISO 5608 §3.6.1).
+- **Left out:** casting molds, mold cores and the rebar spider (cast inside the concrete
+  head, entirely within its solid), the bearing pusher and depth spacer (install aids),
+  `Toolpost60Simple` and `BK12Axial` (alternatives), `TailstockCover` and
+  `HandwheelsMount`/`Pulse2` (hidden upstream), the drill mask of `BallNutMount2M5`, the
+  `Head` `Plate` (not in the upstream assembly; it would lift the upstream M12 nut), the
+  `M12x300` cap screw (the README uses threaded rods), the two T-track clamp handles (the
+  plate's free Ø8 holes over the tracks lie under the tailstock base: no place for them in
+  the upstream model).
+- **Clashes found:** the X nut mount runs through the MiddlePlate land inside the soft
+  limits (issue #260); the X ball nut meets the same land by 4 mm at the model pose. The
+  upstream washer sits 0.25 mm into the head top; its copies inherit that.
+- **Regenerate:** `python -I missing_parts_occt.py <dir with the FCStd files> <parts dir>
+  full_assembly_occt.json` after `full_assembly_occt.py` (idempotent).
+- **Checks:** `modulathe_full.rs` `added_parts_match_closed_forms_and_standards` (rod and
+  live-centre volumes by closed form from ISO 261 / ISO 296 / ISO 298, motor and nut on
+  the X screw axis); with the part files, every added instance read by the kernel within
+  1 % of OCCT's volume and box.
 
 ## `machines/modulathe_v2/assembly_occt.json`, `assembly_occt.py`, `chuck125_vevor_occt.json`
 
