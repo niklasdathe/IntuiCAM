@@ -461,6 +461,11 @@ pub struct SetupPlanOptions {
     /// off by hand. The plan says so ([`Plan::partial_parting`], an incomplete finding).
     /// On by default; off keeps the refusal ("the part is not cut off").
     pub partial_parting: bool,
+    /// In the first of two setups: the `z` (this setup's frame) behind which the next
+    /// setup, flipped end for end, turns the outside. Back turning leaves the material
+    /// right-hand tools could not reach that lies wholly behind it to that setup, and
+    /// says so ([`crate::back::apply`]). `None` for a single or the last setup.
+    pub next_setup_from: Option<f64>,
 }
 
 impl Default for SetupPlanOptions {
@@ -475,6 +480,7 @@ impl Default for SetupPlanOptions {
             grip_radius: None,
             overrides: PlanOverrides::default(),
             partial_parting: true,
+            next_setup_from: None,
         }
     }
 }
@@ -2514,6 +2520,7 @@ fn plan_setup_with_relief(
             tool_change,
             finish_nose: gf.nose_radius,
             data: &data,
+            next_setup_from: setup_opts.next_setup_from,
         },
         &mut operations,
         &mut verification,
