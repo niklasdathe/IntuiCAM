@@ -602,3 +602,22 @@ fn partial_parting_is_a_setting_that_replans_and_reaches_the_program() {
         .any(|o| o.kind == OperationKind::PartingOff));
     assert!(!j.program().unwrap().text.contains("PARTIAL PARTING -"));
 }
+
+#[test]
+fn stock_sizes_from_a_project_file_that_are_not_sizes_are_an_error_not_a_panic() {
+    // Reference: none (input validation; regression for #305: a project whose stock
+    // diameter was 1e308 panicked in the polygon arithmetic).
+    for bad in [f64::NAN, f64::INFINITY, 1e308, 0.0, -3.0] {
+        let mut s = settings();
+        s.analysis.stock.diameter = Some(bad);
+        let mut j = Job::new(s);
+        j.set_part("collar shaft", collar_shaft_mesh());
+        let e = j.plan().map(|_| ()).expect_err("refused");
+        assert!(e.to_string().contains("stock's diameter"), "{bad}: {e}");
+    }
+    let mut s = settings();
+    s.analysis.stock.face_allowance = f64::NAN;
+    let mut j = Job::new(s);
+    j.set_part("collar shaft", collar_shaft_mesh());
+    assert!(j.plan().is_err());
+}

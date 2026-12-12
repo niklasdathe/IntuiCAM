@@ -61,6 +61,10 @@ pub enum AnalysisError {
     /// The part does not fit the machine.
     #[error("{0}")]
     DoesNotFit(String),
+    /// A setting is not a usable value (NaN, infinite, zero or negative where a size
+    /// must be positive).
+    #[error("{0}")]
+    Setting(String),
 }
 
 /// Largest part (mm) the analysis takes: 100 m, beyond the largest lathes built, and
@@ -136,6 +140,10 @@ pub fn analyze_with_faces(
     chuck: &intuicam_tooling::machine::Chuck,
     options: &AnalysisOptions,
 ) -> Result<PartAnalysis, AnalysisError> {
+    options
+        .stock
+        .check(MAX_EXTENT)
+        .map_err(AnalysisError::Setting)?;
     if mesh.is_empty() {
         return Err(AnalysisError::Empty);
     }
