@@ -22,7 +22,7 @@ use intuicam_analysis::{
     AnalysisOptions, PartAnalysis,
 };
 use intuicam_cam::{
-    plan_multi_setup_with, plan_setup, verify_plan_dimensions, Finding, Plan, PlanError,
+    plan_multi_setup_finished, plan_setup, verify_plan_dimensions, Finding, Plan, PlanError,
     PlanRequest, SetupPlanOptions,
 };
 pub use intuicam_cam::{
@@ -612,7 +612,7 @@ impl Job {
     ///
     /// # Errors
     ///
-    /// Those of [`Job::analysis`] and of [`plan_multi_setup_with`].
+    /// Those of [`Job::analysis`] and of [`plan_multi_setup_finished`].
     pub fn multi_setup_plan(
         &mut self,
         options: MultiSetupOptions,
@@ -637,11 +637,11 @@ impl Job {
             ..options
         };
         let fits = resolve_fits(&s.fits, a);
-        // both setups are planned for the profile with its edges finished, as
-        // `Job::plan` is (issue #262)
+        // the profile with its edges finished, as Job::plan plans it; the second setup
+        // finishes the back face's edges, which the first leaves to parting off
         let finished = finish_edges(&a.profile, &s.edges);
         let features = recognize_features(&finished.profile);
-        let mut multi = plan_multi_setup_with(
+        plan_multi_setup_finished(
             &PlanRequest {
                 profile: &finished.profile,
                 features: &features,
@@ -656,20 +656,25 @@ impl Job {
             &opts,
             &s.overrides,
             &s.op2_overrides,
+            Some(&s.edges),
         )
-        .map_err(JobError::from)?;
-        let mut edge_findings: Vec<Finding> = edge_summary(&finished, &s.edges)
-            .map(Finding::info)
-            .into_iter()
-            .collect();
-        edge_findings.extend(finished.notes.iter().map(|n| Finding::quality(n.clone())));
-        multi
-            .op1
-            .plan
-            .warnings
-            .extend(edge_findings.iter().cloned());
-        multi.warnings.extend(edge_findings);
-        Ok(multi)
+        .map(|mut m| {
+            let p = &mut m.op1.plan;
+            if let Some(summary) = edge_summary(&finished, &s.edges) {
+                p.warnings.push(Finding::info(summary));
+            }
+            // the back face's edges are setup 2's when there is one
+            let two = m.op2.is_some();
+            p.warnings.extend(
+                finished
+                    .notes
+                    .iter()
+                    .filter(|n| !(two && n.contains("parted off")))
+                    .map(|n| Finding::quality(n.clone())),
+            );
+            m
+        })
+        .map_err(JobError::from)
     }
 
     /// [`Job::multi_setup_plan`] with the default options (a second setup when the
