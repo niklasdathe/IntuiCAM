@@ -198,3 +198,30 @@ fn both_setups_are_planned_with_the_edges_finished() {
     assert!(summary(&one.warnings).is_some());
     assert_eq!(summary(&multi.op1.plan.warnings), summary(&one.warnings));
 }
+
+// Reference: the part's own section: setup 2 grips the Ø20 front journal of setup 1
+// (the soft jaws are bored to it), and the bar is the Ø38 the analysis chose. No outside
+// reference for the wording; regression test for issue #273.
+#[test]
+fn setup_2s_header_names_its_blank_not_the_bar() {
+    let mut job = double_ended_shaft();
+    // the header comments up to the line with the part length (long comments wrap)
+    let header = |t: &str| {
+        let lines: Vec<&str> = t.lines().collect();
+        let end = lines
+            .iter()
+            .position(|l| l.contains("part length"))
+            .expect("a header");
+        lines[2..=end].join(" ")
+    };
+    let one = header(&job.setup_program(1).unwrap().text);
+    let two = header(&job.setup_program(2).unwrap().text);
+    assert!(one.contains("Bar D38."), "{one}");
+    assert!(!two.contains("Bar D"), "{two}");
+    assert!(
+        two.contains("setup 1 part flipped, gripped D20.00") && two.contains("soft jaws"),
+        "{two}"
+    );
+    // the one-setup program is unchanged
+    assert!(header(&job.program().unwrap().text).contains("Bar D38."));
+}
