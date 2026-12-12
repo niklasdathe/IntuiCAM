@@ -48,11 +48,22 @@ fn removed(l: f64) -> f64 {
         [0.0, root, z0 + half],
     ];
     let groove: Vec<Curve> = (0..4)
-        .map(|i| Curve::Line { start: c[i], end: c[(i + 1) % 4] })
+        .map(|i| Curve::Line {
+            start: c[i],
+            end: c[(i + 1) % 4],
+        })
         .collect();
     let turns = (l + 4.0 * P) / P; // past both end faces by more than the groove's width
-    let tool = screw_sweep(&groove, [0.0, 0.0, z0], [0.0, 0.0, 1.0], P, turns, None, P / 1e4)
-        .expect("screw sweep");
+    let tool = screw_sweep(
+        &groove,
+        [0.0, 0.0, z0],
+        [0.0, 0.0, 1.0],
+        P,
+        turns,
+        None,
+        P / 1e4,
+    )
+    .expect("screw sweep");
     let rod = make_cylinder([0.0; 3], D / 2.0, l).expect("rod");
     let cut = boolean(rod, tool, BooleanOp::Subtract)
         .expect("boolean")
