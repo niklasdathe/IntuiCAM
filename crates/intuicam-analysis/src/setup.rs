@@ -85,8 +85,12 @@ fn ends(mesh: &TriMesh, origin: DVec3, d: DVec3) -> Ends {
 pub enum Basis {
     /// A bore opens at one end only.
     Bore,
-    /// The ends differ in size, or are alike: the profile may still decide.
+    /// The ends differ in size: the profile may still decide.
     Shape,
+    /// The ends are alike in size: the profile decides, and where its undercuts are
+    /// alike too, [`front_first`] does, so the choice never depends on where the part
+    /// sits in model space.
+    Alike,
     /// The user flipped it.
     User,
 }
@@ -123,10 +127,8 @@ pub fn orient_with_basis(mesh: &TriMesh, axis: &AxisFit, flip: bool) -> (LatheSe
             "the smaller end is held towards the chuck, keeping the parting cut short".to_string(),
         )
     } else {
-        (
-            true,
-            "both ends are alike; kept the model's axis direction".to_string(),
-        )
+        basis = Basis::Alike;
+        (true, "both ends are alike either way round".to_string())
     };
     if flip {
         along = !along;
@@ -219,6 +221,40 @@ fn radius_at(poly: &[Zr], z: f64) -> f64 {
             Some(a.r + (b.r - a.r) * (z - a.z) / (b.z - a.z))
         })
         .fold(0.0, f64::max)
+}
+
+/// For a part whose ends are alike in size and undercut: whether it is the right way
+/// round (`Some(true)`), should be turned end for end (`Some(false)`), or is alike
+/// either way (`None`, its plan is the same mirrored).
+///
+/// The radius is compared walking in from both ends at the same distances; at the
+/// first place they differ by more than the sampling tolerance, the end that is
+/// smaller there goes to the front. That is the rule the undercut check follows at
+/// large (diameters grow towards the chuck), applied to what is left: a chamfer or
+/// edge break at one end only goes to the tailstock side, where the tools of this
+/// setup reach it, instead of needing back turning. It reads only the profile in
+/// setup coordinates, so a rigid motion of the model cannot change it (issue #257).
+#[must_use]
+pub fn front_first(outer: &[Zr], length: f64) -> Option<bool> {
+    const STEPS: usize = 4000;
+    if length <= 0.0 || outer.len() < 2 {
+        return None;
+    }
+    let r_max = outer.iter().map(|p| p.r).fold(0.0, f64::max);
+    // well above the mesh's slicing noise (about 1e-5 of the size), well below a chamfer
+    let tol = 1e-3 * r_max.max(1.0);
+    #[allow(clippy::cast_precision_loss)]
+    let dz = length / STEPS as f64;
+    for i in 0..STEPS / 2 {
+        #[allow(clippy::cast_precision_loss)]
+        let s = (i as f64 + 0.5) * dz;
+        let front = radius_at(outer, -s);
+        let back = radius_at(outer, -length + s);
+        if (front - back).abs() > tol {
+            return Some(front < back);
+        }
+    }
+    None
 }
 
 /// The outer profile of the part turned end for end, front to back again.
