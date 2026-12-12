@@ -2741,6 +2741,22 @@ pub fn axis_findings(operations: &[Operation]) -> Vec<Finding> {
 /// (parting off), and the fault this guards against (issue #190) ran 20 mm past.
 pub const AXIS_OVERRUN: f64 = 0.5;
 
+/// The gouge of a simulation in words, judged the way [`simulation_findings`] judges
+/// it: a cut no deeper than [`COLLISION_DEPTH`] is the rounding of the polygon
+/// arithmetic along the finished faces (issue #214: 0.34 nm on Sample 1), not a cut
+/// into the part, and reads "no gouge". A deeper one gives its area with its depth.
+#[must_use]
+pub fn gouge_summary(v: &Verification) -> String {
+    if v.gouge_depth <= COLLISION_DEPTH {
+        "no gouge".to_owned()
+    } else {
+        format!(
+            "gouge {:.4} mm², up to {:.3} mm deep",
+            v.gouge_area, v.gouge_depth
+        )
+    }
+}
+
 /// The critical findings of a simulation, the `source` naming what was simulated (the
 /// plan's toolpaths, the posted program read back).
 #[must_use]
@@ -2824,6 +2840,40 @@ impl Plan {
 mod tests {
     use super::*;
     use intuicam_analysis::stock::StockForm;
+
+    fn verification(gouge_area: f64, gouge_depth: f64) -> Verification {
+        Verification {
+            gouge_area,
+            gouge_depth,
+            rapid_collision_area: 0.0,
+            rapid_collision_depth: 0.0,
+            leftover_area: 0.0,
+            leftover_depth: 0.0,
+            holder_collision_area: 0.0,
+            holder_collision_depth: 0.0,
+            fixture_collision_area: 0.0,
+            fixture_collision_depth: 0.0,
+        }
+    }
+
+    // Reference: no outside authority; regression test for issue #214. The values are
+    // the ones measured on Sample 1 (default_lathe, main efd37b9): 2.15e-6 mm² over
+    // 3.36e-7 mm depth, far below the 1 µm model tolerance.
+    #[test]
+    fn sub_nanometre_rounding_is_not_reported_as_a_gouge() {
+        let v = verification(2.15e-6, 3.36e-7);
+        assert_eq!(gouge_summary(&v), "no gouge");
+        assert!(simulation_findings(&v, "plan").is_empty());
+        // At the limit it is still rounding; past it the area and depth are shown.
+        assert_eq!(
+            gouge_summary(&verification(1e-3, COLLISION_DEPTH)),
+            "no gouge"
+        );
+        assert_eq!(
+            gouge_summary(&verification(0.0213, 0.05)),
+            "gouge 0.0213 mm², up to 0.050 mm deep"
+        );
+    }
 
     fn bar(length: f64) -> Workpiece {
         let zr = |z, r| Zr { z, r };
