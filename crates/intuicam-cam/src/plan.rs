@@ -520,8 +520,59 @@ pub fn plan(req: &PlanRequest<'_>) -> Result<Plan, PlanError> {
 /// # Errors
 ///
 /// [`PlanError`] when no tool in the library can rough or finish the outside.
-#[allow(clippy::too_many_lines)] // one linear recipe reads best in one place
 pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Result<Plan, PlanError> {
+    let (first, relief) = plan_setup_with_relief(req, setup_opts, 0.0)?;
+    // Back turning stopped by the bar left for the chuck (#199): turn that bar down to
+    // the part's back radius over a longer stretch, where the bar in front of the jaws
+    // allows, and plan again.
+    let Some(relief) = relief else {
+        return Ok(first);
+    };
+    let wp = &first.workpiece;
+    let room = wp.remnant_start() - (wp.chuck_face + MIN_BAR_BEFORE_JAWS);
+    let relief = relief.min(room);
+    if relief < MIN_RELIEF {
+        return Ok(first);
+    }
+    let (mut second, _) = plan_setup_with_relief(req, setup_opts, relief)?;
+    let critical = |p: &Plan| p.warnings.iter().filter(|w| w.is_critical()).count();
+    if second.verification.leftover_area + 1e-6 >= first.verification.leftover_area
+        || critical(&second) > critical(&first)
+    {
+        return Ok(first);
+    }
+    if let Some(op) = second
+        .operations
+        .iter_mut()
+        .find(|o| o.kind == OperationKind::BackTurning)
+    {
+        op.reason = format!(
+            "{}; the bar behind the parting groove is turned down to Ø{:.2} over {:.2} mm \
+             more, so the holder clears the bar left for the chuck",
+            op.reason,
+            2.0 * second.workpiece.back_radius,
+            relief
+        );
+    }
+    Ok(second)
+}
+
+/// Full bar (mm) kept in front of the chuck jaws when the back-turning relief
+/// ([`Workpiece::back_relief`]) lengthens the turned-down stretch behind the part: the
+/// parting clearance stock sizing leaves (`StockOptions::parting_clearance`, 2 mm). A
+/// planning choice, no standard.
+const MIN_BAR_BEFORE_JAWS: f64 = 2.0;
+/// Smallest back-turning relief (mm) worth a second planning run.
+const MIN_RELIEF: f64 = 0.1;
+
+/// [`plan_setup`] with `relief` as the workpiece's [`Workpiece::back_relief`]; also
+/// returns the relief back turning asks for ([`crate::back::apply`]).
+#[allow(clippy::too_many_lines)] // one linear recipe reads best in one place
+fn plan_setup_with_relief(
+    req: &PlanRequest<'_>,
+    setup_opts: &SetupPlanOptions,
+    relief: f64,
+) -> Result<(Plan, Option<f64>), PlanError> {
     let mut warnings = Vec::new();
     let stock_form = if matches!(setup_opts.stock_form, StockForm::RoundBar) {
         req.stock.form
@@ -782,6 +833,9 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     };
     let mut wp = Workpiece::new(&profile, req.stock, parting_width);
     wp.back_face_allowance = setup_opts.back_face_allowance.max(0.0);
+    if !setup_opts.skip_parting && setup_opts.initial_stock.is_none() {
+        wp.back_relief = relief.max(0.0);
+    }
     wp.stock_inner_radius = effective_inner_r;
     if let Some(init) = &setup_opts.initial_stock {
         wp.initial_stock = Some(init.clone());
@@ -2425,7 +2479,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         }
     }
     // 5b. back turning: what right-hand tools could not reach, with a left-hand tool
-    crate::back::apply(
+    let wants_relief = crate::back::apply(
         &crate::back::Context {
             req,
             wp: &wp,
@@ -2585,19 +2639,22 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         last = Some(o.tool_id.as_str());
         cycle += o.time_s;
     }
-    Ok(Plan {
-        workpiece: wp,
-        operations,
-        tool_change,
-        verification,
-        cycle_time_s: cycle,
-        warnings,
-        thread_zones,
-        drilled_bores,
-        partial_parting,
-        bore_unmade,
-        threads_without_tool,
-    })
+    Ok((
+        Plan {
+            workpiece: wp,
+            operations,
+            tool_change,
+            verification,
+            cycle_time_s: cycle,
+            warnings,
+            thread_zones,
+            drilled_bores,
+            partial_parting,
+            bore_unmade,
+            threads_without_tool,
+        },
+        wants_relief,
+    ))
 }
 
 /// Evaluates workholding clamping safety (DIN EN 1550 centrifugal force loss, torque
