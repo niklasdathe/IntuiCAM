@@ -15,5 +15,6 @@
   "right_step_r": "2.5 mm",
   "head_h": "11.75 mm",
   "head_step": "80.5 mm",
-  "h_screw": "12.6 mm"
+  "h_screw": "12.6 mm",
+  "seat_inset": "0.35 mm"
 }

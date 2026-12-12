@@ -514,6 +514,53 @@ fn build(
                 dir += 180.0 - next;
             }
             let kc = rho / (e / 2.0).to_radians().sin();
+            if let Some(&inset) = ov.get("seat_inset") {
+                add(
+                    "seat_inset",
+                    inset,
+                    "How far the insert's cutting edges stand proud of the holder body at the tip; the body's front corner follows the insert's two edges this far inside them.".into(),
+                );
+                // The body's corner: the insert's sharp corner moved in along the
+                // bisector by inset/sin(εr/2), so both edges move in by the inset.
+                let w = 1.0 / (e / 2.0).to_radians().sin();
+                let v = |deg: f64| (deg.to_radians().cos(), deg.to_radians().sin());
+                let (bx, by) = v(start + e / 2.0);
+                let corner = |t: f64, (ux, uy): (f64, f64), o: f64, (nx, ny): (f64, f64)| {
+                    let x = px + t * ux + o * nx;
+                    let y = py + t * uy + o * ny;
+                    let xe = format!("{} + seat_inset*{}", fmt_num(x), fmt_num(w * bx));
+                    let ye = format!("{} + seat_inset*{}", fmt_num(y), fmt_num(w * by));
+                    [
+                        json!(if mirror { format!("-({xe})") } else { xe }),
+                        json!(ye),
+                    ]
+                };
+                // what stands outside each edge's line: along the front edge across the
+                // whole head; along the corner-side edge only for the insert's length
+                let last = rho * (cot_half(corners[n - 1]) + cot_half(corners[0]));
+                for (k, (dir, normal, from, to)) in [
+                    (*start, start - 90.0, -40.0, 60.0),
+                    (start + e, start + e + 90.0, -40.0, last),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let (u, nv) = (v(dir), v(normal));
+                    let quad = vec![
+                        corner(from, u, 0.0, nv),
+                        corner(to, u, 0.0, nv),
+                        corner(to, u, 40.0, nv),
+                        corner(from, u, 40.0, nv),
+                    ];
+                    let name = format!("Seat edge {}", k + 1);
+                    cmds.push(json!({"command":"sketch.create","params":{"plane":"XY","name":name,"offset":"h - h1 + 1 mm"}}));
+                    cmds.push(
+                        json!({"command":"sketch.line","params":{"points":quad,"closed":true}}),
+                    );
+                    cmds.push(json!({"command":"sketch.finish","params":{}}));
+                    cmds.push(json!({"command":"solid.extrude","params":{"sketch":name,"distance":"h + 2 mm","direction":"negative","operation":"cut","targets":["Holder"],"name":format!("Body along insert edge {}", k + 1)}}));
+                }
+            }
             (
                 pts,
                 (0..n).map(|i| ((i + n - 1) % n + 1, i + 1)).collect(),
@@ -621,9 +668,12 @@ fn build(
 ///   `head_step`, measured from the shank's end;
 /// - `right_step_r`, `left_step_r`: the radius in the inside corner where the head
 ///   steps into the shank on that side;
+/// - `seat_inset` (ISO inserts): the body's front corner follows the insert's two
+///   cutting edges this far inside them;
 /// - `h_screw` (with `screw_d`, default 4 mm, unverified): the insert's clamp screw head,
 ///   its top `h_screw` above the shank's underside.
-pub const OPTIONAL_PARAMS: [&str; 6] = [
+pub const OPTIONAL_PARAMS: [&str; 7] = [
+    "seat_inset",
     "head_h",
     "head_step",
     "right_step_r",
