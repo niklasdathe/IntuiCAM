@@ -91,11 +91,20 @@ fn main() {
             "{name}: {behind:.3} mm² left behind the collar (z −{:.0} … −35)",
             wp.length
         ))
-        .view(-wp.length - 8.0, -10.0, 8.0, 24.0);
+        .view(-wp.length - 12.0, -10.0, 8.0, 24.0);
         s.region(&wp.part(), "#4a6fa5", "#2c3e50", 0.9, false);
+        // the web under the parting groove and the bar left for the chuck
+        s.region(
+            &wp.protected(0.0).difference(&wp.part()),
+            "#bdc3c7",
+            "#7f8c8d",
+            0.9,
+            false,
+        );
         s.region(&left, "#d35400", "#d35400", 0.9, false);
         s.legend("#4a6fa5", "part");
         s.legend("#d35400", "material left before parting off");
+        s.legend("#bdc3c7", "web and bar left for the chuck");
         if let Some(op) = p
             .operations
             .iter()
@@ -131,6 +140,9 @@ fn main() {
             println!("{name}: {}", w.message);
         }
         std::fs::write(out.join(format!("{name}.svg")), s.to_svg(1100.0)).unwrap();
-        println!("{name}: {behind:.3} mm²");
+        println!(
+            "{name}: {behind:.3} mm², back relief {:.2} mm",
+            wp.back_relief
+        );
     }
 }
