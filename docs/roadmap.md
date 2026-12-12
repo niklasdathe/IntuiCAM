@@ -214,7 +214,7 @@ In order; each item names its reference, as in the phase tables above.
    Largest measured costs: analysis of large meshes, the read-back check's double
    re-simulation, B-rep construction in the STEP reader, the post.
 
-9. **Closed-loop verified machining** (in progress, C0–C2 done 2026-12-11/12, C3 done 2026-12-12): STEP in, plan, post, run the program
+9. **Closed-loop verified machining** (in progress, C0–C2 done 2026-12-11/12, C3 and C4 done 2026-12-12): STEP in, plan, post, run the program
    on the full ModuLathe v2 in the virtual LinuxCNC, record the servo-rate trajectory,
    cut the part from it, check every collision against the full B-rep assembly (chuck,
    toolpost, slides, tailstock), and compare the cut part with the B-rep and its PMI

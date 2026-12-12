@@ -335,3 +335,35 @@ up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_ph
 - **Licence:** the script and the numbers are MIT OR Apache-2.0; the geometry measured is
   ModuLathe by Maxim Kachurovskiy, MIT (`machines/modulathe_v2/LICENSE`).
 
+
+## `closed_loop/c4_*.{ngc,csv.gz}` (C4 runs)
+
+- **What:** the recorded runs of the closed-loop C4 gate (part vs B-rep and PMI) on the
+  ModuLathe v2, twin setup (plan chuck face on the twin's jaw face, X0 on the axis):
+  `c4_fillet_head` (the program IntuiCAM posts for `step/fillet_head_occt.step`) and
+  `c4_collar_shaft_x{p0,p35,p100,m50}` (the program for `step/collar_shaft_fits_occt.step`
+  with Ø20 h6 from its PMI, run with LinuxCNC's G54 X off by 0, +3.5, +10 and −5 µm on the
+  radius: the deliberate setup errors of the gate). Replayed on every push by
+  `collar_shaft_recorded_runs` and `fillet_head_recorded_run` in
+  `crates/intuicam-project/tests/closed_loop_part.rs`, which also checks that the
+  programs equal the ones posted today.
+- **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at 674cb8c on
+  LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 100 % feed, 2026-12-12,
+  saved by the live tests `collar_shaft_runs_live` and `fillet_head_runs_live` with
+  `INTUICAM_KEEP_C4_TRACES=<dir>` (gzip level 9).
+- **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
+  programs are IntuiCAM output (MIT OR Apache-2.0).
+- **Regenerate** when the planner or post changes either program (the replay test says
+  so): run the live tests with `INTUICAM_KEEP_C4_TRACES` set, then the OCCT script below.
+
+## `closed_loop/c4_occt_volumes.{py,json}`
+
+- **What:** Open CASCADE's volume (`BRepPrimAPI_MakeRevol` + `BRepGProp::VolumeProperties`)
+  of the part section cut from each C4 run, the independent reference of
+  `occt_volume_check` (plan bound 0.01 %; measured 0.95e-5, because Open CASCADE builds a
+  section edge within a fraction of a µm of parallel to the axis as an exact cylinder at
+  one radius, while the cut journal tapers by 0.35 µm).
+- **Source:** `python3 -I c4_occt_volumes.py <dir> > c4_occt_volumes.json` on the
+  `INTUICAM_C4_DUMP=<dir>` output of the recorded C4 tests, OCP (cadquery-ocp) 8.0.1.1,
+  2026-12-12.
+- **Licence:** MIT OR Apache-2.0.
