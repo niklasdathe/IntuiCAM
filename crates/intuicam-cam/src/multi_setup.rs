@@ -9,6 +9,7 @@
 //!   against the Op2 axial backstop at `z_2 = -L`.
 
 use geo::{BooleanOps, CoordsIter, LineString, MultiPolygon, Polygon};
+use intuicam_analysis::edges::{finish_edges, ChamferRequest, EdgeFinish, RoundRequest};
 use intuicam_analysis::features::Side;
 use intuicam_analysis::profile::TurnProfile;
 use intuicam_analysis::setup::{reversed_profile, undercut_area};
@@ -255,6 +256,36 @@ pub fn reverse_turn_profile(profile: &TurnProfile) -> TurnProfile {
     }
 }
 
+/// The edge finish the second setup still owes: the same break, and the single-edge
+/// requests on the first setup's back face (`z₁ = −L`), which parting off left, moved
+/// to the flipped frame (`z₂ = −L − z₁`, so onto `z₂ = 0`).
+fn op2_edge_finish(e: &EdgeFinish, part_length: f64) -> EdgeFinish {
+    let on_back = |c: Zr| (c.z + part_length).abs() <= 1e-6;
+    let flip = |c: Zr| Zr::new(-part_length - c.z, c.r);
+    EdgeFinish {
+        deburr: e.deburr,
+        break_size: e.break_size,
+        chamfers: e
+            .chamfers
+            .iter()
+            .filter(|c| on_back(c.corner))
+            .map(|c| ChamferRequest {
+                corner: flip(c.corner),
+                ..*c
+            })
+            .collect(),
+        rounds: e
+            .rounds
+            .iter()
+            .filter(|c| on_back(c.corner))
+            .map(|c| RoundRequest {
+                corner: flip(c.corner),
+                ..*c
+            })
+            .collect(),
+    }
+}
+
 /// Transforms an in-process `(z, r)` material polygon from Op1 (`z_1`) to Op2 (`z_2 = -L - z_1`),
 /// reversing ring vertex order to keep exterior boundaries counter-clockwise (`CCW`).
 #[must_use]
@@ -451,6 +482,27 @@ pub fn plan_multi_setup_with(
     op1: &crate::PlanOverrides,
     op2: &crate::PlanOverrides,
 ) -> Result<MultiSetupPlan, PlanError> {
+    plan_multi_setup_finished(req, opts, op1, op2, None)
+}
+
+/// [`plan_multi_setup_with`] for a part whose edges are finished (ISO 13715 breaks,
+/// chamfers, roundovers; [`intuicam_analysis::edges::finish_edges`]): `req.profile` is
+/// the profile finished for the first setup, which leaves the back face's edges to
+/// parting off. With `edges`, the second setup finishes what is left on its own
+/// profile: the break on every edge still sharp (the old back face's) and the
+/// requests on the old back face, moved to the flipped frame `z₂ = −L − z₁`. What the
+/// finish could not do as asked is reported among the second setup's findings.
+///
+/// # Errors
+///
+/// Those of [`plan_multi_setup`].
+pub fn plan_multi_setup_finished(
+    req: &PlanRequest<'_>,
+    opts: &MultiSetupOptions,
+    op1: &crate::PlanOverrides,
+    op2: &crate::PlanOverrides,
+    edges: Option<&EdgeFinish>,
+) -> Result<MultiSetupPlan, PlanError> {
     let two_setup = match opts.strategy {
         SetupStrategy::Auto => needs_second_setup(req.profile, req.features).is_some(),
         SetupStrategy::SingleSetup => false,
@@ -549,7 +601,19 @@ pub fn plan_multi_setup_with(
     let carried_rings = multipolygon_to_rings(&carried_mp);
 
     // 3. Re-orient part & recognize Op2 features + select Op2 soft-jaw datum transfer.
-    let op2_profile = reverse_turn_profile(req.profile);
+    let mut op2_profile = reverse_turn_profile(req.profile);
+    let mut op2_edge_notes = Vec::new();
+    if let Some(e) = edges {
+        let finished = finish_edges(&op2_profile, &op2_edge_finish(e, part_l));
+        op2_profile = finished.profile;
+        op2_edge_notes = finished.notes;
+        let broken = finished.changes.len();
+        if broken > 0 {
+            op2_edge_notes.push(format!(
+                "setup 2 finishes {broken} edge(s) of the former back face"
+            ));
+        }
+    }
     let op2_features = recognize_features(&op2_profile);
     let datum = select_op2_clamping(
         &op2_profile,
@@ -602,6 +666,10 @@ pub fn plan_multi_setup_with(
             partial_parting: false, // Op2 does not part off
         },
     )?;
+    let mut op2_plan = op2_plan;
+    op2_plan
+        .warnings
+        .extend(op2_edge_notes.into_iter().map(Finding::info));
     let clamp2 =
         evaluate_plan_clamping(&op2_plan, &op2_req, &op2_wh, datum.radial_datum_diameter_mm);
     warnings.extend(op2_plan.warnings.clone());

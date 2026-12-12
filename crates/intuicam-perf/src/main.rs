@@ -46,6 +46,15 @@ enum Command {
         #[arg(long)]
         budgets: Option<PathBuf>,
     },
+    /// Write each case's posted program to a directory, for byte-for-byte comparison of
+    /// two versions (an optimisation must leave them unchanged, backlog 8 step 6).
+    Programs {
+        /// The directory (created).
+        out: PathBuf,
+        /// Only the cases whose name contains one of these (comma separated).
+        #[arg(long, value_delimiter = ',')]
+        only: Vec<String>,
+    },
     /// List the corpus.
     List,
 }
@@ -287,6 +296,7 @@ fn main() -> ExitCode {
         Command::Run(a) => run(&a),
         Command::Report { input } => report(&input),
         Command::Budgets { input } => budgets(&input),
+        Command::Programs { out, only } => programs(&out, &only),
         Command::Check { input, budgets } => match check(&input, budgets.as_ref()) {
             Ok(true) => Ok(()),
             Ok(false) => Err("a guard budget was exceeded".into()),
@@ -471,6 +481,20 @@ fn run(a: &RunArgs) -> Result<(), String> {
         eprintln!("wrote {}", out.display());
     }
     print_report(&file);
+    Ok(())
+}
+
+fn programs(out: &PathBuf, only: &[String]) -> Result<(), String> {
+    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    for c in corpus_all()?
+        .into_iter()
+        .filter(|c| only.is_empty() || only.iter().any(|o| c.name.contains(o.as_str())))
+    {
+        let text = pass::program(&c.name, &c.input)?;
+        let path = out.join(format!("{}.ngc", c.name.replace('/', "__")));
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        eprintln!("wrote {}", path.display());
+    }
     Ok(())
 }
 
