@@ -26,6 +26,11 @@ pub struct Workpiece {
     /// Extra back-face stock allowance left behind `-length` on Op1 for facing in Op2 (mm).
     #[serde(default)]
     pub back_face_allowance: f64,
+    /// Extra length (mm) of bar turned down to the part's back radius behind the parting
+    /// groove, so that a left-hand holder trailing towards the chuck clears the bar left
+    /// for the chuck when back turning (`crate::back`, #199). 0 when not needed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub back_relief: f64,
     /// Outer radius at the back of the part (mm).
     pub back_radius: f64,
     /// Bore radius at the back for through bores, else 0 (mm).
@@ -48,6 +53,11 @@ pub struct Workpiece {
     /// placed at [`Self::chuck_face`]. Empty when the chuck's shape is unknown.
     #[serde(default)]
     pub chuck: Vec<Vec<Zr>>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if takes &T
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 /// How far (mm) a profile point may lie from an end face and still count as on it.
@@ -90,6 +100,7 @@ impl Workpiece {
             chuck: Vec::new(),
             parting_width,
             back_face_allowance: 0.0,
+            back_relief: 0.0,
             back_radius,
             back_bore_radius,
             front_bore_radius,
@@ -164,10 +175,11 @@ impl Workpiece {
         )
     }
 
-    /// z where the bar left for the chuck begins: behind the parting groove.
+    /// z where the bar left for the chuck begins: behind the parting groove and any
+    /// [`Self::back_relief`].
     #[must_use]
     pub fn remnant_start(&self) -> f64 {
-        self.parting_cut_z() - self.parting_width - 0.5
+        self.parting_cut_z() - self.parting_width - 0.5 - self.back_relief.max(0.0)
     }
 
     /// The finished part.
