@@ -232,6 +232,7 @@ struct State {
 ///
 /// The first line the reader does not understand, or a program without its end.
 pub fn read(text: &str, dialect: Dialect) -> Result<NcProgram, ReadError> {
+    let _span = tracing::info_span!("nc.read").entered();
     let mut st = State {
         dialect,
         pos: (None, None),

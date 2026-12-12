@@ -27,8 +27,8 @@ use intuicam_nc::{
 };
 use intuicam_post::{post, Dialect as PostDialect, PostOptions};
 use intuicam_tooling::{
-    builtin_material, generate_sim_ini, LinuxCncIni, MachineProfile, MetricThread, Quality,
-    SimIniOptions, ToolLibrary,
+    builtin_material, generate_sim_ini, LinuxCncIni, MachineDynamics, MachineProfile, MetricThread,
+    Quality, SimIniOptions, ToolLibrary,
 };
 use serde::Deserialize;
 
@@ -895,6 +895,49 @@ M2
         css_est.motion_s,
         css_obs,
         css_tol
+    );
+
+    // Case 4 (issue #200): the same CSS facing on ModuLathe v2, whose virtual spindle has
+    // inertia ([SPINDLE_SIM] RAMP_RPM_PER_S, a linear ramp, plus a short first-order
+    // lag). LinuxCNC holds the G1 until `spindle.0.at-speed` (0 -> 637 rpm) and then
+    // scales the G95 feed by the lagging speed feedback inside r*. The estimate
+    // counts the at-speed wait in `spindle_ramp_s` and the lag in `motion_s`.
+    let ml_ini_path = sim_ini_path(&sim, "modulathe-v2");
+    let ml_ini = parse_ini_file(&ml_ini_path);
+    let ramp = ml_ini
+        .get_f64("SPINDLE_SIM", "RAMP_RPM_PER_S")
+        .unwrap()
+        .expect("modulathe-v2 [SPINDLE_SIM] RAMP_RPM_PER_S");
+    let mut ml = ml_ini.to_machine_profile("modulathe-v2", None).unwrap();
+    ml.tool_change_time = 0.0;
+    let mut dynamics = ml.dynamics.expect("modulathe-v2 axis dynamics");
+    dynamics.spindle_accel_rpm_s = Some(ramp);
+    ml.dynamics = Some(dynamics);
+    // vc 80 m/min and f 0.4 put r* = (f·K²/(60·α))^(1/3) = 8.96 mm above the D2000
+    // clamp radius 6.37 mm, so the feed rides the ramp between them.
+    let ml_css_ngc = css_ngc
+        .replace("D2500 S150", "D2000 S80")
+        .replace("F0.2", "F0.4");
+    let ml_prog = read(&ml_css_ngc, Dialect::LinuxCnc).unwrap();
+    let ml_est = estimate_cycle_time(&ml_prog, &ml);
+    let mut ml_ideal = ml.clone();
+    ml_ideal.dynamics = Some(MachineDynamics {
+        spindle_accel_rpm_s: None,
+        ..dynamics
+    });
+    let ml_ideal_est = estimate_cycle_time(&ml_prog, &ml_ideal);
+    let ml_sim = run_virtual_sim(&lcnc, &ml_ini_path, &ml_css_ngc, Some(tbl), g54, 1.0);
+    assert!(ml_sim.ok, "modulathe css timing failed: {ml_sim:?}");
+    let ml_obs = ml_sim.motion_elapsed_s.expect("motion_elapsed_s");
+    let ml_total = ml_est.motion_s + ml_est.spindle_ramp_s;
+    eprintln!(
+        "timing css facing, spindle ramp {ramp} rpm/s: est={:.3}s (motion {:.3}s + at-speed wait {:.3}s; ideal spindle {:.3}s) | lcnc obs={:.3}s",
+        ml_total, ml_est.motion_s, ml_est.spindle_ramp_s, ml_ideal_est.motion_s, ml_obs
+    );
+    let ml_tol = 0.03 * ml_total;
+    assert!(
+        (ml_obs - ml_total).abs() <= ml_tol,
+        "spindle-ramp css mismatch: est={ml_total:.3}s vs obs={ml_obs:.3}s (tol={ml_tol:.3}s)"
     );
 }
 

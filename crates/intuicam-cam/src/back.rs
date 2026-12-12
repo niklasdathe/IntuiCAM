@@ -61,6 +61,9 @@ pub struct Context<'a> {
     pub finish_nose: f64,
     /// Cutting data for a class, tool and diameter.
     pub data: &'a dyn Fn(OperationClass, &Tool, f64) -> CuttingData,
+    /// The `z` behind which the next setup turns the outside
+    /// ([`crate::SetupPlanOptions::next_setup_from`]); `None` when no setup follows.
+    pub next_setup_from: Option<f64>,
 }
 
 /// External material that stands where a right-hand tool cannot reach it.
@@ -403,6 +406,32 @@ impl Planner<'_> {
         slice
     }
 
+    /// The part of `slice` from its first point that the tool reaches straight down from
+    /// the safe radius, by way of a traverse from where `p` ends: the slice's points, and
+    /// points every [`SEARCH_STEP`] along its segments, in order. `None` when no such
+    /// point leaves at least one segment to cut.
+    fn reachable(&self, cs: &ConfigSpace, p: &Toolpath, slice: &[Zr]) -> Option<Vec<Zr>> {
+        let enters = |q: Zr| {
+            q.r < self.top - 1e-9
+                && cs.segment_is_free(Zr::new(q.z, self.top), q)
+                && self.traverse(cs, &mut p.clone(), q)
+        };
+        for (i, w) in slice.windows(2).enumerate() {
+            let (a, b) = (w[0], w[1]);
+            let n = (a.distance(b) / SEARCH_STEP).ceil().max(1.0) as usize;
+            for k in 0..n {
+                let q = a.lerp(b, k as f64 / n as f64);
+                if enters(q) {
+                    let mut out = vec![q];
+                    out.extend_from_slice(&slice[i + 1..]);
+                    out.dedup_by(|a, b| a.distance(*b) < 1e-9);
+                    return (out.len() >= 2).then_some(out);
+                }
+            }
+        }
+        None
+    }
+
     /// The contour pass at allowance 0 over one residual: the free boundary of the tool's
     /// configuration space between the residual's ends, entered and left from above.
     fn contour(
@@ -436,15 +465,13 @@ impl Planner<'_> {
             cs = self.space(&self.base_finish, standing, &removed);
             slice = self.slice(&cs, stock_radius, z_hi, z_lo);
         }
-        let Some(&first) = slice.first() else {
+        // Enter where the tool first can, from above: where the holder meets the bar
+        // behind the part, the contour's far end runs over that obstacle (out of reach)
+        // and the reachable rest is still finished (#199).
+        let Some(slice) = self.reachable(&cs, p, &slice) else {
             return false;
         };
-        if slice.len() < 2
-            || !self.traverse(&cs, p, first)
-            || !cs.segment_is_free(Zr::new(first.z, self.top), Zr::new(first.z, first.r))
-        {
-            return false;
-        }
+        let first = slice[0];
         let from = p.moves.len();
         p.rapid(Zr::new(first.z, first.r + CLEARANCE));
         p.feed(first, self.feed);
@@ -560,6 +587,14 @@ fn simulate(ctx: &Context<'_>, operations: &[Operation]) -> (Verification, Multi
     )
 }
 
+fn handed_over_finding(r: &Residual) -> Finding {
+    Finding::info(format!(
+        "material behind a shoulder left for setup 2, which turns this end from the other \
+         side: {}",
+        r.describe()
+    ))
+}
+
 fn leftover_finding(r: &Residual, has_tool: bool) -> Finding {
     if has_tool {
         Finding::incomplete(format!(
@@ -584,22 +619,29 @@ fn leftover_finding(r: &Residual, has_tool: bool) -> Finding {
 ///
 /// `standing` and `verification` are the simulation of `operations` as they come in; they
 /// are replaced by that of the operations including the back turning.
+///
+/// Returns the extra [`Workpiece::back_relief`] (mm) with which the left-hand tool's
+/// holder would clear the bar left for the chuck over what is still left
+/// ([`relief_needed`]), when that bar is what stops it.
 pub fn apply(
     ctx: &Context<'_>,
     operations: &mut Vec<Operation>,
     verification: &mut Verification,
     standing: &mut MultiPolygon<f64>,
     warnings: &mut Vec<Finding>,
-) {
-    let Some(fin_at) = operations
+) -> Option<f64> {
+    let fin_at = operations
         .iter()
-        .position(|o| o.kind == OperationKind::FinishTurning)
-    else {
-        return;
-    };
-    let comps = significant_residual(ctx, standing);
+        .position(|o| o.kind == OperationKind::FinishTurning)?;
+    let mut comps = significant_residual(ctx, standing);
+    if let Some(z) = ctx.next_setup_from {
+        let (later, now): (Vec<Residual>, Vec<Residual>) =
+            comps.into_iter().partition(|r| r.z_front <= z + 1e-9);
+        warnings.extend(later.iter().map(handed_over_finding));
+        comps = now;
+    }
     if comps.is_empty() {
-        return;
+        return None;
     }
     let tools = left_hand_tools(ctx);
     // the left-hand tool of best access: a square shoulder, then the smallest εr, then
@@ -618,7 +660,7 @@ pub fn apply(
     });
     let Some((tool, g)) = best else {
         warnings.extend(comps.iter().map(|r| leftover_finding(r, false)));
-        return;
+        return None;
     };
     let cutting = (ctx.data)(OperationClass::Finishing, tool, 2.0 * ctx.wp.stock_radius);
     // what stands when back turning runs, grooves still to be cut included: the holder
@@ -626,7 +668,7 @@ pub fn apply(
     let before = simulate(ctx, &operations[..=fin_at]).1;
     let Some(pass) = plan_pass(ctx, tool, g, &cutting, &before, &comps) else {
         warnings.extend(comps.iter().map(|r| leftover_finding(r, true)));
-        return;
+        return relief_needed(ctx.wp, tool, g, &comps);
     };
     // approach and retract by way of the tool change, as every operation
     let mut path = Toolpath::new(ctx.tool_change);
@@ -665,12 +707,71 @@ pub fn apply(
         ),
         time_s,
         thread: None,
+        roughing: None,
     };
     operations.insert(fin_at + 1, op);
     (*verification, *standing) = simulate(ctx, operations);
-    warnings.extend(
-        significant_residual(ctx, standing)
-            .iter()
-            .map(|r| leftover_finding(r, true)),
-    );
+    let left = significant_residual(ctx, standing);
+    warnings.extend(left.iter().map(|r| leftover_finding(r, true)));
+    relief_needed(ctx.wp, tool, g, &left)
+}
+
+/// Clearance (mm) kept between the holder and the bar left for the chuck when sizing
+/// [`Workpiece::back_relief`]: the same 0.5 mm the planner keeps behind the parting
+/// groove ([`Workpiece::remnant_start`]); a planning choice, no standard.
+const RELIEF_CLEARANCE: f64 = 0.5;
+
+/// The extra [`Workpiece::back_relief`] (mm) with which the left-hand tool `tool`, its
+/// nose centre at the far (chuck-side) end of each residual in `left` on the residual's
+/// floor (`z_back`, `r_min + rε`), keeps its holder and insert [`RELIEF_CLEARANCE`] in
+/// front of the bar left for the chuck. Only the parts of the holder below the bar's
+/// radius can meet the bar. `None` when nothing is left or the bar is not in the way.
+///
+/// Reference: closed form (the extent in `z` of a convex polygon clipped to the
+/// half-plane `r ≤ R`).
+#[must_use]
+pub fn relief_needed(
+    wp: &Workpiece,
+    tool: &Tool,
+    g: &intuicam_tooling::CuttingGeometry,
+    left: &[Residual],
+) -> Option<f64> {
+    if wp.initial_stock.is_some() {
+        return None;
+    }
+    let rn = g.nose_radius;
+    let mut parts = tool.holder_parts();
+    parts.push(mirror_z_outline(&turning_outline(g)));
+    let rr = wp.stock_radius;
+    let need = left
+        .iter()
+        .filter_map(|res| {
+            let nose = Zr::new(res.z_back, res.r_min + rn);
+            parts
+                .iter()
+                .filter_map(|k| lowest_z_below(k, nose, rr))
+                .reduce(f64::min)
+        })
+        .map(|z_min| wp.remnant_start() - (z_min - RELIEF_CLEARANCE))
+        .reduce(f64::max)?;
+    (need > 1e-6).then_some(need)
+}
+
+/// The smallest `z` of the polygon `k` (about the nose centre) placed at `at`, clipped to
+/// `r ≤ rr`; `None` when no part of it lies there.
+fn lowest_z_below(k: &[Zr], at: Zr, rr: f64) -> Option<f64> {
+    let n = k.len();
+    let mut out: Option<f64> = None;
+    let mut take = |z: f64| out = Some(out.map_or(z, |o: f64| o.min(z)));
+    for i in 0..n {
+        let a = Zr::new(k[i].z + at.z, k[i].r + at.r);
+        let b = Zr::new(k[(i + 1) % n].z + at.z, k[(i + 1) % n].r + at.r);
+        if a.r <= rr {
+            take(a.z);
+        }
+        if (a.r - rr) * (b.r - rr) < 0.0 {
+            take(a.z + (b.z - a.z) * (rr - a.r) / (b.r - a.r));
+        }
+    }
+    out
 }

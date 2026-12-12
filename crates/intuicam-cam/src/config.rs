@@ -242,6 +242,18 @@ impl ConfigSpace {
         Self { obstacle, edges }
     }
 
+    /// The same obstacle with `z` and `r` swapped (a reflection in the line `z = r`).
+    ///
+    /// A generator that steps along one axis runs unchanged in the transposed space to
+    /// step along the other: longitudinal passes there are transverse passes here
+    /// ([`crate::ops::rough_face`]). Free space, intervals and segment tests are
+    /// preserved by the reflection, since it is an isometry.
+    #[must_use]
+    pub fn transposed(&self) -> Self {
+        use geo::MapCoords;
+        Self::from_obstacle(self.obstacle.map_coords(|c| Coord { x: c.y, y: c.x }))
+    }
+
     /// z values where the horizontal line at `r` crosses the obstacle boundary, sorted.
     fn crossings_at_r(&self, r: f64) -> Vec<f64> {
         let mut zs: Vec<f64> = self

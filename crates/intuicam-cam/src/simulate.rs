@@ -191,6 +191,7 @@ pub fn verify_with(
     fixture: &MultiPolygon<f64>,
     cuts: &[Cut],
 ) -> (Verification, MultiPolygon<f64>) {
+    let _span = tracing::info_span!("simulate").entered();
     let mut wp = stock.clone();
     let mut gouge = 0.0;
     let mut depth: f64 = 0.0;

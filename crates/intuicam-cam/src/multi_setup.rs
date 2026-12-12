@@ -9,6 +9,7 @@
 //!   against the Op2 axial backstop at `z_2 = -L`.
 
 use geo::{BooleanOps, CoordsIter, LineString, MultiPolygon, Polygon};
+use intuicam_analysis::edges::{finish_edges, ChamferRequest, EdgeFinish, RoundRequest};
 use intuicam_analysis::features::Side;
 use intuicam_analysis::profile::TurnProfile;
 use intuicam_analysis::setup::{reversed_profile, undercut_area};
@@ -255,6 +256,36 @@ pub fn reverse_turn_profile(profile: &TurnProfile) -> TurnProfile {
     }
 }
 
+/// The edge finish the second setup still owes: the same break, and the single-edge
+/// requests on the first setup's back face (`z₁ = −L`), which parting off left, moved
+/// to the flipped frame (`z₂ = −L − z₁`, so onto `z₂ = 0`).
+fn op2_edge_finish(e: &EdgeFinish, part_length: f64) -> EdgeFinish {
+    let on_back = |c: Zr| (c.z + part_length).abs() <= 1e-6;
+    let flip = |c: Zr| Zr::new(-part_length - c.z, c.r);
+    EdgeFinish {
+        deburr: e.deburr,
+        break_size: e.break_size,
+        chamfers: e
+            .chamfers
+            .iter()
+            .filter(|c| on_back(c.corner))
+            .map(|c| ChamferRequest {
+                corner: flip(c.corner),
+                ..*c
+            })
+            .collect(),
+        rounds: e
+            .rounds
+            .iter()
+            .filter(|c| on_back(c.corner))
+            .map(|c| RoundRequest {
+                corner: flip(c.corner),
+                ..*c
+            })
+            .collect(),
+    }
+}
+
 /// Transforms an in-process `(z, r)` material polygon from Op1 (`z_1`) to Op2 (`z_2 = -L - z_1`),
 /// reversing ring vertex order to keep exterior boundaries counter-clockwise (`CCW`).
 #[must_use]
@@ -451,6 +482,27 @@ pub fn plan_multi_setup_with(
     op1: &crate::PlanOverrides,
     op2: &crate::PlanOverrides,
 ) -> Result<MultiSetupPlan, PlanError> {
+    plan_multi_setup_finished(req, opts, op1, op2, None)
+}
+
+/// [`plan_multi_setup_with`] for a part whose edges are finished (ISO 13715 breaks,
+/// chamfers, roundovers; [`intuicam_analysis::edges::finish_edges`]): `req.profile` is
+/// the profile finished for the first setup, which leaves the back face's edges to
+/// parting off. With `edges`, the second setup finishes what is left on its own
+/// profile: the break on every edge still sharp (the old back face's) and the
+/// requests on the old back face, moved to the flipped frame `z₂ = −L − z₁`. What the
+/// finish could not do as asked is reported among the second setup's findings.
+///
+/// # Errors
+///
+/// Those of [`plan_multi_setup`].
+pub fn plan_multi_setup_finished(
+    req: &PlanRequest<'_>,
+    opts: &MultiSetupOptions,
+    op1: &crate::PlanOverrides,
+    op2: &crate::PlanOverrides,
+    edges: Option<&EdgeFinish>,
+) -> Result<MultiSetupPlan, PlanError> {
     let two_setup = match opts.strategy {
         SetupStrategy::Auto => needs_second_setup(req.profile, req.features).is_some(),
         SetupStrategy::SingleSetup => false,
@@ -500,6 +552,35 @@ pub fn plan_multi_setup_with(
         });
     }
 
+    // 0. Re-orient the part, recognize Op2 features and select Op2's soft-jaw datum
+    // transfer first: where Op2's jaws end decides what Op1 can leave to Op2.
+    let part_l = req.profile.length;
+    let mut op2_profile = reverse_turn_profile(req.profile);
+    let mut op2_edge_notes = Vec::new();
+    if let Some(e) = edges {
+        let finished = finish_edges(&op2_profile, &op2_edge_finish(e, part_l));
+        op2_profile = finished.profile;
+        op2_edge_notes = finished.notes;
+        let broken = finished.changes.len();
+        if broken > 0 {
+            op2_edge_notes.push(format!(
+                "setup 2 finishes {broken} edge(s) of the former back face"
+            ));
+        }
+    }
+    let op2_features = recognize_features(&op2_profile);
+    let datum = select_op2_clamping(
+        &op2_profile,
+        &op2_features,
+        &req.machine.chuck,
+        opts.op2_grip_length_mm,
+    );
+    // Op2 turns the outside from its front (`z_2 = 0`) up to its jaws and their
+    // clearance (`z_2 = -L + grip + clearance`); in Op1's frame (`z_1 = -L - z_2`) that
+    // is everything behind `z_1 = -(grip + clearance)`. Op1 leaves what its right-hand
+    // tools cannot reach there to Op2 instead of back turning it (#272).
+    let op2_reach_z1 = -(datum.op2_grip_length_mm + datum.op2_chuck.jaw_clearance);
+
     // 1. Plan Op1 (G54), reserving `back_face_allowance_mm` behind `-L` when parting off.
     let allow = opts.back_face_allowance_mm.max(0.2);
     let mut op1_stock = req.stock.clone();
@@ -525,6 +606,7 @@ pub fn plan_multi_setup_with(
             workholding: opts.workholding,
             overrides: op1.clone(),
             partial_parting: opts.partial_parting,
+            next_setup_from: Some(op2_reach_z1),
             ..SetupPlanOptions::default()
         },
     )?;
@@ -544,19 +626,8 @@ pub fn plan_multi_setup_with(
         op1_plan.workpiece.stock_radius + 1.0,
     )]);
     let parted_blank_op1 = op1_rem.intersection(&parted_window);
-    let part_l = req.profile.length;
     let carried_mp = flip_material_op1_to_op2(&parted_blank_op1, part_l);
     let carried_rings = multipolygon_to_rings(&carried_mp);
-
-    // 3. Re-orient part & recognize Op2 features + select Op2 soft-jaw datum transfer.
-    let op2_profile = reverse_turn_profile(req.profile);
-    let op2_features = recognize_features(&op2_profile);
-    let datum = select_op2_clamping(
-        &op2_profile,
-        &op2_features,
-        &req.machine.chuck,
-        opts.op2_grip_length_mm,
-    );
 
     // 4. Plan Op2 (G55) directly against `carried_stock_op2`.
     let op2_stock = StockSpec {
@@ -600,8 +671,13 @@ pub fn plan_multi_setup_with(
             grip_radius: Some(datum.radial_datum_diameter_mm * 0.5),
             overrides: op2.clone(),
             partial_parting: false, // Op2 does not part off
+            next_setup_from: None,
         },
     )?;
+    let mut op2_plan = op2_plan;
+    op2_plan
+        .warnings
+        .extend(op2_edge_notes.into_iter().map(Finding::info));
     let clamp2 =
         evaluate_plan_clamping(&op2_plan, &op2_req, &op2_wh, datum.radial_datum_diameter_mm);
     warnings.extend(op2_plan.warnings.clone());
@@ -790,6 +866,102 @@ mod tests {
             multi.op1.clamping
         );
         assert!(op2.clamping.clamping_ok, "op2 clamping: {:?}", op2.clamping);
+    }
+
+    // Reference: closed form. The shaft's section is analytic (Ø20 × 15, Ø36 × 20, Ø24 ×
+    // 15); its rear undercut behind the collar is `(18 − 12) · 15 = 90 mm²`, all of it at
+    // `z_1 ≤ −35`, behind Op2's jaws (Ø20 × grip from the Op1 front). Setup 2 turns that
+    // end, so setup 1 must not back-turn it (#272): no back turning in Op1, no incomplete
+    // finding for it, the handed-over material within the closed-form undercut and
+    // wholly outside Op2's jaws, and the two setups together still finish the part.
+    #[test]
+    fn op1_leaves_the_rear_undercut_to_op2() {
+        let prof = double_ended_shaft_profile();
+        let feats = recognize_features(&prof);
+        let machine = MachineProfile::generic_fanuc();
+        let stock = intuicam_analysis::size_stock(&prof, &machine.chuck, &Default::default());
+        let mat = builtin_material("c45").unwrap();
+        // the Paulimot set has a left-hand holder (SCLCL1212), so Op1 could back-turn
+        let lib = ToolLibrary::paulimot_12mm();
+        assert!(lib.get("sclcl-1212").is_some());
+        let req = PlanRequest {
+            profile: &prof,
+            features: &feats,
+            stock: &stock,
+            material: &mat,
+            machine: &machine,
+            tools: &lib,
+            quality: Quality::default(),
+            threads: &[],
+            fits: &[],
+        };
+        let multi = plan_multi_setup(&req, &MultiSetupOptions::default()).unwrap();
+        let op1 = &multi.op1.plan;
+        assert!(
+            op1.operations
+                .iter()
+                .all(|o| o.kind != crate::plan::OperationKind::BackTurning),
+            "setup 1 back-turns what setup 2 finishes"
+        );
+        assert!(
+            !op1.warnings
+                .iter()
+                .any(|w| w.severity == crate::finding::Severity::Incomplete
+                    && w.message.contains("behind a shoulder")),
+            "{:?}",
+            op1.warnings
+        );
+        let handed: Vec<&Finding> = op1
+            .warnings
+            .iter()
+            .filter(|w| w.message.contains("left for setup 2"))
+            .collect();
+        assert_eq!(handed.len(), 1, "{:?}", op1.warnings);
+        assert_eq!(handed[0].severity, crate::finding::Severity::Info);
+
+        // what Op1 leaves outside the finished part, behind the collar's back face
+        let part = polygon(&[
+            Zr::new(0.0, 0.0),
+            Zr::new(0.0, 10.0),
+            Zr::new(-15.0, 10.0),
+            Zr::new(-15.0, 18.0),
+            Zr::new(-35.0, 18.0),
+            Zr::new(-35.0, 12.0),
+            Zr::new(-50.0, 12.0),
+            Zr::new(-50.0, 0.0),
+        ]);
+        let rem = op1.remaining_material();
+        let behind = rem
+            .difference(&MultiPolygon(vec![part]))
+            .intersection(&MultiPolygon(vec![rect(-50.0, -35.0, 0.0, 18.0)]));
+        let a = behind.unsigned_area();
+        assert!(
+            a > 1.0 && a <= 90.0 + 1e-6,
+            "left behind the collar: {a} mm²"
+        );
+        // Op2's jaws (Op1 frame) end at `-(grip + clearance)`, well in front of it
+        let datum = multi.datum_transfer.as_ref().unwrap();
+        assert!(-(datum.op2_grip_length_mm + datum.op2_chuck.jaw_clearance) > -35.0);
+
+        // setup 2 removes it: the part is finished without gouging
+        assert!(
+            multi.final_gouge_area < 1e-4,
+            "gouge={}",
+            multi.final_gouge_area
+        );
+        assert!(
+            multi.final_leftover_area < 2.0,
+            "leftover={}",
+            multi.final_leftover_area
+        );
+        let op2 = &multi.op2.as_ref().unwrap().plan;
+        assert!(
+            !op2.warnings
+                .iter()
+                .any(|w| w.message.contains("behind a shoulder")),
+            "{:?}",
+            op2.warnings
+        );
     }
 
     // Reference: kinematic roughness `Ra = f²/(32·rε)` (closed form, ISO 21920-2 Ra) of the
