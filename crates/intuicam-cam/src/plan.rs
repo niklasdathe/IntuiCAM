@@ -227,6 +227,11 @@ pub struct Plan {
     /// left whole, so the edges of its mouth do not exist on the part made (issue #213).
     #[serde(default)]
     pub bore_unmade: bool,
+    /// Boxes `[z0, z1, r0, r1]` of external grooves left uncut because no blade in the
+    /// library reaches their floor from the higher rim before its holder head widens
+    /// (issue #207); each has an Incomplete finding.
+    #[serde(default)]
+    pub uncut_grooves: Vec<[f64; 4]>,
 }
 
 /// A parting-off cut that stops short of the centre (or the bore wall) because the
@@ -1925,6 +1930,7 @@ fn plan_setup_with_relief(
     // grooves are planned mirrored, like boring, and mirrored back when pushed
     type GrooveJob<'t> = (&'t Tool, Toolpath, Vec<Zr>, f64, CuttingData, Vec<String>);
     let mut grooving: Vec<GrooveJob<'_>> = Vec::new();
+    let mut uncut_grooves: Vec<[f64; 4]> = Vec::new();
     for f in req
         .features
         .iter()
@@ -1935,22 +1941,50 @@ fn plan_setup_with_relief(
         // a blade as wide as the groove within the width tolerance makes it in one
         // plunge; it is planned at the measured width so it fits between the walls
         let tol = req.quality.tolerance_at(width);
+        // Outside, the blade comes down past the higher rim: an undercut under a
+        // shoulder (#207) is as deep, for the blade, as from the shoulder's top to the
+        // floor, and a holder head wider than the slot must stay above that top. The
+        // groove's own depth is taken from its lower rim (`features::groove_at`).
+        let reach_needed = if inside {
+            f.depth
+        } else {
+            f.depth + (f.d_front - f.d_back).abs() / 2.0
+        };
+        let wide_enough = |(_, w, _, _, internal): &&(&Tool, f64, f64, f64, bool)| {
+            *internal == inside && *w <= width + tol
+        };
         let Some(&(tool, w, rc, _, _)) = blades
             .iter()
-            .filter(|(_, w, _, depth, internal)| {
-                *internal == inside && *w <= width + tol && *depth >= f.depth
-            })
+            .filter(wide_enough)
+            .filter(|(_, _, _, depth, _)| *depth >= reach_needed - 1e-9)
             // the widest blade; of equal ones a grooving blade before a parting blade
             .max_by(|a, b| {
                 let grooving = |t: &Tool| matches!(t.kind, ToolKind::Grooving { .. });
                 a.1.total_cmp(&b.1).then(grooving(a.0).cmp(&grooving(b.0)))
             })
         else {
-            warnings.push(Finding::incomplete(format!(
-                "no {}grooving blade fits the {width:.2} mm groove at z {:.2}",
-                if inside { "internal " } else { "" },
-                f.z_front
-            )));
+            let longest = blades
+                .iter()
+                .filter(wide_enough)
+                .map(|b| b.3)
+                .fold(None, |m: Option<f64>, d| Some(m.map_or(d, |m| m.max(d))));
+            match longest {
+                Some(reach) if !inside => {
+                    let floor = f.d_front.min(f.d_back) / 2.0 - f.depth;
+                    uncut_grooves.push([f.z_back, f.z_front, floor, f.d_front.max(f.d_back) / 2.0]);
+                    warnings.push(Finding::incomplete(format!(
+                        "the {width:.2} mm groove at z {:.2} is left uncut: its floor lies \
+                         {reach_needed:.2} mm below the higher rim, and the longest blade \
+                         that fits reaches {reach:.2} mm before its holder widens",
+                        f.z_front
+                    )));
+                }
+                _ => warnings.push(Finding::incomplete(format!(
+                    "no {}grooving blade fits the {width:.2} mm groove at z {:.2}",
+                    if inside { "internal " } else { "" },
+                    f.z_front
+                ))),
+            }
             continue;
         };
         // where the blade starts: outside it comes down from above, so above the larger
@@ -2156,7 +2190,20 @@ fn plan_setup_with_relief(
             ]
         };
         let zone = crate::config::rect(zone_box[0], zone_box[1], zone_box[2], zone_box[3]);
-        let keep = wp.part().difference(&MultiPolygon(vec![zone.clone()]));
+        // an undercut left uncut (#207) still stands as bar: the run-out must stop short
+        // of it, as of a shoulder
+        let keep = crate::config::union_all(
+            wp.part()
+                .0
+                .into_iter()
+                .chain(
+                    uncut_grooves
+                        .iter()
+                        .map(|g| crate::config::rect(g[0], g[1], g[2], g[3])),
+                )
+                .collect(),
+        )
+        .difference(&MultiPolygon(vec![zone.clone()]));
         let z_start = p.front + threading::RUN_IN_PITCHES * th.pitch;
         let path_of = |c: &ThreadCycle| {
             // out of a bore along its axis before the retract away from the part
@@ -2246,7 +2293,17 @@ fn plan_setup_with_relief(
             )
         };
         if let Some(n) = note {
-            warnings.push(Finding::quality(format!("{th}: {n}")));
+            // short of an undercut left uncut, the thread is not made to its drawn length
+            let behind_uncut = uncut_grooves
+                .iter()
+                .any(|g| g[1] >= p.back - 1e-3 && g[0] <= p.back + 1e-3);
+            warnings.push(if behind_uncut {
+                Finding::incomplete(format!(
+                    "{th}: {n}, short of its undercut, which is left uncut"
+                ))
+            } else {
+                Finding::quality(format!("{th}: {n}"))
+            });
             reason.push_str("; ");
             reason.push_str(&n);
         }
@@ -2692,6 +2749,7 @@ fn plan_setup_with_relief(
             partial_parting,
             bore_unmade,
             threads_without_tool,
+            uncut_grooves,
         },
         wants_relief,
     ))
