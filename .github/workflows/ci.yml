@@ -153,6 +153,14 @@ jobs:
           INTUICAM_VISMACH_POSES="$PWD/live-poses.json" cargo test -p intuicam-io --test vismach_twin --locked
       - name: Machine twin touches only at designed contacts across the soft limits (closed loop C1)
         run: LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim" cargo test -p intuicam-io --test twin_contacts --locked -- --nocapture
+      - name: Part cut in LinuxCNC vs B-rep and PMI, deliberate G54 errors and the R2 fillet (closed loop C4)
+        run: >
+          LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
+          cargo test -p intuicam-project --test closed_loop_part --locked -- --nocapture
+      - name: Bench parts on the ModuLathe in LinuxCNC vs the readback, face by face (closed loop C4)
+        run: >
+          LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
+          cargo test -p intuicam-bench --test closed_loop_bench --locked -- --nocapture
 
   bench:
     name: bench corpus (issue #184)
