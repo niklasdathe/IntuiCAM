@@ -516,7 +516,8 @@ fn assembly_poses_and_clearance_follow_the_model() {
         "cross slide",
     );
     same(
-        place(&asm.turret_body, DVec3::new(p.x + 50.0, 0.0, p.z)),
+        // the pivot: 50 mm from the tip in X, 30 mm in Z (tip in the chuck-side face, #234)
+        place(&asm.turret_body, DVec3::new(p.x + 50.0, 0.0, p.z + 30.0)),
         bounds(world("toolpost")),
         "tool block",
     );
