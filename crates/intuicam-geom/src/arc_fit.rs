@@ -111,10 +111,63 @@ pub fn radial_deviation(points: &[Zr], centre: Zr, radius: f64) -> f64 {
     dev
 }
 
+/// [`radial_deviation`] for many circles over the same polyline: the segments'
+/// directions and squared lengths are worked out once, and distances use `sqrt` of the
+/// squared length (the points are millimetres, far from overflow), which is what makes
+/// the centre search below cheap.
+struct Polyline<'a> {
+    points: &'a [Zr],
+    /// `(b − a, |b − a|²)` of every segment.
+    segments: Vec<(Zr, f64)>,
+}
+
+impl<'a> Polyline<'a> {
+    fn new(points: &'a [Zr]) -> Self {
+        let segments = points
+            .windows(2)
+            .map(|w| {
+                let ab = w[1] - w[0];
+                (ab, ab.dot(ab))
+            })
+            .collect();
+        Self { points, segments }
+    }
+
+    /// The largest radial distance between the polyline and the circle, as
+    /// [`radial_deviation`]: at the vertices, and at each segment's point nearest the
+    /// centre (the distance from the centre is convex along a segment).
+    fn deviation(&self, centre: Zr, radius: f64) -> f64 {
+        let dist = |p: Zr| {
+            let d = p - centre;
+            d.dot(d).sqrt()
+        };
+        let mut dev = self
+            .points
+            .iter()
+            .map(|&p| (dist(p) - radius).abs())
+            .fold(0.0, f64::max);
+        for (k, &(ab, l2)) in self.segments.iter().enumerate() {
+            if l2 <= 0.0 {
+                continue;
+            }
+            let a = self.points[k];
+            let t = (centre - a).dot(ab) / l2;
+            // the nearest point is an end unless it falls inside the segment, and the
+            // ends are counted above
+            if t > 0.0 && t < 1.0 {
+                dev = dev.max((dist(a + ab * t) - radius).abs());
+            }
+        }
+        dev
+    }
+}
+
 /// The circle through the first and last of `points` that keeps closest to all of
 /// them: its centre lies on the two ends' perpendicular bisector (an arc must start and
 /// end exactly there), at the place with the least [`radial_deviation`], found by
-/// ternary search between the circles through the ends and each inner point.
+/// golden-section search (Kiefer 1953) between the circles through the ends and each
+/// inner point. The golden section reuses one of its two probes on every step, so it
+/// needs about 0.42 times the evaluations of a ternary search to the same width.
 fn best_centre(points: &[Zr]) -> Option<(Zr, f64)> {
     let (a, b) = (points[0], points[points.len() - 1]);
     let ab = b - a;
@@ -138,20 +191,33 @@ fn best_centre(points: &[Zr]) -> Option<(Zr, f64)> {
         let c = mid + n * t;
         (c, c.distance(a))
     };
+    let line = Polyline::new(points);
     let dev = |t: f64| {
         let (c, r) = circle(t);
-        radial_deviation(points, c, r)
+        line.deviation(c, r)
     };
+    // 1/φ, φ the golden ratio
+    let inv_phi = (5f64.sqrt() - 1.0) / 2.0;
     let (mut lo, mut hi) = (lo, hi);
-    for _ in 0..200 {
+    let mut t1 = hi - inv_phi * (hi - lo);
+    let mut t2 = lo + inv_phi * (hi - lo);
+    let (mut d1, mut d2) = (dev(t1), dev(t2));
+    for _ in 0..300 {
         if hi - lo <= 1e-12 * (1.0 + hi.abs()) {
             break;
         }
-        let (t1, t2) = (lo + (hi - lo) / 3.0, hi - (hi - lo) / 3.0);
-        if dev(t1) <= dev(t2) {
+        if d1 <= d2 {
             hi = t2;
+            t2 = t1;
+            d2 = d1;
+            t1 = hi - inv_phi * (hi - lo);
+            d1 = dev(t1);
         } else {
             lo = t1;
+            t1 = t2;
+            d1 = d2;
+            t2 = lo + inv_phi * (hi - lo);
+            d2 = dev(t2);
         }
     }
     Some(circle(0.5 * (lo + hi)))
@@ -268,6 +334,42 @@ mod tests {
                 c + Zr::new(a.cos(), a.sin()) * r
             })
             .collect()
+    }
+
+    // Reference: `radial_deviation`, the plain evaluation the faster one replaces (the
+    // previous version is the known working implementation, CLAUDE.md rule 1).
+    #[test]
+    fn the_cached_deviation_equals_the_plain_one() {
+        let pts: Vec<Zr> = (0..40)
+            .map(|i| {
+                let a = 0.1 * f64::from(i);
+                Zr::new(3.0 * a.cos() + 0.01 * (7.0 * a).sin(), 3.0 * a.sin() - 5.0)
+            })
+            .collect();
+        let line = Polyline::new(&pts);
+        for (c, r) in [
+            (Zr::new(0.0, -5.0), 3.0),
+            (Zr::new(0.4, -4.0), 2.0),
+            (Zr::new(10.0, 10.0), 1.0),
+            (Zr::new(-2.0, -5.5), 4.5),
+        ] {
+            let (fast, plain) = (line.deviation(c, r), radial_deviation(&pts, c, r));
+            assert!(
+                (fast - plain).abs() <= 1e-12 * plain.max(1.0),
+                "{fast} vs {plain}"
+            );
+        }
+    }
+
+    // Reference: closed form. Points on a circle through both ends: the best centre is
+    // that circle's centre, whichever side the search starts from.
+    #[test]
+    fn best_centre_finds_the_circle() {
+        for (c, r) in [(Zr::new(1.0, 2.0), 5.0), (Zr::new(-40.0, 3.0), 120.0)] {
+            let pts = on_circle(c, r, 0.2, 1.1, 25);
+            let (centre, radius) = best_centre(&pts).expect("a circle");
+            assert!(centre.distance(c) < 1e-6 * r && (radius - r).abs() < 1e-6 * r);
+        }
     }
 
     #[test]
