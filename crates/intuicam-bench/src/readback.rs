@@ -383,6 +383,7 @@ pub fn read_back_dialect(
                     findings: vec![Finding::critical(e.to_string())],
                     verification: None,
                     motions: 0,
+                    material: None,
                 },
                 travel: None,
                 holder: None,
