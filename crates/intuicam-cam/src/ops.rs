@@ -8,6 +8,7 @@ use intuicam_geom::lathe::Zr;
 
 use crate::config::ConfigSpace;
 use crate::path::Toolpath;
+use crate::standing::Standing;
 
 /// Distance kept from stock and part during approach and retract moves (mm).
 pub const CLEARANCE: f64 = 2.0;
@@ -88,6 +89,7 @@ pub fn rough_turn(
         feed,
         false,
         true,
+        None,
     )
 }
 
@@ -99,6 +101,7 @@ pub fn rough_turn(
 /// exchanged (LinuxCNC documentation, "G72 Facing Roughing Cycle": "the same as G71
 /// but cuts along the X axis"). `ap` is the axial depth per pass; `z_front`,
 /// `stock_radius`, `z_limit` and `r_min` mean what they mean for [`rough_turn`].
+/// No holder is modelled beyond what `cs` holds: see [`rough_face_with_holder`].
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn rough_face(
@@ -122,8 +125,51 @@ pub fn rough_face(
         feed,
         false,
         false,
+        None,
     )
     .transposed()
+}
+
+/// [`rough_face`] for a tool with a holder: each pass also stops where the holder,
+/// trailing over the columns the passes before it cut, would meet the stock they left
+/// standing ([`Standing`], issue #251), and lifts off at 45° only where the holder
+/// clears that stock on the way, else straight up. `cs` holds the part as the insert
+/// and the holder must clear it (the holder's swept envelope against the part alone,
+/// [`ConfigSpace::with_holder_obstacle`]), `insert` and `holder` the tool's convex
+/// outlines about its reference point. Pockets under an overhang (where a vertical
+/// line meets the obstacle twice) are left for the contour pass: entering them would
+/// sweep the holder sideways over the stock. Returns the passes and the stock they
+/// leave standing.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn rough_face_with_holder(
+    cs: &ConfigSpace,
+    insert: &[Zr],
+    holder: &[Vec<Zr>],
+    stock_radius: f64,
+    z_front: f64,
+    z_limit: f64,
+    nose_radius: f64,
+    r_min: f64,
+    ap: f64,
+    feed: f64,
+) -> (Toolpath, Standing) {
+    let mut standing = Standing::bar(stock_radius, z_limit - 1.0, z_front, insert, holder);
+    let path = rough_levels(
+        &cs.transposed(),
+        z_front,
+        stock_radius,
+        r_min,
+        nose_radius,
+        z_limit,
+        ap,
+        feed,
+        false,
+        false,
+        Some(&mut standing),
+    )
+    .transposed();
+    (path, standing)
 }
 
 /// Rest roughing: only the pocket passes of [`rough_turn`] (behind an obstacle, entered
@@ -152,6 +198,7 @@ pub fn rough_pockets(
         feed,
         true,
         true,
+        None,
     )
 }
 
@@ -159,7 +206,9 @@ pub fn rough_pockets(
 /// `front_floor` the front passes stop at the floor the obstacle has just behind the
 /// front face (a G71 type I profile, monotonic from its start); without it (the
 /// transposed space of [`rough_face`], where the profile's start is the bar's surface
-/// and its floor rises towards the axis) every level is tried from the front.
+/// and its floor rises towards the axis) every level is tried from the front. With
+/// `keep` (transposed space only) each front pass also stops where the holder meets the
+/// stock left standing, which the pass then updates ([`rough_face_with_holder`]).
 #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 fn rough_levels(
     cs: &ConfigSpace,
@@ -172,6 +221,7 @@ fn rough_levels(
     feed: f64,
     pockets_only: bool,
     front_floor: bool,
+    mut keep: Option<&mut Standing>,
 ) -> Toolpath {
     let z_start = z_front + nose_radius + CLEARANCE;
     let top = stock_radius + nose_radius + CLEARANCE;
@@ -229,6 +279,54 @@ fn rough_levels(
             front_open = false; // below the front's floor only pockets remain
         }
         let intervals = cs.free_intervals_at_r(rc, z_limit, z_start);
+        if let Some(s) = keep.as_deref_mut() {
+            // transposed: `rc` is the pass's z, the end its r
+            let open = |s: &Standing, rc: f64| {
+                face_pass_end(cs, s, rc, z_limit, z_start, z_front + nose_radius)
+            };
+            let end = if front_open { open(s, rc) } else { None };
+            if front_open {
+                // A wall rises between the last pass and this one (the end jumps by more
+                // than a step): first one more pass where the insert just clears the
+                // wall, found by bisection, so that no sliver of stock stands against the
+                // wall over the insert, where the contour pass would sweep its holder
+                // through it.
+                let high = end.unwrap_or(z_front + nose_radius);
+                if let Some((rp, ep)) = clear.filter(|&(rp, ep)| rp - rc > 1e-3 && high - ep > ap) {
+                    let mid = 0.5 * (ep + high);
+                    let low = |s: &Standing, m: f64| open(s, m).is_some_and(|e| e < mid);
+                    let (mut a, mut b) = (rc, rp); // high at a, low at b
+                    for _ in 0..40 {
+                        let m = 0.5 * (a + b);
+                        if low(s, m) {
+                            b = m;
+                        } else {
+                            a = m;
+                        }
+                    }
+                    if rp - b > 1e-3 {
+                        if let Some(z_end) = open(s, b) {
+                            face_pass(cs, s, &mut p, b, z_end, z_start, feed);
+                            clear = Some((b, z_end));
+                        }
+                    }
+                }
+                // the level itself, with the stock the extra pass took
+                if let Some(z_end) = open(s, rc) {
+                    face_pass(cs, s, &mut p, rc, z_end, z_start, feed);
+                    clear = Some((rc, z_end));
+                }
+            }
+            if cs
+                .free_intervals_at_r(rc, z_limit, z_start)
+                .first()
+                .is_none_or(|&(_, hi)| hi < z_start - 1e-9)
+            {
+                front_open = false;
+            }
+            // pockets go with the contour pass (see rough_face_with_holder)
+            continue;
+        }
         for (k, &(lo, hi)) in intervals.iter().enumerate() {
             let z_end = lo.max(z_limit);
             let from_front = k == 0 && hi >= z_start - 1e-9;
@@ -289,6 +387,49 @@ fn rough_levels(
     }
     p.rapid(Zr::new(z_start, top));
     p
+}
+
+/// Where a transverse pass at `rc` (transposed space: the pass's z) ends, coming in
+/// from the top: the end of the free stretch from `z_start` down, raised to where the
+/// holder clears the standing stock; `None` where that leaves nothing below `z_top`.
+fn face_pass_end(
+    cs: &ConfigSpace,
+    s: &Standing,
+    rc: f64,
+    z_limit: f64,
+    z_start: f64,
+    z_top: f64,
+) -> Option<f64> {
+    let &(lo, hi) = cs.free_intervals_at_r(rc, z_limit, z_start).first()?;
+    if hi < z_start - 1e-9 {
+        return None;
+    }
+    let z_end = lo.max(z_limit).max(s.lowest(rc) + CONTACT_CLEARANCE);
+    (z_end < z_top - 1e-6).then_some(z_end)
+}
+
+/// A transverse pass at `rc` down to `z_end` (transposed space), taken off the
+/// standing stock, lifted off at 45° (+z, +r) where the holder clears the stock on the
+/// way, else straight up (+r: back along the pass, which is free).
+fn face_pass(
+    cs: &ConfigSpace,
+    s: &mut Standing,
+    p: &mut Toolpath,
+    rc: f64,
+    z_end: f64,
+    z_start: f64,
+    feed: f64,
+) {
+    p.rapid(Zr::new(z_start, rc));
+    p.feed(Zr::new(z_end, rc), feed);
+    s.cut_down_to(rc, z_end);
+    let off = Zr::new(z_end + RETRACT, rc + RETRACT);
+    if s.clear_moving(rc, z_end, RETRACT) && cs.segment_is_free(Zr::new(z_end, rc), off) {
+        p.feed(off, feed);
+    } else {
+        p.feed(Zr::new(z_end + RETRACT, rc), feed);
+    }
+    p.rapid(Zr::new(z_start, p.end().r));
 }
 
 /// The start of a ramp down to `(z_in, rc)` on the level `above`: the furthest towards

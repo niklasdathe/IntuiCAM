@@ -11,7 +11,7 @@ use intuicam_analysis::features::Side;
 use intuicam_analysis::{FeatureKind, LatheSetup, PartAnalysis};
 use intuicam_cam::{FitRequest, OperationKind, OperationOverride, RoughingStrategy, ThreadRequest};
 use intuicam_geom::lathe::Zr;
-use intuicam_post::{Dialect, PostOptions};
+use intuicam_post::{Dialect, PostOptions, Program};
 use intuicam_project::{ChamferRequest, RoundRequest};
 use intuicam_project::{Job, Project, Settings};
 use intuicam_tooling::fits::{
@@ -619,17 +619,66 @@ impl IntuiCamApp {
         }
     }
 
-    /// The plan the panels show: the job's plan, or the second setup's.
+    /// The plan the panels show: the job's plan for a part made in one setup; for a
+    /// part made in two, the selected setup of [`Job::setups`] (setup 1 is the one
+    /// setup 2 starts from, issue #249).
     fn shown_plan(&mut self) -> Result<intuicam_cam::Plan, String> {
-        if self.setup2 {
+        if self.setup2 || self.job.has_second_setup() {
             let setups = self.job.setups().map_err(|e| e.to_string())?;
-            return setups
-                .op2
-                .as_ref()
+            let setup = if self.setup2 {
+                setups.op2.as_ref()
+            } else {
+                Some(&setups.op1)
+            };
+            return setup
                 .map(|s| s.plan.clone())
                 .ok_or_else(|| "the part needs no second setup".to_string());
         }
         self.job.plan().cloned().map_err(|e| e.to_string())
+    }
+
+    /// The programs to export, file suffix first: the job's program, or both setups'
+    /// for a part made in two (named as the CLI names them, `<name>` and
+    /// `<name>_op2`). Each was read back and simulated; one that is not released
+    /// stops the export.
+    fn export_programs(&mut self) -> Result<Vec<(&'static str, Program)>, String> {
+        if self.job.has_second_setup() {
+            let p1 = self
+                .job
+                .setup_program(1)
+                .map_err(|e| format!("setup 1: {e}"))?;
+            let p1 = p1.clone();
+            let p2 = self
+                .job
+                .setup_program(2)
+                .map_err(|e| format!("setup 2: {e}"))?;
+            return Ok(vec![("", p1), ("_op2", p2.clone())]);
+        }
+        let p = self.job.program().map_err(|e| e.to_string())?;
+        Ok(vec![("", p.clone())])
+    }
+
+    /// The program the G-code tab shows, with what reading it back found: the
+    /// selected setup's for a part made in two setups (issue #248).
+    fn shown_program(
+        &mut self,
+    ) -> (
+        Result<Program, String>,
+        Option<intuicam_project::CheckReport>,
+    ) {
+        if self.job.has_second_setup() {
+            let n = if self.setup2 { 2 } else { 1 };
+            let program = self
+                .job
+                .setup_program(n)
+                .cloned()
+                .map_err(|e| e.to_string());
+            let readback = self.job.setup_readback(n).ok().cloned();
+            return (program, readback);
+        }
+        let program = self.job.program().cloned().map_err(|e| e.to_string());
+        let readback = self.job.readback().ok().cloned();
+        (program, readback)
     }
 
     fn operations_panel(&mut self, ui: &mut Ui) {
@@ -664,9 +713,18 @@ impl IntuiCamApp {
                 .strong(),
             );
         }
+        // setup 2 starts from the part of setup 1, not from the bar (issue #273)
+        let stock_label = if self.setup2 {
+            self.job
+                .setups()
+                .map(intuicam_project::setup2_blank)
+                .unwrap_or_else(|_| "Blank".to_string())
+        } else {
+            "Bar stock".to_string()
+        };
         egui::ScrollArea::vertical().show(ui, |ui| {
             if ui
-                .selectable_label(self.selected.is_none(), "Bar stock")
+                .selectable_label(self.selected.is_none(), stock_label)
                 .clicked()
             {
                 self.selected = None;
@@ -902,7 +960,7 @@ impl IntuiCamApp {
         if !self.safety_acknowledged {
             return;
         }
-        if let Err(e) = self.job.program() {
+        if let Err(e) = self.export_programs() {
             // a program the simulation found unsafe is not written
             self.message = Some((format!("Not exported: {e}"), true));
             return;
@@ -913,7 +971,7 @@ impl IntuiCamApp {
 
     fn perform_export(&mut self) {
         let name = self.job.part_name().to_string();
-        let program = match self.job.program() {
+        let programs = match self.export_programs() {
             Ok(p) => p,
             Err(e) => {
                 // a program the simulation found unsafe is not written
@@ -921,12 +979,31 @@ impl IntuiCamApp {
                 return;
             }
         };
-        let ext = match program.dialect {
-            Dialect::Fanuc => "nc",
-            Dialect::LinuxCnc => "ngc",
-        };
-        let file = format!("{name}.{ext}");
-        save_text(&file, &program.text);
+        let files: Vec<(String, String)> = programs
+            .into_iter()
+            .map(|(suffix, program)| {
+                let ext = match program.dialect {
+                    Dialect::Fanuc => "nc",
+                    Dialect::LinuxCnc => "ngc",
+                };
+                (format!("{name}{suffix}.{ext}"), program.text)
+            })
+            .collect();
+        if files.len() > 1 {
+            self.message = Some((
+                format!(
+                    "Exported {} programs, one per setup: {}",
+                    files.len(),
+                    files
+                        .iter()
+                        .map(|(f, _)| f.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                false,
+            ));
+        }
+        save_texts(&files);
     }
 
     fn save_project(&mut self) {
@@ -962,11 +1039,12 @@ impl IntuiCamApp {
                     .color(Color32::from_rgb(185, 65, 0)),
                 );
                 ui.separator();
-                let text = match self.job.program() {
-                    Ok(p) => p.text.clone(),
-                    Err(e) => e.to_string(),
+                let (program, readback) = self.shown_program();
+                let text = match program {
+                    Ok(p) => p.text,
+                    Err(e) => e,
                 };
-                if let Ok(r) = self.job.readback() {
+                if let Some(r) = readback {
                     if r.findings.is_empty() {
                         ui.colored_label(
                             Color32::from_rgb(40, 140, 60),
@@ -1650,6 +1728,43 @@ impl eframe::App for IntuiCamApp {
 }
 
 /// Saves text through a save dialog (desktop) or as a download (web).
+/// Saves the first file where the user picks and each other one beside it under its
+/// own name (in the browser, each is downloaded).
+fn save_texts(files: &[(String, String)]) {
+    let Some(((first, text), rest)) = files.split_first() else {
+        return;
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(path) = rfd::FileDialog::new().set_file_name(first).save_file() {
+        if let Err(e) = std::fs::write(&path, text) {
+            log::error!("{}: {e}", path.display());
+        }
+        // beside it, named after the file the user chose: `part.ngc` -> `part_op2.ngc`
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("program");
+        let chosen_stem = std::path::Path::new(first)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        for (file, text) in rest {
+            let name = file.replacen(chosen_stem, stem, 1);
+            let other = path.with_file_name(name);
+            if let Err(e) = std::fs::write(&other, text) {
+                log::error!("{}: {e}", other.display());
+            }
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::web::download(first, text);
+        for (file, text) in rest {
+            crate::web::download(file, text);
+        }
+    }
+}
+
 fn save_text(file: &str, text: &str) {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(path) = rfd::FileDialog::new().set_file_name(file).save_file() {

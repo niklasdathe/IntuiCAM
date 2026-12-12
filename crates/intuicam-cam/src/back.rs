@@ -61,6 +61,9 @@ pub struct Context<'a> {
     pub finish_nose: f64,
     /// Cutting data for a class, tool and diameter.
     pub data: &'a dyn Fn(OperationClass, &Tool, f64) -> CuttingData,
+    /// The `z` behind which the next setup turns the outside
+    /// ([`crate::SetupPlanOptions::next_setup_from`]); `None` when no setup follows.
+    pub next_setup_from: Option<f64>,
 }
 
 /// External material that stands where a right-hand tool cannot reach it.
@@ -584,6 +587,14 @@ fn simulate(ctx: &Context<'_>, operations: &[Operation]) -> (Verification, Multi
     )
 }
 
+fn handed_over_finding(r: &Residual) -> Finding {
+    Finding::info(format!(
+        "material behind a shoulder left for setup 2, which turns this end from the other \
+         side: {}",
+        r.describe()
+    ))
+}
+
 fn leftover_finding(r: &Residual, has_tool: bool) -> Finding {
     if has_tool {
         Finding::incomplete(format!(
@@ -622,7 +633,13 @@ pub fn apply(
     let fin_at = operations
         .iter()
         .position(|o| o.kind == OperationKind::FinishTurning)?;
-    let comps = significant_residual(ctx, standing);
+    let mut comps = significant_residual(ctx, standing);
+    if let Some(z) = ctx.next_setup_from {
+        let (later, now): (Vec<Residual>, Vec<Residual>) =
+            comps.into_iter().partition(|r| r.z_front <= z + 1e-9);
+        warnings.extend(later.iter().map(handed_over_finding));
+        comps = now;
+    }
     if comps.is_empty() {
         return None;
     }
