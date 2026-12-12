@@ -463,7 +463,7 @@ mod tests {
             let v: Vec<f64> = (0..n)
                 .map(|i| {
                     let i = i as f64;
-                    if i < 10.0 || i > 20.0 {
+                    if !(10.0..=20.0).contains(&i) {
                         0.0
                     } else {
                         5.0 - (i - 15.0).abs()
