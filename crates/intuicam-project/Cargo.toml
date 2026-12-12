@@ -22,3 +22,4 @@ thiserror.workspace = true
 [dev-dependencies]
 intuicam-io.workspace = true
 geo.workspace = true
+flate2 = "1"
