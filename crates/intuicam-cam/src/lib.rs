@@ -21,6 +21,7 @@ pub mod render;
 pub mod samples;
 pub mod shape;
 pub mod simulate;
+pub mod standing;
 pub mod stations;
 pub mod stepnc;
 pub mod thread;
