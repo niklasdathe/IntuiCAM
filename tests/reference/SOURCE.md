@@ -207,9 +207,21 @@ records where it came from and its licence.
   `M12x300` cap screw (the README uses threaded rods), the two T-track clamp handles (the
   plate's free Ø8 holes over the tracks lie under the tailstock base: no place for them in
   the upstream model).
-- **Clashes found:** the X nut mount runs through the MiddlePlate land inside the soft
-  limits (issue #260); the X ball nut meets the same land by 4 mm at the model pose. The
-  upstream washer sits 0.25 mm into the head top; its copies inherit that.
+- **Clashes found:** the upstream washer sits 0.25 mm into the head top; its copies
+  inherit that. The X ball nut meets the MiddlePlate land by 4 mm at the model pose
+  (upstream placement of the nut mount; the nut and the plate do not move against each
+  other, so the twin does not see it).
+- **Kinematic groups and the toolpost (issue #260):** the bolt holes decide them. BF10 and
+  HM10-57 sit on the TopPlate's tapped holes (x 140 and −116.5, z −22.5 / 23.5) and the
+  nut mount's two counterbored M5 holes on the MiddlePlate's, so the X screw, its supports
+  and the X motor move with the cross slide and the nut and its mount with the carriage
+  (they had been the other way round, which ran the mount through the MiddlePlate land
+  over most of the travel). Turning the MiddlePlate round instead takes all of the
+  mount's holes off the plate's. The cross slide's stroke between its hard stops (HM10-57
+  at the end of its MiddlePlate pocket, the short guard on the HGW15CC blocks) is then
+  122 mm (README: 136 mm); at the upstream toolpost position the tool tip would only
+  reach X −85…37, so `Toolpost60` and its blade are bolted 40 mm further along +X on the
+  TopPlate's M8 grid (a documented deviation, `deviation` in the manifest): X −45…77.
 - **Regenerate:** `python -I missing_parts_occt.py <dir with the FCStd files> <parts dir>
   full_assembly_occt.json` after `full_assembly_occt.py` (idempotent).
 - **Checks:** `modulathe_full.rs` `added_parts_match_closed_forms_and_standards` (rod and
@@ -321,7 +333,7 @@ up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_ph
   grid (X −5…131, Z −385…15, assorted spindle angles) and at 25 evenly spaced rows of the
   recorded run `01_facing_and_od_turn_g64p0.001.trace.csv.gz`. Each trace pose keeps its CSV
   row. The reference of the closed-loop C1 gate (`crates/intuicam-io/tests/vismach_twin.rs`).
-- **Source:** `runner/vismach_poses.py` of `niklasdathe/linuxcnc-lathe-sim` (sim PR 17 merged as 674cb8c,
+- **Source:** `runner/vismach_poses.py` of `niklasdathe/linuxcnc-lathe-sim` (sim PR 17 merged as 674cb8c; the TopPlate markers re-recorded 40 mm towards −X after issue #260 moved the toolpost, every other value bit-identical;
   the tool tip in the toolpost's chuck-side face, issue #234; first recorded at 592c1de) running LinuxCNC's own `lib/python/vismach.py` at
   commit `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (sha256 `41b883b4…59d2d3c`) on the sim's
   `vismach/modulathe_v2_gui.py` scene, Mesa llvmpipe 25.2.8 under Xvfb, 2026-12-12.
@@ -363,7 +375,7 @@ up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_ph
   Z −40). Replayed on every push by `recorded_sabotage_runs_are_refused_at_the_right_line`
   in `crates/intuicam-nc/tests/linuxcnc_sim.rs`, which also checks that the programs equal
   the ones the corpus builds.
-- **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` (sim PR 17 merged as 674cb8c, issue #234) on
+- **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` (sim PR 17 merged as 674cb8c; the TopPlate markers re-recorded 40 mm towards −X after issue #260 moved the toolpost, every other value bit-identical; issue #234) on
   LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-12, saved by the live
   test `sabotage_runs_are_refused_at_the_right_line_live` with
   `INTUICAM_KEEP_C3_TRACES=<dir>` (then `gzip -9 -n`).
