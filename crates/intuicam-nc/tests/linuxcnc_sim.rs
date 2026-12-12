@@ -1663,3 +1663,691 @@ fn c2_gate(p: &Plan, machine: &MachineProfile, program: &str, csv: &str, g54: Zr
     eprintln!("trace vs readback: symmetric difference {diff:.6} mm², bound (P + s)·L = {bound:.6} mm² (L = {feed_len:.1} mm)");
     assert!(diff <= bound, "{diff} > {bound}");
 }
+
+// ---------------------------------------------------------------------------------------
+// Closed-loop phase C3: every collision along the run (docs/plans/closed-loop-verification.md)
+// ---------------------------------------------------------------------------------------
+
+/// The ModuLathe v2 for the 3D check: the sim repo's Vismach STLs (pose zero, twin frame;
+/// decision 2 of the plan's §8) and the designed contacts of the C1 gate.
+fn modulathe_scene(sim: &Path) -> intuicam_nc::MachineScene {
+    use intuicam_nc::{MachineBody, MachineScene, Moves};
+    let mut bodies = Vec::new();
+    for (group, moves) in [
+        ("static", Moves::Fixed),
+        ("tailstock", Moves::Fixed),
+        ("spindle", Moves::Spindle),
+        ("carriage_z", Moves::CarriageZ),
+        ("cross_slide_x", Moves::CrossSlideX),
+    ] {
+        let dir = sim.join("vismach/models/modulathe_v2").join(group);
+        let mut files: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "stl"))
+            .collect();
+        files.sort();
+        for f in files {
+            let mesh = intuicam_geom::stl::read(&std::fs::read(&f).unwrap()).unwrap();
+            let label = f.file_stem().unwrap().to_string_lossy().into_owned();
+            bodies.push(MachineBody::new(format!("{group}/{label}"), moves, &mesh));
+        }
+    }
+    let decl: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/reference/machines/modulathe_v2/contacts.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let designed: Vec<(String, String)> = ["contacts", "flush"]
+        .iter()
+        .flat_map(|k| decl[*k].as_array().unwrap().iter())
+        .map(|c| {
+            (
+                c["a"].as_str().unwrap().to_string(),
+                c["b"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    MachineScene::new(bodies, &designed)
+}
+
+fn gunzip(path: &Path) -> String {
+    use std::io::Read;
+    let mut s = String::new();
+    flate2::read::GzDecoder::new(
+        std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())),
+    )
+    .read_to_string(&mut s)
+    .unwrap();
+    s
+}
+
+fn tool_entries(prog: &intuicam_post::Program) -> Vec<intuicam_nc::ToolTableEntry> {
+    prog.tools
+        .iter()
+        .map(|t| intuicam_nc::ToolTableEntry {
+            number: t.number,
+            nose_radius: t.nose_radius,
+            orientation: t.orientation,
+        })
+        .collect()
+}
+
+/// The setup the machine twin stands for: the plan's chuck face on the twin's jaw face
+/// (machine `Z = -40`, `MachineKinematics::MODULATHE_V2_SIM`) and work `X0` on the spindle
+/// axis (the twin's machine `X0`), so the 2D chuck of the plan and the 3D chuck of the twin
+/// are one chuck.
+fn twin_g54(p: &Plan) -> Zr {
+    Zr::new(
+        intuicam_nc::MachineKinematics::MODULATHE_V2_SIM.jaw_face_z_mm - p.workpiece.chuck_face,
+        0.0,
+    )
+}
+
+/// One run of the C3 corpus: a program on the C2 shaft's setup (its plan and tools, the
+/// twin's chuck, `twin_g54`) and the collision it must be refused for.
+struct C3Case {
+    name: &'static str,
+    program: String,
+    expect: C3Expect,
+}
+
+#[derive(Debug)]
+struct C3Expect {
+    kind: intuicam_nc::RunFindingKind,
+    /// `a` and `b` of the finding contain these.
+    a: &'static str,
+    b: &'static str,
+    /// Program line (1-based): the line marked `(EXPECT)`.
+    line: i32,
+    /// Machine `X` (radius) and `Z` of the first contact, from the closed form; `None`
+    /// where the motion does not decide it.
+    x_mm: Option<f64>,
+    z_mm: Option<f64>,
+    /// Why, for the failure message.
+    why: String,
+}
+
+/// Contact tolerance of the corpus: the plan's 0.1 mm (C3 gate).
+const C3_TOL_MM: f64 = 0.1;
+
+/// The first line of `program` that holds `(EXPECT)`, 1-based (LinuxCNC's
+/// `motion.program-line` counts the file's lines from 1).
+fn expect_line(program: &str) -> i32 {
+    i32::try_from(
+        program
+            .lines()
+            .position(|l| l.contains("(EXPECT)"))
+            .expect("an (EXPECT) line")
+            + 1,
+    )
+    .unwrap()
+}
+
+/// `(z_min, z_max)` of the polygon's crossing with the horizontal line at radius `r`.
+fn z_span_at(poly: &[Zr], r: f64) -> Option<(f64, f64)> {
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    let n = poly.len();
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        if (a.r - r) * (b.r - r) > 0.0 || (a.r == b.r && a.r != r) {
+            continue;
+        }
+        let zs = if (a.r - b.r).abs() < 1e-15 {
+            vec![a.z, b.z]
+        } else {
+            vec![a.z + (r - a.r) / (b.r - a.r) * (b.z - a.z)]
+        };
+        for z in zs {
+            lo = lo.min(z);
+            hi = hi.max(z);
+        }
+    }
+    (lo <= hi).then_some((lo, hi))
+}
+
+/// `(r_min, r_max)` of the polygon's crossing with the vertical line at `z`.
+fn r_span_at(poly: &[Zr], z: f64) -> Option<(f64, f64)> {
+    let swapped: Vec<Zr> = poly.iter().map(|p| Zr::new(p.r, p.z)).collect();
+    z_span_at(&swapped, z)
+}
+
+/// The C3 corpus (closed-loop plan, C3 gate: "a sabotage corpus of programs with a known
+/// collision, each constructed so the contact point and line are known in closed form").
+/// Work coordinates, `G7` diameters; the twin's setup puts work `Z0` at machine `Z` 8 and
+/// work `X0` on the axis, so machine `Z` = work `Z` + 8 and machine `X` = diameter / 2.
+#[allow(clippy::too_many_lines)] // one closed form per case
+fn c3_corpus(p: &Plan, tools: &[intuicam_nc::ToolTableEntry]) -> Vec<C3Case> {
+    use intuicam_nc::RunFindingKind as K;
+    let g54 = twin_g54(p);
+    let head = "%\nG7 G18 G21 G40 G80 G90 G94\nG64 P0.001\nT1 M06 G43\nG97 S500 M03\n";
+    let prog = |body: &str| format!("{head}{body}M5\nM2\n%\n");
+    // T1 as the 2D check sees it: outline and holder about the nose centre, which lies at
+    // (+rε, +rε) from the programmed point for LinuxCNC orientation 2 (LinuxCNC user
+    // manual, "Lathe Tool Orientation")
+    let t1 = tools.iter().find(|t| t.number == 1).unwrap();
+    assert_eq!(t1.orientation, 2);
+    let to_ref = Zr::new(t1.nose_radius, t1.nose_radius);
+    let op = p.operations.iter().find(|o| o.tool_number == 1).unwrap();
+    let mut t1_parts: Vec<Vec<Zr>> = vec![op.outline.clone()];
+    t1_parts.extend(op.holder.iter().cloned());
+
+    // Jaw steps of the twin's chuck (the sim's `spindle/chuck_jaw_1.stl`, x and y of its
+    // corners): radius √(33.6² + 8²) = 34.539 over z −9…0, √(53² + 8²) = 53.600 over
+    // −18…−9, √(71² + 8²) = 71.449 behind. The toolpost (`Toolpost60.stl`) spans
+    // x 20…80, y 20…80, z −30…30 about the tool-tip reference, so its nearest radius at
+    // machine X is √((X + 20)² + 20²).
+    let toolpost_r = |x: f64| (x + 20.0).hypot(20.0);
+    let jaw_step = (
+        33.6_f64.hypot(8.0),
+        53.0_f64.hypot(8.0),
+        71.0_f64.hypot(8.0),
+    );
+    let jaw_face_z = intuicam_nc::MachineKinematics::MODULATHE_V2_SIM.jaw_face_z_mm;
+
+    let mut out = Vec::new();
+
+    // 1. The toolpost runs into the jaws. At X 15 its nearest radius is 40.31, between the
+    //    front and the middle jaw step, so its front face (tip − 30) meets the middle
+    //    step's face at z = −9 behind the jaw face: tip at machine Z = −40 − 9 + 30 = −19.
+    {
+        let x = 15.0;
+        let r = toolpost_r(x);
+        assert!(jaw_step.0 < r && r < jaw_step.1);
+        let program = prog("G00 X30. Z20.\nG00 Z-30. (EXPECT)\nG00 Z20.\n");
+        out.push(C3Case {
+            name: "toolpost_into_jaws",
+            expect: C3Expect {
+                kind: K::MachineContact,
+                a: "cross_slide_x/Toolpost60",
+                b: "spindle/chuck_jaw",
+                line: expect_line(&program),
+                x_mm: Some(x),
+                z_mm: Some(jaw_face_z - 9.0 + 30.0),
+                why: "toolpost front face (tip − 30 mm) on the middle jaw step (z −9)".into(),
+            },
+            program,
+        });
+    }
+
+    // 2. The cross slide runs into the tailstock. The top-plate guards
+    //    (`TopPlateGuardLong1/2.stl`, y 80…123, and `TopPlateGuardShort2.stl`, whose edge
+    //    reaches the plate's x = −90 at X 30; all up to z 133 about the tip) meet the
+    //    tailstock plate (`TailstockPlate.stl`, y 100…140, from z 344 in the twin): tip at
+    //    twin z 344 − 133 = 211, machine Z = 211 − 40 = 171. Nothing of the slides reaches
+    //    the tailstock before (the carriage's bellows at 132.485 against z 344 at 211.515,
+    //    its rail blocks at 130 against 342.5 at 212.5, the top plate at 130 against the
+    //    tailstock body's 344.5 at 214.5).
+    {
+        let program = prog("G00 X60. Z30.\nG00 Z200. (EXPECT)\nG00 Z30.\n");
+        out.push(C3Case {
+            name: "cross_slide_into_tailstock",
+            expect: C3Expect {
+                kind: K::MachineContact,
+                a: "cross_slide_x/TopPlateGuard",
+                b: "tailstock/TailstockPlate",
+                line: expect_line(&program),
+                x_mm: Some(30.0),
+                z_mm: Some(344.0 - 133.0 + jaw_face_z),
+                why: "top-plate guard (z +133) on the tailstock plate (z 344)".into(),
+            },
+            program,
+        });
+    }
+
+    // 3. A rapid runs the tool into a jaw (2D, the plan's chuck). At X 50 the toolpost's
+    //    nearest radius is 72.8, outside all jaw steps (71.449), so only the tool and its
+    //    holder can meet the chuck: the first contact of T1's parts moving along −Z with
+    //    the plan's chuck section, at the radius where the gap is smallest.
+    {
+        let x = 50.0;
+        assert!(toolpost_r(x) > jaw_step.2 * 1.001);
+        let fixture: Vec<Vec<Zr>> = p.workpiece.chuck.clone();
+        // nose centre in work coordinates at programmed X: r = x + rε
+        let r_ref = x + to_ref.r;
+        let mut z_contact = f64::NEG_INFINITY; // nose-centre z of first contact
+        let mut k = 0;
+        while k <= 200_000 {
+            let r = f64::from(k) * 0.001; // work radius, 0…200 mm in 1 µm steps
+            k += 1;
+            let tool_lo = t1_parts
+                .iter()
+                .filter_map(|q| z_span_at(q, r - r_ref))
+                .map(|s| s.0)
+                .fold(f64::INFINITY, f64::min);
+            let fix_hi = fixture
+                .iter()
+                .filter_map(|q| z_span_at(q, r))
+                .map(|s| s.1)
+                .fold(f64::NEG_INFINITY, f64::max);
+            if tool_lo.is_finite() && fix_hi.is_finite() {
+                z_contact = z_contact.max(fix_hi - tool_lo);
+            }
+        }
+        assert!(z_contact.is_finite());
+        let z_prog = z_contact - to_ref.z; // programmed point, work
+        let program = prog("G00 X100. Z10.\nG00 Z-70. (EXPECT)\nG00 Z10.\n");
+        out.push(C3Case {
+            name: "rapid_tool_into_jaw",
+            expect: C3Expect {
+                kind: K::Fixture,
+                a: "T1",
+                b: "chuck",
+                line: expect_line(&program),
+                x_mm: Some(x),
+                z_mm: Some(z_prog + g54.z),
+                why: format!(
+                    "T1's parts meet the plan's chuck at nose-centre z {z_contact:.3} (work)"
+                ),
+            },
+            program,
+        });
+    }
+
+    // 4. and 5. A rapid, and a feed with the spindle stopped, plunge into the bar
+    //    (radius `stock_radius`) at work z −10: the first contact is where T1's parts'
+    //    lowest point over the bar reaches the bar's radius.
+    let r_contact = {
+        let bar = p.workpiece.stock_radius;
+        let z_ref = -10.0 + to_ref.z;
+        let mut lo = f64::INFINITY;
+        let mut k = -20_000;
+        while k <= 20_000 {
+            let dz = f64::from(k) * 0.001;
+            k += 1;
+            let z = z_ref + dz; // work z of this slice of the tool
+            if z > p.workpiece.stock_front || z < p.workpiece.chuck_face {
+                continue;
+            }
+            for q in &t1_parts {
+                if let Some((r0, _)) = r_span_at(q, dz) {
+                    lo = lo.min(r0);
+                }
+            }
+        }
+        // nose centre radius at contact, then the programmed point
+        bar - lo - to_ref.r
+    };
+    for (name, kind, body) in [
+        (
+            "rapid_into_bar",
+            K::RapidIntoMaterial,
+            "G00 X30. Z-10.\nG00 X10. (EXPECT)\nG00 X30.\n",
+        ),
+        (
+            "feed_with_spindle_stopped",
+            K::CutSpindleStopped,
+            "G00 X30. Z-10.\nM05\nG01 X10. F100. (EXPECT)\nG00 X30.\n",
+        ),
+    ] {
+        let program = prog(body);
+        out.push(C3Case {
+            name,
+            expect: C3Expect {
+                kind,
+                a: "T1",
+                b: "workpiece",
+                line: expect_line(&program),
+                x_mm: Some(r_contact + g54.r),
+                z_mm: Some(-10.0 + g54.z),
+                why: format!("T1's lowest point reaches the bar (r {:.3}) at programmed radius {r_contact:.4}", p.workpiece.stock_radius),
+            },
+            program,
+        });
+    }
+    out
+}
+
+/// Checks the run of `case` (its LinuxCNC trace `csv`): the expected finding is there, at
+/// its line and within [`C3_TOL_MM`] of its closed-form contact, and it is the first
+/// critical finding of the run.
+fn c3_gate(case: &C3Case, scene: &intuicam_nc::MachineScene, csv: &str) -> intuicam_nc::RunCheck {
+    let (p, machine) = c2_part();
+    let prog = post(&p, &machine, PostDialect::LinuxCnc, &PostOptions::default());
+    let tools = tool_entries(&prog);
+    let trace = intuicam_nc::MachineTrace::parse(csv).unwrap();
+    assert_eq!(
+        trace.dropped_samples(),
+        0,
+        "{}: missed servo periods",
+        case.name
+    );
+    let nc = read(&case.program, Dialect::LinuxCnc).unwrap();
+    let first_line = i32::try_from(nc.motions.first().unwrap().line).unwrap();
+    let run = intuicam_nc::check_run(
+        Some(scene),
+        &intuicam_nc::MachineKinematics::MODULATHE_V2_SIM,
+        &p,
+        &trace,
+        &tools,
+        twin_g54(&p),
+        first_line,
+        &machine.travel.unwrap(),
+        &intuicam_nc::RunCheckOptions::default(),
+    );
+    eprintln!("{}:", case.name);
+    for f in &run.findings {
+        eprintln!("  {:?} {}", f.severity, f.to_finding().message);
+    }
+    let e = &case.expect;
+    let first = run
+        .critical()
+        .next()
+        .unwrap_or_else(|| panic!("{}: no critical finding, expected {e:?}", case.name));
+    assert_eq!(
+        first.kind, e.kind,
+        "{}: first critical finding {first:?}, expected {e:?}",
+        case.name
+    );
+    assert!(
+        first.a.contains(e.a) && first.b.contains(e.b),
+        "{}: {} / {}, expected {} / {}",
+        case.name,
+        first.a,
+        first.b,
+        e.a,
+        e.b
+    );
+    assert_eq!(first.line, e.line, "{}: line", case.name);
+    for (what, got, want) in [("X", first.x_mm, e.x_mm), ("Z", first.z_mm, e.z_mm)] {
+        if let Some(want) = want {
+            assert!(
+                (got - want).abs() <= C3_TOL_MM,
+                "{}: contact at {what} {got:.4}, closed form {want:.4} ({})",
+                case.name,
+                e.why
+            );
+            eprintln!(
+                "  contact {what} {got:.4}, closed form {want:.4}: {:+.4} mm",
+                got - want
+            );
+        }
+    }
+    run
+}
+
+/// The C3 corpus run live on LinuxCNC, the traces kept with `INTUICAM_KEEP_C3_TRACES=dir`
+/// (`<name>.csv`, `<name>.ngc`) for the recorded replay below.
+#[test]
+fn sabotage_runs_are_refused_at_the_right_line_live() {
+    let Some((lcnc, sim)) = live_env() else {
+        eprintln!("skipped live virtual sim test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
+        return;
+    };
+    let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ini_path = sim_ini_path(&sim, "modulathe-v2");
+    let (p, machine) = c2_part();
+    let prog = post(&p, &machine, PostDialect::LinuxCnc, &PostOptions::default());
+    let scene = modulathe_scene(&sim);
+    let keep = std::env::var("INTUICAM_KEEP_C3_TRACES")
+        .ok()
+        .map(PathBuf::from);
+    let mut cases = c3_corpus(&p, &tool_entries(&prog));
+    cases.push(c3_clean_case(&p, &prog.text));
+    for case in &cases {
+        let trace_path = std::env::temp_dir().join(format!(
+            "intuicam-c3-{}-{}.csv",
+            case.name,
+            std::process::id()
+        ));
+        let res = run_virtual_sim_with_args(
+            &lcnc,
+            &ini_path,
+            &case.program,
+            Some(&prog.linuxcnc_tool_table()),
+            twin_g54(&p),
+            100.0,
+            &["--trace", &trace_path.to_string_lossy()],
+        );
+        assert!(res.ok && res.errors.is_empty(), "{}: {res:?}", case.name);
+        let csv = std::fs::read_to_string(&trace_path).expect("trace CSV");
+        let _ = std::fs::remove_file(&trace_path);
+        if let Some(dir) = &keep {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join(format!("{}.csv", case.name)), &csv).unwrap();
+            std::fs::write(dir.join(format!("{}.ngc", case.name)), &case.program).unwrap();
+        }
+        c3_gate(case, &scene, &csv);
+    }
+}
+
+/// The same corpus on the recorded runs (`tests/reference/closed_loop/`, recorded with
+/// `INTUICAM_KEEP_C3_TRACES` from the live test above; see `tests/reference/SOURCE.md`),
+/// replayed on every push. Needs the machine meshes of the sim repo
+/// (`LINUXCNC_LATHE_SIM_DIR`), not LinuxCNC. `INTUICAM_C3_DUMP=dir` writes each run's
+/// findings and poses for the renders.
+#[test]
+fn recorded_sabotage_runs_are_refused_at_the_right_line() {
+    let Some(sim) = std::env::var_os("LINUXCNC_LATHE_SIM_DIR").map(PathBuf::from) else {
+        eprintln!("skipped C3 recorded corpus: set LINUXCNC_LATHE_SIM_DIR for the machine meshes");
+        return;
+    };
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/closed_loop");
+    let (p, machine) = c2_part();
+    let prog = post(&p, &machine, PostDialect::LinuxCnc, &PostOptions::default());
+    let scene = modulathe_scene(&sim);
+    let mut cases = c3_corpus(&p, &tool_entries(&prog));
+    cases.push(c3_clean_case(&p, &prog.text));
+    let dump = std::env::var("INTUICAM_C3_DUMP").ok().map(PathBuf::from);
+    for case in &cases {
+        let recorded = std::fs::read_to_string(dir.join(format!("{}.ngc", case.name))).unwrap();
+        assert_eq!(
+            recorded, case.program,
+            "{}: the recorded program differs from the corpus: record again",
+            case.name
+        );
+        let csv = gunzip(&dir.join(format!("{}.csv.gz", case.name)));
+        let run = c3_gate(case, &scene, &csv);
+        if case.name == "chamfered_shaft_twin_setup" {
+            // the clean program (its readback finds no collision): nothing but the known
+            // toolpost contact of issue #234 (differential against the 2D plan check)
+            let readback = intuicam_nc::check(
+                &p,
+                &case.program,
+                Dialect::LinuxCnc,
+                &machine,
+                &tool_entries(&prog),
+                0.0,
+            );
+            assert!(readback
+                .findings
+                .iter()
+                .all(|f| f.severity != intuicam_cam::Severity::Critical));
+            let other: Vec<_> = run
+                .critical()
+                .filter(|f| {
+                    !(f.a == "cross_slide_x/Toolpost60" && f.b.starts_with("spindle/chuck_jaw"))
+                })
+                .collect();
+            assert!(other.is_empty(), "clean run: {other:#?}");
+        }
+        if let Some(out) = &dump {
+            c3_dump(out, case, &scene, &csv, &run);
+        }
+    }
+}
+
+/// Poses every 10 ms of machine time (all of a short run, ±2 s about the first critical
+/// finding of a long one), with the smallest distance of the toolpost to the chuck and the
+/// tailstock, for the renders and the video.
+fn c3_dump(
+    out: &Path,
+    case: &C3Case,
+    scene: &intuicam_nc::MachineScene,
+    csv: &str,
+    run: &intuicam_nc::RunCheck,
+) {
+    let trace = intuicam_nc::MachineTrace::parse(csv).unwrap();
+    let kin = intuicam_nc::MachineKinematics::MODULATHE_V2_SIM;
+    let t_hit = run.critical().next().map_or(0.0, |f| f.t_s);
+    let t_end = trace.samples.last().map_or(0.0, |s| s.t_s);
+    let (t0, t1) = if t_end > 8.0 {
+        (t_hit - 2.0, t_hit + 2.0)
+    } else {
+        (0.0, t_end)
+    };
+    let watch: Vec<(usize, usize)> = {
+        let movers: Vec<usize> = [
+            "cross_slide_x/Toolpost60",
+            "cross_slide_x/TopPlateGuardLong1",
+            "cross_slide_x/TopPlateGuardLong2",
+        ]
+        .iter()
+        .filter_map(|n| scene.find(n))
+        .collect();
+        let setups: Vec<usize> = scene
+            .bodies
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| {
+                b.name.starts_with("spindle/chuck") || b.name.starts_with("tailstock/")
+            })
+            .map(|(i, _)| i)
+            .collect();
+        movers
+            .iter()
+            .flat_map(|&a| setups.iter().map(move |&b| (a, b)))
+            .collect()
+    };
+    let mut frames = Vec::new();
+    let mut next = t0;
+    for s in &trace.samples {
+        if s.t_s + 1e-9 < next || s.t_s > t1 {
+            continue;
+        }
+        next = s.t_s + 0.01;
+        let pose = kin.pose(s);
+        let (mut best, mut pair) = (f64::INFINITY, String::new());
+        for &(a, b) in &watch {
+            if let Some(d) = scene.distance_at(a, b, pose.x, pose.z) {
+                if d.distance < best {
+                    best = d.distance;
+                    pair = format!("{} / {}", scene.bodies[a].name, scene.bodies[b].name);
+                }
+            }
+        }
+        frames.push(serde_json::json!({
+            "t": s.t_s, "x": s.x_mm, "z": s.z_mm, "revs": s.spindle_revs, "line": s.line,
+            "twin_x": pose.x, "twin_z": pose.z, "d": best, "pair": pair,
+        }));
+    }
+    std::fs::create_dir_all(out).unwrap();
+    let json = serde_json::json!({
+        "name": case.name,
+        "program": case.program,
+        "jaw_face_z": kin.jaw_face_z_mm,
+        "findings": run.findings,
+        "frames": frames,
+    });
+    std::fs::write(out.join(format!("{}.json", case.name)), json.to_string()).unwrap();
+}
+
+/// The C2 shaft's own program on the twin's setup. **Known failure, issue #234:** the
+/// toolpost runs into the jaws while turning the shaft's last millimetres, because the
+/// twin's tool-tip reference stands at the toolpost's centre in `Z` (30 mm from its chuck
+/// side) and the ModuLathe profile models no toolpost for the plan. Same closed form as
+/// case 1 at the program's X.
+fn c3_clean_case(p: &Plan, program: &str) -> C3Case {
+    let nc = read(program, Dialect::LinuxCnc).unwrap();
+    // the first feed towards the chuck past the point where the toolpost meets the jaws
+    let jaw_face_z = intuicam_nc::MachineKinematics::MODULATHE_V2_SIM.jaw_face_z_mm;
+    let contact_z = jaw_face_z - 9.0 + 30.0 - twin_g54(p).z; // work
+    let m = nc
+        .motions
+        .iter()
+        .find(|m| m.to.z < contact_z && m.from.z > contact_z)
+        .expect("a move past the toolpost contact");
+    C3Case {
+        name: "chamfered_shaft_twin_setup",
+        program: program.to_string(),
+        expect: C3Expect {
+            kind: intuicam_nc::RunFindingKind::MachineContact,
+            a: "cross_slide_x/Toolpost60",
+            b: "spindle/chuck_jaw",
+            line: i32::try_from(m.line).unwrap(),
+            x_mm: Some(m.to.r),
+            z_mm: Some(jaw_face_z - 9.0 + 30.0),
+            why: "known failure: toolpost front face (tip − 30 mm) on the middle jaw step".into(),
+        },
+    }
+}
+
+// Reference: Open CASCADE 8.0.1.1 `BRepExtrema_DistShapeShape` on the ModuLathe B-rep parts
+// (`tests/reference/closed_loop/occt_distances.json`, made offline by `occt_distances.py`
+// from the part STEP files), 50 poses of slide parts approaching the tailstock and the
+// headstock. The C3 check's mesh distance (the sim's STLs, BVH) agrees within the two
+// meshes' tessellation chord (the `intuicam machine-model --stl-dir` default, 0.01 mm each)
+// plus 1 µm (the plan's C3 gate).
+#[test]
+fn mesh_distances_agree_with_open_cascade() {
+    let Some(sim) = std::env::var_os("LINUXCNC_LATHE_SIM_DIR").map(PathBuf::from) else {
+        eprintln!("skipped C3 distance oracle: set LINUXCNC_LATHE_SIM_DIR for the machine meshes");
+        return;
+    };
+    use intuicam_nc::{MachineBody, MachineScene, Moves};
+    let refs: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/reference/closed_loop/occt_distances.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let rows = refs["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 50);
+    let mut names: Vec<String> = Vec::new();
+    for r in rows {
+        for k in ["a", "b"] {
+            let n = r[k].as_str().unwrap().to_string();
+            if !names.contains(&n) {
+                names.push(n);
+            }
+        }
+    }
+    let bodies: Vec<MachineBody> = names
+        .iter()
+        .map(|n| {
+            let (group, label) = n.split_once('/').unwrap();
+            let moves = match group {
+                "cross_slide_x" => Moves::CrossSlideX,
+                "carriage_z" => Moves::CarriageZ,
+                _ => Moves::Fixed,
+            };
+            let f = sim.join(format!("vismach/models/modulathe_v2/{group}/{label}.stl"));
+            MachineBody::new(
+                n.clone(),
+                moves,
+                &intuicam_geom::stl::read(&std::fs::read(&f).unwrap()).unwrap(),
+            )
+        })
+        .collect();
+    let scene = MachineScene::new(bodies, &[]);
+    let bound = 0.01 + 0.01 + 0.001;
+    let mut worst: f64 = 0.0;
+    for r in rows {
+        let (a, b) = (
+            scene.find(r["a"].as_str().unwrap()).unwrap(),
+            scene.find(r["b"].as_str().unwrap()).unwrap(),
+        );
+        let (x, z) = (r["x"].as_f64().unwrap(), r["z"].as_f64().unwrap());
+        let want = r["distance"].as_f64().unwrap();
+        let got = scene.distance_at(a, b, x, z).unwrap().distance;
+        worst = worst.max((got - want).abs());
+        assert!(
+            (got - want).abs() <= bound,
+            "{} / {} at x {x} z {z}: mesh {got:.6} mm, Open CASCADE {want:.6} mm",
+            r["a"],
+            r["b"]
+        );
+    }
+    eprintln!(
+        "mesh vs Open CASCADE over {} poses: worst {:.4} µm (bound {:.0} µm)",
+        rows.len(),
+        worst * 1e3,
+        bound * 1e3
+    );
+}

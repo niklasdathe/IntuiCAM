@@ -287,3 +287,37 @@ up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_ph
   program is IntuiCAM output (MIT OR Apache-2.0).
 - **Regenerate** when the planner or post changes the program enough that the gate's
   references no longer describe it: run the live test with `INTUICAM_KEEP_C2_TRACE` set.
+
+## `closed_loop/<case>.{ngc,csv.gz}` (C3 corpus)
+
+- **What:** the closed-loop C3 corpus: five sabotage programs with a known collision
+  (`toolpost_into_jaws`, `cross_slide_into_tailstock`, `rapid_tool_into_jaw`,
+  `rapid_into_bar`, `feed_with_spindle_stopped`; the line of the collision is marked
+  `(EXPECT)`) and the C2 shaft's posted program (`chamfered_shaft_twin_setup`), each with
+  the 1 kHz trace of its run on the ModuLathe v2 with the C2 plan's tool table and the
+  twin's setup (G54 Z 8, X 0: the plan's chuck face on the twin's jaw face at machine
+  Z −40). Replayed on every push by `recorded_sabotage_runs_are_refused_at_the_right_line`
+  in `crates/intuicam-nc/tests/linuxcnc_sim.rs`, which also checks that the programs equal
+  the ones the corpus builds.
+- **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at ddd09c1 on
+  LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-12, saved by the live
+  test `sabotage_runs_are_refused_at_the_right_line_live` with
+  `INTUICAM_KEEP_C3_TRACES=<dir>` (then `gzip -9 -n`).
+- **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
+  programs are IntuiCAM test input and output (MIT OR Apache-2.0).
+- **Regenerate** when the corpus or the planner changes a program (the replay test says
+  so): run the live test with `INTUICAM_KEEP_C3_TRACES` set.
+
+## `closed_loop/occt_distances.{py,json}`
+
+- **What:** Open CASCADE's exact distance (`BRepExtrema_DistShapeShape`) between ModuLathe
+  v2 B-rep parts at 50 twin poses: slide parts (top plate and its guards, a carriage block,
+  the Z bellows, the toolpost) approaching the tailstock and the headstock. The reference
+  of `mesh_distances_agree_with_open_cascade` (C3 gate).
+- **Source:** `python3 -I occt_distances.py <parts> ../machines/modulathe_v2/full_assembly_occt.json
+  occt_distances.json`, OCP (cadquery-ocp) 8.0.1.1, 2026-12-12. `<parts>` are the part STEP
+  files `full_assembly_occt.py` writes from the upstream FreeCAD files (not in the
+  repository).
+- **Licence:** the script and the numbers are MIT OR Apache-2.0; the geometry measured is
+  ModuLathe by Maxim Kachurovskiy, MIT (`machines/modulathe_v2/LICENSE`).
+
