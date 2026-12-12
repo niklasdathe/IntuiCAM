@@ -248,7 +248,12 @@ pub struct MachineDynamics {
     /// Optional coordinated trajectory acceleration cap (`mm/s²`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub traj_max_accel_mm_s2: Option<f64>,
-    /// Optional spindle ramp rate (`rpm/s`).
+    /// Optional spindle ramp rate (`rpm/s`): the spindle changes speed linearly at this
+    /// rate both ways. Used by cycle-time estimation for at-speed waits and for the `G95`
+    /// feed under `G96` while the spindle lags its command (issue #200). Take it from the
+    /// drive datasheet (acceleration time to rated speed) where there is one; LinuxCNC has
+    /// no INI key for it (the linuxcnc-lathe-sim machines set `[SPINDLE_SIM]
+    /// RAMP_RPM_PER_S`, an assumed, **unverified** value).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spindle_accel_rpm_s: Option<f64>,
 }

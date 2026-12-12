@@ -27,11 +27,14 @@ pub enum Unmakeable {
     /// A groove narrower than every grooving and parting blade of the library (the
     /// narrowest is 3 mm wide): no tool can cut it.
     NarrowGroove,
-    /// A wall thinner than 1 mm between a through bore and the outside: it deflects
-    /// under the cut and under the chuck (shop rule, **unverified**, no standard).
+    /// A wall of 0.3 to 0.7 mm between a through bore and the outside: the finishing cut
+    /// bends it past the strength of the bench's C45. The wall guard
+    /// (`intuicam_tooling::wall`, plate-on-shell model, **unverified**, no standard gives a
+    /// minimum wall) asks about 0.86 mm for the default finishing cut on Ø24 to Ø50.
     ThinWall,
-    /// Length over diameter above 10: bends away from the tool (the analysis states the
-    /// 3:1 limit of a part held in the chuck only, **unverified**, handbook rule).
+    /// Length over diameter above 10: bends away from the tool more than the tolerance
+    /// (the planner's slenderness guard, issue #210: Euler–Bernoulli deflection under the
+    /// finishing force, beyond the 3:1 of US Army TC 9-524 page 7-30).
     Slender,
 }
 
@@ -92,7 +95,7 @@ pub fn generate(seed: u64, opts: &GeneratorOptions) -> GeneratedPart {
         }
         Unmakeable::ThinWall => {
             let d = snap(rng.range(24.0, 50.0), 1.0);
-            let wall = snap(rng.range(0.3, 0.9), 0.1);
+            let wall = snap(rng.range(0.3, 0.7), 0.1);
             (
                 d / 2.0,
                 snap(rng.range(30.0, 70.0), 1.0),
@@ -184,7 +187,7 @@ mod tests {
                         assert!(g.z_front - g.z_back < 3.0);
                     }
                     Unmakeable::ThinWall => {
-                        assert!(p.max_diameter / 2.0 - p.inner[0].r < 1.0);
+                        assert!(p.max_diameter / 2.0 - p.inner[0].r < 0.75);
                     }
                     Unmakeable::Slender => assert!(p.length / p.max_diameter > 10.0),
                 }
