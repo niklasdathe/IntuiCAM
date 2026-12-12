@@ -684,54 +684,88 @@ fn build(
 /// the shank runs towards `−y`, so that seen from above (`+z`), tip up, `+x` is on the
 /// right as on the real tool. Negates the `y` of every point a command places.
 /// The tilt of a parting insert that leans front up in its blade, from what a caliper
-/// takes: `ins_l`·tan t + `s`·cos t = `h1` − `ins_low` (the drop from the tip's top to
-/// the insert's lowest point, its back bottom edge). Solved by fixed-point iteration
-/// on t = atan((c − s·cos t)/`ins_l`), which contracts fast for a long, thin insert.
-fn tilt_expression() -> String {
-    let mut t = "atan((h1 - ins_low - s) / ins_l)".to_string();
+/// takes: `ins_l`·tan t + `s`·cos t = `h1` − `ins_low` + `up` (the drop from the tip's
+/// top to the insert's lowest point, its back bottom edge, with the body's top `up`
+/// above the line through the tip when the cutting land is stepped down). Solved by
+/// fixed-point iteration on t = atan((c − s·cos t)/`ins_l`), which contracts fast for a
+/// long, thin insert.
+fn tilt_expression(up: &str) -> String {
+    let c = format!("(h1 - ins_low + {up})");
+    let mut t = format!("atan(({c} - s) / ins_l)");
     for _ in 0..4 {
-        t = format!("atan((h1 - ins_low - s * cos({t})) / ins_l)");
+        t = format!("atan(({c} - s * cos({t})) / ins_l)");
     }
     t
 }
 
+/// The chip step's height when `ins_step_at` is measured (0.3 mm, unverified, unless
+/// `ins_step_h` is), else none.
+fn insert_step(ov: &BTreeMap<String, f64>) -> &'static str {
+    if !ov.contains_key("ins_step_at") {
+        "0 mm"
+    } else if ov.contains_key("ins_step_h") {
+        "ins_step_h"
+    } else {
+        "0.3 mm"
+    }
+}
+
 /// A parting insert that leans front up by `ins_tilt`, seen from the side: its front
 /// face square to the blade (vertical), top and underside at the tilt, back face square
-/// to them; tip on top at the origin. Its pocket clears the blade above its underside.
+/// to them; tip on top at the origin. A cutting land `ins_step_at` long may sit a step
+/// lower than the rest of the top. Its pocket clears the blade above its underside.
 fn tilted_blade(
     p: &mut Vec<ModelParam>,
     cmds: &mut Vec<Value>,
     ov: &BTreeMap<String, f64>,
     mirror: bool,
 ) {
-    p.push(ModelParam {
-        name: "ins_low".into(),
-        value: ov["ins_low"],
-        unit: "mm",
-        comment: "Height of the parting insert's lowest point, its back bottom edge, above the shank's underside.".into(),
-        measured: true,
-    });
+    let mut add = |name: &str, comment: &str| {
+        p.push(ModelParam {
+            name: name.into(),
+            value: ov[name],
+            unit: "mm",
+            comment: comment.into(),
+            measured: true,
+        });
+    };
+    add("ins_low", "Height of the parting insert's lowest point, its back bottom edge, above the shank's underside.");
+    if ov.contains_key("ins_step_at") {
+        add(
+            "ins_step_at",
+            "From the tip back to the small step up on the parting insert's top.",
+        );
+        if ov.contains_key("ins_step_h") {
+            add(
+                "ins_step_h",
+                "Height of the step up on the parting insert's top.",
+            );
+        }
+    }
+    let up = insert_step(ov);
     // derived, not measured: follows the measured heights
-    cmds.push(json!({"command":"parameters.add","params":{"name":"ins_tilt","expression":tilt_expression(),"comment":"Tilt of the parting insert, front up, from h1, ins_low, s and ins_l (derived, not measured)."}}));
-    // side view on YZ in the final frame: sketch x = world y = -(depth behind the tip)
+    cmds.push(json!({"command":"parameters.add","params":{"name":"ins_tilt","expression":tilt_expression(up),"comment":"Tilt of the parting insert, front up, from h1, ins_low, s and ins_l (derived, not measured)."}}));
+    // side view on YZ in the final frame: sketch x = world y = -(depth behind the tip);
+    // the body drawn with its top `up` above the tip's line, the land cut down after
+    let z = |e: &str| format!("{e} + {up}");
     let pts = json!([
-        ["0", "0"],
-        ["-ins_l", "-ins_l * tan(ins_tilt)"],
+        ["0", z("0 mm")],
+        ["-ins_l", z("-ins_l * tan(ins_tilt)")],
         [
             "-(ins_l - s * sin(ins_tilt))",
-            "-(ins_l * tan(ins_tilt) + s * cos(ins_tilt))"
+            z("-(ins_l * tan(ins_tilt) + s * cos(ins_tilt))")
         ],
-        ["0", "-s / cos(ins_tilt)"]
+        ["0", z("-s / cos(ins_tilt)")]
     ]);
     let pocket = json!([
-        ["1 mm", "-s / cos(ins_tilt) + 1 mm * tan(ins_tilt)"],
+        ["1 mm", z("-s / cos(ins_tilt) + 1 mm * tan(ins_tilt)")],
         [
             "-(ins_l - s * sin(ins_tilt))",
-            "-(ins_l * tan(ins_tilt) + s * cos(ins_tilt))"
+            z("-(ins_l * tan(ins_tilt) + s * cos(ins_tilt))")
         ],
-        ["-ins_l", "-ins_l * tan(ins_tilt)"],
-        ["-ins_l", "10 mm"],
-        ["1 mm", "10 mm"]
+        ["-ins_l", z("-ins_l * tan(ins_tilt)")],
+        ["-ins_l", "10 mm".to_string()],
+        ["1 mm", "10 mm".to_string()]
     ]);
     let off = if mirror { "-w / 2" } else { "w / 2" };
     for (name, pts) in [("Insert pocket side", pocket), ("Insert side", pts)] {
@@ -741,44 +775,18 @@ fn tilted_blade(
     }
     cmds.push(json!({"command":"solid.extrude","params":{"sketch":"Insert pocket side","distance":"w","direction":"symmetric","operation":"cut","targets":["Holder"],"name":"Insert pocket"}}));
     cmds.push(json!({"command":"solid.extrude","params":{"sketch":"Insert side","distance":"w","direction":"symmetric","name":"Insert","body_name":"Insert"}}));
-    // the chip step: behind its cutting land the insert's top drops by `ins_step_h`
-    if let Some(&at) = ov.get("ins_step_at") {
-        p.push(ModelParam {
-            name: "ins_step_at".into(),
-            value: at,
-            unit: "mm",
-            comment: "From the tip back to the small step on the parting insert's top.".into(),
-            measured: true,
-        });
-        let h = if let Some(&h) = ov.get("ins_step_h") {
-            p.push(ModelParam {
-                name: "ins_step_h".into(),
-                value: h,
-                unit: "mm",
-                comment: "Height of the step on the parting insert's top.".into(),
-                measured: true,
-            });
-            "ins_step_h"
-        } else {
-            // unverified, from the photo
-            "0.3 mm"
-        };
-        let step = json!([
-            [
-                "-ins_step_at",
-                format!("-ins_step_at * tan(ins_tilt) - {h}")
-            ],
-            [
-                "-(ins_l + 1 mm)",
-                format!("-(ins_l + 1 mm) * tan(ins_tilt) - {h}")
-            ],
-            ["-(ins_l + 1 mm)", "5 mm"],
-            ["-ins_step_at", "5 mm"]
+    if ov.contains_key("ins_step_at") {
+        // the cutting land, ahead of the step, lies on the line through the tip
+        let land = json!([
+            ["1 mm", "1 mm * tan(ins_tilt)"],
+            ["-ins_step_at", "-ins_step_at * tan(ins_tilt)"],
+            ["-ins_step_at", "5 mm"],
+            ["1 mm", "5 mm"]
         ]);
-        cmds.push(json!({"command":"sketch.create","params":{"plane":"YZ","name":"Insert step","offset":off,"_final_frame":true}}));
-        cmds.push(json!({"command":"sketch.line","params":{"points":step,"closed":true,"_final_frame":true}}));
+        cmds.push(json!({"command":"sketch.create","params":{"plane":"YZ","name":"Insert land","offset":off,"_final_frame":true}}));
+        cmds.push(json!({"command":"sketch.line","params":{"points":land,"closed":true,"_final_frame":true}}));
         cmds.push(json!({"command":"sketch.finish","params":{}}));
-        cmds.push(json!({"command":"solid.extrude","params":{"sketch":"Insert step","distance":"w + 1 mm","direction":"symmetric","operation":"cut","targets":["Insert"],"name":"Insert chip step"}}));
+        cmds.push(json!({"command":"solid.extrude","params":{"sketch":"Insert land","distance":"w + 1 mm","direction":"symmetric","operation":"cut","targets":["Insert"],"name":"Insert cutting land"}}));
     }
 }
 
@@ -839,7 +847,8 @@ fn flip_y(c: &mut Value) {
 /// - `ins_low` (parting blades): the insert leans front up; this is the height of its
 ///   lowest point (back bottom edge) above the shank's underside, and the tilt follows
 ///   from it with `h1`, `s` and `ins_l`; `ins_step_at` (with `ins_step_h`, default
-///   0.3 mm, unverified): the step down on the insert's top behind its cutting land.
+///   0.3 mm, unverified): the cutting land at the tip lies this step below the rest of
+///   the insert's top, and ends `ins_step_at` behind the tip.
 pub const OPTIONAL_PARAMS: [&str; 27] = [
     "right_shoulder_c",
     "left_shoulder_c",
@@ -1135,26 +1144,20 @@ fn clamp(
     if ov.contains_key("ins_low") {
         // a tilted insert: the clamp's nose comes down onto the insert's top line (behind
         // its chip step, if any), and stays above it
-        let step = if !ov.contains_key("ins_step_at") {
-            "0 mm"
-        } else if ov.contains_key("ins_step_h") {
-            "ins_step_h"
-        } else {
-            "0.3 mm"
-        };
+        let step = insert_step(ov);
         let fill = json!([
             [y("nose_to"), base.to_string()],
             [y("ins_l"), base.to_string()],
-            [y("ins_l"), format!("-ins_l * tan(ins_tilt) - {step}")],
-            [y("nose_to"), format!("-nose_to * tan(ins_tilt) - {step}")]
+            [y("ins_l"), format!("-ins_l * tan(ins_tilt) + {step}")],
+            [y("nose_to"), format!("-nose_to * tan(ins_tilt) + {step}")]
         ]);
         cmds.push(json!({"command":"sketch.create","params":{"plane":"YZ","name":"Clamp nose seat","offset":"left_front + clamp_in + clamp_nose_w / 2","_final_frame":true}}));
         cmds.push(json!({"command":"sketch.line","params":{"points":fill,"closed":true,"_final_frame":true}}));
         cmds.push(json!({"command":"sketch.finish","params":{}}));
         cmds.push(json!({"command":"solid.extrude","params":{"sketch":"Clamp nose seat","distance":"clamp_nose_w","direction":"symmetric","operation":"join","targets":["Clamp"],"name":"Clamp nose seat"}}));
         let below = json!([
-            ["1 mm", format!("1 mm * tan(ins_tilt) - {step}")],
-            ["-ins_l", format!("-ins_l * tan(ins_tilt) - {step}")],
+            ["1 mm", format!("1 mm * tan(ins_tilt) + {step}")],
+            ["-ins_l", format!("-ins_l * tan(ins_tilt) + {step}")],
             ["-ins_l", "-20 mm".to_string()],
             ["1 mm", "-20 mm".to_string()]
         ]);
