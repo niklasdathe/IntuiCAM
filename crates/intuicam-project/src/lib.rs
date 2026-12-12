@@ -231,6 +231,7 @@ pub fn post_setup(
                     program_number: settings.post.program_number + 1,
                     program_name: format!("{}_OP2", settings.post.program_name),
                     work_offset: Some(op2.work_offset),
+                    blank: Some(setup2_blank(multi)),
                     ..settings.post.clone()
                 },
             )
@@ -245,6 +246,24 @@ pub fn post_setup(
         notes,
         settings.release_unverified,
     ))
+}
+
+/// What setup 2 starts from, as its program header and the app name it: the part of
+/// setup 1 turned end for end, gripped as the datum transfer says (issue #273).
+#[must_use]
+pub fn setup2_blank(multi: &MultiSetupPlan) -> String {
+    match &multi.datum_transfer {
+        Some(dt) => format!(
+            "Blank: setup 1 part flipped, gripped D{:.2} x {:.1} in {}",
+            dt.radial_datum_diameter_mm,
+            dt.op2_grip_length_mm,
+            match dt.jaw_type {
+                intuicam_tooling::workholding::JawType::SoftBored { .. } => "bored soft jaws",
+                _ => "the jaws",
+            }
+        ),
+        None => "Blank: setup 1 part flipped".to_string(),
+    }
 }
 
 /// Reads `program` back with the independent reader and simulates what it read

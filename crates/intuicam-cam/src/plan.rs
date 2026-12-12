@@ -227,6 +227,11 @@ pub struct Plan {
     /// left whole, so the edges of its mouth do not exist on the part made (issue #213).
     #[serde(default)]
     pub bore_unmade: bool,
+    /// Boxes `[z0, z1, r0, r1]` of external grooves left uncut because no blade in the
+    /// library reaches their floor from the higher rim before its holder head widens
+    /// (issue #207); each has an Incomplete finding.
+    #[serde(default)]
+    pub uncut_grooves: Vec<[f64; 4]>,
 }
 
 /// A parting-off cut that stops short of the centre (or the bore wall) because the
@@ -1925,6 +1930,7 @@ fn plan_setup_with_relief(
     // grooves are planned mirrored, like boring, and mirrored back when pushed
     type GrooveJob<'t> = (&'t Tool, Toolpath, Vec<Zr>, f64, CuttingData, Vec<String>);
     let mut grooving: Vec<GrooveJob<'_>> = Vec::new();
+    let mut uncut_grooves: Vec<[f64; 4]> = Vec::new();
     for f in req
         .features
         .iter()
@@ -1935,22 +1941,50 @@ fn plan_setup_with_relief(
         // a blade as wide as the groove within the width tolerance makes it in one
         // plunge; it is planned at the measured width so it fits between the walls
         let tol = req.quality.tolerance_at(width);
+        // Outside, the blade comes down past the higher rim: an undercut under a
+        // shoulder (#207) is as deep, for the blade, as from the shoulder's top to the
+        // floor, and a holder head wider than the slot must stay above that top. The
+        // groove's own depth is taken from its lower rim (`features::groove_at`).
+        let reach_needed = if inside {
+            f.depth
+        } else {
+            f.depth + (f.d_front - f.d_back).abs() / 2.0
+        };
+        let wide_enough = |(_, w, _, _, internal): &&(&Tool, f64, f64, f64, bool)| {
+            *internal == inside && *w <= width + tol
+        };
         let Some(&(tool, w, rc, _, _)) = blades
             .iter()
-            .filter(|(_, w, _, depth, internal)| {
-                *internal == inside && *w <= width + tol && *depth >= f.depth
-            })
+            .filter(wide_enough)
+            .filter(|(_, _, _, depth, _)| *depth >= reach_needed - 1e-9)
             // the widest blade; of equal ones a grooving blade before a parting blade
             .max_by(|a, b| {
                 let grooving = |t: &Tool| matches!(t.kind, ToolKind::Grooving { .. });
                 a.1.total_cmp(&b.1).then(grooving(a.0).cmp(&grooving(b.0)))
             })
         else {
-            warnings.push(Finding::incomplete(format!(
-                "no {}grooving blade fits the {width:.2} mm groove at z {:.2}",
-                if inside { "internal " } else { "" },
-                f.z_front
-            )));
+            let longest = blades
+                .iter()
+                .filter(wide_enough)
+                .map(|b| b.3)
+                .fold(None, |m: Option<f64>, d| Some(m.map_or(d, |m| m.max(d))));
+            match longest {
+                Some(reach) if !inside => {
+                    let floor = f.d_front.min(f.d_back) / 2.0 - f.depth;
+                    uncut_grooves.push([f.z_back, f.z_front, floor, f.d_front.max(f.d_back) / 2.0]);
+                    warnings.push(Finding::incomplete(format!(
+                        "the {width:.2} mm groove at z {:.2} is left uncut: its floor lies \
+                         {reach_needed:.2} mm below the higher rim, and the longest blade \
+                         that fits reaches {reach:.2} mm before its holder widens",
+                        f.z_front
+                    )));
+                }
+                _ => warnings.push(Finding::incomplete(format!(
+                    "no {}grooving blade fits the {width:.2} mm groove at z {:.2}",
+                    if inside { "internal " } else { "" },
+                    f.z_front
+                ))),
+            }
             continue;
         };
         // where the blade starts: outside it comes down from above, so above the larger
@@ -2156,7 +2190,20 @@ fn plan_setup_with_relief(
             ]
         };
         let zone = crate::config::rect(zone_box[0], zone_box[1], zone_box[2], zone_box[3]);
-        let keep = wp.part().difference(&MultiPolygon(vec![zone.clone()]));
+        // an undercut left uncut (#207) still stands as bar: the run-out must stop short
+        // of it, as of a shoulder
+        let keep = crate::config::union_all(
+            wp.part()
+                .0
+                .into_iter()
+                .chain(
+                    uncut_grooves
+                        .iter()
+                        .map(|g| crate::config::rect(g[0], g[1], g[2], g[3])),
+                )
+                .collect(),
+        )
+        .difference(&MultiPolygon(vec![zone.clone()]));
         let z_start = p.front + threading::RUN_IN_PITCHES * th.pitch;
         let path_of = |c: &ThreadCycle| {
             // out of a bore along its axis before the retract away from the part
@@ -2246,7 +2293,17 @@ fn plan_setup_with_relief(
             )
         };
         if let Some(n) = note {
-            warnings.push(Finding::quality(format!("{th}: {n}")));
+            // short of an undercut left uncut, the thread is not made to its drawn length
+            let behind_uncut = uncut_grooves
+                .iter()
+                .any(|g| g[1] >= p.back - 1e-3 && g[0] <= p.back + 1e-3);
+            warnings.push(if behind_uncut {
+                Finding::incomplete(format!(
+                    "{th}: {n}, short of its undercut, which is left uncut"
+                ))
+            } else {
+                Finding::quality(format!("{th}: {n}"))
+            });
             reason.push_str("; ");
             reason.push_str(&n);
         }
@@ -2657,6 +2714,13 @@ fn plan_setup_with_relief(
         &operations,
         2.0 * grip_radius,
     ));
+    warnings.extend(wall_findings(
+        req.profile,
+        req.material,
+        &wp,
+        &wh_spec,
+        &operations,
+    ));
     warnings.extend(slenderness_findings(
         &wp,
         req.material,
@@ -2685,6 +2749,7 @@ fn plan_setup_with_relief(
             partial_parting,
             bore_unmade,
             threads_without_tool,
+            uncut_grooves,
         },
         wants_relief,
     ))
@@ -2771,6 +2836,200 @@ pub fn workholding_findings(
             "workholding: jaw grip length {:.1} mm is below recommended {:.1} mm for Ø{:.1} stock",
             wp.grip_length, eval.min_recommended_grip_length_mm, grip_diameter_mm
         )));
+    }
+    out
+}
+
+/// Steepest slope `|dr/dz|` of a wall surface the wall guard measures across (about
+/// 27°): steeper segments are faces, chamfers and edge breaks, where the radial distance
+/// is no wall thickness.
+const WALL_SLOPE: f64 = 0.5;
+
+/// The radius (mm) of `poly` at `z` and the slope of the segment that gives it: the
+/// largest radius over its segments that span `z`, radial faces left out. `None` where
+/// no segment spans `z`.
+fn radius_at(poly: &[Zr], z: f64) -> Option<(f64, f64)> {
+    poly.windows(2)
+        .filter_map(|s| {
+            let (a, b) = (s[0], s[1]);
+            let (lo, hi) = (a.z.min(b.z), a.z.max(b.z));
+            if hi - lo < 1e-9 || z < lo - 1e-12 || z > hi + 1e-12 {
+                return None;
+            }
+            let slope = (b.r - a.r) / (b.z - a.z);
+            Some((a.r + slope * (z - a.z), slope.abs()))
+        })
+        .reduce(|x, y| if y.0 > x.0 { y } else { x })
+}
+
+/// The thinnest radial wall between the outer profile and the bore: `(t, z, r_outer)` in
+/// mm, `None` without a bore. Taken at every vertex of both profiles (just inside each
+/// segment) and midway between, which holds the minimum of two polylines; only where
+/// both surfaces are walls, not faces or chamfers ([`WALL_SLOPE`]; a steep thin cone is
+/// not checked).
+pub(crate) fn thinnest_wall(profile: &TurnProfile) -> Option<(f64, f64, f64)> {
+    if profile.inner.len() < 2 {
+        return None;
+    }
+    let mut zs: Vec<f64> = profile
+        .outer
+        .iter()
+        .chain(profile.inner.iter())
+        .map(|p| p.z)
+        .collect();
+    zs.sort_by(f64::total_cmp);
+    zs.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    let mut samples = Vec::new();
+    for w in zs.windows(2) {
+        samples.extend([w[0] + 1e-6, 0.5 * (w[0] + w[1]), w[1] - 1e-6]);
+    }
+    samples
+        .into_iter()
+        .filter_map(|z| {
+            let (ri, si) = radius_at(&profile.inner, z)?;
+            let (ro, so) = radius_at(&profile.outer, z)?;
+            (ri > 1e-6 && ro > ri && si <= WALL_SLOPE && so <= WALL_SLOPE).then_some((
+                ro - ri,
+                z,
+                ro,
+            ))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// Kienzle cutting force `F_c = kc(h)·ap·f` (N) of an operation, as
+/// [`workholding_findings`] takes it (`h ≈ f`, `κr` near 90°); 0 for plunging tools.
+fn kienzle_force(material: &Material, op: &Operation) -> f64 {
+    let ap = op.cutting.depth_of_cut.max(0.0);
+    let f = op.cutting.feed_per_rev.max(0.0);
+    if ap <= 1e-6 || f <= 1e-6 {
+        return 0.0;
+    }
+    material.specific_cutting_force((f * 0.996).max(0.02)) * ap * f
+}
+
+/// Whether the part's thinnest wall survives the finishing cut, and a tube's wall the
+/// jaws (issue #209; models and sources in [`intuicam_tooling::wall`]).
+///
+/// - The cut: every finishing operation that runs once both sides of the wall are
+///   being cut presses on the finished wall with its Kienzle force; a wall whose bending
+///   stress under it reaches the material's strength is critical (the wall yields or
+///   breaks, the part cannot be made), with the thinnest wall that cut allows.
+/// - The jaws: a tube gripped on its outside is a ring under the jaws; the least
+///   clamping force that holds the peak cut (`F = S·M_cut/(µ·r_grip)`, VDI 3106) must
+///   not yield it (critical); the chuck's full static force yielding it is a quality
+///   finding (lower the clamping pressure).
+///
+/// A material without a strength is not checked.
+#[must_use]
+pub fn wall_findings(
+    profile: &TurnProfile,
+    material: &Material,
+    wp: &Workpiece,
+    spec: &WorkholdingSpec,
+    operations: &[Operation],
+) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let Some(strength) = material.yield_strength else {
+        return out;
+    };
+    let nu = material.poisson_ratio.unwrap_or(0.3);
+    let inner_kind = |k: OperationKind| {
+        matches!(
+            k,
+            OperationKind::Drilling
+                | OperationKind::RoughBoring
+                | OperationKind::FinishBoring
+                | OperationKind::RestBoring
+        )
+    };
+    let first = |inner: bool| {
+        operations
+            .iter()
+            .position(|o| (o.internal || inner_kind(o.kind)) == inner)
+    };
+    if let Some((t, z, r_out)) = thinnest_wall(profile) {
+        let (first_inner, first_outer) = (first(true), first(false));
+        let worst = operations
+            .iter()
+            .enumerate()
+            .filter(|(i, o)| {
+                let inner = o.internal || inner_kind(o.kind);
+                let other = if inner { first_outer } else { first_inner };
+                matches!(
+                    o.kind,
+                    OperationKind::FinishTurning
+                        | OperationKind::FinishBoring
+                        | OperationKind::RestBoring
+                        | OperationKind::BackTurning
+                ) && other.is_some_and(|j| j < *i)
+            })
+            .map(|(_, o)| (kienzle_force(material, o), o))
+            .filter(|(w, _)| *w > 0.0)
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((w, op)) = worst {
+            let ap = op.cutting.depth_of_cut;
+            let sigma =
+                intuicam_tooling::wall::wall_stress_under_cut(w, r_out - 0.5 * t, t, ap, nu);
+            if sigma >= strength {
+                let t_min = intuicam_tooling::wall::min_wall_under_cut(w, r_out, ap, nu, strength);
+                out.push(Finding::critical(format!(
+                    "wall {t:.2} mm thick at z {z:.2} (Ø{:.3} outside) is too thin: the {} \
+                     cut (F_c {w:.0} N, ap {ap:.2} mm) bends it to {sigma:.0} N/mm², above \
+                     the strength of {}, {strength:.0} N/mm²; this cut needs a wall of at \
+                     least {t_min:.2} mm (plate on shell model, unverified)",
+                    2.0 * r_out,
+                    op.kind.label().to_lowercase(),
+                    material.id.to_uppercase()
+                )));
+            }
+        }
+    }
+    // a tube held on its outside
+    let t_tube = wp.stock_radius - wp.stock_inner_radius;
+    if wp.stock_inner_radius > 1e-6 && t_tube > 1e-6 && wp.grip_length > 1e-6 {
+        let peak = operations
+            .iter()
+            .map(|o| kienzle_force(material, o))
+            .fold(0.0_f64, f64::max);
+        let mu = spec
+            .friction_coeff
+            .unwrap_or_else(|| spec.jaw_type.default_friction_coeff())
+            .max(1e-6);
+        let r_grip = wp.stock_radius;
+        // the cut at the stock's diameter, as workholding_findings takes it
+        let f_req = spec.min_safety_factor * peak * wp.stock_radius / (mu * r_grip);
+        let r_mean = wp.stock_radius - 0.5 * t_tube;
+        let stress = |f: f64| {
+            intuicam_tooling::wall::tube_clamping_stress(
+                spec.jaw_count,
+                f,
+                r_mean,
+                t_tube,
+                wp.grip_length,
+            )
+        };
+        let (s_req, s_full) = (stress(f_req), stress(spec.static_clamping_force_n));
+        if f_req > 0.0 && s_req >= strength {
+            out.push(Finding::critical(format!(
+                "the {t_tube:.2} mm wall of the Ø{:.1} tube yields in the jaws: the {f_req:.0} N \
+                 needed to hold the cut (safety {:.1}, µ {mu:.2}, VDI 3106) bend it to \
+                 {s_req:.0} N/mm², above the strength of {}, {strength:.0} N/mm² (Roark \
+                 Table 9.2 case 5)",
+                2.0 * wp.stock_radius,
+                spec.min_safety_factor,
+                material.id.to_uppercase()
+            )));
+        } else if s_full >= strength {
+            out.push(Finding::quality(format!(
+                "the chuck's {:.0} N would yield the {t_tube:.2} mm wall of the Ø{:.1} tube \
+                 ({s_full:.0} N/mm² against {strength:.0} N/mm², Roark Table 9.2 case 5): clamp \
+                 with no more than about {:.0} N",
+                spec.static_clamping_force_n,
+                2.0 * wp.stock_radius,
+                spec.static_clamping_force_n * strength / s_full
+            )));
+        }
     }
     out
 }
