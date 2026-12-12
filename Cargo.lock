@@ -1930,10 +1930,13 @@ name = "intuicam-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "flate2",
+ "geo",
  "intuicam-analysis",
  "intuicam-cam",
  "intuicam-geom",
  "intuicam-io",
+ "intuicam-nc",
  "intuicam-perf",
  "intuicam-post",
  "intuicam-project",
