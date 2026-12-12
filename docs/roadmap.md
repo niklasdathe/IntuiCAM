@@ -180,8 +180,8 @@ In order; each item names its reference, as in the phase tables above.
    thread (stock − solidcore `screw_sweep` of the groove section), simulates every
    `G76`/`G33` pass exactly in 2D in the helical section `(r, ζ = z − P·θ/2π)`, and
    models only the run-in and run-out ends in 3D. Phases: **P0** kernel gate and
-   wrapper (**blocked by issue #220**: the cut leaves part of the rod's `z = 0` end
-   face, 3.25 mm³ short of the helical Pappus volume); **P1** nominal threaded solids
+   wrapper (unblocked: #220 was a misplaced section in the spike, not a kernel bug; the
+   cut matches the helical Pappus volume, `intuicam-io/tests/thread_groove.rs`); **P1** nominal threaded solids
    (ISO 68-1, DIN 13-1 root, ISO 965 deviations); **P2** threads from STEP, modelled
    and cosmetic (CAx-IF recommended practices); **P3** pass-by-pass simulation (checked
    against LinuxCNC's recorded `G76` expansions); **P4** in-process B-rep with thread
