@@ -543,6 +543,19 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
             "the roughness target Ra is {ra} µm: it must be a positive roughness in µm"
         )));
     }
+    // A bar the machine cannot swing or the chuck cannot grip is refused before
+    // planning: the plan would be refused for it anyway, and a bar of a typo's size
+    // (Ø2200 for Ø22.00) takes the planner minutes of passes (#295).
+    let refused = bar_findings(req.stock, req.machine);
+    if !refused.is_empty() {
+        return Err(PlanError::Setting(
+            refused
+                .iter()
+                .map(|f| f.message.clone())
+                .collect::<Vec<_>>()
+                .join("; "),
+        ));
+    }
     let (first, relief) = plan_setup_with_relief(req, setup_opts, 0.0)?;
     // Back turning stopped by the bar left for the chuck (#199): turn that bar down to
     // the part's back radius over a longer stretch, where the bar in front of the jaws
@@ -2789,6 +2802,9 @@ fn plan_setup_with_relief(
         &req.machine.tool_changer,
     ));
     warnings.extend(machine_findings(&wp, req.machine));
+    if wp.initial_stock.is_none() {
+        warnings.extend(stock_findings(req.stock, req.profile.max_radius));
+    }
     // station assignment: only a turret has stations to assign (a toolpost or gang plate
     // is covered by the tool-changer finding above)
     if matches!(
@@ -3294,6 +3310,65 @@ pub const COLLISION_DEPTH: f64 = MODEL_TOL;
 /// feed instead (a light cut; the finishing allowance is 0.4 mm). Regression value, no
 /// outside reference.
 const GRAZE_DEPTH: f64 = 0.1;
+
+/// Bars the machine cannot take at all, before planning: larger than its largest
+/// turning diameter, or gripped across more than the chuck opens (a hexagon is gripped
+/// across its flats). Critical.
+#[must_use]
+pub fn bar_findings(stock: &StockSpec, machine: &MachineProfile) -> Vec<Finding> {
+    let d = stock.diameter;
+    let mut out = Vec::new();
+    if d > machine.max_turning_diameter + 1e-9 {
+        out.push(Finding::critical(format!(
+            "the Ø{d:.1} bar is larger than the {}'s largest turning diameter, Ø{:.2}",
+            machine.name, machine.max_turning_diameter
+        )));
+    }
+    let grip = match stock.form {
+        StockForm::HexBar { across_flats } if across_flats > 0.0 => across_flats,
+        _ => d,
+    };
+    if grip > machine.chuck.max_grip_diameter + 1e-9 {
+        out.push(Finding::critical(format!(
+            "the Ø{grip:.1} bar is larger than the chuck grips, Ø{:.1}",
+            machine.chuck.max_grip_diameter
+        )));
+    }
+    out
+}
+
+/// What the bar leaves of the part (#294): a turned diameter is never larger than the
+/// round bar, and a hexagon is round only within its flats (EN 10278: the inscribed
+/// circle of a hexagon bar is its width across flats). A bar smaller than the part is
+/// critical; a bar exactly as large leaves the bar's own surface on the part.
+#[must_use]
+pub fn stock_findings(stock: &StockSpec, part_radius: f64) -> Vec<Finding> {
+    let part_d = 2.0 * part_radius;
+    let (round, name) = match stock.form {
+        StockForm::HexBar { across_flats } => {
+            (across_flats, format!("SW {across_flats:.1} hexagon"))
+        }
+        StockForm::RoundBar | StockForm::Tube { .. } => {
+            (stock.diameter, format!("Ø{:.1} bar", stock.diameter))
+        }
+    };
+    let mut out = Vec::new();
+    if round < part_d - MODEL_TOL {
+        out.push(Finding::critical(match stock.form {
+            StockForm::HexBar { .. } => format!(
+                "the {name}'s flats lie inside the part's largest diameter Ø{part_d:.3}: \
+                 the flats stay on the part"
+            ),
+            _ => format!("the {name} is smaller than the part's largest diameter Ø{part_d:.3}"),
+        }));
+    } else if round < part_d + MODEL_TOL {
+        out.push(Finding::quality(format!(
+            "the {name} is as large as the part's largest diameter Ø{part_d:.3}: that \
+             diameter keeps the bar's own surface, it is not turned"
+        )));
+    }
+    out
+}
 
 /// Whether the bar fits the machine: larger than the largest turning diameter it
 /// would hit the bed or the slides, larger than the chuck opens it cannot be held.
