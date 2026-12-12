@@ -304,14 +304,21 @@ impl Workpiece {
 
     /// Places `chuck`'s body at [`Self::chuck_face`] and its jaws at an explicit gripping
     /// radius `grip_radius` (used by second setups gripping an Op1-turned step).
+    ///
+    /// The body's through bore ([`intuicam_tooling::machine::Chuck::bore_radius`]) is
+    /// left open (issue #315): the bar of setup 1 or the end of the part in setup 2 lies
+    /// in it, and it is stock, not fixture.
     pub fn place_chuck_at(&mut self, chuck: &intuicam_tooling::machine::Chuck, grip_radius: f64) {
         let (z0, r0) = (self.chuck_face, grip_radius);
         self.jaw_clearance = chuck.jaw_clearance;
         let at = |pts: &[Zr], dr: f64| -> Vec<Zr> {
             pts.iter().map(|p| Zr::new(p.z + z0, p.r + dr)).collect()
         };
-        self.chuck = [at(&chuck.body, 0.0), at(&chuck.jaw, r0)]
-            .into_iter()
+        self.chuck = chuck
+            .body_with_bore()
+            .iter()
+            .map(|b| at(b, 0.0))
+            .chain(std::iter::once(at(&chuck.jaw, r0)))
             .filter(|p| p.len() >= 3)
             .collect();
     }
