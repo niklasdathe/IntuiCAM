@@ -266,9 +266,16 @@ fn live_env() -> Option<(PathBuf, PathBuf)> {
     Some((l, s))
 }
 
+/// One LinuxCNC at a time: two instances share its real-time shared memory, and the second
+/// fails with "Error buffer invalid".
+static SIM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// One headless run of `prog` on the sim's ModuLathe v2 with `G54 = g54` (X as a radius),
 /// recorded at the servo rate; the trace CSV.
 fn run_live(lcnc: &Path, sim: &Path, prog: &intuicam_post::Program, g54: Zr) -> String {
+    let _guard = SIM_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let index: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(sim.join("machines.json")).unwrap()).unwrap();
     let ini = sim.join(index["machines"]["modulathe-v2"]["ini"].as_str().unwrap());
