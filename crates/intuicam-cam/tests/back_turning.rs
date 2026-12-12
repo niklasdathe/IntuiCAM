@@ -47,10 +47,17 @@ fn library_with_left_hand() -> ToolLibrary {
 }
 
 fn plan_with(rear: f64, lib: &ToolLibrary) -> Plan {
+    plan_gripped(rear, lib, 0.0)
+}
+
+/// [`plan_with`] with the chuck's jaws `closer` mm nearer the part than stock sizing puts
+/// them (less bar between the parting groove and the jaws).
+fn plan_gripped(rear: f64, lib: &ToolLibrary, closer: f64) -> Plan {
     let prof = shaft(rear);
     let feats = recognize_features(&prof);
     let machine = MachineProfile::generic_fanuc();
-    let stock = intuicam_analysis::size_stock(&prof, &machine.chuck, &Default::default());
+    let mut stock = intuicam_analysis::size_stock(&prof, &machine.chuck, &Default::default());
+    stock.chuck_face_z += closer;
     let mat = builtin_material("c45").unwrap();
     plan(&PlanRequest {
         profile: &prof,
@@ -69,13 +76,16 @@ fn plan_with(rear: f64, lib: &ToolLibrary) -> Plan {
 /// What stands after the plan, outside the part and the bar meant to stay, within the
 /// rear step and the collar's back face: z ∈ [-L, -35].
 fn left_behind_the_collar(p: &Plan) -> f64 {
+    left_within(p, -p.workpiece.length - 0.01, -34.99, 0.0, 40.0)
+}
+
+/// What stands after the plan, outside the part and the bar meant to stay, within
+/// `z ∈ [z0, z1]`, `r ∈ [r0, r1]`.
+fn left_within(p: &Plan, z0: f64, z1: f64, r0: f64, r1: f64) -> f64 {
     let wp = &p.workpiece;
     let window = MultiPolygon(vec![Rect::new(
-        Coord {
-            x: -wp.length - 0.01,
-            y: 0.0,
-        },
-        Coord { x: -34.99, y: 40.0 },
+        Coord { x: z0, y: r0 },
+        Coord { x: z1, y: r1 },
     )
     .to_polygon()]);
     p.remaining_material()
@@ -220,20 +230,30 @@ fn without_a_left_hand_tool_the_leftover_is_reported() {
     assert!(finding.message.contains("z -35.00"), "{finding:?}");
 }
 
-// Reference: none outside; regression of the geometric limit stated above. On the
-// multi-setup test's 15 mm step the insert cannot reach the last 12.7 mm to the part's
-// end with the bar behind it standing (the measured SCLCL1212-06 holder, 16.6 mm
-// behind the insert, would meet it), so back turning cuts what it reaches and the
-// plan says what is left; it never claims the step done.
+// Reference: closed form for what must be finished, none outside for what is left. On
+// the multi-setup test's 15 mm step the bar left for the chuck starts at z = -53.5 (L 50
+// + blade 3 + 0.5) and the holder trails 16.6 mm behind the nose (measured,
+// SCLCL1212-06), so with the nose on the collar's back face (z = -35) the holder ends at
+// -51.6, clear of the bar: the face, from the collar's rim down to the nose corner, is
+// reachable and must be finished (#199: the contour used to be dropped whole because its
+// far end was blocked). Further back the holder meets the bar, so a strip of the floor
+// stays; its size is a regression value, and the plan must say it is left. Here the
+// jaws stand 2.5 mm closer than stock sizing puts them (generic chuck: parting 3 +
+// clearance 2 + jaw clearance 3 behind the part), which leaves exactly the 2 mm of full
+// bar the planner keeps in front of them: no room to turn more of the bar down.
 #[test]
-fn short_step_is_reported_not_hidden() {
+fn short_step_without_room_finishes_what_it_reaches() {
     let lib = library_with_left_hand();
-    let with = plan_with(15.0, &lib);
+    let with = plan_gripped(15.0, &lib, 2.5);
+    assert!(
+        with.workpiece.back_relief.abs() < 1e-12,
+        "no room for a relief"
+    );
     assert!(with
         .operations
         .iter()
         .any(|o| o.kind == OperationKind::BackTurning));
-    let without = plan_with(15.0, &ToolLibrary::default_lathe());
+    let without = plan_gripped(15.0, &ToolLibrary::default_lathe(), 2.5);
     let (a, b) = (
         left_behind_the_collar(&with),
         left_behind_the_collar(&without),
@@ -242,7 +262,17 @@ fn short_step_is_reported_not_hidden() {
         a < b,
         "back turning must remove something: {a:.2} vs {b:.2}"
     );
-    assert!(a > 1.0, "the unreachable part is left: {a:.2}");
+    // the collar's back face above the nose corner (rε 0.4 over the Ø24 floor)
+    let face = left_within(&with, -36.0, -34.99, 12.0 + 0.4 + 0.05, 18.0);
+    assert!(
+        face < 1e-3,
+        "the collar's back face is reachable: {face:.4} mm² left"
+    );
+    // regression: 0.30 mm² of floor at z -37.4 … -40.75 (4.37 before #199)
+    assert!(
+        a > 0.1 && a < 0.5,
+        "the unreachable strip of floor is left: {a:.2}"
+    );
     assert!(
         with.warnings
             .iter()
@@ -250,6 +280,50 @@ fn short_step_is_reported_not_hidden() {
         "{:?}",
         with.warnings
     );
+    let v = &with.verification;
+    assert!(v.holder_collision_depth < 1e-3, "{v:?}");
+    assert!(v.gouge_depth < 1e-3, "{v:?}");
+    assert!(with.warnings.iter().all(|w| !w.is_critical()));
+}
+
+// Reference: closed form. With the jaws where stock sizing puts them (z = -58 for the
+// generic chuck) there are 2.5 mm of bar between the bar left for the chuck (-53.5) and
+// the 2 mm of full bar kept in front of the jaws, so the planner turns the bar down to
+// the part's back radius over up to 2.5 mm more (#199) and the left-hand tool finishes
+// the 15 mm step: what is left is the nose-corner fillet r²(1 − π/4) = 0.0343 mm² (rε
+// 0.4, ISO 1832:2017 code 04) plus at most one leftover below the planner's MIN_AREA
+// (0.05 mm²), which it does not report.
+#[test]
+fn short_step_is_finished_by_turning_more_bar_down() {
+    let lib = library_with_left_hand();
+    let with = plan_with(15.0, &lib);
+    let wp = &with.workpiece;
+    assert!(
+        wp.back_relief > 0.1 && wp.back_relief <= 2.5 + 1e-9,
+        "relief {}",
+        wp.back_relief
+    );
+    assert!((wp.remnant_start() - (-53.5 - wp.back_relief)).abs() < 1e-9);
+    assert!(wp.remnant_start() >= wp.chuck_face + 2.0 - 1e-9);
+    let corner = 0.4_f64.powi(2) * (1.0 - std::f64::consts::FRAC_PI_4);
+    let left = left_behind_the_collar(&with);
+    assert!(
+        left <= corner + intuicam_cam::back::MIN_AREA,
+        "left behind the collar {left:.4} mm², one corner is {corner:.4} mm²"
+    );
+    assert!(
+        with.warnings
+            .iter()
+            .all(|w| !w.message.contains("behind a shoulder")),
+        "{:?}",
+        with.warnings
+    );
+    let back = with
+        .operations
+        .iter()
+        .find(|o| o.kind == OperationKind::BackTurning)
+        .expect("back turning");
+    assert!(back.reason.contains("turned down"), "{}", back.reason);
     let v = &with.verification;
     assert!(v.holder_collision_depth < 1e-3, "{v:?}");
     assert!(v.gouge_depth < 1e-3, "{v:?}");
