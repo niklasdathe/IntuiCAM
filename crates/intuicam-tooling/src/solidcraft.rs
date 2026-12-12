@@ -15,7 +15,8 @@
 //!
 //! - `x` (`c`) across the shank, positive to the right; for an external tool this is the
 //!   lathe's `+Z`, towards the tailstock (ISO 841);
-//! - `y` (`s`) along the shank, from the tip towards the shank end;
+//! - `y` along the shank: the tip at `y = 0`, the shank towards `−y` (so that seen from
+//!   above, tip up, `+x` is on the right); depths `s` behind the tip are `y = −s`;
 //! - `z` up; the cutting edge plane is `z = 0` (ISO 5608:2012 §3.6.1: the corner height
 //!   `h1` equals the shank height `h`, so the insert's top is flush with the shank's top).
 //!
@@ -649,11 +650,46 @@ fn build(
     cmds.push(
         json!({"command":"appearance.assign","params":{"bodies":["Insert"],"color":"#d4a017"}}),
     );
+    for c in &mut cmds {
+        flip_y(c);
+    }
     ToolModel {
         id: tool.id.clone(),
         title: tool.name.clone(),
         params: p,
         commands: cmds,
+    }
+}
+
+/// The plan is worked out with `s` running from the tip towards the shank; in the model
+/// the shank runs towards `−y`, so that seen from above (`+z`), tip up, `+x` is on the
+/// right as on the real tool. Negates the `y` of every point a command places.
+fn flip_y(c: &mut Value) {
+    fn neg(v: &mut Value) {
+        *v = match v.take() {
+            Value::Number(n) => json!(-n.as_f64().unwrap_or(0.0)),
+            Value::String(s) => match s.trim().parse::<f64>() {
+                Ok(x) => json!(fmt_num(-x)),
+                Err(_) => json!(format!("-({s})")),
+            },
+            other => other,
+        };
+    }
+    let flip_point = |p: &mut Value| {
+        if let Some(y) = p.get_mut(1) {
+            neg(y);
+        }
+    };
+    let params = &mut c["params"];
+    for key in ["p0", "p1", "center", "base"] {
+        if let Some(p) = params.get_mut(key) {
+            flip_point(p);
+        }
+    }
+    for key in ["points", "edges"] {
+        if let Some(Value::Array(ps)) = params.get_mut(key) {
+            ps.iter_mut().for_each(flip_point);
+        }
     }
 }
 

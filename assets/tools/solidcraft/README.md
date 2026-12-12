@@ -40,7 +40,7 @@ scripts are checked against.
 
 ## How to measure
 
-Lay the tool on the table insert up, tip pointing away from you. **Right** is then the
+Lay the tool on the table insert up, tip pointing away from you (the model shows it the same way from above, its shank towards −y). **Right** is then the
 lathe's +Z side (towards the tailstock) for an external tool.
 
 - The **cutting corner** is the reference: across, the nose's outermost point on the
