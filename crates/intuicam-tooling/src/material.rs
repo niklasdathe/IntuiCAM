@@ -272,6 +272,15 @@ pub struct Material {
     pub density: f64,
     /// Multiplier applied to the group's reference cutting speed (machinability).
     pub speed_factor: f64,
+    /// Stress (N/mm²) at which the material is damaged: the minimum yield strength
+    /// `ReH` / `Rp0.2` of the delivery condition, or the minimum tensile strength `Rm`
+    /// of a brittle material that has no yield point (grey cast iron). `None` where it
+    /// is not known: the wall guard then does not check the material.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yield_strength: Option<f64>,
+    /// Poisson's ratio `ν`, where known (enters the shell length of the wall guard).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poisson_ratio: Option<f64>,
 }
 
 impl Material {
@@ -288,9 +297,21 @@ impl Material {
 /// [`MATERIAL_GROUPS`] (ISCAR, catalogue page 1112). POM has no group with values; its
 /// constants are a typical magnitude, **unverified**. Densities and speed factors are
 /// typical values, **unverified**.
+///
+/// Strengths (`yield_strength`, N/mm², minimum values) and Poisson's ratios:
+/// - S235JR 235 (`ReH`, by its designation: EN 10027-1 names steel by its minimum yield
+///   strength), EN-GJL-250 250 (`Rm`, by its designation, EN 1561: the minimum tensile
+///   strength; grey iron has no yield point): **verified** by the designation rule.
+/// - C45+N 340 (EN 10083-2, d ≤ 16 mm), 42CrMo4+QT 750 (EN 10083-3, 16 < d ≤ 40 mm),
+///   11SMnPb30+C 375 (EN 10277-3, 16 < d ≤ 40 mm), X5CrNi18-10 annealed 190 (EN 10088-3),
+///   EN AW-6082 T6 250 (EN 755-2, D ≤ 20 mm), CuZn39Pb3 R430 250 (EN 12164),
+///   Ti6Al4V 828 (ASTM B348 Grade 5), 55 HRC steel 1500 and POM-C 65 (typical data
+///   sheets): **unverified**, the standards are paywalled; values as widely tabulated.
+/// - `ν` 0.3 for steel and aluminium (EN 1993-1-1 §3.2.6, EN 1999-1-1 §3.2.5), 0.26 grey
+///   iron, 0.34 brass and titanium, 0.35 POM: typical values, **unverified**.
 #[must_use]
 pub fn builtin_materials() -> Vec<Material> {
-    let m = |id: &str, name: &str, vdi: u8, density, speed_factor| {
+    let m = |id: &str, name: &str, vdi: u8, density, speed_factor, (re, nu): (f64, f64)| {
         let g = material_group(vdi).expect("a VDI 3323 group");
         Material {
             id: id.into(),
@@ -301,18 +322,42 @@ pub fn builtin_materials() -> Vec<Material> {
             mc: g.mc.expect("mc of the group"),
             density,
             speed_factor,
+            yield_strength: Some(re),
+            poisson_ratio: Some(nu),
         }
     };
     vec![
-        m("s235", "Structural steel S235JR (1.0038)", 1, 7.85, 1.1),
-        m("c45", "Carbon steel C45 (1.0503), normalized", 2, 7.85, 1.0),
-        m("42crmo4", "Alloy steel 42CrMo4 (1.7225), QT", 8, 7.85, 0.8),
+        m(
+            "s235",
+            "Structural steel S235JR (1.0038)",
+            1,
+            7.85,
+            1.1,
+            (235.0, 0.3),
+        ),
+        m(
+            "c45",
+            "Carbon steel C45 (1.0503), normalized",
+            2,
+            7.85,
+            1.0,
+            (340.0, 0.3),
+        ),
+        m(
+            "42crmo4",
+            "Alloy steel 42CrMo4 (1.7225), QT",
+            8,
+            7.85,
+            0.8,
+            (750.0, 0.3),
+        ),
         m(
             "11smnpb30",
             "Free-cutting steel 11SMnPb30 (1.0718)",
             1,
             7.85,
             1.3,
+            (375.0, 0.3),
         ),
         m(
             "x5crni18-10",
@@ -320,16 +365,32 @@ pub fn builtin_materials() -> Vec<Material> {
             14,
             7.9,
             1.0,
+            (190.0, 0.3),
         ),
-        m("en-gjl-250", "Grey cast iron EN-GJL-250", 16, 7.2, 1.0),
+        m(
+            "en-gjl-250",
+            "Grey cast iron EN-GJL-250",
+            16,
+            7.2,
+            1.0,
+            (250.0, 0.26),
+        ),
         m(
             "en-aw-6082",
             "Aluminium EN AW-6082 (AlSi1MgMn)",
             22,
             2.7,
             1.0,
+            (250.0, 0.3),
         ),
-        m("cuzn39pb3", "Brass CuZn39Pb3 (CW614N)", 26, 8.47, 0.7),
+        m(
+            "cuzn39pb3",
+            "Brass CuZn39Pb3 (CW614N)",
+            26,
+            8.47,
+            0.7,
+            (250.0, 0.34),
+        ),
         Material {
             id: "pom".into(),
             name: "Plastic POM-C".into(),
@@ -339,9 +400,25 @@ pub fn builtin_materials() -> Vec<Material> {
             mc: 0.20,
             density: 1.41,
             speed_factor: 0.9,
+            yield_strength: Some(65.0),
+            poisson_ratio: Some(0.35),
         },
-        m("ti6al4v", "Titanium Ti6Al4V (3.7165)", 37, 4.43, 1.0),
-        m("hardened-55hrc", "Hardened steel 55 HRC", 38, 7.85, 1.0),
+        m(
+            "ti6al4v",
+            "Titanium Ti6Al4V (3.7165)",
+            37,
+            4.43,
+            1.0,
+            (828.0, 0.34),
+        ),
+        m(
+            "hardened-55hrc",
+            "Hardened steel 55 HRC",
+            38,
+            7.85,
+            1.0,
+            (1500.0, 0.3),
+        ),
     ]
 }
 
