@@ -461,6 +461,9 @@ fn build(
         let mut v = vec![[format!("{name}_front"), "head_s".to_string()]];
         if side.straight_to.is_some() {
             v.push([format!("{name}_front"), format!("{name}_straight_to")]);
+            if ov.contains_key(&format!("{name}_shoulder_c")) {
+                v.push([format!("{name}_shoulder_c"), format!("{name}_straight_to")]);
+            }
         }
         v.push([format!("{name}_max"), format!("{name}_full_at")]);
         v.push([format!("{name}_max"), "l2".to_string()]);
@@ -703,9 +706,16 @@ fn flip_y(c: &mut Value) {
 ///   steps into the shank on that side;
 /// - `seat_inset` (ISO inserts): the body's front face follows the insert's front
 ///   cutting edge this far behind it (the corner side is the measured side line);
+/// - `right_shoulder_c`, `left_shoulder_c` (with `*_straight_to`): a flat shoulder
+///   across from the blade at `*_straight_to` out to this `c`, then the chamfer to
+///   `*_max`; `right_neck_r`, `left_neck_r`: the radius between blade and shoulder;
 /// - `h_screw` (with `screw_d`, default 4 mm, unverified): the insert's clamp screw head,
 ///   its top `h_screw` above the shank's underside.
-pub const OPTIONAL_PARAMS: [&str; 7] = [
+pub const OPTIONAL_PARAMS: [&str; 11] = [
+    "right_shoulder_c",
+    "left_shoulder_c",
+    "right_neck_r",
+    "left_neck_r",
     "seat_inset",
     "head_h",
     "head_step",
@@ -763,6 +773,18 @@ fn optional_features(
                 // the inside vertical edge at the shoulder; a pick follows its edge
                 cmds.push(json!({"command":"solid.fillet","params":{"body":"Holder","edges":[[x, l2, h / 2.0 - h1]],"radius":name,"name":format!("{side} shoulder radius")}}));
             }
+        }
+    }
+    for side in ["right", "left"] {
+        let sc = format!("{side}_shoulder_c");
+        if let Some(&c) = ov.get(&sc) {
+            add(p, &sc, c, &format!("Across from the cutting corner to where the flat shoulder behind the blade on the {side} side meets its chamfer (the shoulder lies at {side}_straight_to)."));
+        }
+        let nr = format!("{side}_neck_r");
+        if let (Some(&r), Some(&st)) = (ov.get(&nr), ov.get(&format!("{side}_straight_to"))) {
+            add(p, &nr, r, &format!("Radius in the inside corner between the blade and the shoulder on the {side} side."));
+            let x = v(p, &format!("{side}_front"));
+            cmds.push(json!({"command":"solid.fillet","params":{"body":"Holder","edges":[[x, st, h / 2.0 - h1]],"radius":nr,"name":format!("{side} neck radius")}}));
         }
     }
     if let (Some(&hs), Some((hx, hy, _))) = (ov.get("h_screw"), hole) {
