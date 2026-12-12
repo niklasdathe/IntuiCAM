@@ -227,9 +227,9 @@ pub struct Plan {
     /// left whole, so the edges of its mouth do not exist on the part made (issue #213).
     #[serde(default)]
     pub bore_unmade: bool,
-    /// Boxes `[z0, z1, r0, r1]` of external grooves left uncut because no blade in the
-    /// library reaches their floor from the higher rim before its holder head widens
-    /// (issue #207); each has an Incomplete finding.
+    /// Boxes `[z0, z1, r0, r1]` of grooves left uncut: external ones no blade in the
+    /// library reaches from the higher rim before its holder head widens (issue #207),
+    /// internal ones no internal blade fits; each has an Incomplete finding.
     #[serde(default)]
     pub uncut_grooves: Vec<[f64; 4]>,
 }
@@ -1979,11 +1979,21 @@ fn plan_setup_with_relief(
                         f.z_front
                     )));
                 }
-                _ => warnings.push(Finding::incomplete(format!(
-                    "no {}grooving blade fits the {width:.2} mm groove at z {:.2}",
-                    if inside { "internal " } else { "" },
-                    f.z_front
-                ))),
+                _ => {
+                    if inside {
+                        // the undercut still stands as bar, from the smaller bore at
+                        // its rims out to its floor: a thread's run-out must stop
+                        // short of it as outside (#207)
+                        let rim = f.d_front.min(f.d_back) / 2.0;
+                        let floor = f.d_front.max(f.d_back) / 2.0 + f.depth;
+                        uncut_grooves.push([f.z_back, f.z_front, rim, floor]);
+                    }
+                    warnings.push(Finding::incomplete(format!(
+                        "no {}grooving blade fits the {width:.2} mm groove at z {:.2}",
+                        if inside { "internal " } else { "" },
+                        f.z_front
+                    )));
+                }
             }
             continue;
         };
