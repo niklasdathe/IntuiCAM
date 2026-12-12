@@ -72,6 +72,7 @@ impl Profile {
             generator: self.generator.clone(),
             tools: self.tools.clone(),
             tilt: self.tilt,
+            ..CaseOptions::default()
         }
     }
 }
