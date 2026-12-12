@@ -567,18 +567,18 @@ impl MachineProfile {
             // Soft limits of the virtual machine (linuxcnc-lathe-sim configs/modulathe_v2,
             // machine zero = tool tip on the axis at the stock face, jaw face at Z -40):
             // inside the mechanical travel measured on the assembly model with the machine
-            // twin (linuxcnc-lathe-sim#11). The X nut mount meets the X screw support
-            // at X +78, the Z nut its fixed bearing block at Z -125 and the rear stop at
-            // Z +307, so X -5 .. 75, Z -120 .. 280 (with the tool tip in the toolpost's
+            // twin (linuxcnc-lathe-sim#11). The X ball nut's flange (on the nut mount's +X
+            // face) meets the X screw support BF10 at X +70 (the mount alone at +78), the Z nut its fixed bearing block at Z -125 and the rear stop at
+            // Z +307, so X -5 .. 67, Z -120 .. 280 (with the tool tip in the toolpost's
             // chuck-side face, issue #234; 30 mm less than with the tip on its centre).
             // The 136 mm cross-slide stroke of the README (the stroke kept in `x`) reaches behind the axis to about X -58, which no
-            // rear tool uses here, so the soft limits hold 80 mm of it.
+            // rear tool uses here, so the soft limits hold 72 mm of it.
             travel: Some(Travel {
                 x: 136.0,
                 z: 400.0,
                 x_limits: Some(AxisLimits {
                     min: -5.0,
-                    max: 75.0,
+                    max: 67.0,
                 }),
                 z_limits: Some(AxisLimits {
                     min: -120.0,
