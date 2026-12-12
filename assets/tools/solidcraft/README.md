@@ -66,6 +66,18 @@ lathe's +Z side (towards the tailstock) for an external tool.
 | `left_straight_to`, `right_straight_to` | (parting blade, some heads) tip back to where that side starts to widen |
 | `w`, `ins_l`, `s` | (parting and threading tools) insert width, length seen from above, height |
 
+Optional features, turned on by adding their names to a measurement file:
+
+| Parameter | Measure |
+|---|---|
+| `head_h`, `head_step` | the top steps down: `head_h` is the height over the underside ahead of the step, `head_step` the distance from the shank's end to the step |
+| `right_step_r`, `left_step_r` | radius in the inside corner where the head steps into the shank on that side |
+| `h_screw` (`screw_d`) | the clamp screw head's top above the shank's underside (its diameter, default 4 mm) |
+
+Measured against the body rather than the insert? Add the insert's overhang: depths
+(`l1`, `l2`, `*_at`) gain it, and across values move by it, as in
+`measurements/sclcl-1212.json` (insert 0.35 mm proud of the body).
+
 Every head is an envelope: a side that narrows again behind its widest point is
 modelled straight back to the shoulder, which keeps the collision check on the safe
 side. Depths along a side must increase (`head_s` < `*_straight_to` < `*_full_at` < `l2`).

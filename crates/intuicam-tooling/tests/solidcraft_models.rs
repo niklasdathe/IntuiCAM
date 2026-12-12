@@ -12,7 +12,9 @@
 //!   adds exactly the shank's `b·h·Δl1` (closed form).
 
 use intuicam_tooling::iso::{InsertShape, InsertSpec};
-use intuicam_tooling::solidcraft::{library_models, ToolModel, SOLIDCRAFT_VERSION};
+use intuicam_tooling::solidcraft::{
+    library_models, parse_measurements, tool_model_measured, ToolModel, SOLIDCRAFT_VERSION,
+};
 use intuicam_tooling::{Tool, ToolKind, ToolLibrary};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -93,6 +95,25 @@ fn corners(shape: InsertShape) -> Vec<f64> {
     }
 }
 
+fn assets() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/tools/solidcraft")
+}
+
+/// The models with the committed measurement files' values, as the scripts are written.
+fn measured_models() -> Vec<ToolModel> {
+    ToolLibrary::paulimot_12mm()
+        .tools
+        .iter()
+        .filter_map(|t| {
+            let text = std::fs::read_to_string(
+                assets().join("measurements").join(format!("{}.json", t.id)),
+            )
+            .ok()?;
+            tool_model_measured(t, &parse_measurements(&text).unwrap()).ok()
+        })
+        .collect()
+}
+
 fn tool(id: &str) -> Tool {
     ToolLibrary::paulimot_12mm().get(id).unwrap().clone()
 }
@@ -103,8 +124,10 @@ fn every_model_builds_inserts_match_iso_and_the_frame_holds() {
         eprintln!("SOLIDCRAFT_CLI not set: skipped");
         return;
     };
-    let models = library_models(&ToolLibrary::paulimot_12mm());
+    let mut models = library_models(&ToolLibrary::paulimot_12mm());
     assert_eq!(models.len(), 9);
+    models.extend(measured_models());
+    assert_eq!(models.len(), 18);
     for m in &models {
         let v = eval(&cli, m, &[]);
         let (imin, imax) = bbox(body(&v, "Insert"));
@@ -184,16 +207,14 @@ fn a_measured_length_moves_only_the_shank_end() {
     assert_eq!(bbox(body(&a, "Insert")), bbox(body(&c, "Insert")));
 }
 
-fn assets() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/tools/solidcraft")
-}
-
 // The committed scripts are the generator's output (regression: rerun
 // `cargo run -p intuicam-tooling --example solidcraft_models` after a change), and each
 // measurement file names exactly its script's parameters, whatever values it holds.
 #[test]
 fn committed_scripts_and_measurement_files_are_current() {
-    for m in library_models(&ToolLibrary::paulimot_12mm()) {
+    let models = measured_models();
+    assert_eq!(models.len(), 9);
+    for m in models {
         let script = std::fs::read_to_string(assets().join(format!("{}.json", m.id))).unwrap();
         assert_eq!(script, m.script(), "{}.json is stale", m.id);
         let sheet: serde_json::Map<String, Value> = serde_json::from_str(
