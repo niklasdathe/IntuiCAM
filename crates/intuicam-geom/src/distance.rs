@@ -580,6 +580,143 @@ pub fn mesh_distance_at(
     mesh_mesh_distance(&ta, &tb)
 }
 
+/// A mesh with its bounding volume hierarchy built once, for many distance queries at
+/// different placements (a machine slide's parts over its travel).
+pub struct PreparedMesh {
+    bvh: Option<MeshBvh>,
+}
+
+impl PreparedMesh {
+    /// Builds the hierarchy of `mesh` (in its own frame).
+    #[must_use]
+    pub fn new(mesh: &TriMesh) -> Self {
+        Self {
+            bvh: MeshBvh::build(mesh),
+        }
+    }
+
+    /// The bounds of the mesh in its own frame (`Aabb::EMPTY` when it has no triangles).
+    #[must_use]
+    pub fn bounds(&self) -> Aabb {
+        self.bvh.as_ref().map_or(Aabb::EMPTY, |b| b.nodes[0].bounds)
+    }
+}
+
+fn moved_aabb(b: Aabb, m: &DMat4) -> Aabb {
+    let mut o = Aabb::EMPTY;
+    for i in 0..8 {
+        o.extend(m.transform_point3(DVec3::new(
+            if i & 1 == 0 { b.min.x } else { b.max.x },
+            if i & 2 == 0 { b.min.y } else { b.max.y },
+            if i & 4 == 0 { b.min.z } else { b.max.z },
+        )));
+    }
+    o
+}
+
+/// Exact minimum distance between the rigidly placed meshes `tf_a * a` and `tf_b * b`
+/// (mm), with both hierarchies reused: the query runs in `a`'s frame, `b`'s nodes are
+/// carried over by `tf_a⁻¹ · tf_b` (their boxes enlarged to the box of the moved box,
+/// which keeps them a lower bound), and the witness points are returned in world
+/// coordinates. The same result as [`mesh_distance_at`] for rigid transforms. `None` if
+/// either mesh is empty.
+#[must_use]
+pub fn prepared_distance(
+    a: &PreparedMesh,
+    tf_a: &DMat4,
+    b: &PreparedMesh,
+    tf_b: &DMat4,
+) -> Option<MeshDistanceResult> {
+    let (bvh_a, bvh_b) = (a.bvh.as_ref()?, b.bvh.as_ref()?);
+    let rel = tf_a.inverse() * *tf_b;
+    let mut state = SearchState {
+        best_sq: f64::INFINITY,
+        point_a: DVec3::ZERO,
+        point_b: DVec3::ZERO,
+        tri_a: 0,
+        tri_b: 0,
+    };
+    traverse_moved(bvh_a, bvh_b, &rel, 0, 0, &mut state);
+    let intersecting = state.best_sq == 0.0;
+    Some(MeshDistanceResult {
+        distance: if intersecting {
+            0.0
+        } else {
+            state.best_sq.sqrt()
+        },
+        point_a: tf_a.transform_point3(state.point_a),
+        point_b: tf_a.transform_point3(state.point_b),
+        tri_a: state.tri_a,
+        tri_b: state.tri_b,
+        intersecting,
+    })
+}
+
+fn traverse_moved(
+    bvh_a: &MeshBvh,
+    bvh_b: &MeshBvh,
+    rel: &DMat4,
+    na_idx: u32,
+    nb_idx: u32,
+    state: &mut SearchState,
+) {
+    if state.best_sq == 0.0 {
+        return;
+    }
+    let na = bvh_a.nodes[na_idx as usize];
+    let nb = bvh_b.nodes[nb_idx as usize];
+    let nb_bounds = moved_aabb(nb.bounds, rel);
+    if aabb_aabb_distance_sq(na.bounds, nb_bounds) >= state.best_sq {
+        return;
+    }
+    if na.is_leaf() && nb.is_leaf() {
+        let a_slice = &bvh_a.tris[na.start as usize..(na.start + na.count) as usize];
+        let b_slice = &bvh_b.tris[nb.start as usize..(nb.start + nb.count) as usize];
+        for tb in b_slice {
+            let pts = tb.pts.map(|p| rel.transform_point3(p));
+            let mut bb = Aabb::EMPTY;
+            for p in pts {
+                bb.extend(p);
+            }
+            for ta in a_slice {
+                if aabb_aabb_distance_sq(ta.bounds, bb) >= state.best_sq {
+                    continue;
+                }
+                let (d_sq, pa, pb) = triangle_triangle_distance_sq(ta.pts, pts);
+                if d_sq < state.best_sq {
+                    state.best_sq = d_sq;
+                    state.point_a = pa;
+                    state.point_b = pb;
+                    state.tri_a = ta.orig_idx;
+                    state.tri_b = tb.orig_idx;
+                    if state.best_sq == 0.0 {
+                        return;
+                    }
+                }
+            }
+        }
+        return;
+    }
+    let split_a = !na.is_leaf() && (nb.is_leaf() || na.bounds.diagonal() >= nb.bounds.diagonal());
+    let mut kids = if split_a {
+        [(na.left, nb_idx), (na.right, nb_idx)]
+    } else {
+        [(na_idx, nb.left), (na_idx, nb.right)]
+    };
+    let d = |(ia, ib): (u32, u32)| {
+        aabb_aabb_distance_sq(
+            bvh_a.nodes[ia as usize].bounds,
+            moved_aabb(bvh_b.nodes[ib as usize].bounds, rel),
+        )
+    };
+    if d(kids[1]) < d(kids[0]) {
+        kids.swap(0, 1);
+    }
+    for (ia, ib) in kids {
+        traverse_moved(bvh_a, bvh_b, rel, ia, ib, state);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -735,5 +872,31 @@ mod tests {
             "sample bound diff: {sampled} vs {}",
             bvh.distance
         );
+    }
+
+    // Reference: `mesh_distance_at` (transform both meshes, then the brute-force-checked
+    // BVH query above); the prepared query must give the same distance for rigid moves.
+    #[test]
+    fn prepared_distance_matches_transformed_meshes() {
+        let a = cylinder(0.0, 30.0, 10.0, 24);
+        let b = box_mesh(DVec3::new(-3.0, -4.0, -5.0), DVec3::new(6.0, 4.0, 5.0));
+        let (pa, pb) = (PreparedMesh::new(&a), PreparedMesh::new(&b));
+        for k in 0..40 {
+            let t = f64::from(k);
+            let tf_a =
+                DMat4::from_rotation_z(0.3 * t) * DMat4::from_translation(DVec3::new(0.0, 0.0, -t));
+            let tf_b = DMat4::from_translation(DVec3::new(9.0 + 0.5 * t, 2.0, 10.0 - t))
+                * DMat4::from_rotation_y(0.1 * t);
+            let want = mesh_distance_at(&a, &tf_a, &b, &tf_b).unwrap();
+            let got = prepared_distance(&pa, &tf_a, &pb, &tf_b).unwrap();
+            assert!(
+                (want.distance - got.distance).abs() < 1e-9,
+                "{k}: {want:?} {got:?}"
+            );
+            assert_eq!(want.intersecting, got.intersecting);
+            if !got.intersecting {
+                assert!(((got.point_a - got.point_b).length() - got.distance).abs() < 1e-9);
+            }
+        }
     }
 }

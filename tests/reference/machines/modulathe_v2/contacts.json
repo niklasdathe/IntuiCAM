@@ -1,0 +1,24 @@
+{
+ "about": "Designed contacts of the ModuLathe v2 twin (sim repo Vismach STLs, groups that move against each other). Zero mesh distance between these pairs is expected at every pose; any other pair at zero distance inside the soft limits is a geometry or limit fault (closed-loop C1 gate, crates/intuicam-io/tests/twin_contacts.rs). Zero distance means touching or overlapping: the STL meshes give no penetration depth.",
+ "contacts": [
+  {"a": "static/_209B_2RS", "b": "spindle/Spindle125_50_45", "why": "spindle in its bearing 3209B-2RS"},
+  {"a": "static/_210B_2RS", "b": "spindle/Spindle125_50_45", "why": "spindle in its bearing 3210B-2RS"},
+  {"a": "static/_209B_2RS", "b": "spindle/SpindleGear60GT3", "why": "pulley hub against the bearing's inner ring"},
+  {"a": "static/_209B_2RS", "b": "spindle/ShaftKey4x4", "why": "pulley key end against the bearing's inner ring"},
+  {"a": "static/MotorBelt6GT3", "b": "spindle/SpindleGear60GT3", "why": "belt on the spindle pulley"},
+  {"a": "static/RailHGR20_600", "b": "carriage_z/HGH20CA002", "why": "Z carriage block on its rail"},
+  {"a": "static/RailHGR20_600", "b": "carriage_z/HGH20CA003", "why": "Z carriage block on its rail"},
+  {"a": "static/RailHGR20_601", "b": "carriage_z/HGH20CA", "why": "Z carriage block on its rail"},
+  {"a": "static/RailHGR20_601", "b": "carriage_z/HGH20CA001", "why": "Z carriage block on its rail"},
+  {"a": "static/DFU1605_600", "b": "carriage_z/DFU1605Nut", "why": "Z ballscrew nut on its screw"},
+  {"a": "carriage_z/HGW15CC", "b": "cross_slide_x/RailHGR15_300", "why": "X block on its rail"},
+  {"a": "carriage_z/HGW15CC001", "b": "cross_slide_x/RailHGR15_300", "why": "X block on its rail"},
+  {"a": "carriage_z/HGW15CC002", "b": "cross_slide_x/RailHGR15_301", "why": "X block on its rail"},
+  {"a": "carriage_z/HGW15CC003", "b": "cross_slide_x/RailHGR15_301", "why": "X block on its rail"},
+  {"a": "carriage_z/HGW15CC001", "b": "cross_slide_x/TopPlateGuardShort2", "why": "guard face flush with the block face in the upstream model (zero gap)"},
+  {"a": "carriage_z/HGW15CC002", "b": "cross_slide_x/TopPlateGuardShort2", "why": "guard face flush with the block face in the upstream model (zero gap)"},
+  {"a": "carriage_z/BF10", "b": "cross_slide_x/TopPlate", "why": "X screw end support flush with the top plate's underside in the upstream model (zero gap)"},
+  {"a": "carriage_z/MiddlePlate", "b": "cross_slide_x/BallNutMount2M5", "why": "X nut mount flush with the middle plate in the upstream model (zero gap)"},
+  {"a": "carriage_z/MiddlePlateGuard1", "b": "cross_slide_x/BallNutMount2M5", "why": "X nut mount flush with the guard in the upstream model (zero gap)"}
+ ]
+}

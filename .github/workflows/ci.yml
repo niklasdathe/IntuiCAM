@@ -117,7 +117,7 @@ jobs:
           # the virtual LinuxCNC machines and the run_sim.py / read_ini.py harness live in
           # their own repo; bump this commit to pick up sim changes
           git init lathe-sim && cd lathe-sim
-          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 30b8f6162a8bf1d66cbda297b384b6bd26055e30
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git c49083d946570cc25e6d778dc37243fbe1a3f621
           git checkout FETCH_HEAD
       - name: Posted programs and machine limits match LinuxCNC
         run: |
@@ -132,6 +132,8 @@ jobs:
           xvfb-run -a /usr/bin/python3 lathe-sim/runner/vismach_poses.py --vismach "$PWD/lcnc/lib/python/vismach.py" \
             --linuxcnc-commit f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f --trace posted.trace.csv --rows 40 --out live-poses.json
           INTUICAM_VISMACH_POSES="$PWD/live-poses.json" cargo test -p intuicam-io --test vismach_twin --locked
+      - name: Machine twin touches only at designed contacts across the soft limits (closed loop C1)
+        run: LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim" cargo test -p intuicam-io --test twin_contacts --locked -- --nocapture
 
   bench:
     name: bench corpus (issue #184)

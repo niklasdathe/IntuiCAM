@@ -1,6 +1,6 @@
 # Plan: closed-loop verified machining (STEP in, proven program out)
 
-Status: plan, 2026-12-11. C0 is done (see "C0 result" below); C1 onwards are not started. Tracks Niklas's ask: a STEP
+Status: plan, 2026-12-11. C0 and C1 are done (see "C0 result" and "C1 result" below); C2 onwards are not started. Tracks Niklas's ask: a STEP
 file goes in, IntuiCAM plans it and posts G-code, the program runs on the full
 ModuLathe v2 in the virtual LinuxCNC (`niklasdathe/linuxcnc-lathe-sim`), the run is
 checked for collisions against the real chuck, toolpost and slides, and at the end the
@@ -169,6 +169,35 @@ live gate on its LinuxCNC job; IntuiCAM's live test checks a posted program's tr
   only zero-distance pairs are the declared contacts; any other pair at zero distance
   inside the soft limits is a geometry or limit bug and gets an issue.
 - **Time:** 3 sessions.
+
+**C1 result (2026-12-12).** `intuicam-nc::trace` reads the trace (`MachineTrace`, columns by
+header name, dropped samples counted) and `MachineKinematics::MODULATHE_V2_SIM` maps a sample to
+the twin's pose (jaw face at machine `Z = -40`, spindle angle `2π · revs`, counter-clockwise
+about `+Z`); `machine_model::full::group_motion` moves each group and needs no part files.
+Tool number: carried per sample; the twin moves the tool-tip reference point, tool offsets
+come with C3.
+
+- **Vismach gate.** The reference is LinuxCNC's own `vismach.py` (f6d2c4e) running the sim's
+  scene on a real OpenGL matrix stack (`runner/vismach_poses.py`, sim PR 12). Tool tip and
+  three box corners of one part per group, from the Open CASCADE boxes of the manifest on
+  IntuiCAM's side and from the STLs on Vismach's: 20 grid poses and 25 rows of a recorded
+  trace, worst **2.0 µm** (spindle group, from Vismach's single-precision angle at about 200
+  revolutions), all others below 0.03 µm; gate 10 µm (`tests/vismach_twin.rs`). The LinuxCNC CI
+  job repeats it on a live trace of a posted program. Side-by-side renders:
+  three.js twin against Vismach at three poses.
+- **Contact gate.** The sim's STLs placed by the twin at every 5 mm point of the ini's soft
+  limits (and the spindle in 15° steps): mesh distance (`intuicam-geom::prepared_distance`,
+  one BVH per part reused across poses) between parts of groups that move against each
+  other. 19 designed contacts are declared with their reason
+  (`tests/reference/machines/modulathe_v2/contacts.json`). Slides against the spindle group
+  and the tailstock are setup-dependent (the operator places the tailstock; a tool must reach
+  the chuck), so C3 checks them per program. The first run found the soft limits far outside
+  the mechanical travel: slides inside the headstock below `Z -90`, the X nut mount in the X
+  screw support from `X +78` (sim issue 11, render there). Sim PR 12 sets X −5…75 and Z −90…310
+  from the model's hard stops; the gate then passes with only the declared contacts
+  (1,423 poses, 78 s release build; `tests/twin_contacts.rs`, in the LinuxCNC CI job).
+- Zero distance cannot tell touching from overlapping on STL meshes, so the contact list has
+  no interference band yet; C3 needs one for the fits that overlap by design.
 
 ### C2. Cut the part from the trace
 
