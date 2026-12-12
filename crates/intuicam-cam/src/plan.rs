@@ -1481,20 +1481,42 @@ fn plan_setup_with_relief(
         gr.nose_radius,
     );
     let strategy = ov.roughing.unwrap_or_default();
-    let rough_passes = match strategy {
-        RoughingStrategy::Longitudinal => ops::rough_turn,
-        RoughingStrategy::Transverse => ops::rough_face,
+    // Transverse passes feed towards −x: the trailing-edge shadow of `cs_r` models what
+    // a pass towards −z leaves under its holder, so these stop instead where the holder,
+    // swept down against the part, meets it or the stock the passes before left (#251)
+    let (mut roughing, standing) = match strategy {
+        RoughingStrategy::Longitudinal => (
+            ops::rough_turn(
+                &cs_r,
+                wp.stock_radius,
+                0.0,
+                wp.remnant_start(),
+                gr.nose_radius,
+                gr.nose_radius,
+                rough_data.depth_of_cut,
+                rough_data.feed_per_rev,
+            ),
+            None,
+        ),
+        RoughingStrategy::Transverse => {
+            let protected = wp.protected(allowance);
+            let holder = rough.tool.holder_parts();
+            let cs_face = ConfigSpace::with_holder_obstacle(&protected, &protected, &kr, &holder);
+            let (passes, standing) = ops::rough_face_with_holder(
+                &cs_face,
+                &kr,
+                &holder,
+                wp.stock_radius,
+                0.0,
+                wp.remnant_start(),
+                gr.nose_radius,
+                gr.nose_radius,
+                rough_data.depth_of_cut,
+                rough_data.feed_per_rev,
+            );
+            (passes, Some(standing))
+        }
     };
-    let mut roughing = rough_passes(
-        &cs_r,
-        wp.stock_radius,
-        0.0,
-        wp.remnant_start(),
-        gr.nose_radius,
-        gr.nose_radius,
-        rough_data.depth_of_cut,
-        rough_data.feed_per_rev,
-    );
     let r_start =
         (wp.front_outer_radius - 1.0).max((wp.front_outer_radius + wp.front_bore_radius) / 2.0);
     let chain = ops::contour_chain(&cs_r, r_start, wp.remnant_start() + 1.0)
@@ -1559,11 +1581,15 @@ fn plan_setup_with_relief(
     let mut z = -0.5;
     while z > wp.remnant_start() {
         if !in_groove(z) {
-            samples.push((
-                z,
-                lowest(&cs_r, z, gr.nose_radius),
-                lowest(&cs_rest, z, gf.nose_radius),
-            ));
+            // (after transverse passes, the lower of what they and the contour reached)
+            let reached = lowest(&cs_r, z, gr.nose_radius).map(|a| {
+                standing
+                    .as_ref()
+                    .map(|s| s.top_at(z))
+                    .filter(|t| t.is_finite())
+                    .map_or(a, |t| a.min(t))
+            });
+            samples.push((z, reached, lowest(&cs_rest, z, gf.nose_radius)));
         }
         z -= 0.5;
     }
