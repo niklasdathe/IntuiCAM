@@ -1979,11 +1979,24 @@ fn plan_setup_with_relief(
                         f.z_front
                     )));
                 }
-                _ => warnings.push(Finding::incomplete(format!(
-                    "no {}grooving blade fits the {width:.2} mm groove at z {:.2}",
-                    if inside { "internal " } else { "" },
-                    f.z_front
-                ))),
+                _ => {
+                    // released uncut (#208), and kept out of the turning passes' rest
+                    // machining like an undercut no blade reaches (#207)
+                    if !inside {
+                        let floor = f.d_front.min(f.d_back) / 2.0 - f.depth;
+                        uncut_grooves.push([
+                            f.z_back,
+                            f.z_front,
+                            floor,
+                            f.d_front.max(f.d_back) / 2.0,
+                        ]);
+                    }
+                    warnings.push(Finding::incomplete(format!(
+                        "no {}grooving blade fits the {width:.2} mm groove at z {:.2}",
+                        if inside { "internal " } else { "" },
+                        f.z_front
+                    )));
+                }
             }
             continue;
         };
