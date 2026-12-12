@@ -253,6 +253,17 @@ pub fn ascii(s: &str) -> String {
             '²' => out.push('2'),
             'µ' | 'μ' => out.push('u'),
             '–' | '—' | '−' | '→' => out.push('-'),
+            '…' => out.push_str("..."),
+            '·' => out.push('*'),
+            '±' => out.push_str("+/-"),
+            '≈' => out.push('~'),
+            '∈' => out.push_str(" in "),
+            '§' => out.push_str("sec. "),
+            '½' => out.push_str("1/2"),
+            'π' => out.push_str("pi"),
+            'θ' => out.push_str("theta"),
+            'Δ' => out.push_str("delta"),
+            'σ' => out.push_str("sigma"),
             '(' | '[' => out.push('<'),
             ')' | ']' => out.push('>'),
             c if c.is_ascii() && !c.is_ascii_control() => out.push(c),
@@ -721,6 +732,51 @@ mod tests {
         // ISO 13715 edge notes are written with the minus sign U+2212; ISO 646 has
         // only the hyphen-minus
         assert_eq!(ascii("ISO 13715 −0.1 / −0.3"), "ISO 13715 -0.1 / -0.3");
+        // issue #253: findings name ranges with an ellipsis and products with a
+        // middle dot
+        assert_eq!(
+            ascii("z −35.00…−44.48, Ø24.00…Ø35.11"),
+            "z -35.00...-44.48, D24.00...D35.11"
+        );
+        assert_eq!(ascii("vc·ap·fn ± 2 ≈ π"), "vc*ap*fn +/- 2 ~ pi");
+    }
+
+    // Reference: ISO/IEC 646 (IRV) printable characters 0x20–0x7E, which Fanuc comments
+    // take; every finding the planner writes for a real part must reduce to them with
+    // no '?' (issue #253).
+    #[test]
+    fn planner_findings_reduce_to_iso_646_without_substitutes() {
+        let machine = MachineProfile::bench_linuxcnc();
+        let a = intuicam_analysis::analyze(
+            &intuicam_cam::samples::collar_shaft_mesh(),
+            &machine.chuck,
+            &intuicam_analysis::AnalysisOptions::default(),
+        )
+        .expect("analysis");
+        let plan = intuicam_cam::plan(&intuicam_cam::PlanRequest {
+            profile: &a.profile,
+            features: &a.features,
+            stock: &a.stock,
+            material: &intuicam_tooling::builtin_material("c45").unwrap(),
+            machine: &machine,
+            tools: &intuicam_tooling::ToolLibrary::default_lathe(),
+            quality: intuicam_tooling::Quality::default(),
+            threads: &[],
+            fits: &[],
+        })
+        .expect("plan");
+        let texts = plan
+            .warnings
+            .iter()
+            .map(|f| f.message.clone())
+            .chain(plan.operations.iter().map(|o| o.reason.clone()));
+        for t in texts {
+            let a = ascii(&t);
+            assert!(
+                a.bytes().all(|b| (0x20..=0x7e).contains(&b)) && !a.contains('?'),
+                "{t:?} -> {a:?}"
+            );
+        }
     }
 
     // Reference: ISO 12100:2010 §6.4 (information for use) and ISO 6983-1 ASCII comments.
