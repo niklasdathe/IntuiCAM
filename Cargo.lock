@@ -2015,6 +2015,7 @@ dependencies = [
 name = "intuicam-project"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "geo",
  "intuicam-analysis",
  "intuicam-cam",

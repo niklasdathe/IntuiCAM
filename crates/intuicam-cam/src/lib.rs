@@ -9,6 +9,7 @@
 pub mod back;
 pub mod bore;
 pub mod config;
+pub mod deviation;
 pub mod dimension;
 pub mod finding;
 pub mod fit;
@@ -30,6 +31,7 @@ pub use bore::{
     bar_section_conflict, bar_wall_conflict, bore_sections, drill_point_height, drill_reach_z,
     BarConflict, BoreSection,
 };
+pub use deviation::{face_deviations, DeviationOptions, DeviationReport, FaceDeviation};
 pub use dimension::{
     apply_drilling_capability, drilled_bores, verify_dimensions, verify_plan_dimensions, Decision,
     DimensionCheck, DimensionKind, DimensionOptions, DimensionalReport, DrilledBore,
