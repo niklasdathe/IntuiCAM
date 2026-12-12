@@ -35,8 +35,20 @@ pub fn run(name: &str, input: &Input) -> (f64, Outcome) {
     (start.elapsed().as_secs_f64(), outcome)
 }
 
-fn run_inner(name: &str, input: &Input) -> Outcome {
-    let mut out = Outcome::default();
+/// The program one pass posts for this input (the text a later version must
+/// reproduce byte for byte when it only claims to be faster).
+///
+/// # Errors
+///
+/// What stopped the pass.
+pub fn program(name: &str, input: &Input) -> Result<String, String> {
+    let mut job = job_for(name, input)?;
+    job.program()
+        .map(|p| p.text.clone())
+        .map_err(|e| e.to_string())
+}
+
+fn job_for(name: &str, input: &Input) -> Result<Job, String> {
     let mut job = Job::new(Settings {
         release_unverified: true,
         ..Settings::default()
@@ -44,19 +56,26 @@ fn run_inner(name: &str, input: &Input) -> Outcome {
     match input {
         Input::Mesh(mesh) => job.set_part(name, mesh.clone()),
         Input::Step(text) => {
-            let model = match intuicam_io::read_model(&format!("{name}.step"), text.as_bytes()) {
-                Ok(m) => m,
-                Err(e) => {
-                    out.error = Some(e.to_string());
-                    return out;
-                }
-            };
+            let model = intuicam_io::read_model(&format!("{name}.step"), text.as_bytes())
+                .map_err(|e| e.to_string())?;
             let (fits, _, _) = FitRequest::from_linked_callouts(&model.callouts, &model.faces);
             job.settings.fits = fits;
             job.set_part_with_faces(name, model.merged(), model.faces.clone());
             job.set_callouts(model.callouts.clone());
         }
     }
+    Ok(job)
+}
+
+fn run_inner(name: &str, input: &Input) -> Outcome {
+    let mut out = Outcome::default();
+    let mut job = match job_for(name, input) {
+        Ok(j) => j,
+        Err(e) => {
+            out.error = Some(e);
+            return out;
+        }
+    };
     out.triangles = job.part().map_or(0, |m| m.triangles.len());
     match job.analysis() {
         Ok(a) => out.profile_points = a.profile.outer.len(),

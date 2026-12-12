@@ -67,10 +67,10 @@ pub enum AnalysisError {
 /// far below where the planner's fixed-point polygon arithmetic runs out of range.
 const MAX_EXTENT: f64 = 1e5;
 
-/// Length over diameter beyond which a part held only in the chuck needs support.
-/// A shop rule quoted in machining handbooks (about 3:1 without the tailstock), not a
-/// standard: **unverified**, listed in `docs/references.md`.
-const MAX_UNSUPPORTED_SLENDERNESS: f64 = 3.0;
+/// Length over diameter beyond which a part held only in the chuck needs support: US
+/// Army TC 9-524 (1996) page 7-30, see `intuicam_tooling::slenderness`. The planner's
+/// guard (`intuicam_cam::slenderness_findings`) checks the deflection as well.
+const MAX_UNSUPPORTED_SLENDERNESS: f64 = intuicam_tooling::slenderness::MAX_UNSUPPORTED_SLENDERNESS;
 
 /// User choices that override the automatic analysis.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

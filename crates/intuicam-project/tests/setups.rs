@@ -88,3 +88,45 @@ fn the_setups_stage_equals_the_planner_and_takes_the_second_setups_edits() {
     );
     assert!(fin2.edited && (fin2.cutting.feed_per_rev - f).abs() < 1e-12);
 }
+
+// Reference: ISO 13715:2019 edge break, as the job applies it (`EdgeFinish::default`:
+// 0.2 × 45° on every sharp convex edge). The first setup leaves the back face's edges
+// to parting off; the second setup, which faces that end, breaks them. Flipped
+// (z₂ = −L − z₁), the old back face's outer edge (Ø24 at z₁ = −50) is at z₂ = 0, r 12,
+// and a 0.2 × 45° break puts vertices at (0, 11.8) and (−0.2, 12) (issue #250).
+#[test]
+fn the_second_setup_breaks_the_edges_parting_off_left() {
+    let mut job = double_ended_shaft();
+    let m = job.setups().unwrap().clone();
+    let op2 = m.op2.as_ref().expect("a second setup");
+    let section = &op2.plan.workpiece.section;
+    let has = |z: f64, r: f64| {
+        section
+            .iter()
+            .any(|p| (p.z - z).abs() < 1e-6 && (p.r - r).abs() < 1e-6)
+    };
+    assert!(
+        has(0.0, 11.8) && has(-0.2, 12.0),
+        "no 0.2 × 45° break at the old back edge: {section:?}"
+    );
+    assert!(!has(0.0, 12.0), "the old back edge is still sharp");
+    assert!(op2
+        .plan
+        .warnings
+        .iter()
+        .any(|w| w.message.contains("setup 2 finishes")));
+    // setup 1 no longer tells the user to break them in a second setup
+    assert!(!m
+        .op1
+        .plan
+        .warnings
+        .iter()
+        .any(|w| w.message.contains("parted off")));
+    // with the break off, the edge stays square
+    job.settings.edges.deburr = false;
+    let plain = job.setups().unwrap().clone();
+    let s2 = &plain.op2.as_ref().unwrap().plan.workpiece.section;
+    assert!(s2
+        .iter()
+        .any(|p| p.z.abs() < 1e-6 && (p.r - 12.0).abs() < 1e-6));
+}

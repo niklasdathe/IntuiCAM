@@ -72,3 +72,17 @@ For the STEP collar shaft, reading the file is 59 % of the pass: B-rep construct
 3. B-rep construction in the STEP reader (`step.brep`, 42–51 % of STEP passes).
 4. The post, 18 ms for a five-operation program.
 5. Plan's simulation, superlinear in the number of grooves (*b* = 1.34).
+
+## Changes measured since
+
+### #258: arc fitting in the post (golden-section centre search)
+
+Same protocol and machine, nine cases (`--only samples,step/,grooves/n16,profile/m100,profile/m1000,step-grooves/n16`),
+before ([`data/2026-12-12-issue-258-before.json`](data/2026-12-12-issue-258-before.json))
+and after ([`data/2026-12-12-issue-258-after.json`](data/2026-12-12-issue-258-after.json)).
+`post` is 5.6–8.0× faster on every case, every pair of 95 % intervals apart; on the
+collar shaft 18.7 ms → 2.35 ms, 2.5 % of the pass. Every program of the 19-case
+corpus is byte-identical before and after (`intuicam-perf programs`, `diff -r`), and the
+recorded LinuxCNC runs, which compare programs byte for byte, pass.
+
+![Post before and after](img/issues/post-before-after.png)

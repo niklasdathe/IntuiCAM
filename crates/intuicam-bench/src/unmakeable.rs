@@ -32,8 +32,9 @@ pub enum Unmakeable {
     /// (`intuicam_tooling::wall`, plate-on-shell model, **unverified**, no standard gives a
     /// minimum wall) asks about 0.86 mm for the default finishing cut on Ø24 to Ø50.
     ThinWall,
-    /// Length over diameter above 10: bends away from the tool (the analysis states the
-    /// 3:1 limit of a part held in the chuck only, **unverified**, handbook rule).
+    /// Length over diameter above 10: bends away from the tool more than the tolerance
+    /// (the planner's slenderness guard, issue #210: Euler–Bernoulli deflection under the
+    /// finishing force, beyond the 3:1 of US Army TC 9-524 page 7-30).
     Slender,
 }
 
