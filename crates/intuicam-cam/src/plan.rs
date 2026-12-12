@@ -2562,6 +2562,13 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
         &operations,
         2.0 * grip_radius,
     ));
+    warnings.extend(wall_findings(
+        req.profile,
+        req.material,
+        &wp,
+        &wh_spec,
+        &operations,
+    ));
     let mut cycle = 0.0;
     let mut last: Option<&str> = None;
     for o in &operations {
@@ -2666,6 +2673,200 @@ pub fn workholding_findings(
             "workholding: jaw grip length {:.1} mm is below recommended {:.1} mm for Ø{:.1} stock",
             wp.grip_length, eval.min_recommended_grip_length_mm, grip_diameter_mm
         )));
+    }
+    out
+}
+
+/// Steepest slope `|dr/dz|` of a wall surface the wall guard measures across (about
+/// 27°): steeper segments are faces, chamfers and edge breaks, where the radial distance
+/// is no wall thickness.
+const WALL_SLOPE: f64 = 0.5;
+
+/// The radius (mm) of `poly` at `z` and the slope of the segment that gives it: the
+/// largest radius over its segments that span `z`, radial faces left out. `None` where
+/// no segment spans `z`.
+fn radius_at(poly: &[Zr], z: f64) -> Option<(f64, f64)> {
+    poly.windows(2)
+        .filter_map(|s| {
+            let (a, b) = (s[0], s[1]);
+            let (lo, hi) = (a.z.min(b.z), a.z.max(b.z));
+            if hi - lo < 1e-9 || z < lo - 1e-12 || z > hi + 1e-12 {
+                return None;
+            }
+            let slope = (b.r - a.r) / (b.z - a.z);
+            Some((a.r + slope * (z - a.z), slope.abs()))
+        })
+        .reduce(|x, y| if y.0 > x.0 { y } else { x })
+}
+
+/// The thinnest radial wall between the outer profile and the bore: `(t, z, r_outer)` in
+/// mm, `None` without a bore. Taken at every vertex of both profiles (just inside each
+/// segment) and midway between, which holds the minimum of two polylines; only where
+/// both surfaces are walls, not faces or chamfers ([`WALL_SLOPE`]; a steep thin cone is
+/// not checked).
+pub(crate) fn thinnest_wall(profile: &TurnProfile) -> Option<(f64, f64, f64)> {
+    if profile.inner.len() < 2 {
+        return None;
+    }
+    let mut zs: Vec<f64> = profile
+        .outer
+        .iter()
+        .chain(profile.inner.iter())
+        .map(|p| p.z)
+        .collect();
+    zs.sort_by(f64::total_cmp);
+    zs.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    let mut samples = Vec::new();
+    for w in zs.windows(2) {
+        samples.extend([w[0] + 1e-6, 0.5 * (w[0] + w[1]), w[1] - 1e-6]);
+    }
+    samples
+        .into_iter()
+        .filter_map(|z| {
+            let (ri, si) = radius_at(&profile.inner, z)?;
+            let (ro, so) = radius_at(&profile.outer, z)?;
+            (ri > 1e-6 && ro > ri && si <= WALL_SLOPE && so <= WALL_SLOPE).then_some((
+                ro - ri,
+                z,
+                ro,
+            ))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// Kienzle cutting force `F_c = kc(h)·ap·f` (N) of an operation, as
+/// [`workholding_findings`] takes it (`h ≈ f`, `κr` near 90°); 0 for plunging tools.
+fn kienzle_force(material: &Material, op: &Operation) -> f64 {
+    let ap = op.cutting.depth_of_cut.max(0.0);
+    let f = op.cutting.feed_per_rev.max(0.0);
+    if ap <= 1e-6 || f <= 1e-6 {
+        return 0.0;
+    }
+    material.specific_cutting_force((f * 0.996).max(0.02)) * ap * f
+}
+
+/// Whether the part's thinnest wall survives the finishing cut, and a tube's wall the
+/// jaws (issue #209; models and sources in [`intuicam_tooling::wall`]).
+///
+/// - The cut: every finishing operation that runs once both sides of the wall are
+///   being cut presses on the finished wall with its Kienzle force; a wall whose bending
+///   stress under it reaches the material's strength is critical (the wall yields or
+///   breaks, the part cannot be made), with the thinnest wall that cut allows.
+/// - The jaws: a tube gripped on its outside is a ring under the jaws; the least
+///   clamping force that holds the peak cut (`F = S·M_cut/(µ·r_grip)`, VDI 3106) must
+///   not yield it (critical); the chuck's full static force yielding it is a quality
+///   finding (lower the clamping pressure).
+///
+/// A material without a strength is not checked.
+#[must_use]
+pub fn wall_findings(
+    profile: &TurnProfile,
+    material: &Material,
+    wp: &Workpiece,
+    spec: &WorkholdingSpec,
+    operations: &[Operation],
+) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let Some(strength) = material.yield_strength else {
+        return out;
+    };
+    let nu = material.poisson_ratio.unwrap_or(0.3);
+    let inner_kind = |k: OperationKind| {
+        matches!(
+            k,
+            OperationKind::Drilling
+                | OperationKind::RoughBoring
+                | OperationKind::FinishBoring
+                | OperationKind::RestBoring
+        )
+    };
+    let first = |inner: bool| {
+        operations
+            .iter()
+            .position(|o| (o.internal || inner_kind(o.kind)) == inner)
+    };
+    if let Some((t, z, r_out)) = thinnest_wall(profile) {
+        let (first_inner, first_outer) = (first(true), first(false));
+        let worst = operations
+            .iter()
+            .enumerate()
+            .filter(|(i, o)| {
+                let inner = o.internal || inner_kind(o.kind);
+                let other = if inner { first_outer } else { first_inner };
+                matches!(
+                    o.kind,
+                    OperationKind::FinishTurning
+                        | OperationKind::FinishBoring
+                        | OperationKind::RestBoring
+                        | OperationKind::BackTurning
+                ) && other.is_some_and(|j| j < *i)
+            })
+            .map(|(_, o)| (kienzle_force(material, o), o))
+            .filter(|(w, _)| *w > 0.0)
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((w, op)) = worst {
+            let ap = op.cutting.depth_of_cut;
+            let sigma =
+                intuicam_tooling::wall::wall_stress_under_cut(w, r_out - 0.5 * t, t, ap, nu);
+            if sigma >= strength {
+                let t_min = intuicam_tooling::wall::min_wall_under_cut(w, r_out, ap, nu, strength);
+                out.push(Finding::critical(format!(
+                    "wall {t:.2} mm thick at z {z:.2} (Ø{:.3} outside) is too thin: the {} \
+                     cut (F_c {w:.0} N, ap {ap:.2} mm) bends it to {sigma:.0} N/mm², above \
+                     the strength of {}, {strength:.0} N/mm²; this cut needs a wall of at \
+                     least {t_min:.2} mm (plate on shell model, unverified)",
+                    2.0 * r_out,
+                    op.kind.label().to_lowercase(),
+                    material.id.to_uppercase()
+                )));
+            }
+        }
+    }
+    // a tube held on its outside
+    let t_tube = wp.stock_radius - wp.stock_inner_radius;
+    if wp.stock_inner_radius > 1e-6 && t_tube > 1e-6 && wp.grip_length > 1e-6 {
+        let peak = operations
+            .iter()
+            .map(|o| kienzle_force(material, o))
+            .fold(0.0_f64, f64::max);
+        let mu = spec
+            .friction_coeff
+            .unwrap_or_else(|| spec.jaw_type.default_friction_coeff())
+            .max(1e-6);
+        let r_grip = wp.stock_radius;
+        // the cut at the stock's diameter, as workholding_findings takes it
+        let f_req = spec.min_safety_factor * peak * wp.stock_radius / (mu * r_grip);
+        let r_mean = wp.stock_radius - 0.5 * t_tube;
+        let stress = |f: f64| {
+            intuicam_tooling::wall::tube_clamping_stress(
+                spec.jaw_count,
+                f,
+                r_mean,
+                t_tube,
+                wp.grip_length,
+            )
+        };
+        let (s_req, s_full) = (stress(f_req), stress(spec.static_clamping_force_n));
+        if f_req > 0.0 && s_req >= strength {
+            out.push(Finding::critical(format!(
+                "the {t_tube:.2} mm wall of the Ø{:.1} tube yields in the jaws: the {f_req:.0} N \
+                 needed to hold the cut (safety {:.1}, µ {mu:.2}, VDI 3106) bend it to \
+                 {s_req:.0} N/mm², above the strength of {}, {strength:.0} N/mm² (Roark \
+                 Table 9.2 case 5)",
+                2.0 * wp.stock_radius,
+                spec.min_safety_factor,
+                material.id.to_uppercase()
+            )));
+        } else if s_full >= strength {
+            out.push(Finding::quality(format!(
+                "the chuck's {:.0} N would yield the {t_tube:.2} mm wall of the Ø{:.1} tube \
+                 ({s_full:.0} N/mm² against {strength:.0} N/mm², Roark Table 9.2 case 5): clamp \
+                 with no more than about {:.0} N",
+                spec.static_clamping_force_n,
+                2.0 * wp.stock_radius,
+                spec.static_clamping_force_n * strength / s_full
+            )));
+        }
     }
     out
 }

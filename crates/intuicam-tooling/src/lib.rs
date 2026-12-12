@@ -9,6 +9,7 @@
 //! - [`library`]: a ready-to-use default tool library,
 //! - [`machine`]: lathe profiles (spindle, power, travel, chuck),
 //! - [`cutting`]: speeds, feeds and depths of cut from material, tool and quality targets,
+//! - [`wall`]: the thinnest wall a cut and a chuck leave undamaged,
 //! - [`thread`]: ISO metric threads (ISO 68-1 profile, ISO 261 pitches, ISO 965-1 classes).
 //!
 //! Nothing here performs I/O or depends on a geometry kernel, so it compiles for every
@@ -29,6 +30,7 @@ pub mod station;
 pub mod thread;
 pub mod tolerance;
 pub mod tool;
+pub mod wall;
 pub mod workholding;
 
 pub use assembly::{
