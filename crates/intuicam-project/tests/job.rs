@@ -7,7 +7,9 @@
 //! One value is anchored outside: the finishing feed follows `Ra = f²/(32·rε)`
 //! (Sandvik Coromant turning formulas), so a finer roughness target must lower it.
 
-use intuicam_analysis::{analyze, finish_edges, recognize_features};
+use intuicam_analysis::{
+    analyze, finish_edges, finish_outer_edges, recognize_features, FinishedProfile,
+};
 use intuicam_cam::samples::collar_shaft_mesh;
 use intuicam_cam::{plan, OperationKind, PlanRequest, ThreadRequest};
 use intuicam_post::{post, Dialect};
@@ -36,21 +38,31 @@ fn stages_equal_the_crates_called_directly() {
     let a = analyze(&collar_shaft_mesh(), &s.machine.chuck, &s.analysis).unwrap();
     // the edges are finished before planning (intuicam_analysis::edges)
     let finished = finish_edges(&a.profile, &s.edges);
-    let features = recognize_features(&finished.profile);
-    let p = plan(&PlanRequest {
-        profile: &finished.profile,
-        features: &features,
-        stock: &a.stock,
-        material: &s.material,
-        machine: &s.machine,
-        tools: &s.tools,
-        quality: s.quality,
-        fits: &[],
-        threads: &[],
-    })
-    .unwrap();
+    let plan_for = |finished: &FinishedProfile| {
+        let features = recognize_features(&finished.profile);
+        plan(&PlanRequest {
+            profile: &finished.profile,
+            features: &features,
+            stock: &a.stock,
+            material: &s.material,
+            machine: &s.machine,
+            tools: &s.tools,
+            quality: s.quality,
+            fits: &[],
+            threads: &[],
+        })
+        .unwrap()
+    };
+    let mut p = plan_for(&finished);
     assert_eq!(j.analysis().unwrap(), &a);
     assert_eq!(j.finished().unwrap(), finished);
+    // no drill of the library opens the bore: it is planned again with the bore and its
+    // mouth as modelled (issue #213)
+    let mut finished = finished;
+    if p.bore_unmade {
+        finished = finish_outer_edges(&a.profile, &s.edges);
+        p = plan_for(&finished);
+    }
     // the job adds what the edge finish did to the planner's findings
     let jp = j.plan().unwrap().clone();
     assert_eq!(jp.operations, p.operations);
@@ -59,6 +71,7 @@ fn stages_equal_the_crates_called_directly() {
     assert!(jp.warnings[p.warnings.len()..]
         .iter()
         .all(|f| f.message.contains("ISO 13715")));
+    assert_eq!(j.finished().unwrap(), finished);
     let g = post(&jp, &s.machine, Dialect::Fanuc, &s.post);
     assert_eq!(j.program().unwrap(), &g);
 }

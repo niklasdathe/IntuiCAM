@@ -18,8 +18,8 @@
 
 pub use intuicam_analysis::edges::{ChamferRequest, EdgeFinish, FinishedProfile, RoundRequest};
 use intuicam_analysis::{
-    analyze_with_faces, finish_edges, recognize_features, AnalysisError, AnalysisOptions,
-    PartAnalysis,
+    analyze_with_faces, finish_edges, finish_outer_edges, recognize_features, AnalysisError,
+    AnalysisOptions, PartAnalysis,
 };
 use intuicam_cam::{
     plan_multi_setup_with, plan_setup, verify_plan_dimensions, Finding, Plan, PlanError,
@@ -433,14 +433,24 @@ impl Job {
     }
 
     /// The analysed profile with its edges finished as [`Settings::edges`] asks: what
-    /// is planned.
+    /// is planned. Once a plan for these edges found that no drill opens the bore, the
+    /// bore is left as modelled ([`finish_outer_edges`]), as that plan was made.
     ///
     /// # Errors
     ///
     /// Those of [`Job::analysis`].
     pub fn finished(&mut self) -> Result<FinishedProfile, JobError> {
         let edges = self.settings.edges.clone();
-        Ok(finish_edges(&self.analysis()?.profile, &edges))
+        let bore_unmade = self
+            .plan
+            .as_ref()
+            .is_some_and(|c| c.key.6 == edges && c.value.as_ref().is_ok_and(|p| p.bore_unmade));
+        let profile = &self.analysis()?.profile;
+        Ok(if bore_unmade {
+            finish_outer_edges(profile, &edges)
+        } else {
+            finish_edges(profile, &edges)
+        })
     }
 
     /// The plan, recomputed if the analysis or material, machine, tools, quality,
@@ -473,37 +483,49 @@ impl Job {
                 .expect("analysed above");
             self.runs.plan += 1;
             let _span = tracing::info_span!("plan").entered();
-            let finished = finish_edges(&a.profile, &key.6);
-            let features = recognize_features(&finished.profile);
             let fits = resolve_fits(&key.5, a);
-            let value = plan_setup(
-                &PlanRequest {
-                    profile: &finished.profile,
-                    features: &features,
-                    stock: &a.stock,
-                    material: &key.0,
-                    machine: &key.1,
-                    tools: &key.2,
-                    quality: key.3,
-                    fits: &fits,
-                    threads: &key.4,
-                },
-                &SetupPlanOptions {
-                    stock_form: self.settings.analysis.stock.form,
-                    overrides: key.7.clone(),
-                    partial_parting: key.8,
-                    ..SetupPlanOptions::default()
-                },
-            )
-            .map(|mut p| {
-                if let Some(summary) = edge_summary(&finished, &key.6) {
-                    p.warnings.push(Finding::info(summary));
-                }
-                p.warnings
-                    .extend(finished.notes.iter().map(|n| Finding::quality(n.clone())));
-                p
-            })
-            .map_err(JobError::from);
+            let plan_for = |finished: &FinishedProfile| {
+                let features = recognize_features(&finished.profile);
+                plan_setup(
+                    &PlanRequest {
+                        profile: &finished.profile,
+                        features: &features,
+                        stock: &a.stock,
+                        material: &key.0,
+                        machine: &key.1,
+                        tools: &key.2,
+                        quality: key.3,
+                        fits: &fits,
+                        threads: &key.4,
+                    },
+                    &SetupPlanOptions {
+                        stock_form: self.settings.analysis.stock.form,
+                        overrides: key.7.clone(),
+                        partial_parting: key.8,
+                        ..SetupPlanOptions::default()
+                    },
+                )
+            };
+            let mut finished = finish_edges(&a.profile, &key.6);
+            let mut value = plan_for(&finished);
+            // no drill opens the bore: its mouth's edges are not made, so they are not
+            // broken either (issue #213); planned again with the bore as modelled
+            if value.as_ref().is_ok_and(|p| p.bore_unmade)
+                && finished.profile.inner != a.profile.inner
+            {
+                finished = finish_outer_edges(&a.profile, &key.6);
+                value = plan_for(&finished);
+            }
+            let value = value
+                .map(|mut p| {
+                    if let Some(summary) = edge_summary(&finished, &key.6) {
+                        p.warnings.push(Finding::info(summary));
+                    }
+                    p.warnings
+                        .extend(finished.notes.iter().map(|n| Finding::quality(n.clone())));
+                    p
+                })
+                .map_err(JobError::from);
             self.plan = Some(Cached { key, value });
             self.program = None;
         }
