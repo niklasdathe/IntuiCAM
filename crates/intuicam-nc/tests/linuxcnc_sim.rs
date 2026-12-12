@@ -2181,8 +2181,9 @@ fn recorded_sabotage_runs_are_refused_at_the_right_line() {
 }
 
 /// Poses every 10 ms of machine time (all of a short run, ±2 s about the first critical
-/// finding of a long one), with the smallest distance of the toolpost to the chuck and the
-/// tailstock, for the renders and the video.
+/// finding of a long one, or about its sample nearest the chuck if it has none), with the
+/// smallest distance of the toolpost to the chuck and the tailstock, for the renders and
+/// the video.
 fn c3_dump(
     out: &Path,
     case: &C3Case,
@@ -2192,7 +2193,17 @@ fn c3_dump(
 ) {
     let trace = intuicam_nc::MachineTrace::parse(csv).unwrap();
     let kin = intuicam_nc::MachineKinematics::MODULATHE_V2_SIM;
-    let t_hit = run.critical().next().map_or(0.0, |f| f.t_s);
+    // the first critical finding, or for a clean run the sample nearest the chuck
+    let t_hit = run.critical().next().map_or_else(
+        || {
+            trace
+                .samples
+                .iter()
+                .min_by(|a, b| a.z_mm.total_cmp(&b.z_mm))
+                .map_or(0.0, |s| s.t_s)
+        },
+        |f| f.t_s,
+    );
     let t_end = trace.samples.last().map_or(0.0, |s| s.t_s);
     let (t0, t1) = if t_end > 8.0 {
         (t_hit - 2.0, t_hit + 2.0)
