@@ -72,7 +72,7 @@ Optional features, turned on by adding their names to a measurement file:
 |---|---|
 | `head_h`, `head_step` | the top steps down: `head_h` is the height over the underside ahead of the step, `head_step` the distance from the shank's end to the step |
 | `right_step_r`, `left_step_r` | radius in the inside corner where the head steps into the shank on that side |
-| `seat_inset` | how far the insert's edges stand proud of the body at the tip: the body's front corner then follows the insert's two edges, this far inside them |
+| `seat_inset` | how far the insert's front edge stands proud of the body: the body's front face then follows that edge's angle, this far behind it |
 | `h_screw` (`screw_d`) | the clamp screw head's top above the shank's underside (its diameter, default 4 mm) |
 
 Measured against the body rather than the insert? Add the insert's overhang: depths

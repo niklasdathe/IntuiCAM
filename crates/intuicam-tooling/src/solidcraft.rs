@@ -518,7 +518,7 @@ fn build(
                 add(
                     "seat_inset",
                     inset,
-                    "How far the insert's cutting edges stand proud of the holder body at the tip; the body's front corner follows the insert's two edges this far inside them.".into(),
+                    "How far the insert's front cutting edge stands proud of the holder body: the body's front face follows that edge's angle this far behind it.".into(),
                 );
                 // The body's corner: the insert's sharp corner moved in along the
                 // bisector by inset/sin(εr/2), so both edges move in by the inset.
@@ -535,15 +535,11 @@ fn build(
                         json!(ye),
                     ]
                 };
-                // what stands outside each edge's line: along the front edge across the
-                // whole head; along the corner-side edge only for the insert's length
-                let last = rho * (cot_half(corners[n - 1]) + cot_half(corners[0]));
-                for (k, (dir, normal, from, to)) in [
-                    (*start, start - 90.0, -40.0, 60.0),
-                    (start + e, start + e + 90.0, -40.0, last),
-                ]
-                .into_iter()
-                .enumerate()
+                // what stands in front of the front edge's line, across the whole head;
+                // the corner side is the measured side line itself (right_*/left_*)
+                for (k, (dir, normal, from, to)) in [(*start, start - 90.0, -40.0, 60.0)]
+                    .into_iter()
+                    .enumerate()
                 {
                     let (u, nv) = (v(dir), v(normal));
                     let quad = vec![
@@ -668,8 +664,8 @@ fn build(
 ///   `head_step`, measured from the shank's end;
 /// - `right_step_r`, `left_step_r`: the radius in the inside corner where the head
 ///   steps into the shank on that side;
-/// - `seat_inset` (ISO inserts): the body's front corner follows the insert's two
-///   cutting edges this far inside them;
+/// - `seat_inset` (ISO inserts): the body's front face follows the insert's front
+///   cutting edge this far behind it (the corner side is the measured side line);
 /// - `h_screw` (with `screw_d`, default 4 mm, unverified): the insert's clamp screw head,
 ///   its top `h_screw` above the shank's underside.
 pub const OPTIONAL_PARAMS: [&str; 7] = [
