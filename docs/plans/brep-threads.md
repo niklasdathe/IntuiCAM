@@ -53,13 +53,16 @@ M20×1.5 groove (ISO 68-1 basic, flat root `P/4`) cut into a Ø20 × 20 rod:
 | 8 passes, each its own screw sweep subtracted from the last result | 56 s (≈ 7.5 s per pass after the first) |
 
 - The screw sweep alone equals the helical Pappus volume `turns · 2π · ∫ r dA` to 6e-16.
-- **Kernel finding.** The cut body is 3.25 mm³ short of the closed-form removed volume at
-  every rod length (3, 20 and 21 mm), and an independent numerical integration agrees
-  with the closed form. The rod's `z = 0` end face keeps material over about 150° where
-  the groove should leave it; the `z = 3 = 2P` face is right (286.26 mm² against
-  286.41 closed form; `z = 0` gives 300.14). Faces `2P` apart must be congruent.
-  Render: `docs/images/thread-brep/spike_end_faces.png`. Filed as issue #220, to
-  carry upstream.
+- **Kernel finding, withdrawn (2026-12-12).** The cut body came out 3.25 mm³ short of the
+  closed-form removed volume at every rod length, the rod's `z = 0` end face keeping
+  material over about 150°. Render: `docs/images/thread-brep/spike_end_faces.png`. Filed
+  as issue #220. The kernel was right: `screw_sweep`'s `origin` is only a point on the
+  axis, and the sweep starts where the profile lies. The spike drew the groove at `z ≈ 0`
+  with the origin two pitches lower, so the tool began at the end face and missed the half
+  turn entering below it. With the profile at the sweep's start the removed volume equals
+  the closed form (`crates/intuicam-io/tests/thread_groove.rs`, at whole and non-whole
+  pitch lengths), at solidcore `41c171a`. Rule for the wrapper: draw the section where
+  the sweep starts, past the stock's end by more than the groove's width.
 
 Conclusions: one B-rep boolean per thread is affordable (about 2 s native); one per pass
 is not (a minute for an M20). Pass-by-pass removal must not be done with B-rep booleans.
@@ -99,16 +102,15 @@ test names its outside reference (CLAUDE.md rule 1).
 - `intuicam-io::thread_brep` (host-independent; solidcore already builds for wasm): build
   a groove section, sweep, subtract, with guards: valid solid, volume against the
   closed form, end faces congruent.
-- Track the end-face bug above (#220); bump the solidcore pin once fixed upstream. Until then
-  the guard reports it as a known failure (never hidden).
+- #220 was a mistake in the spike, not a kernel bug (see the spike above), so P0 is
+  unblocked. The guards stay: they catch a section placed after the sweep's start.
 - **Acceptance:** helical Pappus volume `V = (L/P)·2π·∫ r dA` of a rod with a through
   groove to 1e-6 relative at lengths that are and are not whole pitches; faces `kP`
   apart congruent; the same solid built by Open CASCADE offline
   (`BRepOffsetAPI_MakePipeShell` with a helix auxiliary spine, cadquery-ocp), volumes
   within 1e-6.
-- **Risk:** the end-face bug may need an upstream fix. Workaround if it lingers: make
-  the stock longer by a pitch, cut, then face off both ends with a planar boolean (the
-  rod's `z = 3` face is right in the spike).
+- **Risk:** none known from the kernel. Note that cutting a longer rod and facing it back
+  with a planar boolean does not cure a misplaced section: it keeps the same shortfall.
 
 ### P1. Nominal threaded solids (M)
 
