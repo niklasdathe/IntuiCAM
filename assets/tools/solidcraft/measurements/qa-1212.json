@@ -32,5 +32,6 @@
   "clamp_gap": "1 mm",
   "clamp_c": "4 mm",
   "v_at": "30.4 mm",
-  "ins_low": "7.9 mm"
+  "ins_low": "7.9 mm",
+  "ins_step_at": "3 mm"
 }
