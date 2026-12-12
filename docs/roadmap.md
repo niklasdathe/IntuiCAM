@@ -205,9 +205,12 @@ In order; each item names its reference, as in the phase tables above.
    the web build; CI green on every push (`fmt`, `clippy -D warnings`, tests, wasm
    build).
 
-8. **Performance**: the whole application feels fast and responsive and handles large
-   and complex inputs. A measured, methodical programme, not ad-hoc tuning; see
-   backlog 8 below.
+8. **Performance** (in progress, steps 1–3 done 2026-12-12): the whole application feels
+   fast and responsive and handles large and complex inputs. A measured, methodical
+   programme, not ad-hoc tuning; see backlog 8 below. Method, results and budgets in
+   [`docs/perf/`](perf/methodology.md): `intuicam plan --timings`, `intuicam-perf`.
+   Largest measured costs: analysis of large meshes, the read-back check's double
+   re-simulation, B-rep construction in the STEP reader, the post.
 
 9. **Closed-loop verified machining** (in progress, C0–C2 done 2026-12-11/12, C3 done 2026-12-12): STEP in, plan, post, run the program
    on the full ModuLathe v2 in the virtual LinuxCNC, record the servo-rate trajectory,
@@ -444,6 +447,13 @@ is not a performance change.
    gives trustworthy absolute numbers.
 6. **Correctness unchanged.** Every optimisation keeps the existing references green
    (LinuxCNC comparisons, closed forms, bench); caches are checked against a cold run.
+
+**Status (2026-12-12, #242).** Steps 1–3 done: `tracing` spans in `intuicam-io`,
+`-cam`, `-nc` and `-project`, `intuicam plan --timings`, the `intuicam-perf` harness
+and corpus (19 cases), the first run with hypotheses H1–H7 judged
+([`docs/perf/results.md`](perf/results.md)) and budgets
+([`docs/perf/budgets.md`](perf/budgets.md), `crates/intuicam-perf/budgets.json`).
+Next: step 4 on the candidates listed in the results, largest first.
 
 **Order.** 1 → 2 → 3 first (no optimisation before the numbers exist), then 4 and 5
 together, largest measured cost first. **Reference:** there is no standard for
