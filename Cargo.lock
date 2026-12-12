@@ -1922,6 +1922,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -1933,6 +1934,7 @@ dependencies = [
  "intuicam-cam",
  "intuicam-geom",
  "intuicam-io",
+ "intuicam-perf",
  "intuicam-post",
  "intuicam-project",
  "intuicam-tooling",
@@ -1966,6 +1968,7 @@ dependencies = [
  "solidcore-step",
  "solidcore-tess",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -1982,6 +1985,22 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "intuicam-perf"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "intuicam-analysis",
+ "intuicam-cam",
+ "intuicam-geom",
+ "intuicam-io",
+ "intuicam-project",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -2026,6 +2045,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

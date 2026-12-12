@@ -497,7 +497,10 @@ fn unwrap(uvs: &mut [[f64; 2]], periods: &[Option<f64>; 2], domain: [[f64; 2]; 2
 /// [`ImportError::Parse`] when the text is not an ISO 10303-21 exchange structure,
 /// [`ImportError::NoBody`] when no body could be read.
 pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportError> {
-    let ex = p21::parse(text).map_err(|e| ImportError::Parse(e.to_string()))?;
+    let ex = tracing::info_span!("step.parse")
+        .in_scope(|| p21::parse(text))
+        .map_err(|e| ImportError::Parse(e.to_string()))?;
+    let brep_span = tracing::info_span!("step.brep").entered();
     let read = read_solids_with(&ex, &KernelTrims);
     let mut failures: Vec<String> = read
         .failures
@@ -509,8 +512,10 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
     let wanted: Vec<u64> = callouts.iter().flat_map(|c| c.faces.clone()).collect();
     let mut links: Vec<(u64, usize)> = Vec::new();
     let mut bodies = Vec::new();
+    drop(brep_span);
     for s in read.solids {
         let size = body_size(&s.brep);
+        let tess_span = tracing::info_span!("step.tessellate").entered();
         let mesh = solidcore_tess::plan(&s.brep, &MeshTolerance::chord(options.chord), size)
             .map_err(|e| e.to_string())
             .and_then(|(plan, stats)| {
@@ -518,6 +523,7 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
                     .map(|(w, refused)| (w, refused, stats))
                     .map_err(|e| e.to_string())
             });
+        drop(tess_span);
         match mesh {
             Ok((welded, mut refused, stats)) => {
                 // faces the planner left out whole (no triangles) or only filled leniently
@@ -536,7 +542,8 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
                     name: s.name,
                     item: s.item,
                     mesh: m,
-                    analytic_faces: extract_analytic_faces(&s.brep),
+                    analytic_faces: tracing::info_span!("step.faces")
+                        .in_scope(|| extract_analytic_faces(&s.brep)),
                     solid: !s.sheet,
                     left_out_faces: refused
                         .iter()
