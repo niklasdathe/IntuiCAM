@@ -40,6 +40,10 @@ pub struct CaseOptions {
     pub tools: String,
     /// Turn and move half of the parts to a random place before the analysis.
     pub tilt: bool,
+    /// The machine profile's id (`MachineProfile::builtin`). The corpus stays on the
+    /// generic Fanuc lathe, so that a change of the app's default machine does not
+    /// move every case; renders may choose another machine.
+    pub machine: String,
 }
 
 impl Default for CaseOptions {
@@ -48,6 +52,7 @@ impl Default for CaseOptions {
             generator: GeneratorOptions::default(),
             tools: "generic-25mm".into(),
             tilt: true,
+            machine: "generic-fanuc".into(),
         }
     }
 }
@@ -250,10 +255,13 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
     mesh.transform(&motion);
 
     // 2. analysis
-    // The bench is pinned to the generic Fanuc lathe, so that a change of the app's
-    // default machine does not move every case.
+    // The bench is pinned to the generic Fanuc lathe unless the options name another
+    // machine, so that a change of the app's default machine does not move every case.
     let mut settings = Settings {
-        machine: intuicam_tooling::MachineProfile::generic_fanuc(),
+        machine: intuicam_tooling::MachineProfile::builtin()
+            .into_iter()
+            .find(|m| m.id == opts.machine)
+            .unwrap_or_else(intuicam_tooling::MachineProfile::generic_fanuc),
         ..Settings::default()
     };
     match ToolLibrary::builtin_by_id(&opts.tools) {

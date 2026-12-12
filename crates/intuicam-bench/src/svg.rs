@@ -65,6 +65,14 @@ pub fn render(run: &CaseRun) -> String {
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height:.0}" viewBox="0 0 {width} {height:.0}" font-family="sans-serif">"#
     );
     let _ = writeln!(s, r##"<rect width="100%" height="100%" fill="#fff"/>"##);
+    // The drawing area between the title and the legend: a chuck larger than the view
+    // (the ModuLathe's Ø125 body) is cut off here instead of covering the text.
+    let _ = writeln!(
+        s,
+        r#"<defs><clipPath id="view"><rect x="0" y="{:.2}" width="{width}" height="{:.2}"/></clipPath></defs>"#,
+        y(r_top),
+        y(-r_top) - y(r_top)
+    );
     let status = if run.report.passed() {
         "passed"
     } else {
@@ -115,7 +123,7 @@ pub fn render(run: &CaseRun) -> String {
             for mirror in [false, true] {
                 let _ = writeln!(
                     s,
-                    r##"<path d="{}Z" fill="#d9d9d9" stroke="#666" stroke-width="1"/>"##,
+                    r##"<path d="{}Z" fill="#d9d9d9" stroke="#666" stroke-width="1" clip-path="url(#view)"/>"##,
                     path(&ring, mirror)
                 );
             }
@@ -268,4 +276,32 @@ pub fn render(run: &CaseRun) -> String {
     }
     s.push_str("</svg>\n");
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{run_case, CaseOptions};
+
+    // No outside reference: a regression test for #236. A chuck taller than the view
+    // (the ModuLathe v2's Ø125 body) is clipped to the drawing band, so it cannot
+    // cover the title or the legend.
+    #[test]
+    fn large_chuck_is_clipped_to_the_drawing() {
+        let opts = CaseOptions {
+            tools: "paulimot-12mm-drills".into(),
+            machine: "modulathe-v2".into(),
+            ..CaseOptions::default()
+        };
+        let run = run_case(5, &opts);
+        let svg = super::render(&run);
+        assert!(svg.contains(r#"<clipPath id="view">"#));
+        let chuck_paths = svg
+            .lines()
+            .filter(|l| l.contains(r##"fill="#d9d9d9""##))
+            .collect::<Vec<_>>();
+        assert!(!chuck_paths.is_empty());
+        assert!(chuck_paths
+            .iter()
+            .all(|l| l.contains(r#"clip-path="url(#view)""#)));
+    }
 }
