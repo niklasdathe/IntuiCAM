@@ -47,7 +47,7 @@ def panel(ax, js, ngc, title):
 args = sys.argv[1:]
 out = args.pop()
 n = len(args) // 3
-fig, axs = plt.subplots(n, 1, figsize=(10, 4.4 * n))
+fig, axs = plt.subplots(n, 1, figsize=(10, 4.4 * n), squeeze=False); axs = axs[:, 0]
 for i in range(n):
     panel(axs[i], args[3 * i], args[3 * i + 1], args[3 * i + 2])
 fig.tight_layout(); fig.savefig(out, dpi=130)
