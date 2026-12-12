@@ -720,7 +720,7 @@ fn tilted_blade(
         ["0", "-s / cos(ins_tilt)"]
     ]);
     let pocket = json!([
-        ["1 mm", "-s / cos(ins_tilt) - 1 mm * tan(ins_tilt)"],
+        ["1 mm", "-s / cos(ins_tilt) + 1 mm * tan(ins_tilt)"],
         [
             "-(ins_l - s * sin(ins_tilt))",
             "-(ins_l * tan(ins_tilt) + s * cos(ins_tilt))"
@@ -1087,7 +1087,18 @@ fn clamp(
     cmds.push(json!({"command":"solid.extrude","params":{"distance":"80 mm","direction":"symmetric","operation":"cut","targets":["Clamp"],"name":"Clamp side shape"}}));
     // clear of the insert
     if ov.contains_key("ins_low") {
-        // a tilted insert: the clamp stays above the insert's top line
+        // a tilted insert: the clamp's nose comes down onto the insert's top line, and
+        // stays above it
+        let fill = json!([
+            [y("nose_to"), format!("{base}")],
+            [y("ins_l"), format!("{base}")],
+            [y("ins_l"), "-ins_l * tan(ins_tilt)"],
+            [y("nose_to"), "-nose_to * tan(ins_tilt)"]
+        ]);
+        cmds.push(json!({"command":"sketch.create","params":{"plane":"YZ","name":"Clamp nose seat","offset":"left_front + clamp_in + clamp_nose_w / 2","_final_frame":true}}));
+        cmds.push(json!({"command":"sketch.line","params":{"points":fill,"closed":true,"_final_frame":true}}));
+        cmds.push(json!({"command":"sketch.finish","params":{}}));
+        cmds.push(json!({"command":"solid.extrude","params":{"sketch":"Clamp nose seat","distance":"clamp_nose_w","direction":"symmetric","operation":"join","targets":["Clamp"],"name":"Clamp nose seat"}}));
         let below = json!([
             ["1 mm", "1 mm * tan(ins_tilt)"],
             ["-ins_l", "-ins_l * tan(ins_tilt)"],
