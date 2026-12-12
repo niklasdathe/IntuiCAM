@@ -30,7 +30,9 @@ use intuicam_geom::TriMesh;
 use serde::{Deserialize, Serialize};
 
 pub use axis::{detect_axis, AxisFit};
-pub use edges::{finish_edges, ChamferRequest, EdgeFinish, FinishedProfile, RoundRequest};
+pub use edges::{
+    finish_edges, finish_outer_edges, ChamferRequest, EdgeFinish, FinishedProfile, RoundRequest,
+};
 pub use features::{recognize_features, Feature, FeatureKind};
 pub use profile::{extract_profile, TurnProfile};
 pub use setup::{LatheSetup, Orientation};
@@ -65,10 +67,10 @@ pub enum AnalysisError {
 /// far below where the planner's fixed-point polygon arithmetic runs out of range.
 const MAX_EXTENT: f64 = 1e5;
 
-/// Length over diameter beyond which a part held only in the chuck needs support.
-/// A shop rule quoted in machining handbooks (about 3:1 without the tailstock), not a
-/// standard: **unverified**, listed in `docs/references.md`.
-const MAX_UNSUPPORTED_SLENDERNESS: f64 = 3.0;
+/// Length over diameter beyond which a part held only in the chuck needs support: US
+/// Army TC 9-524 (1996) page 7-30, see `intuicam_tooling::slenderness`. The planner's
+/// guard (`intuicam_cam::slenderness_findings`) checks the deflection as well.
+const MAX_UNSUPPORTED_SLENDERNESS: f64 = intuicam_tooling::slenderness::MAX_UNSUPPORTED_SLENDERNESS;
 
 /// User choices that override the automatic analysis.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -116,6 +118,10 @@ pub fn analyze(
     analyze_with_faces(mesh, &[], chuck, options)
 }
 
+/// Why a part with alike ends is turned as it is ([`setup::front_first`]).
+const FINER_REASON: &str = "the ends are alike in size; the end that is smaller first, such as \
+                            one with a chamfer, faces the tailstock, where this setup's tools reach it";
+
 /// [`analyze`] with the part's exact analytic faces (from its B-rep, in the mesh's world
 /// frame). When they give a complete turned section that agrees with the mesh profile
 /// ([`exact::MESH_AGREEMENT`]), the profile is built from it ([`exact::exact_profile`]);
@@ -147,7 +153,7 @@ pub fn analyze_with_faces(
     };
     let (mut setup, basis) = setup::orient_with_basis(mesh, &axis, options.flip);
     let mut profile = extract_profile(&mesh.to_local(&setup.frame));
-    if basis == setup::Basis::Shape {
+    if matches!(basis, setup::Basis::Shape | setup::Basis::Alike) {
         // shoulders must face the tailstock, where a tool cutting towards the chuck
         // reaches them: turn the part round when that hides less of it
         let here = setup::undercut_area(&profile.outer, profile.length);
@@ -163,6 +169,17 @@ pub fn analyze_with_faces(
             profile = extract_profile(&mesh.to_local(&setup.frame));
         } else if here < there - margin {
             setup.reason = reason.into();
+        } else if basis == setup::Basis::Alike {
+            // alike in size and undercut: the finer profile decides, never the sign of
+            // the fitted axis, which a rigid motion of the model can flip (#257)
+            match setup::front_first(&profile.outer, profile.length) {
+                Some(false) => {
+                    setup = setup.reversed(FINER_REASON.into());
+                    profile = extract_profile(&mesh.to_local(&setup.frame));
+                }
+                Some(true) => setup.reason = FINER_REASON.into(),
+                None => {}
+            }
         }
     }
     let mut exact_warning = None;

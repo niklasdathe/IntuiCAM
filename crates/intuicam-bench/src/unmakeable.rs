@@ -30,8 +30,9 @@ pub enum Unmakeable {
     /// A wall thinner than 1 mm between a through bore and the outside: it deflects
     /// under the cut and under the chuck (shop rule, **unverified**, no standard).
     ThinWall,
-    /// Length over diameter above 10: bends away from the tool (the analysis states the
-    /// 3:1 limit of a part held in the chuck only, **unverified**, handbook rule).
+    /// Length over diameter above 10: bends away from the tool more than the tolerance
+    /// (the planner's slenderness guard, issue #210: Euler–Bernoulli deflection under the
+    /// finishing force, beyond the 3:1 of US Army TC 9-524 page 7-30).
     Slender,
 }
 

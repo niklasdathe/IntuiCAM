@@ -9,9 +9,9 @@ use egui::{Color32, RichText, Ui};
 use intuicam_analysis::edges::{cone_corner, EdgeAction};
 use intuicam_analysis::features::Side;
 use intuicam_analysis::{FeatureKind, LatheSetup, PartAnalysis};
-use intuicam_cam::{FitRequest, OperationKind, OperationOverride, ThreadRequest};
+use intuicam_cam::{FitRequest, OperationKind, OperationOverride, RoughingStrategy, ThreadRequest};
 use intuicam_geom::lathe::Zr;
-use intuicam_post::{Dialect, PostOptions};
+use intuicam_post::{Dialect, PostOptions, Program};
 use intuicam_project::{ChamferRequest, RoundRequest};
 use intuicam_project::{Job, Project, Settings};
 use intuicam_tooling::fits::{
@@ -80,8 +80,11 @@ pub struct IntuiCamApp {
     thread_choice: Option<intuicam_tooling::MetricThread>,
     view2: View2,
     material: MaterialCache,
-    /// Plan the views were made for (cycle time and operation count as a cheap key).
-    plan_key: Option<(usize, u64)>,
+    /// Show and edit the second setup (`G55`, part flipped) instead of the first.
+    setup2: bool,
+    /// Plan the views were made for (setup, operation count and cycle time as a cheap
+    /// key).
+    plan_key: Option<(bool, usize, u64)>,
     message: Option<(String, bool)>,
     /// Whether the operator acknowledged the safety & liability notice this session.
     safety_acknowledged: bool,
@@ -112,6 +115,7 @@ impl IntuiCamApp {
             thread_choice: None,
             view2: View2::default(),
             material: MaterialCache::default(),
+            setup2: false,
             plan_key: None,
             message: None,
             safety_acknowledged: false,
@@ -124,6 +128,18 @@ impl IntuiCamApp {
         app
     }
 
+    /// Opens a part or project file given on the command line.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_path(&mut self, path: &std::path::Path) {
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        match std::fs::read(path) {
+            Ok(bytes) => self.load(&name, &bytes),
+            Err(e) => self.message = Some((format!("{}: {e}", path.display()), true)),
+        }
+    }
+
     fn load(&mut self, name: &str, bytes: &[u8]) {
         match load_bytes(&mut self.job, name, bytes) {
             Ok(warnings) => {
@@ -133,6 +149,7 @@ impl IntuiCamApp {
                 self.selected = None;
                 self.thread_choice = None;
                 self.view2.fitted = false;
+                self.setup2 = false;
                 self.plan_key = None;
                 self.message = (!warnings.is_empty()).then(|| (warnings.join("\n"), false));
             }
@@ -564,6 +581,106 @@ impl IntuiCamApp {
         });
     }
 
+    /// Why the part needs a second setup (`G55`, flipped), if it does: a step facing the
+    /// chuck that the first setup cannot turn
+    /// ([`intuicam_cam::multi_setup::needs_second_setup`]).
+    fn second_setup_reason(&mut self) -> Option<String> {
+        let a = self.job.analysis().ok()?;
+        intuicam_cam::multi_setup::needs_second_setup(&a.profile, &a.features)
+    }
+
+    /// Setup 1 / Setup 2 switch, shown when the part needs a second setup.
+    fn setup_switch(&mut self, ui: &mut Ui) {
+        let Some(reason) = self.second_setup_reason() else {
+            self.setup2 = false;
+            return;
+        };
+        let before = self.setup2;
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.setup2, false, "Setup 1 (G54)")
+                .on_hover_text("The part as it stands in the bar, parted off at the end");
+            ui.selectable_value(&mut self.setup2, true, "Setup 2 (G55, flipped)")
+                .on_hover_text(format!(
+                    "The parted part turned end for end in bored soft jaws: {reason}"
+                ));
+        });
+        if self.setup2 != before {
+            self.selected = None;
+            self.view2.fitted = false;
+        }
+        if self.setup2 {
+            if let Ok(Some(note)) = self
+                .job
+                .setups()
+                .map(|m| m.op2.as_ref().map(|s| s.note.clone()))
+            {
+                ui.weak(note);
+            }
+        }
+    }
+
+    /// The plan the panels show: the job's plan for a part made in one setup; for a
+    /// part made in two, the selected setup of [`Job::setups`] (setup 1 is the one
+    /// setup 2 starts from, issue #249).
+    fn shown_plan(&mut self) -> Result<intuicam_cam::Plan, String> {
+        if self.setup2 || self.job.has_second_setup() {
+            let setups = self.job.setups().map_err(|e| e.to_string())?;
+            let setup = if self.setup2 {
+                setups.op2.as_ref()
+            } else {
+                Some(&setups.op1)
+            };
+            return setup
+                .map(|s| s.plan.clone())
+                .ok_or_else(|| "the part needs no second setup".to_string());
+        }
+        self.job.plan().cloned().map_err(|e| e.to_string())
+    }
+
+    /// The programs to export, file suffix first: the job's program, or both setups'
+    /// for a part made in two (named as the CLI names them, `<name>` and
+    /// `<name>_op2`). Each was read back and simulated; one that is not released
+    /// stops the export.
+    fn export_programs(&mut self) -> Result<Vec<(&'static str, Program)>, String> {
+        if self.job.has_second_setup() {
+            let p1 = self
+                .job
+                .setup_program(1)
+                .map_err(|e| format!("setup 1: {e}"))?;
+            let p1 = p1.clone();
+            let p2 = self
+                .job
+                .setup_program(2)
+                .map_err(|e| format!("setup 2: {e}"))?;
+            return Ok(vec![("", p1), ("_op2", p2.clone())]);
+        }
+        let p = self.job.program().map_err(|e| e.to_string())?;
+        Ok(vec![("", p.clone())])
+    }
+
+    /// The program the G-code tab shows, with what reading it back found: the
+    /// selected setup's for a part made in two setups (issue #248).
+    fn shown_program(
+        &mut self,
+    ) -> (
+        Result<Program, String>,
+        Option<intuicam_project::CheckReport>,
+    ) {
+        if self.job.has_second_setup() {
+            let n = if self.setup2 { 2 } else { 1 };
+            let program = self
+                .job
+                .setup_program(n)
+                .cloned()
+                .map_err(|e| e.to_string());
+            let readback = self.job.setup_readback(n).ok().cloned();
+            return (program, readback);
+        }
+        let program = self.job.program().cloned().map_err(|e| e.to_string());
+        let readback = self.job.readback().ok().cloned();
+        (program, readback)
+    }
+
     fn operations_panel(&mut self, ui: &mut Ui) {
         ui.heading("Operations");
         // what the analysis found about the part: details left out, units, an open surface
@@ -573,8 +690,9 @@ impl IntuiCamApp {
             .map(|a| a.warnings.clone())
             .unwrap_or_default();
         let warn = Color32::from_rgb(200, 90, 0);
-        let plan = match self.job.plan() {
-            Ok(p) => p.clone(),
+        self.setup_switch(ui);
+        let plan = match self.shown_plan() {
+            Ok(p) => p,
             Err(e) => {
                 ui.colored_label(Color32::from_rgb(200, 40, 40), format!("No plan: {e}"));
                 for w in &part_warnings {
@@ -633,8 +751,9 @@ impl IntuiCamApp {
             ui.label(format!("Cycle time {:.0} s", plan.cycle_time_s));
             let v = &plan.verification;
             ui.label(format!(
-                "Simulation: gouge {:.1e} mm², material left {:.3} mm²",
-                v.gouge_area, v.leftover_area
+                "Simulation: {}, material left {:.3} mm²",
+                intuicam_cam::plan::gouge_summary(v),
+                v.leftover_area
             ));
             for w in &part_warnings {
                 ui.colored_label(warn, w);
@@ -650,7 +769,8 @@ impl IntuiCamApp {
         });
     }
 
-    /// Edit section of the selected operation: writes `settings.overrides`, which is part
+    /// Edit section of the selected operation: writes `settings.overrides` (or
+    /// `settings.op2_overrides` for the second setup), which is part
     /// of the job's plan cache key, so the plan and the stages after it recompute on the
     /// next frame like for any other settings edit.
     fn edit_section(&mut self, ui: &mut Ui, plan: &intuicam_cam::Plan) {
@@ -658,7 +778,11 @@ impl IntuiCamApp {
             .default_open(true)
             .show(ui, |ui| {
                 // plan-wide: radial allowance roughing leaves for the finishing cut
-                let ov = &mut self.job.settings.overrides;
+                let ov = if self.setup2 {
+                    &mut self.job.settings.op2_overrides
+                } else {
+                    &mut self.job.settings.overrides
+                };
                 ui.horizontal(|ui| {
                     ui.label("Finishing allowance");
                     opt_drag(ui, &mut ov.finish_allowance, 0.2, 0.0..=3.0, 0.01, " mm");
@@ -685,16 +809,15 @@ impl IntuiCamApp {
                     }
                     OperationKind::RestBoring | OperationKind::BackTurning => false,
                 };
-                let current = self
-                    .job
-                    .settings
-                    .overrides
-                    .for_kind(kind)
-                    .cloned()
-                    .unwrap_or(OperationOverride {
-                        kind,
-                        ..OperationOverride::default()
-                    });
+                let edits = if self.setup2 {
+                    &self.job.settings.op2_overrides
+                } else {
+                    &self.job.settings.overrides
+                };
+                let current = edits.for_kind(kind).cloned().unwrap_or(OperationOverride {
+                    kind,
+                    ..OperationOverride::default()
+                });
                 let mut o = current.clone();
                 ui.checkbox(&mut o.enabled, "Enabled").on_hover_text(
                     "Off leaves the operation out; the simulation reports what stays",
@@ -776,8 +899,42 @@ impl IntuiCamApp {
                         });
                     }
                 });
+                if kind == OperationKind::RoughTurning && op.roughing.is_some() {
+                    // plan-wide: the direction the passes of the main roughing run in
+                    let roughing = if self.setup2 {
+                        &mut self.job.settings.op2_overrides.roughing
+                    } else {
+                        &mut self.job.settings.overrides.roughing
+                    };
+                    let shown = roughing.or(op.roughing).unwrap_or_default();
+                    ui.add_enabled_ui(o.enabled, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Strategy");
+                            egui::ComboBox::from_id_salt("rough_strategy")
+                                .selected_text(shown.label())
+                                .width(170.0)
+                                .show_ui(ui, |ui| {
+                                    for s in RoughingStrategy::ALL {
+                                        if ui.selectable_label(shown == s, s.label()).clicked() {
+                                            *roughing =
+                                                (s != RoughingStrategy::default()).then_some(s);
+                                        }
+                                    }
+                                });
+                        })
+                        .response
+                        .on_hover_text(
+                            "Longitudinal: passes along the axis, for shafts. Transverse: \
+                             passes towards the axis, for discs and flanges.",
+                        );
+                    });
+                }
                 if o != current {
-                    let list = &mut self.job.settings.overrides.operations;
+                    let list = if self.setup2 {
+                        &mut self.job.settings.op2_overrides.operations
+                    } else {
+                        &mut self.job.settings.overrides.operations
+                    };
                     let blank = OperationOverride {
                         kind,
                         ..OperationOverride::default()
@@ -794,7 +951,7 @@ impl IntuiCamApp {
         if !self.safety_acknowledged {
             return;
         }
-        if let Err(e) = self.job.program() {
+        if let Err(e) = self.export_programs() {
             // a program the simulation found unsafe is not written
             self.message = Some((format!("Not exported: {e}"), true));
             return;
@@ -805,7 +962,7 @@ impl IntuiCamApp {
 
     fn perform_export(&mut self) {
         let name = self.job.part_name().to_string();
-        let program = match self.job.program() {
+        let programs = match self.export_programs() {
             Ok(p) => p,
             Err(e) => {
                 // a program the simulation found unsafe is not written
@@ -813,12 +970,31 @@ impl IntuiCamApp {
                 return;
             }
         };
-        let ext = match program.dialect {
-            Dialect::Fanuc => "nc",
-            Dialect::LinuxCnc => "ngc",
-        };
-        let file = format!("{name}.{ext}");
-        save_text(&file, &program.text);
+        let files: Vec<(String, String)> = programs
+            .into_iter()
+            .map(|(suffix, program)| {
+                let ext = match program.dialect {
+                    Dialect::Fanuc => "nc",
+                    Dialect::LinuxCnc => "ngc",
+                };
+                (format!("{name}{suffix}.{ext}"), program.text)
+            })
+            .collect();
+        if files.len() > 1 {
+            self.message = Some((
+                format!(
+                    "Exported {} programs, one per setup: {}",
+                    files.len(),
+                    files
+                        .iter()
+                        .map(|(f, _)| f.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                false,
+            ));
+        }
+        save_texts(&files);
     }
 
     fn save_project(&mut self) {
@@ -854,11 +1030,12 @@ impl IntuiCamApp {
                     .color(Color32::from_rgb(185, 65, 0)),
                 );
                 ui.separator();
-                let text = match self.job.program() {
-                    Ok(p) => p.text.clone(),
-                    Err(e) => e.to_string(),
+                let (program, readback) = self.shown_program();
+                let text = match program {
+                    Ok(p) => p.text,
+                    Err(e) => e,
                 };
-                if let Ok(r) = self.job.readback() {
+                if let Some(r) = readback {
                     if r.findings.is_empty() {
                         ui.colored_label(
                             Color32::from_rgb(40, 140, 60),
@@ -1288,14 +1465,18 @@ impl IntuiCamApp {
     }
 
     fn plan_tab(&mut self, ui: &mut Ui) {
-        let plan = match self.job.plan() {
-            Ok(p) => p.clone(),
+        let plan = match self.shown_plan() {
+            Ok(p) => p,
             Err(e) => {
-                ui.colored_label(Color32::RED, e.to_string());
+                ui.colored_label(Color32::RED, e);
                 return;
             }
         };
-        let key = (plan.operations.len(), plan.cycle_time_s.to_bits());
+        let key = (
+            self.setup2,
+            plan.operations.len(),
+            plan.cycle_time_s.to_bits(),
+        );
         if self.plan_key != Some(key) {
             self.material.clear();
             self.plan_key = Some(key);
@@ -1538,6 +1719,43 @@ impl eframe::App for IntuiCamApp {
 }
 
 /// Saves text through a save dialog (desktop) or as a download (web).
+/// Saves the first file where the user picks and each other one beside it under its
+/// own name (in the browser, each is downloaded).
+fn save_texts(files: &[(String, String)]) {
+    let Some(((first, text), rest)) = files.split_first() else {
+        return;
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(path) = rfd::FileDialog::new().set_file_name(first).save_file() {
+        if let Err(e) = std::fs::write(&path, text) {
+            log::error!("{}: {e}", path.display());
+        }
+        // beside it, named after the file the user chose: `part.ngc` -> `part_op2.ngc`
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("program");
+        let chosen_stem = std::path::Path::new(first)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        for (file, text) in rest {
+            let name = file.replacen(chosen_stem, stem, 1);
+            let other = path.with_file_name(name);
+            if let Err(e) = std::fs::write(&other, text) {
+                log::error!("{}: {e}", other.display());
+            }
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::web::download(first, text);
+        for (file, text) in rest {
+            crate::web::download(file, text);
+        }
+    }
+}
+
 fn save_text(file: &str, text: &str) {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(path) = rfd::FileDialog::new().set_file_name(file).save_file() {

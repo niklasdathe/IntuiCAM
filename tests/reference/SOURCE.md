@@ -19,6 +19,20 @@ records where it came from and its licence.
 - **Regenerate:** `rs274 -g g71_stepped_shaft.ngc | awk '{$1="";$2=""; sub(/^  /,""); print}'`
   (see `docs/references.md` for building `rs274`).
 
+## `linuxcnc/g72_stepped_disc.ngc`, `linuxcnc/g72_stepped_disc.canon`
+
+- **What:** a G72 facing roughing cycle on a stepped disc (Ø24 × 4 hub, Ø50 × 6 flange
+  from a Ø64 bar; D 0.2, I 1, R 0.5) and the canonical machine commands LinuxCNC's
+  interpreter produces for it. The profile runs with X falling, as G72 requires.
+- **Source:** the `.ngc` program was written for IntuiCAM (MIT OR Apache-2.0). The
+  `.canon` file is the output of LinuxCNC's standalone interpreter `rs274 -g`, LinuxCNC
+  commit `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (the CI build), with the
+  sequence-number columns removed. The same build reproduces `g71_stepped_shaft.canon`
+  line for line.
+- **Licence:** as above: program output for our input, no LinuxCNC code.
+- **Note:** `G94`, as for G71; only the geometry is compared.
+- **Regenerate:** `rs274 -g g72_stepped_disc.ngc | awk '{$1="";$2=""; sub(/^  /,""); print}'`
+
 ## `linuxcnc/g76_*.ngc`, `linuxcnc/g76_*.canon`
 
 - **What:** three G76 threading cycles in diameter mode (`G7`) and the canonical machine

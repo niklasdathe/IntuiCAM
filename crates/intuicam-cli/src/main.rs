@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! intuicam plan part.step -o part.nc
+//! intuicam plan part.step --timings          # stage breakdown on stderr (docs/perf)
 //! intuicam plan part.step --machine bench-linuxcnc --ra 0.8 -o part.ngc --tool-table tool.tbl
 //! intuicam plan part.step --thread M20x1.5 -o part.nc
 //! intuicam plan part.step --fit "Ø20 h6" --fit "Ø12 H7" -o part.nc
@@ -18,9 +19,9 @@ use intuicam_analysis::PartAnalysis;
 use intuicam_cam::{
     AxialDatum, DatumTransfer, FitRequest, MultiSetupPlan, Plan, SetupPlan, ThreadRequest,
 };
-use intuicam_post::{Dialect, PostOptions, Program};
+use intuicam_post::{Dialect, Program};
 use intuicam_project::{
-    post_checked, CheckReport, Job, MultiSetupOptions, Project, Settings, SetupStrategy,
+    post_setup, CheckReport, Job, MultiSetupOptions, Project, Settings, SetupStrategy,
     StepNcProject,
 };
 use intuicam_tooling::{
@@ -137,6 +138,10 @@ struct PlanArgs {
     /// Turn the part end for end in the chuck.
     #[arg(long)]
     flip: bool,
+    /// Print the wall time of every pipeline stage (STEP read, analysis, planning,
+    /// simulation, post, readback) to stderr; see docs/perf.
+    #[arg(long)]
+    timings: bool,
     /// Cut a metric thread on the cylinder of its diameter, e.g. `M20`, `M20x1.5` or
     /// `M20x1.5-6g` outside, `M24x1.5-6H` in a bore (ISO 965-1 designation: the class's
     /// letter case gives the side; repeat for more threads).
@@ -246,6 +251,13 @@ fn parse_edge(text: &str) -> Option<(intuicam_geom::lathe::Zr, f64)> {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
+        Command::Plan(a) if a.timings => {
+            let recorder = intuicam_perf::recorder::Recorder::new();
+            let start = std::time::Instant::now();
+            let r = recorder.record(|| plan(&a));
+            print_timings(&recorder, start.elapsed());
+            r
+        }
         Command::Plan(a) => plan(&a),
         Command::Materials => {
             for m in builtin_materials() {
@@ -429,6 +441,30 @@ fn machine_model_full(a: &MachineModelArgs, dir: &Path) -> Result<(), String> {
         eprintln!("wrote {n} STL files under {}", out.display());
     }
     Ok(())
+}
+
+/// The stage breakdown of `--timings`: inclusive wall time per span path, in the order
+/// the stages first ran, with the share of the whole command.
+fn print_timings(recorder: &intuicam_perf::recorder::Recorder, total: std::time::Duration) {
+    let totals = recorder.ordered();
+    let whole = total.as_secs_f64();
+    eprintln!("timings   stage{:>24}  share  calls", "ms");
+    for (path, t) in &totals {
+        let depth = path.matches('/').count();
+        let label = format!(
+            "{}{}",
+            "  ".repeat(depth),
+            path.rsplit('/').next().unwrap_or(path)
+        );
+        let secs = t.time.as_secs_f64();
+        eprintln!(
+            "timings   {label:<20}{:>9.2}  {:>4.0} %  {:>5}",
+            secs * 1e3,
+            100.0 * secs / whole,
+            t.count
+        );
+    }
+    eprintln!("timings   {:<20}{:>9.2}  100 %", "total", whole * 1e3);
 }
 
 fn read(path: &PathBuf) -> Result<Vec<u8>, String> {
@@ -733,47 +769,21 @@ fn run_multi_setup(a: &PlanArgs, job: &mut Job, an: &PartAnalysis) -> Result<(),
         println!("{:<10} {w}", w.severity.label().to_lowercase());
     }
 
-    let dialect = job.settings.dialect();
-    let release_unverified = job.settings.release_unverified;
-    let op1_post_opts = PostOptions {
-        work_offset: Some(multi.op1.work_offset),
-        ..job.settings.post.clone()
-    };
-    let (prog1, rb1) = post_checked(
-        &multi.op1.plan,
-        &job.settings.machine,
-        dialect,
-        &op1_post_opts,
-        &an.warnings,
-        release_unverified,
-    )
-    .map_err(|e| e.to_string())?;
-    print_readback(Some(multi.op1.work_offset.g_code()), &rb1);
-
-    let posted_op2 = if let Some(op2) = &multi.op2 {
-        let mut op2_machine = job.settings.machine.clone();
-        if let Some(dt) = &multi.datum_transfer {
-            op2_machine.chuck = dt.op2_chuck.clone();
-        }
-        let op2_post_opts = PostOptions {
-            program_number: job.settings.post.program_number + 1,
-            program_name: format!("{}_OP2", job.settings.post.program_name),
-            work_offset: Some(op2.work_offset),
-            ..job.settings.post.clone()
-        };
-        let (prog2, rb2) = post_checked(
-            &op2.plan,
-            &op2_machine,
-            dialect,
-            &op2_post_opts,
-            &an.warnings,
-            release_unverified,
-        )
+    // posted as the app posts them (`Job::setup_program`)
+    let (prog1, rb1) = post_setup(&multi, 1, &job.settings, &an.warnings)
+        .expect("setup 1 is always planned")
         .map_err(|e| e.to_string())?;
-        print_readback(Some(op2.work_offset.g_code()), &rb2);
-        Some(prog2)
-    } else {
-        None
+    print_readback(Some(multi.op1.work_offset.g_code()), &rb1);
+    let posted_op2 = match (
+        &multi.op2,
+        post_setup(&multi, 2, &job.settings, &an.warnings),
+    ) {
+        (Some(op2), Some(r)) => {
+            let (prog2, rb2) = r.map_err(|e| e.to_string())?;
+            print_readback(Some(op2.work_offset.g_code()), &rb2);
+            Some(prog2)
+        }
+        _ => None,
     };
 
     if let Some(out) = &a.output {
