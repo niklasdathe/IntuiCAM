@@ -403,6 +403,7 @@ impl LinuxCncIni {
                 grip_length: 12.0,
                 jaw_clearance: 3.0,
                 body: Vec::new(),
+                bore_radius: None,
                 jaw: Vec::new(),
                 workholding: None,
             },

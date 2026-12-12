@@ -275,6 +275,13 @@ pub struct Chuck {
     /// the chuck.
     #[serde(default)]
     pub body: Vec<Zr>,
+    /// Radius of the chuck's through bore (mm), when known. [`Self::body`] stays a solid
+    /// outline down to `r = 0`; consumers that need the bore open (setup 2, where the end
+    /// of the part behind the gripped cylinder passes through the jaws towards the
+    /// spindle) cut `r < bore_radius` out of it with [`Self::body_with_bore`]. `None`
+    /// keeps the body solid: nothing may pass behind the jaws' face.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bore_radius: Option<f64>,
     /// One jaw's radial projection as a closed polygon, `z = 0` at its front face and
     /// `r = 0` at its gripping face: placed at the bar's radius when it grips. Empty
     /// when unknown.
@@ -287,6 +294,43 @@ pub struct Chuck {
 }
 
 impl Chuck {
+    /// [`Self::body`] with the through bore (`r < bore_radius`, over the body's whole
+    /// depth) cut out: one or more closed `(z, r)` polygons. The solid body when the bore
+    /// is unknown or the body is empty.
+    ///
+    /// Reference: closed form, a through bore removes the annulus `r < bore_radius` from
+    /// a solid of revolution; for a rectangular section this leaves the rectangle
+    /// `r ∈ [bore_radius, r_outer]`.
+    #[must_use]
+    pub fn body_with_bore(&self) -> Vec<Vec<Zr>> {
+        if self.body.len() < 3 {
+            return Vec::new();
+        }
+        let Some(rb) = self.bore_radius.filter(|r| *r > 0.0) else {
+            return vec![self.body.clone()];
+        };
+        // clip the closed polygon to the half-plane r >= rb (Sutherland–Hodgman)
+        let n = self.body.len();
+        let mut out = Vec::with_capacity(n + 2);
+        for i in 0..n {
+            let a = self.body[i];
+            let b = self.body[(i + 1) % n];
+            let (ina, inb) = (a.r >= rb, b.r >= rb);
+            if ina {
+                out.push(a);
+            }
+            if ina != inb {
+                let t = (rb - a.r) / (b.r - a.r);
+                out.push(Zr::new(a.z + t * (b.z - a.z), rb));
+            }
+        }
+        if out.len() < 3 {
+            Vec::new()
+        } else {
+            vec![out]
+        }
+    }
+
     /// Returns [`Self::workholding`] when configured, or typical catalog defaults calibrated
     /// to [`Self::max_grip_diameter`] (**unverified** shop estimates).
     #[must_use]
@@ -417,6 +461,7 @@ impl MachineProfile {
                 grip_length: 15.0,
                 jaw_clearance: 3.0,
                 body: Vec::new(),
+                bore_radius: None,
                 jaw: Vec::new(),
                 // Representative 8" hydraulic 3-jaw power chuck (e.g. ~57–58 kN static class).
                 workholding: Some(crate::workholding::WorkholdingSpec {
@@ -462,6 +507,7 @@ impl MachineProfile {
                 grip_length: 12.0,
                 jaw_clearance: 3.0,
                 body: Vec::new(),
+                bore_radius: None,
                 jaw: Vec::new(),
                 workholding: None,
             },
@@ -521,6 +567,8 @@ impl MachineProfile {
                 grip_length: 8.0,
                 jaw_clearance: 2.0,
                 body: Self::haas_chuck_body(),
+                // the body's through hole is not in the measured envelope: unknown
+                bore_radius: None,
                 jaw: Self::haas_chuck_jaw(),
                 workholding: None,
             },
@@ -603,6 +651,8 @@ impl MachineProfile {
                 grip_length: 12.0,
                 jaw_clearance: 3.0,
                 body: Self::modulathe_chuck_body(),
+                // D3 = Ø30 on the C202 sheet, r 15.0 measured on the VEVOR model
+                bore_radius: Some(Self::MODULATHE_CHUCK_BORE_RADIUS),
                 jaw: Self::modulathe_chuck_jaw(),
                 workholding: None,
             },
@@ -692,12 +742,13 @@ impl MachineProfile {
     /// for the same chuck (H1 58, H 84, D3 30) and with the TOS Svitavy 125 model
     /// (body Ø125 × 58). See `tests/reference/SOURCE.md`.
     ///
-    /// The inner edge is r = 0, as in [`Self::haas_chuck_body`], not the Ø30 bore
-    /// (r = 15): the consumers (the 3D revolve in `MachineAssembly`, the placed fixture
-    /// in `Workpiece::place_chuck_at`) treat the body as a solid outline, and the bore is
-    /// always filled by the bar or the gripped part, so it adds no collision information.
-    /// The native B-rep model (`intuicam_io::machine_model`) has the bore, at
-    /// [`Self::MODULATHE_CHUCK_BORE_RADIUS`], and the three jaw slots.
+    /// The inner edge is r = 0, as in [`Self::haas_chuck_body`]: the 3D revolve in
+    /// `MachineAssembly` and setup 1's placed fixture, where the bar fills the bore, use
+    /// the solid outline. The Ø30 bore is [`Chuck::bore_radius`]
+    /// ([`Self::MODULATHE_CHUCK_BORE_RADIUS`]); setup 2, where the end of the part
+    /// behind the grip passes into it, cuts it out with [`Chuck::body_with_bore`]
+    /// (issue #315). The native B-rep model (`intuicam_io::machine_model`) has the bore
+    /// and the three jaw slots.
     #[must_use]
     pub fn modulathe_chuck_body() -> Vec<Zr> {
         poly(&[(-83.3, 0.0), (-26.0, 0.0), (-26.0, 62.5), (-83.3, 62.5)])
