@@ -248,3 +248,25 @@ up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_ph
   with a bounded half-plane face turned 0.37 rad off the seam lines.
 - **Licence:** Open CASCADE is LGPL-2.1 with an exception; these files are its *output* for our
   input (MIT OR Apache-2.0). No Open CASCADE code is used by IntuiCAM; offline reference only.
+
+## `linuxcnc/vismach/modulathe_v2_poses.json`
+
+- **What:** where LinuxCNC's Vismach puts the ModuLathe v2 tool tip and three box corners
+  of one part per kinematic group (`Head`, `TailstockPlate`, `ShaftKey4x4`, `MiddlePlate`,
+  `Toolpost60`, `TopPlate`), in the LinuxCNC machine frame, at 20 poses over the soft-limit
+  grid (X −5…131, Z −385…15, assorted spindle angles) and at 25 evenly spaced rows of the
+  recorded run `01_facing_and_od_turn_g64p0.001.trace.csv.gz`. Each trace pose keeps its CSV
+  row. The reference of the closed-loop C1 gate (`crates/intuicam-io/tests/vismach_twin.rs`).
+- **Source:** `runner/vismach_poses.py` of `niklasdathe/linuxcnc-lathe-sim` (branch
+  `feature/trace-twin`, commit 30b8f61) running LinuxCNC's own `lib/python/vismach.py` at
+  commit `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (sha256 `41b883b4…59d2d3c`) on the sim's
+  `vismach/modulathe_v2_gui.py` scene, Mesa llvmpipe 25.2.8 under Xvfb, 2026-12-12.
+- **Licence:** LinuxCNC is GPL-2.0; this file is program *output* for our input, not
+  LinuxCNC code. The scene and the meshes are MIT OR Apache-2.0 / MIT (ModuLathe).
+- **Precision:** Vismach's matrix stack is single precision; the spindle angle (about
+  200 revolutions in the trace rows) is rounded to a float, which moves the `ShaftKey4x4`
+  corners by up to 2 µm.
+- **Regenerate:** `DISPLAY=:99 python3 runner/vismach_poses.py --vismach
+  $LINUXCNC_DIR/lib/python/vismach.py --linuxcnc-commit <sha> --trace
+  tests/reference/linuxcnc/01_facing_and_od_turn_g64p0.001.trace.csv.gz --rows 25 --out
+  modulathe_v2_poses.json` in the sim repo.

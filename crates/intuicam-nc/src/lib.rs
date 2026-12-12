@@ -11,6 +11,8 @@
 //!   spindle stopped, a speed above the machine's, constant surface speed without a
 //!   clamp, a thread lead that differs from the plan.
 //!
+//! * [`trace`] reads LinuxCNC's servo-rate run trace and maps it onto the machine twin.
+//!
 //! No I/O; the crate builds for `wasm32-unknown-unknown`.
 
 pub mod check;
@@ -18,6 +20,7 @@ pub mod limits;
 pub mod probe;
 pub mod read;
 pub mod timing;
+pub mod trace;
 
 pub use check::{check, CheckReport, ToolTableEntry};
 pub use limits::{
@@ -32,3 +35,4 @@ pub use read::{read, Dialect, Motion, MotionKind, NcProgram, ReadError};
 pub use timing::{
     css_linear_time, estimate_cycle_time, trapezoidal_time, CycleTimeReport, SegmentTiming,
 };
+pub use trace::{MachineKinematics, MachineTrace, TraceError, TraceSample};

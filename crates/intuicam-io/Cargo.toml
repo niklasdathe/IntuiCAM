@@ -20,6 +20,7 @@ thiserror.workspace = true
 log.workspace = true
 
 [dev-dependencies]
+intuicam-nc.workspace = true
 geo.workspace = true
 intuicam-analysis.workspace = true
 intuicam-cam.workspace = true
