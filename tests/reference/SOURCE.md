@@ -337,6 +337,20 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **Licence:** Open CASCADE is LGPL-2.1 with an exception; these files are its *output* for our
   input (proprietary, see `LICENSE`). No Open CASCADE code is used by IntuiCAM; offline reference only.
 
+
+## `step/write_revolved.py`, `step/{spline_knob,poly_spline,nurbs_ellipse}_occt.step` and their `*_section_occt.json`
+
+- **What:** three turned parts whose curved face is a `SURFACE_OF_REVOLUTION` of a B-spline:
+  a cubic B-spline shoulder (`spline_knob`), a degree-1 B-spline outline of a cylinder, a cone
+  and a cylinder as one edge (`poly_spline`) and a quarter ellipse as a rational B-spline
+  (`nurbs_ellipse`); drawings in the script's header. The JSON files are their Open CASCADE
+  sections by `occt_section.py` (which now also writes 201 Open CASCADE points on each
+  B-spline section edge and the solid's volume from `BRepGProp`).
+- **Source:** Open CASCADE 8.0 through `cadquery-ocp` 8.0.1.1 (PyPI): `python write_revolved.py`
+  (`BRepPrimAPI_MakeRevol`, `GeomAPI_PointsToBSpline`, `GeomConvert`, `STEPControl_Writer`,
+  AP214), then `python occt_section.py <name>_occt.step <name>_section_occt.json`.
+- **Licence:** as above: Open CASCADE *output* for our input (proprietary, see `LICENSE`).
+
 ## `linuxcnc/vismach/modulathe_v2_poses.json`
 
 - **What:** where LinuxCNC's Vismach puts the ModuLathe v2 tool tip and three box corners

@@ -83,7 +83,7 @@ pub struct Model {
     pub callouts: Vec<ToleranceCallout>,
     /// Exact analytic faces ([`AnalyticFace::to_exact`]) of a file with one body, in the
     /// body's frame; empty for STL, for several bodies (their face indices would clash)
-    /// and for faces that are freeform.
+    /// and for freeform faces other than surfaces of revolution of a line or B-spline.
     pub faces: Vec<intuicam_geom::exact::ExactFace>,
 }
 

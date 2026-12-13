@@ -55,6 +55,9 @@ pub enum FeatureKind {
     Groove,
     /// The bottom of a blind hole (drill point or flat).
     HoleBottom,
+    /// A freeform meridian: one face that is a surface of revolution of a spline curve,
+    /// turned as a contour (ISO 14649-12 `general_revolution`).
+    Contour,
 }
 
 impl FeatureKind {
@@ -67,7 +70,7 @@ impl FeatureKind {
             Self::Taper | Self::Chamfer => "general_revolution",
             Self::Round => "revolved_round",
             Self::Groove => "groove",
-            Self::HoleBottom => "general_revolution",
+            Self::HoleBottom | Self::Contour => "general_revolution",
         }
     }
 }
@@ -136,8 +139,84 @@ impl Feature {
                 self.d_back.min(self.d_front) - 2.0 * self.depth
             ),
             FeatureKind::HoleBottom => format!("hole bottom at z = {:.2}", self.z_back),
+            FeatureKind::Contour => format!(
+                "{side}contour Ø{:.3} → Ø{:.3}, {:.1} long",
+                self.d_front,
+                self.d_back,
+                self.length()
+            ),
         }
     }
+}
+
+/// Joins the features read off the chords of one freeform face into one
+/// [`FeatureKind::Contour`]: `faces` holds, per such face, the `(z, r)` segments of its
+/// meridian in the profile's frame. A chamfer, taper or round all of whose points lie on one
+/// face's meridian (within 1 nm) belongs to it, and so does a diameter or shoulder between
+/// two such features of the same face (a chord that happens to be square, at the curve's
+/// crest); a straight run of the meridian between other features stays what it is.
+/// Consecutive features of the same face and side become one feature.
+#[must_use]
+pub fn join_contours(feats: Vec<Feature>, faces: &[Vec<(Zr, Zr)>]) -> Vec<Feature> {
+    const ON: f64 = 1e-6;
+    let curved = |k: FeatureKind| {
+        matches!(
+            k,
+            FeatureKind::Chamfer | FeatureKind::Taper | FeatureKind::Round
+        )
+    };
+    let face_of = |f: &Feature| -> Option<usize> {
+        if !curved(f.kind) && !matches!(f.kind, FeatureKind::Diameter | FeatureKind::Shoulder) {
+            return None;
+        }
+        faces.iter().position(|segs| {
+            f.profile.iter().all(|&p| {
+                segs.iter()
+                    .any(|&(a, b)| intuicam_geom::lathe::point_segment_distance(p, a, b) <= ON)
+            })
+        })
+    };
+    let on: Vec<Option<usize>> = feats.iter().map(face_of).collect();
+    let curved_on = |k: usize, i: usize| on[k] == Some(i) && curved(feats[k].kind);
+    let member: Vec<Option<usize>> = (0..feats.len())
+        .map(|k| {
+            let i = on[k]?;
+            if curved(feats[k].kind) {
+                return Some(i);
+            }
+            let side = feats[k].side;
+            let before = (0..k)
+                .rev()
+                .take_while(|&j| on[j] == Some(i) && feats[j].side == side)
+                .any(|j| curved_on(j, i));
+            let after = (k + 1..feats.len())
+                .take_while(|&j| on[j] == Some(i) && feats[j].side == side)
+                .any(|j| curved_on(j, i));
+            (before && after).then_some(i)
+        })
+        .collect();
+    let mut out: Vec<Feature> = Vec::with_capacity(feats.len());
+    let mut last: Option<(usize, Side)> = None;
+    for (f, m) in feats.into_iter().zip(member) {
+        match (m, last) {
+            (Some(i), Some((j, side))) if i == j && side == f.side => {
+                let prev = out.last_mut().expect("a contour was started");
+                let mut pts = prev.profile.clone();
+                let skip = usize::from(pts.last().is_some_and(|q| q.distance(f.profile[0]) <= ON));
+                pts.extend_from_slice(&f.profile[skip..]);
+                *prev = feature(FeatureKind::Contour, f.side, &pts, 0.0);
+            }
+            (Some(i), _) => {
+                out.push(feature(FeatureKind::Contour, f.side, &f.profile, 0.0));
+                last = Some((i, f.side));
+            }
+            (None, _) => {
+                out.push(f);
+                last = None;
+            }
+        }
+    }
+    out
 }
 
 /// Recognises the features of both profiles, outer first, each front to back.

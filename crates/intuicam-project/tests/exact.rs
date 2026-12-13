@@ -5,7 +5,7 @@
 
 use intuicam_analysis::TurnProfile;
 use intuicam_cam::{MoveKind, OperationKind};
-use intuicam_geom::exact::{SectionShape, ToleranceCallout};
+use intuicam_geom::exact::{SectionShape, ToleranceCallout, MERIDIAN_CHORD};
 use intuicam_geom::lathe::{revolved_volume, Zr};
 use intuicam_nc::{read, Dialect, MotionKind};
 use intuicam_project::{Job, Project, Settings, FORMAT_VERSION};
@@ -293,4 +293,151 @@ fn a_link_to_no_cylinder_falls_back_to_the_diameter() {
         assert!(fits[0].faces.is_empty() && fits[0].on_um.is_empty());
         assert!(notes[0].contains("matched by diameter"), "{notes:?}");
     }
+}
+
+/// `π ∫ r² dz` of a cubic Bézier meridian `(z, r)` by 4-point Gauss–Legendre, exact for the
+/// degree-7 polynomial integrand (Abramowitz & Stegun 25.4.30, Table 25.4).
+fn bezier_r2dz(c: [(f64, f64); 4]) -> f64 {
+    let bern = |t: f64| {
+        let s = 1.0 - t;
+        [s * s * s, 3.0 * s * s * t, 3.0 * s * t * t, t * t * t]
+    };
+    let dbern = |t: f64| {
+        let s = 1.0 - t;
+        [
+            -3.0 * s * s,
+            3.0 * s * s - 6.0 * s * t,
+            6.0 * s * t - 3.0 * t * t,
+            3.0 * t * t,
+        ]
+    };
+    let (x1, x2) = (0.339_981_043_584_856, 0.861_136_311_594_053);
+    let (w1, w2) = (0.652_145_154_862_546, 0.347_854_845_137_454);
+    [(-x2, w2), (-x1, w1), (x1, w1), (x2, w2)]
+        .iter()
+        .map(|&(x, w)| {
+            let t = 0.5 * (x + 1.0);
+            let (b, d) = (bern(t), dbern(t));
+            let r: f64 = (0..4).map(|i| b[i] * c[i].1).sum();
+            let dz: f64 = (0..4).map(|i| d[i] * c[i].0).sum();
+            0.5 * w * r * r * dz
+        })
+        .sum::<f64>()
+        * std::f64::consts::PI
+}
+
+// Reference: closed-form volumes of the drawings in tests/reference/step/write_revolved.py
+// (parts built and written by Open CASCADE with a SURFACE_OF_REVOLUTION of a B-spline):
+// - poly_spline: degree-1 B-spline (z, r) (0,8) (-10,8) (-14,12) (-30,12): cylinder
+//   π·8²·10 + frustum π·4·(8² + 8·12 + 12²)/3 + cylinder π·12²·16; the chords are the
+//   drawing's own segments, so to 1e-9.
+// - nurbs_ellipse: quarter ellipse about (-4, 7), semi-axes 4 (z) and 3 (r), as a rational
+//   B-spline, then Ø20 to z = −25: π(∫₀⁴ (7 + 3√(1 − u²/16))² du + 100·21) = π(2320 + 42π)
+//   (Open CASCADE's volume of the solid agrees to 1e-14 relative). Chords within 0.5 µm
+//   (MERIDIAN_CHORD) of a curve of length L at radius ≤ R change the volume by at most
+//   2π·R·L·0.5 µm, the bound used for both curved cases.
+// - spline_knob: Ø20 × 20, the cubic Bézier the file holds (control points copied from
+//   spline_knob_occt.step's B_SPLINE_CURVE_WITH_KNOTS), Ø12 × 15: π·100·20 + Bézier integral
+//   (Gauss–Legendre, exact) + π·36·15. Open CASCADE's own volume of the solid
+//   (spline_knob_section_occt.json) is the second reference, to its 1e-4 precision.
+#[test]
+fn revolved_spline_faces_give_the_exact_profile() {
+    let pi = std::f64::consts::PI;
+    let knob = [
+        (-20.0, 10.0),
+        (-25.51136406397, 10.758929072769),
+        (-29.76531568157, 6.653370719511),
+        (-35.0, 6.0),
+    ];
+    let cases = [
+        (
+            "poly_spline_occt.step",
+            pi * (640.0 + 4.0 * (64.0 + 96.0 + 144.0) / 3.0 + 144.0 * 16.0),
+            1e-9,
+        ),
+        (
+            "nurbs_ellipse_occt.step",
+            pi * (2320.0 + 42.0 * pi),
+            // the quarter ellipse is shorter than its 4 + 3 legs
+            2.0 * pi * 10.0 * 7.0 * MERIDIAN_CHORD,
+        ),
+        (
+            "spline_knob_occt.step",
+            pi * 2000.0 + bezier_r2dz(knob).abs() + pi * 36.0 * 15.0,
+            // the Bézier's control polygon (≤ 17 mm) bounds its length; r ≤ 10.76
+            2.0 * pi * 10.76 * 17.0 * MERIDIAN_CHORD,
+        ),
+    ];
+    for (file, expected, tol) in cases {
+        let mut j = step_job(file);
+        let a = j.analysis().unwrap().clone();
+        assert!(
+            a.exact.is_some(),
+            "{file}: exact section used: {:?}",
+            a.warnings
+        );
+        let v = revolved_volume(&a.profile.section());
+        assert!(
+            (v - expected).abs() <= tol,
+            "{file}: {v} vs closed form {expected} (bound {tol})"
+        );
+    }
+    let occt: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/reference/step/spline_knob_section_occt.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let occt_v = occt["volume"].as_f64().unwrap();
+    let mut j = step_job("spline_knob_occt.step");
+    let v = revolved_volume(&j.analysis().unwrap().profile.section());
+    assert!(
+        (v - occt_v).abs() / occt_v < 1e-4,
+        "{v} vs Open CASCADE {occt_v}"
+    );
+}
+
+// Reference: the drawings in tests/reference/step/write_revolved.py. spline_knob: front face,
+// Ø20 × 20, the B-spline shoulder Ø20 → Ø12 over z −20 … −35 (one face, so one feature),
+// Ø12 × 15, back face. poly_spline: the one degree-1 face holds Ø16 × 10, a cone and
+// Ø24 × 16; its straight runs stay a diameter and the cone between them is the face's only
+// curved piece. ISO 14649-12 calls a freeform revolved profile `general_revolution`.
+#[test]
+fn a_revolved_spline_face_is_one_contour_feature() {
+    use intuicam_analysis::FeatureKind as K;
+    let mut j = step_job("spline_knob_occt.step");
+    let a = j.analysis().unwrap().clone();
+    let kinds: Vec<K> = a.features.iter().map(|f| f.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            K::FrontFace,
+            K::Diameter,
+            K::Contour,
+            K::Diameter,
+            K::BackFace
+        ],
+        "{:?}",
+        a.features
+    );
+    let c = &a.features[2];
+    assert_eq!(c.kind.iso_14649_name(), "general_revolution");
+    assert!((c.length() - 15.0).abs() < 1e-9, "{c:?}");
+    let (dmax, dmin) = (c.d_front.max(c.d_back), c.d_front.min(c.d_back));
+    assert!(
+        (dmax - 20.0).abs() < 1e-9 && (dmin - 12.0).abs() < 1e-9,
+        "{c:?}"
+    );
+    let mut j = step_job("poly_spline_occt.step");
+    let a = j.analysis().unwrap().clone();
+    let d: Vec<f64> = a
+        .features
+        .iter()
+        .filter(|f| f.kind == K::Diameter)
+        .map(|f| f.d_front)
+        .collect();
+    assert_eq!(d.len(), 2, "{:?}", a.features);
+    assert!(d.iter().any(|x| (x - 16.0).abs() < 1e-9) && d.iter().any(|x| (x - 24.0).abs() < 1e-9));
 }

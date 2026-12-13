@@ -333,7 +333,9 @@ fn refined_axis(faces: &[ExactFace], setup: &LatheSetup) -> PartAxis {
     let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     for face in faces {
         let (o, d) = match face.surface {
-            S::Cylinder { origin, axis, .. } | S::Cone { origin, axis, .. } => (origin, axis),
+            S::Cylinder { origin, axis, .. }
+            | S::Cone { origin, axis, .. }
+            | S::Revolution { origin, axis, .. } => (origin, axis),
             S::Torus { center, axis, .. } => (center, axis),
             _ => continue,
         };
