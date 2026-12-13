@@ -268,10 +268,11 @@ fn short_step_without_room_finishes_what_it_reaches() {
         face < 1e-3,
         "the collar's back face is reachable: {face:.4} mm² left"
     );
-    // regression: 0.12 mm² of floor with the caliper-measured holder (0.30 with the
-    // photo's body, 4.37 before #199)
+    // regression: 0.10 mm² of floor with the caliper-measured holder, the contour now
+    // leaving at feed until the insert is clear of the stock (#299; 0.12 at rapid, 0.30
+    // with the photo's body, 4.37 before #199)
     assert!(
-        a > 0.1 && a < 0.5,
+        a > 0.05 && a < 0.5,
         "the unreachable strip of floor is left: {a:.2}"
     );
     assert!(
