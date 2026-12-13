@@ -132,17 +132,33 @@ fn valid(v: Option<f64>) -> Option<f64> {
     v.filter(|x| x.is_finite() && *x > 0.0)
 }
 
+/// Usable ranges of the edited cutting data (#306). Below the smallest depth of cut an
+/// insert rubs instead of cutting (about 0.05 mm with a honed edge, insert makers'
+/// data, **unverified**), and a smaller `ap` multiplies the passes: `1e-7` ran the
+/// planner out of memory. A feed below the smallest posts as `F0` at the written
+/// resolution. Upper bounds keep a typo from reaching the planner: far beyond any
+/// turning insert's data. Regression values, no outside reference beyond the above.
+pub const AP_RANGE: (f64, f64) = (0.05, 25.0);
+/// Usable feed `fn`, mm/rev (see [`AP_RANGE`]).
+pub const FEED_RANGE: (f64, f64) = (0.005, 5.0);
+/// Usable cutting speed `vc`, m/min (see [`AP_RANGE`]).
+pub const VC_RANGE: (f64, f64) = (1.0, 2000.0);
+
+fn within(v: Option<f64>, (lo, hi): (f64, f64)) -> Option<f64> {
+    valid(v).filter(|x| (lo..=hi).contains(x))
+}
+
 impl OperationOverride {
     /// Valid cutting speed.
     #[must_use]
     pub fn vc(&self) -> Option<f64> {
-        valid(self.cutting_speed)
+        within(self.cutting_speed, VC_RANGE)
     }
 
     /// Valid feed.
     #[must_use]
     pub fn feed(&self) -> Option<f64> {
-        valid(self.feed_per_rev)
+        within(self.feed_per_rev, FEED_RANGE)
     }
 
     /// Valid depth of cut, for the kinds that have one (roughing, facing).
@@ -152,7 +168,7 @@ impl OperationOverride {
             self.kind,
             OperationKind::Facing | OperationKind::RoughTurning | OperationKind::RoughBoring
         )
-        .then(|| valid(self.depth_of_cut))
+        .then(|| within(self.depth_of_cut, AP_RANGE))
         .flatten()
     }
 
@@ -173,10 +189,10 @@ impl OperationOverride {
     pub fn input_findings(&self) -> Vec<Finding> {
         let label = self.kind.label();
         let mut out = Vec::new();
-        for (name, v) in [
-            ("cutting speed", self.cutting_speed),
-            ("feed", self.feed_per_rev),
-            ("depth of cut", self.depth_of_cut),
+        for (name, v, (lo, hi), unit) in [
+            ("cutting speed", self.cutting_speed, VC_RANGE, "m/min"),
+            ("feed", self.feed_per_rev, FEED_RANGE, "mm/rev"),
+            ("depth of cut", self.depth_of_cut, AP_RANGE, "mm"),
         ] {
             if v.is_some() && valid(v).is_none() {
                 out.push(Finding::incomplete(format!(
@@ -184,9 +200,20 @@ impl OperationOverride {
                      value is kept",
                     v.unwrap_or(f64::NAN)
                 )));
+            } else if v.is_some() && within(v, (lo, hi)).is_none() {
+                out.push(Finding::incomplete(format!(
+                    "{label}: {name} override {} {unit} is outside the usable {lo}…{hi} \
+                     {unit}; the planner's value is kept",
+                    v.unwrap_or(f64::NAN)
+                )));
             }
         }
-        if valid(self.depth_of_cut).is_some() && self.ap().is_none() {
+        if valid(self.depth_of_cut).is_some()
+            && !matches!(
+                self.kind,
+                OperationKind::Facing | OperationKind::RoughTurning | OperationKind::RoughBoring
+            )
+        {
             out.push(Finding::info(format!(
                 "{label}: depth-of-cut override ignored (facing, roughing and rough boring \
                  only)"

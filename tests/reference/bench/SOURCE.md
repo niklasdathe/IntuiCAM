@@ -44,6 +44,13 @@ is in the `reference` field of every check result.
   undercut diameter `dg = d − x(P)`, width about `3·P`, at least the 3 mm of the
   narrowest grooving blade) is **unverified**, and the undercut is drawn rectangular (the
   standard's 30° flank and root radius are left out).
+- Thread pin length: the cylinders in front of the undercut and the thread's own stand
+  at most three times the thread's nominal diameter in front of the undercut, so the
+  pin can be cut without a tailstock centre (US Army TC 9-524, *Fundamentals of Machine
+  Tools* (1996), ch. 7, p. 7-30, the rule the planner's slenderness guard uses for the
+  whole work; applying it to the pin is the generator's own reading). Where the minimum
+  cylinder lengths add up to more, they keep their minima. Only threaded parts are
+  shortened (issue #326).
 - The feature recogniser reads the undercut together with the shoulder it opens into as
   one `Groove` (its outward wall runs up to the next cylinder), so that is what the
   ground truth records.

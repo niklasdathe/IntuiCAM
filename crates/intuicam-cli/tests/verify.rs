@@ -52,8 +52,13 @@ fn c2_shaft_stl() -> PathBuf {
     .map(|&(z, r)| Zr::new(z, r))
     .collect();
     let mesh = revolve(&section, 256, &Frame::default());
-    let p = out_dir("parts").join("c2_shaft.stl");
-    std::fs::write(&p, intuicam_io::write_stl("c2_shaft", &mesh)).unwrap();
+    // tests run in parallel and each writes the part: write under a name of this
+    // thread's own and rename, so no test reads a file another is still writing (#327)
+    let dir = out_dir("parts");
+    let p = dir.join("c2_shaft.stl");
+    let tmp = dir.join(format!("c2_shaft.{:?}.tmp", std::thread::current().id()));
+    std::fs::write(&tmp, intuicam_io::write_stl("c2_shaft", &mesh)).unwrap();
+    std::fs::rename(&tmp, &p).unwrap();
     p
 }
 

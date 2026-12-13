@@ -301,9 +301,84 @@ impl Planner<'_> {
         true
     }
 
+    /// Goes down from the safe radius at `p`'s end to `(z, r)`, where `p` already stands
+    /// over it: at rapid only as far as the insert meets none of the `standing`
+    /// material (the configuration space keeps the holder off it, not the insert, which
+    /// cuts it at feed), at feed below that (#299).
+    fn descend(&self, standing: &MultiPolygon<f64>, p: &mut Toolpath, z: f64, r: f64) {
+        let from = p.end();
+        let hits = |to: f64| {
+            let s = crate::simulate::sweep(self.outline, Zr::new(z, from.r), Zr::new(z, to));
+            MultiPolygon(vec![s]).intersection(standing).unsigned_area() > 1e-9
+        };
+        if !hits(r) {
+            p.rapid(Zr::new(z, r));
+            return;
+        }
+        // the lowest r the insert reaches without touching the material, by bisection
+        let (mut lo, mut hi) = (r, from.r);
+        for _ in 0..40 {
+            let m = 0.5 * (lo + hi);
+            if hits(m) {
+                lo = m;
+            } else {
+                hi = m;
+            }
+        }
+        let stop = (hi + RETRACT).min(from.r);
+        if stop < from.r - 1e-9 {
+            p.rapid(Zr::new(z, stop));
+        }
+        p.feed(Zr::new(z, r), self.feed);
+    }
+
+    /// Goes up from `p`'s end to the safe radius: at feed as long as the insert would
+    /// still meet `standing` material that the feed moves of `p` from index `from` on
+    /// have not cut (the configuration space keeps only the holder off it), at rapid
+    /// from there (#299).
+    fn rise(&self, standing: &MultiPolygon<f64>, p: &mut Toolpath, from: usize) {
+        let at = p.end();
+        let start = if from == 0 {
+            p.start
+        } else {
+            p.moves[from - 1].to
+        };
+        let done = Toolpath {
+            start,
+            moves: p.moves[from..].to_vec(),
+        };
+        let left = crate::simulate::remove(standing, &[(self.outline.to_vec(), done)]);
+        let hits = |r: f64| {
+            let s = crate::simulate::sweep(self.outline, Zr::new(at.z, r), Zr::new(at.z, self.top));
+            MultiPolygon(vec![s]).intersection(&left).unsigned_area() > 1e-9
+        };
+        if hits(at.r) {
+            // the lowest r from which the way up is clear, by bisection
+            let (mut lo, mut hi) = (at.r, self.top);
+            for _ in 0..40 {
+                let m = 0.5 * (lo + hi);
+                if hits(m) {
+                    lo = m;
+                } else {
+                    hi = m;
+                }
+            }
+            p.feed(Zr::new(at.z, hi), self.feed);
+        }
+        p.rapid(Zr::new(at.z, self.top));
+    }
+
     /// Lifts off at the end of a feed pass: straight up where that is free, else back
     /// along the pass (which is free, the tool has just cut it) to where it is.
-    fn leave(&self, cs: &ConfigSpace, p: &mut Toolpath, rc: f64, z_back_to: f64) -> bool {
+    fn leave(
+        &self,
+        cs: &ConfigSpace,
+        standing: &MultiPolygon<f64>,
+        p: &mut Toolpath,
+        from: usize,
+        rc: f64,
+        z_back_to: f64,
+    ) -> bool {
         let mut z = p.end().z;
         while !cs.segment_is_free(Zr::new(z, rc), Zr::new(z, self.top)) {
             z += SEARCH_STEP;
@@ -313,7 +388,7 @@ impl Planner<'_> {
             p.feed(Zr::new(z, rc), self.feed);
         }
         p.feed(Zr::new(z, rc + RETRACT), self.feed);
-        p.rapid(Zr::new(z, self.top));
+        self.rise(standing, p, from);
         true
     }
 
@@ -371,10 +446,10 @@ impl Planner<'_> {
                 if !self.traverse(&cs, p, Zr::new(z_in, rc)) {
                     continue;
                 }
-                p.rapid(Zr::new(z_in, rc + RETRACT));
+                self.descend(standing, p, z_in, rc + RETRACT);
                 p.feed(Zr::new(z_in, rc), self.feed);
                 p.feed(Zr::new(end, rc), self.feed);
-                if self.leave(&cs, p, rc, z_in) {
+                if self.leave(&cs, standing, p, from, rc, z_in) {
                     n += 1;
                 }
             }
@@ -474,7 +549,12 @@ impl Planner<'_> {
         };
         let first = slice[0];
         let from = p.moves.len();
-        p.rapid(Zr::new(first.z, first.r + CLEARANCE));
+        // over the first point at the safe radius (as `reachable` found it free), then
+        // down
+        if !self.traverse(&cs, p, first) {
+            return false;
+        }
+        self.descend(standing, p, first.z, first.r + CLEARANCE);
         p.feed(first, self.feed);
         for q in &slice[1..] {
             p.feed(*q, self.feed);
@@ -492,7 +572,7 @@ impl Planner<'_> {
         }
         let q = slice[at];
         p.feed(Zr::new(q.z, q.r + RETRACT), self.feed);
-        p.rapid(Zr::new(q.z, self.top));
+        self.rise(standing, p, from);
         self.cut(standing, p, from);
         true
     }
