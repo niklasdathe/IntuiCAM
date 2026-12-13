@@ -736,10 +736,7 @@ fn stepped_drilled_sleeve_runs_in_virtual_linuxcnc() {
         assert!(res.tools_seen.contains(tool), "T{tool} not loaded: {res:?}");
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let mine: Vec<&Vec<f64>> = rows.iter().filter(|r| r[ct] as u32 == *tool).collect();
-        let deepest = mine
-            .iter()
-            .map(|r| r[cz])
-            .fold(f64::INFINITY, f64::min);
+        let deepest = mine.iter().map(|r| r[cz]).fold(f64::INFINITY, f64::min);
         assert!(
             (deepest - (g54.z + tip)).abs() < 1e-3,
             "T{tool}: deepest Z {deepest} vs G54 {} + tip {tip}",
