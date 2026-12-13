@@ -16,6 +16,8 @@ use intuicam_analysis::FeatureKind;
 use intuicam_geom::lathe::{polygon_area, revolved_volume, Zr};
 use serde::{Deserialize, Serialize};
 
+use intuicam_tooling::slenderness::MAX_UNSUPPORTED_SLENDERNESS;
+
 use crate::rng::Rng;
 
 /// Half the point angle of a twist drill: 118° (ISO 5419 standard point).
@@ -231,6 +233,71 @@ impl Builder {
     }
 }
 
+/// Longest front chamfer the generator draws (mm): it adds to the pin's length.
+const MAX_FRONT_CHAMFER: f64 = 1.5;
+
+/// Keeps a thread pin short enough to be cut without a tailstock (issue #326).
+///
+/// The thread sits on a thin cylinder near the front, and everything in front of its
+/// undercut is thinner still. That pin is cut standing out of the shoulder behind it, so
+/// it is held to the shop rule the planner's slenderness guard uses for the whole work:
+/// no more than [`MAX_UNSUPPORTED_SLENDERNESS`] times its diameter, here the thread's
+/// nominal diameter, from where it is held (US Army TC 9-524, *Fundamentals of Machine
+/// Tools* (1996), ch. 7, p. 7-30, "Turning work in chucks"). Applying the rule to the
+/// pin rather than to the bar out of the chuck is this generator's own reading: the
+/// manual speaks of the work in the chuck. Where the thread cylinder and the
+/// cylinders in front of it cannot be that short ([`MIN_LAND`], the thread's own
+/// [`crate::threads::Chosen::min_land`]), they keep those minima.
+///
+/// Only the cylinders in front of the thread and the thread's own are shortened, those
+/// in front first, so parts without a thread are not changed.
+fn cap_thread_pin(lands: &mut [f64], transitions: &[Transition], c: &crate::threads::Chosen) {
+    let i = c.index;
+    // what lengthens the pin besides the cylinders: tapers and fillets in front of the
+    // thread (the two shoulders at its ends are plain), and the front chamfer
+    let extra: f64 = transitions[..i]
+        .iter()
+        .map(|t| match t {
+            Transition::Taper(l) => *l,
+            Transition::Fillet(rho) => *rho,
+            _ => 0.0,
+        })
+        .sum::<f64>()
+        + MAX_FRONT_CHAMFER;
+    let thread_min = snap(c.min_land(), 0.5).max(MIN_LAND);
+    let budget = MAX_UNSUPPORTED_SLENDERNESS * c.diameter - extra;
+    let pin: f64 = lands[..=i].iter().sum();
+    if pin <= budget {
+        return;
+    }
+    // the cylinders in front, down to MIN_LAND, then the thread's
+    let front: f64 = lands[..i].iter().sum();
+    let front_room = front - MIN_LAND * i as f64;
+    let mut excess = pin - budget;
+    if front_room > 1e-9 {
+        let cut = excess.min(front_room);
+        for l in &mut lands[..i] {
+            let share = (*l - MIN_LAND) / front_room;
+            *l = (snap(*l - cut * share, 0.5)).max(MIN_LAND);
+        }
+        excess = lands[..=i].iter().sum::<f64>() - budget;
+    }
+    if excess > 1e-9 {
+        lands[i] = (snap(lands[i] - excess, 0.5)).max(thread_min);
+    }
+    // snapping can leave half a millimetre over: take it from the longest one that has
+    // room
+    while lands[..=i].iter().sum::<f64>() > budget + 1e-9 {
+        let k = (0..=i)
+            .filter(|&k| lands[k] - 0.5 >= if k == i { thread_min } else { MIN_LAND } - 1e-9)
+            .max_by(|&a, &b| lands[a].total_cmp(&lands[b]));
+        match k {
+            Some(k) => lands[k] -= 0.5,
+            None => break,
+        }
+    }
+}
+
 /// The part made from `seed`.
 #[must_use]
 #[allow(clippy::too_many_lines)]
@@ -327,6 +394,7 @@ pub fn generate(seed: u64, opts: &GeneratorOptions) -> GeneratedPart {
             transitions[c.index - 1] = Transition::Shoulder;
         }
         lands[c.index] = lands[c.index].max(snap(c.min_land(), 0.5));
+        cap_thread_pin(&mut lands, &transitions, c);
     }
     let mut true_thread = None;
 
@@ -575,6 +643,69 @@ mod tests {
                 for (a, b) in back.section.iter().zip(&p.section) {
                     assert!(a.distance(*b) < 1e-9);
                 }
+            }
+        }
+    }
+
+    // Reference: US Army TC 9-524, Fundamentals of Machine Tools (1996), ch. 7, p. 7-30:
+    // work standing out more than three times its diameter needs a tailstock centre or
+    // a steady rest. A thread pin is held to it from the shoulder behind its undercut,
+    // with the thread's nominal diameter (issue #326: seeds 80 and 98 of paulimot-100
+    // stood 81 and 53 mm out in front of an M8 undercut).
+    #[test]
+    fn thread_pins_stay_within_three_diameters() {
+        let paulimot = GeneratorOptions {
+            thread_max_pitch: 1.5,
+            thread_probability: 1.0,
+            ..GeneratorOptions::default()
+        };
+        let generic = GeneratorOptions {
+            thread_probability: 1.0,
+            ..GeneratorOptions::default()
+        };
+        let mut threaded = 0;
+        for o in [&paulimot, &generic] {
+            for seed in 0..1000 {
+                let p = generate(seed, o);
+                let Some(t) = &p.thread else { continue };
+                threaded += 1;
+                let pin = -t.z_undercut_end;
+                assert!(
+                    pin <= 3.0 * t.diameter + 1e-9,
+                    "seed {seed}: {pin} mm in front of the M{} undercut",
+                    t.diameter
+                );
+            }
+        }
+        assert!(threaded > 500, "{threaded} threaded parts");
+        for seed in [80, 98] {
+            let o = GeneratorOptions {
+                thread_max_pitch: 1.5,
+                ..GeneratorOptions::default()
+            };
+            let t = generate(seed, &o)
+                .thread
+                .expect("issue #326 seeds carry an M8");
+            assert!(-t.z_undercut_end <= 24.0 + 1e-9);
+        }
+    }
+
+    // Reference: none (regression): the thread-pin cap of issue #326 only shortens
+    // threaded parts, so a part without a thread is the same part as with threads off.
+    #[test]
+    fn parts_without_a_thread_are_unchanged_by_the_cap() {
+        let o = GeneratorOptions {
+            thread_max_pitch: 1.5,
+            ..GeneratorOptions::default()
+        };
+        let without = GeneratorOptions {
+            threads: false,
+            ..o.clone()
+        };
+        for seed in 0..200 {
+            let p = generate(seed, &o);
+            if p.thread.is_none() {
+                assert_eq!(p, generate(seed, &without), "seed {seed}");
             }
         }
     }
