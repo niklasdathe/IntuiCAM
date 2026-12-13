@@ -1333,12 +1333,17 @@ fn clamp(
 /// (only when that is more than 1 mm), its outermost point and the depth that reaches
 /// it. Narrowing behind the outermost point is not kept, so the head is an envelope.
 fn head_sides(body: &HolderBody, re: f64, c_shift: f64) -> (f64, Side, Side) {
-    let rows: Vec<[f64; 3]> = body
+    let mut rows: Vec<[f64; 3]> = body
         .plan
         .iter()
         .copied()
         .filter(|r| r[0] < body.l2 - 1e-9)
         .collect();
+    // A head whose sides widen all the way back to the shoulder (a pointed SDNCN head)
+    // reaches its width only in the row at l2 before the step into the shank: keep it.
+    if let Some(r) = body.plan.iter().find(|r| (r[0] - body.l2).abs() < 1e-9) {
+        rows.push(*r);
+    }
     let head_s = round(rows.first().map_or(0.0, |r| r[0]) + re).max(0.0);
     let side = |k: usize, sign: f64| -> Side {
         let pts: Vec<(f64, f64)> = rows.iter().map(|r| (r[0] + re, r[k] + c_shift)).collect();
@@ -1461,10 +1466,15 @@ mod tests {
             assert_eq!(v("l1"), body.l1, "{}", m.id);
             // ISO 5608:2012 §3.6.1: the corner at the shank's height
             assert_eq!(v("h1"), body.h, "{}", m.id);
-            // the head's depths run front to back and stay ahead of the shank
+            // the head's depths run front to back and stay ahead of the shank; a pointed
+            // head (SDNCN) widens right up to the shoulder, so full_at may equal l2
             for side in ["left", "right"] {
                 let full = v(&format!("{side}_full_at"));
-                assert!(v("head_s") < full && full < v("l2"), "{} {side}", m.id);
+                assert!(
+                    v("head_s") < full && full <= v("l2") + 1e-9,
+                    "{} {side}",
+                    m.id
+                );
                 if let Some(s) = m.param(&format!("{side}_straight_to")) {
                     assert!(v("head_s") < s.value && s.value < full, "{} {side}", m.id);
                 }
