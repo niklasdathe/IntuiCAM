@@ -71,6 +71,21 @@ records where it came from and its licence.
   and explicit limits 0/+0.022 mm, which is H8 by ISO 286-2 Table 6: the grade is the
   IT number.
 
+## NIST MBE PMI STEP files (not in the repository)
+
+- **Source:** NIST, "NIST PMI STEP files",
+  <https://www.nist.gov/document/nist-pmi-step-files> (linked from "Download Free CAD
+  Models, STEP Files, and Test Results", MBE PMI Validation and Conformance Testing).
+  AP203/AP242 files of the CTC, FTC and STC test models, with NIST's PDF drawings.
+- **Use:** CI downloads the zip and sets `INTUICAM_NIST_PMI_DIR`
+  (`crates/intuicam-io/tests/nist_pmi.rs`); the expected values are read off NIST's
+  drawing of the same part (`nist_ftc_10_asme1_rb.pdf`, view C: three holes Ø3.5 G6).
+- **Why not committed:** they are NIST's files (about 14 MB zipped); like the Haas model,
+  third-party models stay out of the repository.
+- **Note:** NIST's README says the files are not error-free reference files; the two
+  test case 10 files write the class differently (`'G6'` whole in FTC 10, `'G'` + `'6'`
+  in STC 10).
+
 ## `machines/haas_desktop_lathe_occt.json`
 
 - **What:** volume, area, centroid and box (mm) of each of the 21 solids of Haas's
