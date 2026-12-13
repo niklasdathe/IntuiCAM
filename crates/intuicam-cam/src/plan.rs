@@ -1455,6 +1455,21 @@ fn plan_setup_with_relief(
                     }
                 }
                 let ev = eval_drill(tool, d, fit_r, !single, true);
+                // a narrower bore in front stops the drill before its full diameter
+                // enters: it would only spot the mouth, and no boring bar can start from
+                // a hole that is not there (#290: a Ø14 drill at a Ø6 mouth, then boring
+                // passes that ran out to X2000)
+                let narrowed =
+                    !single && drill_reach_z(&req.profile.inner, d, ev.point_angle_deg).is_finite();
+                if narrowed && ev.z_actual.is_none_or(|z| z + ev.cone > -MODEL_TOL) {
+                    warnings.push(Finding::incomplete(format!(
+                        "Drilling: the Ø{d:.1} drill ({}) is left out, the bore narrows in \
+                         front of the section it is for, so its full diameter does not enter \
+                         the part",
+                        tool.name
+                    )));
+                    continue;
+                }
                 warnings.extend(ev.findings);
                 let drilled = !ev.path.moves.is_empty();
                 let exact = fit_r.is_some();
