@@ -7,7 +7,8 @@
 //! The drill point is the 118° (or other) cone of ISO 5419 / DIN 1412 twist drills; its
 //! height follows from the closed form `h = (D/2) / tan(σ/2)`, σ the point angle.
 
-use geo::{Area, BooleanOps, BoundingRect, MultiPolygon};
+use crate::grid::GridOps;
+use geo::{Area, BoundingRect, MultiPolygon};
 use intuicam_analysis::TurnProfile;
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::Tool;

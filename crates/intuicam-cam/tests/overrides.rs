@@ -230,6 +230,9 @@ fn transverse_roughing_runs_g72_passes_and_finishes_the_same_part() {
     // long cutting moves: radial (constant z, towards the axis) or axial (constant r)
     let passes = |o: &intuicam_cam::Operation| {
         let (mut radial, mut axial) = (Vec::new(), 0);
+        // (a diameter the contour pass follows in two moves, split at a vertex where
+        // the obstacle's edges meet a few nanometres apart, counts once)
+        let mut last_axial: Option<Zr> = None;
         for (a, m) in o.path.segments() {
             if !matches!(m.kind, MoveKind::Feed { .. }) {
                 continue;
@@ -237,7 +240,12 @@ fn transverse_roughing_runs_g72_passes_and_finishes_the_same_part() {
             if (a.z - m.to.z).abs() < 1e-12 && a.r - m.to.r > 1.0 {
                 radial.push(m.to.z);
             } else if (a.r - m.to.r).abs() < 1e-12 && a.z - m.to.z > 1.0 {
-                axial += 1;
+                if last_axial.is_none_or(|e: Zr| e.distance(a) > 1e-5) {
+                    axial += 1;
+                }
+                last_axial = Some(m.to);
+            } else if a.distance(m.to) > 1e-5 {
+                last_axial = None;
             }
         }
         (radial, axial)

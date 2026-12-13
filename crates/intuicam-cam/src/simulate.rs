@@ -5,9 +5,9 @@
 //! in-process workpiece; intersecting them with the finished part reveals gouges.
 //! This is an independent check of the toolpath generators, which never look at it.
 
+use crate::grid::GridOps;
 use geo::{
-    Area, BooleanOps, BoundingRect, ConvexHull, Intersects, MultiPoint, MultiPolygon, Point,
-    Polygon, Rect,
+    Area, BoundingRect, ConvexHull, Intersects, MultiPoint, MultiPolygon, Point, Polygon, Rect,
 };
 use intuicam_geom::lathe::{point_segment_distance, Zr};
 use serde::{Deserialize, Serialize};
