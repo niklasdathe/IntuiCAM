@@ -1,0 +1,14 @@
+[package]
+name = "intuicam-theme"
+description = "The Intui look, shared by IntuiCAM and IntuiGUI: colour tokens, light and dark themes, fonts, sizes, and the theme file both apps read."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+egui = { version = "0.38", default-features = false }
+serde.workspace = true
+toml.workspace = true
