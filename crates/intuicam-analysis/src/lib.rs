@@ -316,7 +316,15 @@ pub fn analyze_with_faces(
     if let Some((count, gap)) = axial_gaps(&local, SEPARATE_GAP) {
         return Err(AnalysisError::Separate { count, gap });
     }
-    if let Some(off) = detail::off_profile(&local, &profile) {
+    let contacts: Vec<_> = exact_section
+        .iter()
+        .flat_map(|s| &s.contacts)
+        .filter_map(|c| match *c {
+            intuicam_geom::exact::SectionShape::Line { a, b } => Some((a, b)),
+            intuicam_geom::exact::SectionShape::Arc { .. } => None,
+        })
+        .collect();
+    if let Some(off) = detail::off_profile_except(&local, &profile, &contacts) {
         warnings.push(format!(
             "surface between z {:.2} and z {:.2} lies up to {:.2} mm inside the turned outline, \
              where a lathe cannot reach it: a flat, cross hole, keyway, eccentric form or closed \

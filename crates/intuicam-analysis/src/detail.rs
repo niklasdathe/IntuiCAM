@@ -38,6 +38,17 @@ pub fn tolerance(profile: &TurnProfile) -> f64 {
 /// further than [`tolerance`] from its boundary; `None` when there are none.
 #[must_use]
 pub fn off_profile(mesh: &TriMesh, profile: &TurnProfile) -> Option<OffProfile> {
+    off_profile_except(mesh, profile, &[])
+}
+
+/// [`off_profile`], not counting vertices on `contacts`: `(z, r)` segments where bodies of
+/// the file touch (`ExactSection::contacts`), whose faces are inside the part.
+#[must_use]
+pub fn off_profile_except(
+    mesh: &TriMesh,
+    profile: &TurnProfile,
+    contacts: &[(Zr, Zr)],
+) -> Option<OffProfile> {
     let section = profile.section();
     if section.len() < 3 || mesh.positions.is_empty() {
         return None;
@@ -48,6 +59,12 @@ pub fn off_profile(mesh: &TriMesh, profile: &TurnProfile) -> Option<OffProfile> 
         (f64::INFINITY, f64::NEG_INFINITY, 0.0f64, 0usize);
     for p in &mesh.positions {
         let q = Zr::new(p.z, p.x.hypot(p.y));
+        if contacts
+            .iter()
+            .any(|&(a, b)| point_segment_distance(q, a, b) <= tol)
+        {
+            continue;
+        }
         let d = (0..n)
             .map(|i| point_segment_distance(q, section[i], section[(i + 1) % n]))
             .fold(f64::INFINITY, f64::min);

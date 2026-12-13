@@ -79,6 +79,10 @@ pub enum ToolKind {
         /// Chuck, collet holder, or Morse taper mounting the drill.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         holder: Option<DrillHolder>,
+        /// What the drill is made of, which decides the hole tolerance it holds
+        /// ([`crate::DrillMaterial::achievable_it_grade`]); HSS when a library leaves it out.
+        #[serde(default)]
+        material: crate::DrillMaterial,
     },
 }
 

@@ -402,6 +402,7 @@ pub fn polygon_section(section: &[Zr]) -> ExactSection {
     ExactSection {
         pieces,
         not_of_revolution: Vec::new(),
+        contacts: Vec::new(),
     }
 }
 
@@ -449,6 +450,7 @@ mod tests {
             ExactSection {
                 pieces,
                 not_of_revolution: vec![9],
+                contacts: vec![],
             },
             nominal,
         )
@@ -505,6 +507,7 @@ mod tests {
                 shape: arc,
             }],
             not_of_revolution: vec![],
+            contacts: vec![],
         };
         let ring = |rr: f64| -> Vec<Zr> {
             let mut v = vec![

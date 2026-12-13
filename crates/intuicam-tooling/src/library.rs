@@ -404,6 +404,7 @@ impl ToolLibrary {
             name: format!("Drill Ø{d} ({collet})"),
             number,
             kind: ToolKind::Drill {
+                material: crate::DrillMaterial::Hss,
                 diameter: d,
                 point_angle_deg: 118.0,
                 flute_length,
@@ -588,6 +589,7 @@ impl ToolLibrary {
             name: format!("DIN 1897 stub drill Ø{d} (MK2 chuck)"),
             number,
             kind: ToolKind::Drill {
+                material: crate::DrillMaterial::Hss,
                 diameter: d,
                 point_angle_deg: 118.0,
                 flute_length,
@@ -603,6 +605,7 @@ impl ToolLibrary {
             name: "DIN 1897 stub drill Ø13 (ER20 toolpost)".into(),
             number: 14,
             kind: ToolKind::Drill {
+                material: crate::DrillMaterial::Hss,
                 diameter: 13.0,
                 point_angle_deg: 118.0,
                 flute_length: 51.0,
@@ -624,6 +627,7 @@ impl ToolLibrary {
             name: "ATORN stub drill Ø18 (ER32 axial, Ø25 shank)".into(),
             number: 15,
             kind: ToolKind::Drill {
+                material: crate::DrillMaterial::Hss,
                 diameter: 18.0,
                 point_angle_deg: 118.0,
                 flute_length: 62.0,
@@ -663,6 +667,7 @@ impl ToolLibrary {
             name: "DIN 1897 stub drill Ø16 (ER32 axial, Ø25 shank)".into(),
             number: 16,
             kind: ToolKind::Drill {
+                material: crate::DrillMaterial::Hss,
                 diameter: 16.0,
                 point_angle_deg: 118.0,
                 flute_length: 58.0,
@@ -813,6 +818,7 @@ mod tests {
             point_angle_deg,
             flute_length,
             holder: Some(holder),
+            ..
         } = &drill.kind
         else {
             panic!("expected drill assembly");
@@ -861,6 +867,7 @@ mod tests {
                 point_angle_deg,
                 flute_length,
                 holder: Some(holder),
+                ..
             } = &tool.kind
             else {
                 panic!("{id}: expected drill assembly");

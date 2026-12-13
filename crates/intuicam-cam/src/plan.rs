@@ -302,6 +302,8 @@ struct DrillEval {
 /// A drill that was run, for the boring step and the report.
 struct Hole {
     diameter: f64,
+    /// The drill's material, for the hole tolerance it holds.
+    material: intuicam_tooling::DrillMaterial,
     /// Finishes a section to its own diameter.
     exact: bool,
     /// The drill enters and cuts.
@@ -1479,8 +1481,13 @@ fn plan_setup_with_relief(
                 warnings.extend(ev.findings);
                 let drilled = !ev.path.moves.is_empty();
                 let exact = fit_r.is_some();
+                let material = match &tool.kind {
+                    ToolKind::Drill { material, .. } => *material,
+                    _ => intuicam_tooling::DrillMaterial::default(),
+                };
                 holes.push(Hole {
                     diameter: d,
+                    material,
                     exact,
                     cleared: drilled && ev.cleared,
                     z_actual: ev.z_actual,
@@ -3017,7 +3024,7 @@ fn plan_setup_with_relief(
             OperationKind::RoughBoring | OperationKind::FinishBoring | OperationKind::RestBoring
         )
     });
-    // library drills are HSS (DIN 1897); the tool does not record its material
+    // each drill's own material (`ToolKind::Drill::material`)
     let drilled_bores: Vec<crate::dimension::DrilledBore> = if bored {
         Vec::new()
     } else {
@@ -3026,7 +3033,7 @@ fn plan_setup_with_relief(
             .filter(|h| h.cleared)
             .map(|h| crate::dimension::DrilledBore {
                 diameter_mm: h.diameter,
-                material: intuicam_tooling::DrillMaterial::Hss,
+                material: h.material,
             })
             .collect()
     };

@@ -309,6 +309,35 @@ fn build(pieces: &[SectionPiece]) -> Option<(Vec<Zr>, Vec<Zr>, bool)> {
     Some((outer, inner, true))
 }
 
+/// `poly` without the points where it runs straight on through the end of a contact
+/// (bodies touching there split one line of the part into a piece per body).
+fn straight(poly: &[Zr], contacts: &[SectionShape]) -> Vec<Zr> {
+    let at_contact = |p: Zr| {
+        contacts.iter().any(|c| match *c {
+            SectionShape::Line { a, b } | SectionShape::Arc { a, b, .. } => {
+                same(a, p) || same(b, p)
+            }
+        })
+    };
+    let mut out: Vec<Zr> = Vec::with_capacity(poly.len());
+    for (i, &p) in poly.iter().enumerate() {
+        if let (Some(&a), Some(&c)) = (out.last(), poly.get(i + 1)) {
+            let (u, v) = (p - a, c - p);
+            let len = u.length() * v.length();
+            // within the vertices' own precision of the line through its neighbours
+            if at_contact(p)
+                && len > 0.0
+                && u.dot(v) > 0.0
+                && point_segment_distance(p, a, c) <= EXACT_TOL
+            {
+                continue;
+            }
+        }
+        out.push(p);
+    }
+    out
+}
+
 /// Distance from `p` to the polyline.
 fn dist(p: Zr, poly: &[Zr]) -> f64 {
     if poly.len() < 2 {
@@ -424,9 +453,14 @@ pub fn exact_profile(
             SectionShape::Line { a, b } | SectionShape::Arc { a, b, .. } => [a.z, b.z],
         })
         .fold(f64::NEG_INFINITY, f64::max);
-    for p in &mut sec.pieces {
+    let shapes = sec
+        .pieces
+        .iter_mut()
+        .map(|p| &mut p.shape)
+        .chain(sec.contacts.iter_mut());
+    for shape in shapes {
         let mv = |q: &mut Zr| q.z -= shift;
-        match &mut p.shape {
+        match shape {
             SectionShape::Line { a, b } => {
                 mv(a);
                 mv(b);
@@ -438,11 +472,16 @@ pub fn exact_profile(
             }
         }
     }
-    let Some((outer, inner, through_bore)) = build(&sec.pieces) else {
+    let Some((mut outer, mut inner, through_bore)) = build(&sec.pieces) else {
         return Err(why_not(
             "the section pieces do not close into one turned section".into(),
         ));
     };
+    if !sec.contacts.is_empty() {
+        // where bodies touch, a face runs on in the next body: one straight line
+        outer = straight(&outer, &sec.contacts);
+        inner = straight(&inner, &sec.contacts);
+    }
     let length = -outer.iter().chain(&inner).map(|p| p.z).fold(0.0, f64::min);
     let max_radius = outer.iter().map(|p| p.r).fold(0.0, f64::max);
     let mut worst = 0.0f64;
