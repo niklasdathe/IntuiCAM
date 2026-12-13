@@ -1961,6 +1961,7 @@ dependencies = [
  "intuicam-post",
  "intuicam-project",
  "intuicam-theme",
+ "intuicam-tips",
  "intuicam-tooling",
  "intuicam-view",
  "js-sys",
@@ -2155,6 +2156,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "intuicam-tips"
+version = "0.1.0"
+dependencies = [
+ "geo",
+ "intuicam-analysis",
+ "intuicam-cam",
+ "intuicam-geom",
+ "intuicam-tooling",
+]
+
+[[package]]
 name = "intuicam-tooling"
 version = "0.1.0"
 dependencies = [
@@ -2175,6 +2187,7 @@ dependencies = [
  "intuicam-geom",
  "intuicam-nc",
  "intuicam-theme",
+ "intuicam-tips",
  "intuicam-tooling",
 ]
 

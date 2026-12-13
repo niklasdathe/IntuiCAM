@@ -7,6 +7,7 @@
 //! - [`playback`]: the clock, transport bar and keyboard shortcuts of machining
 //!   playback.
 //! - [`view3d`]: the part in 3D, flat-shaded with egui's painter, with picking.
+//! - [`tips`]: the card of a setting's tip and its drawing (`intuicam-tips`), in the theme.
 //! - [`select`]: what a 3D pick means in the part's own terms (a face or an edge of the
 //!   turned profile).
 //!
@@ -16,4 +17,5 @@
 pub mod lathe;
 pub mod playback;
 pub mod select;
+pub mod tips;
 pub mod view3d;

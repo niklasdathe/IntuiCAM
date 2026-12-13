@@ -14,6 +14,7 @@ intuicam-analysis.workspace = true
 intuicam-cam.workspace = true
 intuicam-nc.workspace = true
 intuicam-theme.workspace = true
+intuicam-tips.workspace = true
 # default features off: no egui fonts come in through the views (IntuiGUI ships its own)
 egui = { version = "0.38", default-features = false }
 geo = { workspace = true, features = ["earcut"] }
