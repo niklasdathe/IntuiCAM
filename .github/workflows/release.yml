@@ -9,7 +9,7 @@ on:
     tags: ['v*']
   workflow_dispatch:
   pull_request:
-    paths: ['.github/workflows/release.yml', 'packaging/**']
+    paths: ['.github/workflows/release.yml', 'packaging/**', 'about.toml']
 
 concurrency:
   group: release-${{ github.ref }}
@@ -88,6 +88,12 @@ jobs:
         shell: bash
         run: packaging/smoke-test.sh
 
+      - name: Install cargo-about (licence texts for the package, #293)
+        if: runner.os != 'macOS'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+
       - name: Package
         if: runner.os != 'macOS'
         id: package
@@ -135,6 +141,11 @@ jobs:
           else
             echo "::warning::Rosetta not available on this runner; x86_64 slice not executed"
           fi
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-about (licence texts for the package, #293)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
       - name: Package
         id: package
         run: packaging/package.sh macos-universal

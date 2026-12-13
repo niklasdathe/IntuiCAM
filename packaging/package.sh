@@ -14,6 +14,11 @@ name="intuicam-${version}-${platform}"
 ver_plain="${version#v}"
 mkdir -p "dist/$name"
 cp LICENSE THIRD_PARTY_NOTICES.md README.md packaging/README-BINARY.txt "dist/$name/"
+# Licence texts and copyright notices of the bundled crates (issue #293); their
+# MIT/Apache/BSD/... licences require them in every binary copy. Needs cargo-about.
+cargo about generate --locked --workspace --fail -c about.toml packaging/about.hbs \
+  -o "dist/$name/THIRD_PARTY_LICENSES.html"
+grep -q 'MIT License' "dist/$name/THIRD_PARTY_LICENSES.html"
 
 case "$platform" in
   linux-*)

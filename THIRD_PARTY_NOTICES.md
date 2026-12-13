@@ -29,4 +29,5 @@ IntuiCAM depends on the crates listed in `Cargo.lock`, among them the solidcore 
 (tangency-labs/solidcore). They are all under permissive licences (MIT, Apache-2.0,
 BSD, Zlib, ISC, BSL-1.0, Unicode-3.0, Unlicense, OFL-1.1/Ubuntu font licence for
 bundled fonts) or offer one as a choice (`r-efi`, `self_cell`). Their licences
-require their notices to ship with binary releases.
+require their notices to ship with binary releases: `packaging/package.sh` collects
+them with cargo-about (`about.toml`) into `THIRD_PARTY_LICENSES.html` in every package.
