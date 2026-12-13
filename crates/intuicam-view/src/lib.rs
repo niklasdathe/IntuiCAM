@@ -1,0 +1,16 @@
+//! The Intui lathe views, shared by the IntuiCAM app and IntuiGUI (its viewport, machine
+//! twin and backplot), so both show a part, a toolpath and the tool the same way.
+//!
+//! - [`lathe`]: the lathe half-plane (ISO 841 / DIN 66217: `z` along the spindle, `r`
+//!   radial): the bar as the operations leave it, the finished section, a toolpath and
+//!   the tool along it.
+//! - [`view3d`]: the part in 3D, flat-shaded with egui's painter, with picking.
+//! - [`select`]: what a 3D pick means in the part's own terms (a face or an edge of the
+//!   turned profile).
+//!
+//! Drawing goes through egui's painter only, so the views run on every eframe backend
+//! and in the browser (`wasm32-unknown-unknown`); colours come from [`intuicam_theme`].
+
+pub mod lathe;
+pub mod select;
+pub mod view3d;

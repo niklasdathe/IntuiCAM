@@ -1,0 +1,18 @@
+[package]
+name = "intuicam-view"
+description = "The Intui lathe views, shared by IntuiCAM and IntuiGUI: the lathe half-plane (bar, section, toolpath, tool), the 3D part view and face and edge picking, drawn with egui in the shared theme."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+intuicam-geom.workspace = true
+intuicam-analysis.workspace = true
+intuicam-cam.workspace = true
+intuicam-theme.workspace = true
+# default features off: no egui fonts come in through the views (IntuiGUI ships its own)
+egui = { version = "0.38", default-features = false }
+geo = { workspace = true, features = ["earcut"] }
