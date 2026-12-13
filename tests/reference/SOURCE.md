@@ -390,7 +390,9 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` (sim PR 17 merged as 674cb8c; the TopPlate markers re-recorded 40 mm towards −X after issue #260 moved the toolpost, every other value bit-identical; issue #234) on
   LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-12, saved by the live
   test `sabotage_runs_are_refused_at_the_right_line_live` with
-  `INTUICAM_KEEP_C3_TRACES=<dir>` (then `gzip -9 -n`).
+  `INTUICAM_KEEP_C3_TRACES=<dir>` (then `gzip -9 -n`). `chamfered_shaft_twin_setup`
+  re-recorded the same way at sim dfb1a81 on 2026-12-13, after the planner's Boolean
+  operations moved to a fixed grid (issue #322) changed its program by a few µm.
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM test input and output (proprietary, see `LICENSE`).
 - **Regenerate** when the corpus or the planner changes a program (the replay test says
@@ -421,8 +423,9 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   `collar_shaft_recorded_runs` and `fillet_head_recorded_run` in
   `crates/intuicam-project/tests/closed_loop_part.rs`, which also checks that the
   programs equal the ones posted today.
-- **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at 674cb8c on
-  LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 100 % feed, 2026-12-12,
+- **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at dfb1a81 on
+  LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 100 % feed, 2026-12-13
+  (re-recorded after the planner's Boolean operations moved to a fixed grid, issue #322),
   saved by the live tests `collar_shaft_runs_live` and `fillet_head_runs_live` with
   `INTUICAM_KEEP_C4_TRACES=<dir>` (gzip level 9).
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
@@ -434,10 +437,10 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 
 - **What:** Open CASCADE's volume (`BRepPrimAPI_MakeRevol` + `BRepGProp::VolumeProperties`)
   of the part section cut from each C4 run, the independent reference of
-  `occt_volume_check` (plan bound 0.01 %; measured 0.95e-5, because Open CASCADE builds a
+  `occt_volume_check` (plan bound 0.01 %; measured 1.0e-5, because Open CASCADE builds a
   section edge within a fraction of a µm of parallel to the axis as an exact cylinder at
   one radius, while the cut journal tapers by 0.35 µm).
 - **Source:** `python3 -I c4_occt_volumes.py <dir> > c4_occt_volumes.json` on the
   `INTUICAM_C4_DUMP=<dir>` output of the recorded C4 tests, OCP (cadquery-ocp) 8.0.1.1,
-  2026-12-12.
+  2026-12-13.
 - **Licence:** IntuiCAM's (proprietary, see `LICENSE`).

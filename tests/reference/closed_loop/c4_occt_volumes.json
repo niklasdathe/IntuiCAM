@@ -1,10 +1,10 @@
 {
  "occt": "8.0.1.1",
  "volumes_mm3": {
-  "c4_collar_shaft_xp0": 43968.35686543613,
-  "c4_fillet_head": 12504.161611750666,
-  "c4_collar_shaft_xm50": 43944.096977891444,
-  "c4_collar_shaft_xp100": 44016.906786819236,
-  "c4_collar_shaft_xp35": 43985.34472041628
+  "c4_collar_shaft_xm50": 43944.025205626174,
+  "c4_collar_shaft_xp0": 43968.28487398379,
+  "c4_collar_shaft_xp100": 44016.83476045321,
+  "c4_collar_shaft_xp35": 43985.27270068416,
+  "c4_fillet_head": 12504.161151484124
  }
 }

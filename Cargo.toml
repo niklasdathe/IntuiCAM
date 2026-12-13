@@ -52,6 +52,8 @@ log = "0.4"
 # Stage spans: the core names its stages, the front end supplies the clock (docs/perf)
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 geo = { version = "0.34", default-features = false }
+# the Boolean engine under geo, used directly for unions on a fixed grid (#322)
+i_overlay = { version = "9.2", default-features = false }
 bytemuck = { version = "1", features = ["derive"] }
 
 # UI / rendering

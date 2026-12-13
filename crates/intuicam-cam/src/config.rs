@@ -8,10 +8,7 @@
 //! can gouge the part as long as it stays outside the obstacle — whatever the tool's
 //! shape, including undercuts a tool cannot reach.
 
-use geo::{
-    BooleanOps, BoundingRect, ConvexHull, Coord, LineString, MultiPoint, MultiPolygon, Point,
-    Polygon,
-};
+use geo::{BoundingRect, ConvexHull, Coord, LineString, MultiPoint, MultiPolygon, Point, Polygon};
 use intuicam_geom::lathe::Zr;
 
 /// Converts a (z, r) point to a geo coordinate (`x = z`, `y = r`).
@@ -60,8 +57,14 @@ fn translate_poly(poly: &Polygon<f64>, delta: Coord<f64>) -> Polygon<f64> {
 /// Minkowski sum `material ⊕ (−outline)` for a convex outline.
 #[must_use]
 pub fn minkowski(material: &MultiPolygon<f64>, outline: &[Zr]) -> MultiPolygon<f64> {
+    union_all(minkowski_pieces(material, outline))
+}
+
+/// The convex pieces whose union is [`minkowski`]: the material shifted by the
+/// outline's first vertex and one hull per material edge.
+fn minkowski_pieces(material: &MultiPolygon<f64>, outline: &[Zr]) -> Vec<Polygon<f64>> {
     if outline.is_empty() {
-        return MultiPolygon(vec![]);
+        return vec![];
     }
     let neg: Vec<Coord<f64>> = outline.iter().map(|p| Coord { x: -p.z, y: -p.r }).collect();
     let shift = neg[0];
@@ -82,7 +85,7 @@ pub fn minkowski(material: &MultiPolygon<f64>, outline: &[Zr]) -> MultiPolygon<f
             }
         }
     }
-    union_all(pieces)
+    pieces
 }
 
 /// The steepest descent towards −z (degrees below `−z`) along which a holder's parts
@@ -139,26 +142,12 @@ pub fn shadow(material: &MultiPolygon<f64>, theta_deg: f64) -> MultiPolygon<f64>
     union_all(pieces)
 }
 
-/// Union of many polygons, merged pairwise for speed.
+/// Union of many polygons, in one pass on the fixed grid of [`crate::grid`]: the
+/// obstacle near the part then depends neither on pieces far from it nor on the order
+/// the pieces come in (issue #322).
 #[must_use]
-pub fn union_all(mut parts: Vec<Polygon<f64>>) -> MultiPolygon<f64> {
-    let mut layer: Vec<MultiPolygon<f64>> =
-        parts.drain(..).map(|p| MultiPolygon(vec![p])).collect();
-    if layer.is_empty() {
-        return MultiPolygon(vec![]);
-    }
-    while layer.len() > 1 {
-        let mut next = Vec::with_capacity(layer.len() / 2 + 1);
-        let mut it = layer.into_iter();
-        while let Some(a) = it.next() {
-            match it.next() {
-                Some(b) => next.push(a.union(&b)),
-                None => next.push(a),
-            }
-        }
-        layer = next;
-    }
-    layer.pop().unwrap_or(MultiPolygon(vec![]))
+pub fn union_all(parts: Vec<Polygon<f64>>) -> MultiPolygon<f64> {
+    crate::grid::union_all(parts)
 }
 
 /// The forbidden region for a tool's reference point.
@@ -188,15 +177,17 @@ impl ConfigSpace {
         parts: &[Vec<Zr>],
         nose_radius: f64,
     ) -> Self {
-        let mut obstacle = minkowski(material, outline);
+        // all pieces in one union, so that the obstacle near the part does not depend on
+        // the order of pieces far from it (#322)
+        let mut pieces = minkowski_pieces(material, outline);
         let parts: Vec<&Vec<Zr>> = parts.iter().filter(|p| p.len() >= 3).collect();
         if !parts.is_empty() {
             let behind = shadow(material, trailing_clearance_deg(&parts, nose_radius));
             for part in parts {
-                obstacle = obstacle.union(&minkowski(&behind, part));
+                pieces.extend(minkowski_pieces(&behind, part));
             }
         }
-        Self::from_obstacle(obstacle)
+        Self::from_obstacle(union_all(pieces))
     }
 
     /// Builds the configuration space of an axial tool (such as a twist drill) whose
@@ -221,11 +212,11 @@ impl ConfigSpace {
         outline: &[Zr],
         parts: &[Vec<Zr>],
     ) -> Self {
-        let mut obstacle = minkowski(cutting_material, outline);
+        let mut pieces = minkowski_pieces(cutting_material, outline);
         for part in parts.iter().filter(|p| p.len() >= 3) {
-            obstacle = obstacle.union(&minkowski(holder_material, part));
+            pieces.extend(minkowski_pieces(holder_material, part));
         }
-        Self::from_obstacle(obstacle)
+        Self::from_obstacle(union_all(pieces))
     }
 
     /// Wraps a ready obstacle.
