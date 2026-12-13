@@ -109,16 +109,23 @@ fn assert_sizes(file: &str, m: &intuicam_io::Model, want: &[(&str, f64, f64, f64
     }
 }
 
-/// Every linked face of a diameter callout that is a cylinder has the callout's radius.
+/// Every linked face of a diameter callout that is a cylinder has a diameter inside the
+/// callout's zone: nominal plus its limits (the modelled size conforms to the drawing;
+/// a NIST file may round the nominal, `.156` for a 5/32 in hole), or the nominal within
+/// 0.1 µm for a class.
 fn assert_linked_cylinders(file: &str, m: &intuicam_io::Model, at_least: usize) {
     let mut checked = 0;
     for c in m.callouts.iter().filter(|c| c.size == "diameter") {
+        let (lo, hi) = match (c.has_class(), c.limits) {
+            (false, Some((lo, hi))) => (c.nominal + lo, c.nominal + hi),
+            _ => (c.nominal - 1e-4, c.nominal + 1e-4),
+        };
         for &i in &c.face_indices {
             let f = m.faces.iter().find(|f| f.face_index == i).expect("face");
             if let ExactSurface::Cylinder { radius, .. } = f.surface {
                 assert!(
-                    (2.0 * radius - c.nominal).abs() < 1e-4,
-                    "{file}: Ø{} linked to a cylinder of radius {radius}",
+                    (lo - 1e-6..=hi + 1e-6).contains(&(2.0 * radius)),
+                    "{file}: Ø{} [{lo}, {hi}] linked to a cylinder of radius {radius}",
                     c.nominal
                 );
                 checked += 1;
@@ -160,9 +167,9 @@ fn the_toleranced_sizes_of_test_case_1_read_as_drawn() {
 // 1 in = 25.4 mm exactly): 2X CR.50 ±.02, 2X Ø.562 ±.008 (model .5625), 2X SØ1.250 ±.008,
 // 2X Ø.812 ±.020 counterbore (model .8125), 4X Ø.281 ±.008, 4X Ø.40 ±.01, 4X Ø.415
 // ±.008, Ø.625 ±.020 counterbore, 24X R.125 ±.020; and Ø.250 ±.008 twice (view B). The
-// file's tolerances are in inches (`length_measure_with_unit` in a conversion-based unit).
+// file is in mm and writes its tolerance bounds as simple `length_measure_with_unit`s.
 #[test]
-fn the_toleranced_sizes_of_test_case_6_read_in_inches() {
+fn the_toleranced_sizes_of_test_case_6_match_the_inch_drawing() {
     let Some(dir) = nist_dir() else { return };
     let file = "nist_ftc_06_asme1_ap242-e2.stp";
     let m = sizes(&dir, file);
@@ -208,4 +215,23 @@ fn test_case_10_has_its_explicit_limits_besides_the_classes() {
         "{explicit:?}"
     );
     assert_linked_cylinders(file, &m, 20);
+}
+
+// Reference: CAx-IF Recommended Practices for PMI (AP242), semantic PMI linkage, and ISO
+// 10303-41 conversion-based units (1 in = 25.4 mm). NIST's STC 9 file is in inches: the
+// reader gives the B-rep in mm, so the linked faces are found only when the file's vertex
+// coordinates are scaled by the context's length unit; each diameter is then linked to
+// cylinders of half its nominal size in mm.
+#[test]
+fn links_resolve_in_a_file_in_inches() {
+    let Some(dir) = nist_dir() else { return };
+    let file = "nist_stc_09_asme1_ap242-e3.stp";
+    let m = sizes(&dir, file);
+    let diameters: Vec<_> = m.callouts.iter().filter(|c| c.size == "diameter").collect();
+    assert_eq!(diameters.len(), 13, "{file}: {diameters:?}");
+    assert!(
+        diameters.iter().all(|c| !c.face_indices.is_empty()),
+        "{file}: {diameters:?}"
+    );
+    assert_linked_cylinders(file, &m, 13);
 }
