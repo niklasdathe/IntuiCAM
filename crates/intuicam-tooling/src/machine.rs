@@ -746,7 +746,8 @@ impl MachineProfile {
     /// `MachineAssembly` and setup 1's placed fixture, where the bar fills the bore, use
     /// the solid outline. The Ø30 bore is [`Chuck::bore_radius`]
     /// ([`Self::MODULATHE_CHUCK_BORE_RADIUS`]); setup 2, where the end of the part
-    /// behind the grip passes into it, cuts it out with [`Chuck::body_with_bore`]
+    /// behind the grip passes into it, cuts it out with [`Chuck::body_with_bore`] (grip
+    /// check and `Workpiece::place_chuck_with_open_bore`)
     /// (issue #315). The native B-rep model (`intuicam_io::machine_model`) has the bore
     /// and the three jaw slots.
     #[must_use]
