@@ -441,3 +441,79 @@ fn a_revolved_spline_face_is_one_contour_feature() {
     assert_eq!(d.len(), 2, "{:?}", a.features);
     assert!(d.iter().any(|x| (x - 16.0).abs() < 1e-9) && d.iter().any(|x| (x - 24.0).abs() < 1e-9));
 }
+
+// Reference: collar_shaft_bodies_fits_occt.step (tests/reference/step/write_bodies.py) is
+// collar_shaft_fits_occt.step cut by Open CASCADE into three touching solids at z = -12 and
+// z = -30, with the same ISO 286 classes on its faces. The part is the same, so: the exact
+// section is used, the closed-form volume of the collar-shaft drawing holds (as in
+// collar_shaft_exact_profile_volume_is_the_closed_form), the features and the operations
+// equal the one-body file's, and the Ø20 h6 / Ø12 H7 callouts link to cylinders of those
+// radii in the bodies (three Ø20 faces in the first two bodies, each with its own callout).
+#[test]
+fn a_part_of_touching_bodies_plans_like_one_body() {
+    let mut one = step_job("collar_shaft_fits_occt.step");
+    let mut three = step_job("collar_shaft_bodies_fits_occt.step");
+    let (a1, a3) = (
+        one.analysis().unwrap().clone(),
+        three.analysis().unwrap().clone(),
+    );
+    assert!(a3.exact.is_some(), "exact section used: {:?}", a3.warnings);
+    assert!(
+        a3.warnings
+            .iter()
+            .all(|w| !w.contains("inside the turned outline")),
+        "{:?}",
+        a3.warnings
+    );
+    let pi = std::f64::consts::PI;
+    let cone_h = 6.0 / 59f64.to_radians().tan();
+    let expected =
+        pi * (271.0 / 3.0 + 2000.0 + 600.0 + 3.0 * 8.5 * 8.5 + 6750.0 - 360.0 - 12.0 * cone_h);
+    let v = revolved_volume(&a3.profile.section());
+    assert!((v - expected).abs() / expected < 1e-9, "{v} vs {expected}");
+    let kinds = |a: &intuicam_analysis::PartAnalysis| {
+        a.features
+            .iter()
+            .map(|f| (f.kind, f.side))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(kinds(&a3), kinds(&a1));
+    let ops = |j: &mut Job| {
+        j.plan()
+            .unwrap()
+            .operations
+            .iter()
+            .map(|o| o.kind)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ops(&mut three), ops(&mut one));
+    let bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/reference/step/collar_shaft_bodies_fits_occt.step"),
+    )
+    .unwrap();
+    let m = intuicam_io::read_model("x.step", &bytes).unwrap();
+    assert_eq!(m.bodies.len(), 3);
+    for c in &m.callouts {
+        assert!(!c.face_indices.is_empty(), "{c:?}");
+        for i in &c.face_indices {
+            let f = m.faces.iter().find(|f| f.face_index == *i).expect("face");
+            match f.surface {
+                intuicam_geom::exact::ExactSurface::Cylinder { radius, .. } => {
+                    assert!((2.0 * radius - c.nominal).abs() < 1e-9, "{c:?}");
+                }
+                _ => panic!("{c:?}: face {i} is no cylinder"),
+            }
+        }
+    }
+    let mut bodies: Vec<usize> = m
+        .callouts
+        .iter()
+        .filter(|c| c.nominal == 20.0)
+        .flat_map(|c| &c.face_indices)
+        .map(|i| m.faces.iter().find(|f| f.face_index == *i).unwrap().body)
+        .collect();
+    bodies.sort_unstable();
+    bodies.dedup();
+    assert_eq!(bodies, [0, 1], "Ø20 lies in the first two bodies");
+}

@@ -81,9 +81,9 @@ pub struct Model {
     pub warnings: Vec<String>,
     /// ISO 286 classes the file gives its sizes (STEP semantic PMI; none for STL).
     pub callouts: Vec<ToleranceCallout>,
-    /// Exact analytic faces ([`AnalyticFace::to_exact`]) of a file with one body, in the
-    /// body's frame; empty for STL, for several bodies (their face indices would clash)
-    /// and for freeform faces other than surfaces of revolution of a line or B-spline.
+    /// Exact analytic faces of all bodies ([`step::exact_faces`]: numbered across the
+    /// file, each with its body), in the file's world frame; empty for STL. Freeform faces
+    /// other than surfaces of revolution of a line or B-spline are left out.
     pub faces: Vec<intuicam_geom::exact::ExactFace>,
 }
 
@@ -116,14 +116,7 @@ pub fn read_model(name: &str, bytes: &[u8]) -> Result<Model, ImportError> {
             for b in &m.bodies {
                 warnings.extend(b.left_out_faces.iter().map(|f| format!("{}: {f}", b.name)));
             }
-            let faces = match m.bodies.as_slice() {
-                [b] => b
-                    .analytic_faces
-                    .iter()
-                    .filter_map(AnalyticFace::to_exact)
-                    .collect(),
-                _ => vec![],
-            };
+            let faces = step::exact_faces(&m.bodies);
             Ok(Model {
                 bodies: m.bodies.into_iter().map(|b| (b.name, b.mesh)).collect(),
                 warnings,
