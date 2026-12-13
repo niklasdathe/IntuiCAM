@@ -260,6 +260,22 @@ In order; each item names its reference, as in the phase tables above.
    guidelines) are the authority, and the phone build must post byte-identical programs
    to the desktop build on the bench corpus (rule 1, known working implementation).
 
+12. **Illustrated tips on every setting** (proposed): each setting in the app gets a
+   tip card with a sentence on what it does and a simple drawing of its effect (two
+   values side by side), so that a newcomer can work out a control without leaving the
+   window. The drawings are computed by IntuiCAM itself: the planner on a built-in
+   example part (or on your part), closed forms where the setting is a formula
+   (`Ra ≈ f²/(32·rε)`, ISO 13715 breaks, ISO 286 zones), and posted G-code for the post
+   settings, so they always show what the setting really does. New host-independent
+   crate `intuicam-tips` (texts, the list of tips, vector illustrations, SVG), drawn in
+   egui by `intuicam-view::tips` in the shared theme; IntuiGUI uses the same crate. Every
+   setting goes through one helper that attaches its tip, and a test fails on a setting
+   without one. Card behaviour per WCAG 2.2 SC 1.4.13 (hover, focus, `Esc`); own text and
+   drawings, nothing taken from other CAM programs. All 31 current settings, their
+   drawings and the phases T0–T7 in [`docs/plans/setting-tips.md`](plans/setting-tips.md);
+   each drawing is tested against its reference (planner output, closed form, ISO table,
+   LinuxCNC readback), the wording by a small ISO 9241-11 usability test.
+
 ### Backlog 3a — Stepped bores and internal rest machining
 
 **Observed failure and root cause.** In the web app with the extended Paulimot
