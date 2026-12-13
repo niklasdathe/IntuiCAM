@@ -828,7 +828,8 @@ fn plan_setup_with_relief(
             }
         }
     }
-    // toleranced cylinders are machined to the middle of their ISO 286 zone
+    // toleranced cylinders are machined to the middle of their zone (ISO 286 class or
+    // explicit limits)
     let (mut outer_fits, mut inner_fits) = (Vec::new(), Vec::new());
     for fit in req.fits {
         let (Some((lo, hi)), Some(target)) = (fit.limits(), fit.target()) else {
@@ -837,27 +838,23 @@ fn plan_setup_with_relief(
         let cylinders = fit.cylinders(req.features);
         if cylinders.is_empty() {
             warnings.push(Finding::quality(format!(
-                "{fit}: no Ø{:.3} cylinder {} (the model's nominal diameter must be within \
+                "{fit}: no Ø{:.3} cylinder {}(the model's nominal diameter must be within \
                  {} mm)",
                 fit.diameter(),
-                if fit.class.is_hole() {
-                    "inside"
-                } else {
-                    "outside"
+                match fit.side() {
+                    Some(Side::Inner) => "inside ",
+                    Some(Side::Outer) => "outside ",
+                    None => "",
                 },
                 crate::fit::MATCH
             )));
             continue;
         }
-        let side = if fit.class.is_hole() {
-            &mut profile.inner
-        } else {
-            &mut profile.outer
-        };
-        let mut moved = 0;
+        let (mut moved_outer, mut moved_inner) = (false, false);
         for f in &cylinders {
+            let hole = f.side == Side::Inner;
             let threaded = placed.iter().any(|(t, p)| {
-                t.thread.internal == fit.class.is_hole()
+                t.thread.internal == hole
                     && (f.d_front / 2.0 - p.model_radius).abs() < 1e-3
                     && f.z_front <= p.front + 1e-3
                     && f.z_back >= p.back - 1e-3
@@ -869,6 +866,11 @@ fn plan_setup_with_relief(
                 )));
                 continue;
             }
+            let side = if hole {
+                &mut profile.inner
+            } else {
+                &mut profile.outer
+            };
             let model_r = f.d_front / 2.0;
             for q in side.iter_mut() {
                 let on = q.z <= f.z_front + 1e-3 && q.z >= f.z_back - 1e-3;
@@ -876,23 +878,49 @@ fn plan_setup_with_relief(
                     q.r = target / 2.0;
                 }
             }
-            moved += 1;
+            if hole {
+                moved_inner = true;
+            } else {
+                moved_outer = true;
+            }
         }
-        if moved == 0 {
+        if !(moved_outer || moved_inner) {
             continue;
         }
-        if fit.class.grade < crate::fit::FINISH_TURNING_IT {
-            warnings.push(Finding::quality(format!(
-                "{fit}: IT{} is finer than finish turning holds (about IT{}, unverified); \
-                 plan a fine finishing or grinding step",
-                fit.class.grade,
-                crate::fit::FINISH_TURNING_IT
-            )));
+        match (fit.it_grade(), &fit.class) {
+            (Some(g), Some(_)) if g < crate::fit::FINISH_TURNING_IT => {
+                warnings.push(Finding::quality(format!(
+                    "{fit}: IT{g} is finer than finish turning holds (about IT{}, \
+                     unverified); plan a fine finishing or grinding step",
+                    crate::fit::FINISH_TURNING_IT
+                )));
+            }
+            (Some(g), None) if g < crate::fit::FINISH_TURNING_IT => {
+                warnings.push(Finding::quality(format!(
+                    "{fit}: a {:.4} mm zone is {} at Ø{}, finer than finish turning holds \
+                     (about IT{}, unverified); plan a fine finishing or grinding step",
+                    hi - lo,
+                    if g == 0 {
+                        "below IT1".to_string()
+                    } else {
+                        format!("IT{g}")
+                    },
+                    fit.diameter(),
+                    crate::fit::FINISH_TURNING_IT
+                )));
+            }
+            _ => {}
         }
-        let note = format!("{fit} ({:+.3}/{:+.3}, ISO 286) to Ø{target:.4}", lo, hi);
-        if fit.class.is_hole() {
-            inner_fits.push(note);
+        let source = if fit.class.is_some() {
+            "ISO 286"
         } else {
+            "drawing limits"
+        };
+        let note = format!("{fit} ({:+.3}/{:+.3}, {source}) to Ø{target:.4}", lo, hi);
+        if moved_inner {
+            inner_fits.push(note.clone());
+        }
+        if moved_outer {
             outer_fits.push(note);
         }
     }
