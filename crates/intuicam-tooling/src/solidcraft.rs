@@ -1377,8 +1377,9 @@ fn head_sides(body: &HolderBody, re: f64, c_shift: f64) -> (f64, Side, Side) {
     (head_s, side(1, -1.0), side(2, 1.0))
 }
 
+/// To 0.01 mm, the resolution of the owner's caliper (photo values are ±0.5 mm anyway).
 fn round(v: f64) -> f64 {
-    (v * 20.0).round() / 20.0
+    (v * 100.0).round() / 100.0
 }
 
 fn fmt_num(v: f64) -> String {

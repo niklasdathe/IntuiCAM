@@ -1,6 +1,6 @@
 {"commands":[
- {"command":"parameters.add","params":{"comment":"Shank height h (ISO 5610-1): caliper over the shank's top and underside.","expression":"12 mm","favorite":true,"name":"h"}},
- {"command":"parameters.add","params":{"comment":"Shank width b (ISO 5610-1): caliper across the shank.","expression":"12 mm","favorite":true,"name":"b"}},
+ {"command":"parameters.add","params":{"comment":"Shank height h (ISO 5610-1): caliper over the shank's top and underside.","expression":"11.9 mm","favorite":true,"name":"h"}},
+ {"command":"parameters.add","params":{"comment":"Shank width b (ISO 5610-1): caliper across the shank.","expression":"11.9 mm","favorite":true,"name":"b"}},
  {"command":"parameters.add","params":{"comment":"Corner height h1: caliper from the shank's underside over the insert's top (ISO 5608:2012 §3.6.1: h1 = h).","expression":"12 mm","favorite":true,"name":"h1"}},
  {"command":"parameters.add","params":{"comment":"Tool length l1 (ISO 5610-1): caliper from the tip to the shank's end.","expression":"107 mm","favorite":true,"name":"l1"}},
  {"command":"parameters.add","params":{"comment":"Head length l2: depth gauge from the tip back to the shoulder where the head steps into the plain shank.","expression":"46.05 mm","favorite":true,"name":"l2"}},
