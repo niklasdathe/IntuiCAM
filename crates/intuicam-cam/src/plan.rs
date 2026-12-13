@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::bore::{bore_sections, drill_point_height, drill_reach_z};
 use crate::config::ConfigSpace;
 use crate::finding::Finding;
+use crate::grid::GridOps;
 use crate::ops::{self, CLEARANCE};
 use crate::overrides::{self, PlanOverrides, RoughingStrategy};
 use crate::path::{MoveKind, Spindle, Toolpath};
@@ -33,7 +34,7 @@ use crate::shape::{blade_outline, tool_outline, turning_outline};
 use crate::simulate::{verify_with, Cut, Verification};
 use crate::thread::{self as threading, ThreadCycle, ThreadRequest};
 use crate::workpiece::{mirror_path, Workpiece};
-use geo::{Area, BooleanOps, MultiPolygon};
+use geo::{Area, MultiPolygon};
 
 /// Everything the planner needs.
 #[derive(Debug, Clone, Copy)]

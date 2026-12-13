@@ -8,7 +8,8 @@
 //!   `z_2 = 0` lies on the finished Op2 front face (Op1's back) and the Op1 front face seats
 //!   against the Op2 axial backstop at `z_2 = -L`.
 
-use geo::{BooleanOps, CoordsIter, LineString, MultiPolygon, Polygon};
+use crate::grid::GridOps;
+use geo::{CoordsIter, LineString, MultiPolygon, Polygon};
 use intuicam_analysis::edges::{finish_edges, ChamferRequest, EdgeFinish, RoundRequest};
 use intuicam_analysis::features::Side;
 use intuicam_analysis::profile::TurnProfile;

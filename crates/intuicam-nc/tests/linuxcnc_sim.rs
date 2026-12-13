@@ -1667,9 +1667,14 @@ fn c2_gate(p: &Plan, machine: &MachineProfile, program: &str, csv: &str, g54: Zr
         revolved_volume(&removed),
         std::f64::consts::PI * (bar * bar - 100.0) * 30.0,
     );
+    // 0.01 % of the removed volume (the plan's gate) is 0.1 µm on this radius, finer than
+    // the simulation draws the nose: its polygon circumscribes the nose arc and stands up to
+    // ARC_TOLERANCE beyond it (`intuicam_cam::shape`), so the simulated cut may lie that
+    // much deeper over the cylinder's lateral surface 2π·r·L (issue #333)
+    let model = 2.0 * std::f64::consts::PI * 10.0 * 30.0 * intuicam_cam::shape::ARC_TOLERANCE;
     assert!(
-        (got_r - want_r).abs() <= 1e-4 * want_r,
-        "removed {got_r} vs {want_r}"
+        (got_r - want_r).abs() <= 1e-4 * want_r + model,
+        "removed {got_r} vs {want_r} (bound 0.01 % + {model:.4} mm³)"
     );
     // the chamfer's flank, away from its two corners by more than the nose radius: the
     // post fits arcs through the planned corner points, which the readback gate covers

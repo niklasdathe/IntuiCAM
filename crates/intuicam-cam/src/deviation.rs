@@ -20,7 +20,8 @@
 //!
 //! Core crate rules apply: pure Rust, no threads, clocks, or I/O.
 
-use geo::{Area, BooleanOps, BoundingRect, MultiPolygon, Polygon};
+use crate::grid::GridOps;
+use geo::{Area, BoundingRect, MultiPolygon, Polygon};
 use intuicam_geom::exact::{ExactSection, SectionShape};
 use intuicam_geom::lathe::Zr;
 use serde::{Deserialize, Serialize};

@@ -12,6 +12,7 @@ intuicam-geom.workspace = true
 intuicam-tooling.workspace = true
 intuicam-analysis.workspace = true
 geo.workspace = true
+i_overlay.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 log.workspace = true
