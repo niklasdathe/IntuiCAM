@@ -10,7 +10,7 @@ use intuicam_geom::mesh::revolve;
 use intuicam_geom::{DVec3, Frame};
 use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolKind, ToolLibrary};
 
-/// Ø10 cylinder 12 mm long, a 3 mm undercut to Ø7, then a Ø40 shoulder 25 mm long.
+/// Ø10 cylinder 12 mm long, a 4 mm undercut to Ø7, then a Ø40 shoulder 25 mm long.
 /// The undercut's floor (r 3.5) lies 1.5 mm below its front rim (r 5) and 16.5 mm
 /// below the shoulder's top (r 20).
 const FLOOR: f64 = 3.5;
@@ -22,8 +22,8 @@ fn section() -> Vec<Zr> {
         (0.0, 5.0),
         (-12.0, 5.0),
         (-12.0, FLOOR),
-        (-15.0, FLOOR),
-        (-15.0, SHOULDER),
+        (-16.0, FLOOR),
+        (-16.0, SHOULDER),
         (-40.0, SHOULDER),
         (-40.0, 0.0),
     ];
@@ -72,7 +72,7 @@ fn a_blade_too_short_for_the_shoulder_leaves_the_undercut_uncut() {
     assert_eq!(p.uncut_grooves.len(), 1, "{:?}", p.uncut_grooves);
     let g = p.uncut_grooves[0];
     assert!(
-        (g[0] + 15.0).abs() < 0.05 && (g[1] + 12.0).abs() < 0.05,
+        (g[0] + 16.0).abs() < 0.05 && (g[1] + 12.0).abs() < 0.05,
         "{g:?}"
     );
     assert!(
@@ -109,4 +109,49 @@ fn a_blade_long_enough_plunges_the_undercut() {
         .operations
         .iter()
         .any(|o| o.kind == OperationKind::Grooving));
+}
+
+// Reference: the owner's caliper measurement of the QA1212R-03 parting tool
+// (assets/tools/solidcraft/measurements/qa-1212.json): the insert stands 0.5 mm proud
+// of a straight left side (towards the chuck, its corner), and the head widens only to
+// the right. The blade therefore goes down beside a shoulder at the undercut's back
+// wall whatever the shoulder's height; only the front rim (r 5, 1.5 mm above the floor)
+// is beside the widening head.
+#[test]
+fn the_measured_paulimot_blade_plunges_beside_a_high_shoulder() {
+    let mut s = section();
+    s.reverse();
+    let mesh = revolve(&s, 160, &Frame::from_z(DVec3::ZERO, DVec3::Z, DVec3::X));
+    let machine = MachineProfile::generic_fanuc();
+    let a = analyze(&mesh, &machine.chuck, &AnalysisOptions::default()).expect("analysis");
+    let material = builtin_material("c45").unwrap();
+    let tools = ToolLibrary::paulimot_12mm();
+    let p = plan(&PlanRequest {
+        profile: &a.profile,
+        features: &a.features,
+        stock: &a.stock,
+        material: &material,
+        machine: &machine,
+        tools: &tools,
+        quality: Quality::default(),
+        fits: &[],
+        threads: &[],
+    })
+    .expect("plan");
+    assert!(p.uncut_grooves.is_empty(), "{:?}", p.uncut_grooves);
+    assert!(p
+        .operations
+        .iter()
+        .any(|o| o.kind == OperationKind::Grooving && o.tool_id == "qa-1212"));
+    // a graze within the model's accuracy (1 µm) is no collision, as in the bench
+    assert!(
+        p.verification.holder_collision_depth <= 1e-3,
+        "{:?}",
+        p.verification
+    );
+    assert!(
+        p.warnings.iter().all(|w| w.severity < Severity::Critical),
+        "{:?}",
+        p.warnings
+    );
 }

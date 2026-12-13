@@ -131,6 +131,12 @@
           "waits_on": "backlog 3a (stepped bores and internal rest machining)"
         },
         {
+          "seed": 80,
+          "check": "program",
+          "reason": "the slenderness guard (#210) correctly refuses a long, thin M8 thread pin far out of the chuck; reached since the measured QA1212R-03 cuts its undercut (#207)",
+          "waits_on": "issue #326 (generator overhang or tailstock support)"
+        },
+        {
           "seed": 88,
           "check": "leftover",
           "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
@@ -147,6 +153,12 @@
           "check": "leftover",
           "reason": "material left beyond the closed-form corner bound on a part with no bore (0.1136 mm thick at most); cause not yet analysed, present on main before the thread work",
           "waits_on": "unscheduled: needs analysis"
+        },
+        {
+          "seed": 98,
+          "check": "program",
+          "reason": "the slenderness guard (#210) correctly refuses a long, thin M8 thread pin far out of the chuck; reached since the measured QA1212R-03 cuts its undercut (#207)",
+          "waits_on": "issue #326 (generator overhang or tailstock support)"
         },
         {
           "seed": 99,
