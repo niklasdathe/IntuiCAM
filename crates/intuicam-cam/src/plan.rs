@@ -2007,6 +2007,16 @@ fn plan_setup_with_relief(
                         let rim = f.d_front.min(f.d_back) / 2.0;
                         let floor = f.d_front.max(f.d_back) / 2.0 + f.depth;
                         uncut_grooves.push([f.z_back, f.z_front, rim, floor]);
+                    } else {
+                        // released uncut (#208), and kept out of the turning passes'
+                        // rest machining like an undercut no blade reaches (#207, #321)
+                        let floor = f.d_front.min(f.d_back) / 2.0 - f.depth;
+                        uncut_grooves.push([
+                            f.z_back,
+                            f.z_front,
+                            floor,
+                            f.d_front.max(f.d_back) / 2.0,
+                        ]);
                     }
                     warnings.push(Finding::incomplete(format!(
                         "no {}grooving blade fits the {width:.2} mm groove at z {:.2}",

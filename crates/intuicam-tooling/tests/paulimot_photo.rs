@@ -84,6 +84,11 @@ fn holders_match_the_photo() {
         let body = tool
             .body()
             .expect("every Paulimot tool has a measured body");
+        // the owner's caliper values replace the photo for the holders measured so far
+        // (library.rs, apply_paulimot_measurements): the photo no longer judges them
+        if body.source.contains("caliper") {
+            continue;
+        }
         let first = body.plan[0][0];
         let internal = tool.is_internal();
         // external tools: the swept holder with its insert, in the lathe frame (z = c,
