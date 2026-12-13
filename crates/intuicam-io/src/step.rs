@@ -559,7 +559,7 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
                     .map(|p| DVec3::new(p.x, p.y, p.z))
                     .collect();
                 m.triangles = welded.triangles;
-                let found = link_faces(&ex, &s.brep, &wanted);
+                let found = link_faces(&ex, &s.brep, &wanted, length_factor(&ex, s.item));
                 let body = Body {
                     name: s.name,
                     item: s.item,
@@ -693,8 +693,17 @@ const LINK_TOL: f64 = 1e-7;
 /// as a face's of the B-rep (within [`LINK_TOL`]) and, for a `CYLINDRICAL_SURFACE`, the
 /// radius must be the same. More than one partner is possible: the two halves of a
 /// cylinder split along two seams have the same four vertices.
-fn link_faces(ex: &p21::Exchange, brep: &Brep, wanted: &[u64]) -> Vec<(u64, Vec<usize>)> {
-    let near = |a: &[f64; 3], b: &[f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() <= LINK_TOL);
+///
+/// `scale` is the solid's length unit in mm ([`length_factor`]): the reader gives the
+/// B-rep in mm, the STEP vertices are in the file's unit.
+fn link_faces(
+    ex: &p21::Exchange,
+    brep: &Brep,
+    wanted: &[u64],
+    scale: f64,
+) -> Vec<(u64, Vec<usize>)> {
+    let tol = LINK_TOL * scale.max(1.0);
+    let near = |a: &[f64; 3], b: &[f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() <= tol);
     let same = |a: &[[f64; 3]], b: &[[f64; 3]]| {
         !a.is_empty()
             && a.iter().all(|p| b.iter().any(|q| near(p, q)))
@@ -706,6 +715,8 @@ fn link_faces(ex: &p21::Exchange, brep: &Brep, wanted: &[u64]) -> Vec<(u64, Vec<
             continue;
         }
         let (pts, radius) = crate::pmi::face_vertices(ex, id);
+        let pts: Vec<[f64; 3]> = pts.iter().map(|p| p.map(|v| v * scale)).collect();
+        let radius = radius.map(|r| r * scale);
         let hits: Vec<usize> = brep
             .faces
             .iter()
@@ -725,6 +736,28 @@ fn link_faces(ex: &p21::Exchange, brep: &Brep, wanted: &[u64]) -> Vec<(u64, Vec<
         }
     }
     out
+}
+
+/// The length unit (mm) of the representation context of solid `item`: the context of a
+/// representation that lists it (ISO 10303-43), as the solidcore reader scales the solid
+/// by. 1 when none is found. NIST's STC 9 and FTC 8 AP242 files are in inches.
+fn length_factor(ex: &p21::Exchange, item: u64) -> f64 {
+    for e in ex.entities.values() {
+        for r in &e.records {
+            if !r.name.ends_with("REPRESENTATION") {
+                continue;
+            }
+            let lists = r
+                .params
+                .get(1)
+                .and_then(p21::Param::as_list)
+                .is_some_and(|l| l.iter().any(|i| i.as_ref_id() == Some(item)));
+            if let (true, Some(ctx)) = (lists, r.params.get(2).and_then(p21::Param::as_ref_id)) {
+                return solidcore_step::units::context(ex, ctx).units.len;
+            }
+        }
+    }
+    1.0
 }
 
 fn frame_axis(frame: &Frame) -> DVec3 {
