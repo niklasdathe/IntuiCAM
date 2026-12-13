@@ -640,3 +640,93 @@ fn writes_the_job_for_the_machine_screen() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("must be in the folder"));
 }
+
+// Reference: the CLI's own hand-off output (`plan --output --job`, checked above against
+// the manifest's SHA-256 and gate) for the same part and settings (issue #353). What the
+// app exports through `Job::machine_files` must be byte for byte the same files.
+#[test]
+fn the_app_export_writes_what_the_cli_writes() {
+    // a part that needs two setups (as in intuicam-project's tests/setups.rs): Ø20 × 15,
+    // a Ø36 collar over z ∈ [-35, -15] and Ø24 × 15 behind it, as an STL
+    let p = intuicam_geom::Zr::new;
+    let section = [
+        p(0.0, 0.0),
+        p(0.0, 10.0),
+        p(-15.0, 10.0),
+        p(-15.0, 18.0),
+        p(-35.0, 18.0),
+        p(-35.0, 12.0),
+        p(-50.0, 12.0),
+        p(-50.0, 0.0),
+    ];
+    let mesh = intuicam_geom::mesh::revolve(&section, 96, &intuicam_geom::Frame::WORLD);
+    let stl = out_dir().join("double_ended.stl");
+    std::fs::write(&stl, intuicam_io::stl::write_stl("double_ended", &mesh)).unwrap();
+    let mut two = 0;
+    for (part, step) in [
+        (
+            "collar_shaft",
+            root().join("assets/models/collar_shaft.step"),
+        ),
+        (
+            "threaded_sleeve",
+            root().join("assets/models/threaded_sleeve.step"),
+        ),
+        ("double_ended", stl),
+    ] {
+        let bytes = std::fs::read(&step).unwrap();
+        let file = step.file_name().unwrap().to_str().unwrap();
+        let model = intuicam_io::read_model(file, &bytes).unwrap();
+        let mut job = Job::new(Settings {
+            tools: intuicam_tooling::ToolLibrary::default_lathe(),
+            ..Settings::default()
+        });
+        job.set_part_with_faces(part, model.merged(), model.faces.clone());
+        job.settings.dialect = Some(Dialect::LinuxCnc);
+        job.settings.post.program_name = part.to_uppercase();
+        let multi = if job.has_second_setup() {
+            "auto"
+        } else {
+            "off"
+        };
+        let files = job.machine_files("m").unwrap();
+
+        let dir = out_dir().join(format!("machine-files-{part}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+            .args(["plan", step.to_str().unwrap(), "--tools", "generic-25mm"])
+            .args(["--dialect", "linuxcnc", "--multi-setup", multi])
+            .arg("--output")
+            .arg(dir.join("m.ngc"))
+            .arg("--job")
+            .arg(dir.join("m.intuijob"))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut written: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        written.sort();
+        let mut names: Vec<String> = files.iter().map(|(f, _)| f.clone()).collect();
+        names.sort();
+        assert_eq!(names, written, "{part} ({multi})");
+        for (file, text) in &files {
+            assert_eq!(
+                &std::fs::read_to_string(dir.join(file)).unwrap(),
+                text,
+                "{part}: {file}"
+            );
+        }
+        if multi == "auto" {
+            assert_eq!(files.len(), 3, "{part}: two programs and the job");
+            two += 1;
+        }
+    }
+    assert_eq!(two, 1, "the double-ended shaft is made in two setups");
+}
