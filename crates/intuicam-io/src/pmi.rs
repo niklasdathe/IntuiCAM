@@ -56,18 +56,9 @@ pub fn tolerance_callouts(ex: &Exchange) -> Vec<ToleranceCallout> {
         let Some(nominal) = nominal_value(ex, dim) else {
             continue;
         };
-        let Some(grade) = text(2)
-            .trim_start_matches("IT")
-            .trim_start_matches("it")
-            .parse::<u8>()
-            .ok()
-        else {
+        let Some((raw, grade)) = class(text(0), text(2)) else {
             continue;
         };
-        let raw = text(0);
-        if raw.is_empty() || !raw.chars().all(|c| c.is_ascii_alphabetic()) {
-            continue;
-        }
         let letter = match text(1).to_ascii_lowercase().as_str() {
             "hole" => raw.to_ascii_uppercase(),
             "shaft" => raw.to_ascii_lowercase(),
@@ -84,6 +75,29 @@ pub fn tolerance_callouts(ex: &Exchange) -> Vec<ToleranceCallout> {
         });
     }
     out
+}
+
+/// The deviation letter and IT grade of a `limits_and_fits`: `form_variance` holds the
+/// letter and `grade` the number (CAx-IF recommended practice for PMI; `IT` prefix
+/// allowed), or, where `grade` is empty, `form_variance` holds both as in the drawing
+/// (`'G6'`: the AP242 edition 2 file of NIST's FTC 10 writes it this way, while the
+/// STC 10 file of the same part splits it into `'G'` and `'6'`).
+fn class(form_variance: &str, grade: &str) -> Option<(String, u8)> {
+    let (letter, grade) = if grade.is_empty() {
+        let split = form_variance.find(|c: char| c.is_ascii_digit())?;
+        form_variance.split_at(split)
+    } else {
+        (form_variance, grade)
+    };
+    let grade = grade
+        .trim_start_matches("IT")
+        .trim_start_matches("it")
+        .parse::<u8>()
+        .ok()?;
+    if letter.is_empty() || !letter.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    Some((letter.to_string(), grade))
 }
 
 /// A measure item's value in mm (`LENGTH_MEASURE(20.)`, `POSITIVE_LENGTH_MEASURE(20.)` or
@@ -287,4 +301,24 @@ pub fn face_vertices(ex: &Exchange, face: u64) -> (Vec<[f64; 3]>, Option<f64>) {
         }
     }
     (pts, radius)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::class;
+
+    // Reference: CAx-IF Recommended Practices for PMI (AP242), limits_and_fits: letter in
+    // form_variance, IT number in grade (`IT` prefix as some writers put it); and the NIST
+    // MBE PMI FTC 10 AP242 edition 2 file, which writes the drawing's `G6` whole in
+    // form_variance with grade empty (`LIMITS_AND_FITS('G6','hole','','')`).
+    #[test]
+    fn the_class_reads_split_and_whole() {
+        assert_eq!(class("G", "6"), Some(("G".into(), 6)));
+        assert_eq!(class("h", "IT6"), Some(("h".into(), 6)));
+        assert_eq!(class("G6", ""), Some(("G".into(), 6)));
+        assert_eq!(class("js11", ""), Some(("js".into(), 11)));
+        assert_eq!(class("H", ""), None);
+        assert_eq!(class("", "7"), None);
+        assert_eq!(class("6", ""), None);
+    }
 }
