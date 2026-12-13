@@ -52,7 +52,8 @@ pub struct Context<'a> {
     pub wp: &'a Workpiece,
     /// Outer profile of the part as planned (thread crests and fits applied).
     pub outer: &'a [Zr],
-    /// Boxes `[z0, z1, r0, r1]` threads cut into.
+    /// Boxes `[z0, z1, r0, r1]` the simulation does not count as part: threads cut
+    /// into, and groove walls a wider blade cuts back ([`crate::Plan::protected_zones`]).
     pub thread_zones: &'a [[f64; 4]],
     /// Where every tool starts and ends.
     pub tool_change: Zr,
