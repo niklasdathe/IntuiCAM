@@ -78,6 +78,37 @@ pub enum AnalysisError {
     Setting(String),
 }
 
+/// Thinnest fin (mm across its base) the analysis keeps: a thinner one breaks off at
+/// the first touch of a tool, and is what a sliver face of an export looks like (#304).
+/// Regression value, no outside reference.
+const MIN_FIN_WIDTH: f64 = 0.1;
+
+/// Removes from the outer profile every spike narrower than `min_width` across its base
+/// and taller than that: a vertex above both neighbours, which lie less than `min_width`
+/// apart along z. Returns one warning per fin.
+fn drop_fins(outer: &mut Vec<intuicam_geom::lathe::Zr>, min_width: f64) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i: usize = 1;
+    while i + 1 < outer.len() {
+        let (a, b, c) = (outer[i - 1], outer[i], outer[i + 1]);
+        let base = a.r.max(c.r);
+        let width = (c.z - a.z).abs();
+        if b.r > base + min_width && width < min_width {
+            out.push(format!(
+                "a fin {width:.3} mm thick and {:.2} mm high at z {:.2} cannot be turned (it \
+                 breaks off at the first cut): it is left out of the turning plan",
+                b.r - base,
+                b.z
+            ));
+            outer.remove(i);
+            i = (i - 1).max(1);
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
 /// Narrowest stretch of the axis (mm) with no surface that makes two bodies separate:
 /// far above a mesh's rounding, far below any real part's gap.
 const SEPARATE_GAP: f64 = 0.01;
@@ -246,9 +277,11 @@ pub fn analyze_with_faces(
             Err(w) => exact_warning = Some(w),
         }
     }
+    let fins = drop_fins(&mut profile.outer, MIN_FIN_WIDTH);
     let features = recognize_features(&profile);
     let stock = size_stock(&profile, chuck, &options.stock);
     let mut warnings = profile.warnings.clone();
+    warnings.extend(fins);
     warnings.extend(exact_warning);
     let local = mesh.to_local(&setup.frame);
     // bodies one behind the other along the axis leave stretches of z no triangle spans:
