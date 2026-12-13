@@ -70,6 +70,115 @@ pub enum ExactSurface {
         /// Minor radius.
         minor_radius: f64,
     },
+    /// `surface_of_revolution` (ISO 10303-42:2022 §4.4.27): `generatrix` swept about the
+    /// axis through `origin` along `axis`. Its meridian is the generatrix's `(z, r)`, so the
+    /// section is read from the curve itself, whatever the curve's form.
+    Revolution {
+        /// A point on the axis of revolution.
+        origin: [f64; 3],
+        /// Unit axis.
+        axis: [f64; 3],
+        /// The swept curve over the face's span of it, in the same frame.
+        generatrix: Generatrix,
+    },
+}
+
+/// A NURBS curve in homogeneous form (ISO 10303-42 `rational_b_spline_curve`, with a
+/// polynomial B-spline as weights 1): degree `knots.len() − points.len() − 1`, evaluated
+/// with de Boor's algorithm (Piegl & Tiller, *The NURBS Book*, 2nd ed., §2.2 and §4.2)
+/// over `range`. Lines and polylines are degree 1.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Generatrix {
+    /// The full (expanded) knot vector, non-decreasing.
+    pub knots: Vec<f64>,
+    /// Control points as `[w·x, w·y, w·z, w]`.
+    pub points: Vec<[f64; 4]>,
+    /// The parameter span the face uses.
+    pub range: [f64; 2],
+}
+
+/// Largest distance (mm) in the `(z, r)` plane between a surface of revolution's meridian
+/// and the chords [`exact_section`] replaces it with: 0.5 µm, the bound the turning profile
+/// densifies true arcs to. No standard sets it.
+pub const MERIDIAN_CHORD: f64 = 5e-4;
+
+impl Generatrix {
+    /// The curve's degree, `None` for an inconsistent knot vector.
+    #[must_use]
+    pub fn degree(&self) -> Option<usize> {
+        let p = self
+            .knots
+            .len()
+            .checked_sub(self.points.len() + 1)
+            .filter(|&p| p >= 1)?;
+        let sorted = self.knots.windows(2).all(|w| w[0] <= w[1]);
+        let weights = self
+            .points
+            .iter()
+            .all(|q| q[3] > 0.0 && q.iter().all(|v| v.is_finite()));
+        (sorted && weights && self.points.len() > p).then_some(p)
+    }
+
+    /// The point at `t` (clamped to the knot domain).
+    #[must_use]
+    pub fn point(&self, t: f64) -> Option<[f64; 3]> {
+        let p = self.degree()?;
+        let n = self.points.len();
+        let (lo, hi) = (self.knots[p], self.knots[n]);
+        let t = t.clamp(lo, hi);
+        // span k with knots[k] <= t < knots[k + 1], the last non-empty one at the end
+        let mut k = p;
+        while k + 1 < n && self.knots[k + 1] <= t {
+            k += 1;
+        }
+        let mut d: Vec<[f64; 4]> = (0..=p).map(|j| self.points[j + k - p]).collect();
+        for r in 1..=p {
+            for j in (r..=p).rev() {
+                let i = j + k - p;
+                let den = self.knots[i + p + 1 - r] - self.knots[i];
+                let a = if den > 0.0 {
+                    (t - self.knots[i]) / den
+                } else {
+                    0.0
+                };
+                let prev = d[j - 1];
+                d[j] = std::array::from_fn(|c| (1.0 - a) * prev[c] + a * d[j][c]);
+            }
+        }
+        let q = d[p];
+        Some([q[0] / q[3], q[1] / q[3], q[2] / q[3]])
+    }
+
+    /// Breakpoints of the curve inside `range`: its ends and the distinct knots between.
+    fn breaks(&self) -> Vec<f64> {
+        let (a, b) = (
+            self.range[0].min(self.range[1]),
+            self.range[0].max(self.range[1]),
+        );
+        let mut v = vec![a];
+        for &k in &self.knots {
+            if k > a && k < b && v.last().is_some_and(|&l| k > l) {
+                v.push(k);
+            }
+        }
+        v.push(b);
+        if self.range[0] > self.range[1] {
+            v.reverse();
+        }
+        v
+    }
+}
+
+/// Distance of `p` from the segment `a`–`b`.
+fn seg_dist(p: Zr, a: Zr, b: Zr) -> f64 {
+    let (dz, dr) = (b.z - a.z, b.r - a.r);
+    let l2 = dz * dz + dr * dr;
+    let t = if l2 > 0.0 {
+        (((p.z - a.z) * dz + (p.r - a.r) * dr) / l2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p.z - a.z - t * dz).hypot(p.r - a.r - t * dr)
 }
 
 /// A face: its surface, boundary vertices (`vertex_point`s of its loops) and an optional
@@ -234,6 +343,9 @@ fn arc(a: Zr, b: Zr, c: Zr, rad: f64, through: Option<Zr>) -> SectionShape {
 ///   boundary circles, on the side of the face's interior point.
 /// - `spherical_surface` centred on the axis: the arc about `(z_c, 0)`; a cap with one
 ///   boundary circle ends at the pole on the interior point's side.
+/// - coaxial `surface_of_revolution`: its generatrix's `(z, r)` as chords within
+///   [`MERIDIAN_CHORD`] (one chord per straight run, so a line or polyline is exact); several
+///   pieces for one face.
 ///
 /// Anything else lands in [`ExactSection::not_of_revolution`].
 #[must_use]
@@ -241,15 +353,100 @@ pub fn exact_section(faces: &[ExactFace], axis: PartAxis) -> ExactSection {
     let cx = Ctx { axis };
     let mut out = ExactSection::default();
     for f in faces {
-        match piece(&cx, f) {
-            Some(shape) => out.pieces.push(SectionPiece {
-                face_index: f.face_index,
-                shape,
-            }),
+        match pieces(&cx, f) {
+            Some(shapes) => out
+                .pieces
+                .extend(shapes.into_iter().map(|shape| SectionPiece {
+                    face_index: f.face_index,
+                    shape,
+                })),
             None => out.not_of_revolution.push(f.face_index),
         }
     }
     out
+}
+
+fn pieces(cx: &Ctx, f: &ExactFace) -> Option<Vec<SectionShape>> {
+    if let ExactSurface::Revolution {
+        origin,
+        axis,
+        generatrix,
+    } = &f.surface
+    {
+        if !cx.parallel(*axis) || !cx.on_axis(*origin) {
+            return None;
+        }
+        let m = meridian(cx, generatrix)?;
+        // the face's vertices must lie on the meridian read
+        if cx.points(f).iter().any(|p| {
+            m.windows(2)
+                .map(|w| seg_dist(*p, w[0], w[1]))
+                .fold(f64::INFINITY, f64::min)
+                > MERIDIAN_CHORD
+        }) {
+            return None;
+        }
+        return Some(
+            m.windows(2)
+                .map(|w| SectionShape::Line { a: w[0], b: w[1] })
+                .collect(),
+        );
+    }
+    piece(cx, f).map(|s| vec![s])
+}
+
+/// The meridian of `g` about the part axis as a polyline within [`MERIDIAN_CHORD`]: each knot
+/// span is halved until the curve at its quarter points lies that close to the chord.
+fn meridian(cx: &Ctx, g: &Generatrix) -> Option<Vec<Zr>> {
+    g.degree()?;
+    let at = |t: f64| g.point(t).map(|p| cx.zr(p));
+    let mut out = vec![at(*g.breaks().first()?)?];
+    fn split(
+        at: &dyn Fn(f64) -> Option<Zr>,
+        t0: f64,
+        t1: f64,
+        a: Zr,
+        b: Zr,
+        depth: u32,
+        out: &mut Vec<Zr>,
+    ) -> Option<()> {
+        let tm = 0.5 * (t0 + t1);
+        let m = at(tm)?;
+        let flat = [0.25, 0.75]
+            .iter()
+            .map(|f| at(t0 + f * (t1 - t0)))
+            .chain([Some(m)])
+            .try_fold(0.0f64, |w, q| q.map(|q| w.max(seg_dist(q, a, b))))?
+            <= MERIDIAN_CHORD;
+        if (flat && depth >= 1) || depth >= 24 {
+            out.push(b);
+            return Some(());
+        }
+        split(at, t0, tm, a, m, depth + 1, out)?;
+        split(at, tm, t1, m, b, depth + 1, out)
+    }
+    for w in g.breaks().windows(2) {
+        let a = *out.last()?;
+        let b = at(w[1])?;
+        split(&at, w[0], w[1], a, b, 0, &mut out)?;
+    }
+    out.dedup_by(|p, q| (p.z - q.z).abs() < EXACT_TOL && (p.r - q.r).abs() < EXACT_TOL);
+    // collinear runs (a straight generatrix) become one chord
+    let mut lean: Vec<Zr> = Vec::with_capacity(out.len());
+    for p in out {
+        if lean.len() >= 2 {
+            let (a, b) = (lean[lean.len() - 2], lean[lean.len() - 1]);
+            let (u, v) = ((b.z - a.z, b.r - a.r), (p.z - b.z, p.r - b.r));
+            let cross = u.0 * v.1 - u.1 * v.0;
+            let len = u.0.hypot(u.1) * v.0.hypot(v.1);
+            if len > 0.0 && cross.abs() <= 1e-12 * len && u.0 * v.0 + u.1 * v.1 > 0.0 {
+                *lean.last_mut()? = p;
+                continue;
+            }
+        }
+        lean.push(p);
+    }
+    (lean.len() >= 2).then_some(lean)
 }
 
 fn piece(cx: &Ctx, f: &ExactFace) -> Option<SectionShape> {
@@ -258,6 +455,7 @@ fn piece(cx: &Ctx, f: &ExactFace) -> Option<SectionShape> {
         return None;
     }
     match f.surface {
+        ExactSurface::Revolution { .. } => None,
         ExactSurface::Plane { origin, normal } => {
             if !cx.parallel(normal) {
                 return None;
@@ -387,4 +585,114 @@ pub struct ToleranceCallout {
     /// by the STEP reader for a file with one body; empty when not resolved.
     #[serde(default)]
     pub face_indices: Vec<usize>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const Z: PartAxis = PartAxis {
+        origin: [0.0; 3],
+        direction: [0.0, 0.0, 1.0],
+    };
+
+    // Reference: Bernstein form of a cubic Bézier (Piegl & Tiller, The NURBS Book, 2nd ed.,
+    // eq. 1.8): C(½) = (P0 + 3P1 + 3P2 + P3)/8, and C(0), C(1) the end points.
+    #[test]
+    fn cubic_bezier_midpoint_is_the_bernstein_sum() {
+        let p = [
+            [0.0, 0.0, 0.0],
+            [1.0, 2.0, 0.0],
+            [3.0, 2.0, 1.0],
+            [4.0, 0.0, 2.0],
+        ];
+        let g = Generatrix {
+            knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            points: p.iter().map(|q| [q[0], q[1], q[2], 1.0]).collect(),
+            range: [0.0, 1.0],
+        };
+        let mid = g.point(0.5).unwrap();
+        for k in 0..3 {
+            let want = (p[0][k] + 3.0 * p[1][k] + 3.0 * p[2][k] + p[3][k]) / 8.0;
+            assert!((mid[k] - want).abs() < 1e-15);
+        }
+        assert_eq!(g.point(0.0).unwrap(), p[0]);
+        assert_eq!(g.point(1.0).unwrap(), p[3]);
+    }
+
+    // Reference: the rational quadratic quarter circle (The NURBS Book §7.5, Ex7.1): control
+    // points (1,0), (1,1), (0,1) with weights 1, √2/2, 1 lie on the unit circle for every t.
+    // Revolved about z in the xz plane it is a sphere's meridian: every chord end at r² + z² = 1
+    // and the sagitta of each chord within MERIDIAN_CHORD.
+    #[test]
+    fn rational_quarter_circle_stays_on_the_circle() {
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let g = Generatrix {
+            knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            points: vec![[1.0, 0.0, 0.0, 1.0], [w, 0.0, w, w], [0.0, 0.0, 1.0, 1.0]],
+            range: [0.0, 1.0],
+        };
+        for i in 0..=50 {
+            let p = g.point(f64::from(i) / 50.0).unwrap();
+            assert!((p[0].hypot(p[2]) - 1.0).abs() < 1e-15, "{p:?}");
+        }
+        let face = ExactFace {
+            face_index: 3,
+            surface: ExactSurface::Revolution {
+                origin: [0.0; 3],
+                axis: [0.0, 0.0, 1.0],
+                generatrix: g,
+            },
+            vertices: vec![[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+            interior: None,
+        };
+        let sec = exact_section(&[face], Z);
+        assert!(sec.not_of_revolution.is_empty());
+        assert!(sec.pieces.len() > 4);
+        for p in &sec.pieces {
+            assert_eq!(p.face_index, 3);
+            let SectionShape::Line { a, b } = p.shape else {
+                panic!("chords only")
+            };
+            for q in [a, b] {
+                assert!((q.z.hypot(q.r) - 1.0).abs() < 1e-12);
+            }
+            let c = a.distance(b);
+            assert!(1.0 - (1.0 - c * c / 4.0).sqrt() <= MERIDIAN_CHORD);
+        }
+    }
+
+    // Reference: geometry: a surface of revolution about an axis parallel to the part's but
+    // 1 mm off it is not of revolution about the part, and a face whose vertex is off its
+    // generatrix is refused rather than trimmed silently. No outside reference beyond that.
+    #[test]
+    fn off_axis_or_mismatched_revolutions_are_reported() {
+        let line = |o: [f64; 3]| ExactSurface::Revolution {
+            origin: o,
+            axis: [0.0, 0.0, 1.0],
+            generatrix: Generatrix {
+                knots: vec![0.0, 0.0, 1.0, 1.0],
+                points: vec![[5.0, 0.0, 0.0, 1.0], [5.0, 0.0, -10.0, 1.0]],
+                range: [0.0, 1.0],
+            },
+        };
+        let face = |s, v: Vec<[f64; 3]>| ExactFace {
+            face_index: 0,
+            surface: s,
+            vertices: v,
+            interior: None,
+        };
+        let ok = exact_section(
+            &[face(
+                line([0.0; 3]),
+                vec![[5.0, 0.0, 0.0], [5.0, 0.0, -10.0]],
+            )],
+            Z,
+        );
+        assert_eq!(ok.pieces.len(), 1, "a straight generatrix is one chord");
+        let off = exact_section(&[face(line([1.0, 0.0, 0.0]), vec![])], Z);
+        assert_eq!(off.not_of_revolution, vec![0]);
+        let bad = exact_section(&[face(line([0.0; 3]), vec![[6.0, 0.0, -5.0]])], Z);
+        assert_eq!(bad.not_of_revolution, vec![0]);
+    }
 }

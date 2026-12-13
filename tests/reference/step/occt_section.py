@@ -1,16 +1,18 @@
 # Meridian section of a STEP solid by Open CASCADE, as an independent reference for
 # intuicam_geom::exact::exact_section. Usage: occt_section.py in.step out.json
-# The turning axis is read from the first cylindrical face and put in a canonical frame
+# The turning axis is read from the first cylindrical face (else surface of revolution) and put in a canonical frame
 # (see below; for these files z = world z); r is the distance from the axis. The solid is cut with a half-plane through the axis (a
 # bounded face, BRepAlgoAPI_Section), turned off the faces' seam lines; every resulting
-# edge is written as {kind: line|circle, a, b: [z, r], centre/radius for circles}.
+# edge is written as {kind: line|circle, a, b: [z, r], centre/radius for circles}; any
+# other edge (a B-spline meridian) as {kind: curve, a, b, points: 201 [z, r] evaluated by
+# Open CASCADE at equal parameter steps}. The solid's volume (BRepGProp) is written too.
 import sys, json, math
 from OCP.STEPControl import STEPControl_Reader
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopAbs import TopAbs_FACE, TopAbs_EDGE
 from OCP.TopoDS import TopoDS
 from OCP.BRepAdaptor import BRepAdaptor_Surface, BRepAdaptor_Curve
-from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Circle
+from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Circle, GeomAbs_SurfaceOfRevolution
 from OCP.gp import gp_Pln, gp_Pnt, gp_Dir, gp_Ax3
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Section
@@ -29,7 +31,13 @@ while ex.More() and ax is None:
     if s.GetType() == GeomAbs_Cylinder:
         ax = s.Cylinder().Axis()
     ex.Next()
-assert ax is not None, "no cylindrical face to take the axis from"
+ex = TopExp_Explorer(shape, TopAbs_FACE)
+while ex.More() and ax is None:  # else a surface of revolution's axis
+    s = BRepAdaptor_Surface(TopoDS.Face(ex.Current()))
+    if s.GetType() == GeomAbs_SurfaceOfRevolution:
+        ax = s.AxeOfRevolution()
+    ex.Next()
+assert ax is not None, "no cylindrical face or surface of revolution to take the axis from"
 O = ax.Location(); D = ax.Direction()
 d = (D.X(), D.Y(), D.Z())
 # canonical frame: direction with its dominant component positive, origin = the axis point
@@ -72,9 +80,14 @@ while ex.More():
         edges.append({"kind": "circle", "a": a, "b": b,
                       "centre": zr(ci.Location()), "radius": ci.Radius()})
     else:
-        raise SystemExit("unexpected section curve type %d" % c.GetType())
+        t0, t1 = c.FirstParameter(), c.LastParameter()
+        edges.append({"kind": "curve", "a": a, "b": b,
+                      "points": [zr(c.Value(t0 + (t1 - t0) * i / 200)) for i in range(201)]})
     ex.Next()
+from OCP.GProp import GProp_GProps
+from OCP.BRepGProp import BRepGProp
+props = GProp_GProps(); BRepGProp.VolumeProperties_s(shape, props)
 out = {"occt": OCP.__version__, "source": src.split("/")[-1],
-       "axis": {"origin": o, "direction": d}, "edges": edges}
+       "axis": {"origin": o, "direction": d}, "volume": props.Mass(), "edges": edges}
 json.dump(out, open(dst, "w"), indent=1)
 print(len(edges), "edges")

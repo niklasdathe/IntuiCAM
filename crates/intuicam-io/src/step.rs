@@ -92,7 +92,22 @@ pub enum AnalyticFace {
         #[serde(default)]
         interior: Option<[f64; 3]>,
     },
-    /// Non-analytic / freeform surface (`B_SPLINE_SURFACE`, revolution, blend, sweep).
+    /// Surface of revolution (`SURFACE_OF_REVOLUTION`) whose swept curve is a line,
+    /// polyline or (rational) B-spline, kept as that curve (world frame).
+    Revolution {
+        face_index: usize,
+        /// A point on the axis of revolution.
+        origin: [f64; 3],
+        /// Unit axis.
+        axis: [f64; 3],
+        /// The swept curve over the span the face uses.
+        generatrix: intuicam_geom::exact::Generatrix,
+        /// Positions of the `VERTEX_POINT`s on the face's boundary loops (world frame).
+        #[serde(default)]
+        vertices: Vec<[f64; 3]>,
+    },
+    /// Non-analytic / freeform surface (`B_SPLINE_SURFACE`, blend, sweep, a revolution of
+    /// another curve).
     Freeform {
         face_index: usize,
         surface_kind: String,
@@ -756,6 +771,133 @@ fn torus_point(
     frame_point(frame, c * u.cos(), c * u.sin(), minor * w.sin())
 }
 
+/// A `PlacedRevolution` (solidcore: `profile` revolved about `origin` and `axis`, then mapped
+/// by the column-major affine `matrix`) as the exact face it is: a circle in a plane through
+/// the axis gives a torus or a sphere (ISO 10303-42 `toroidal_surface`, `spherical_surface`),
+/// a line, polyline or B-spline the [`AnalyticFace::Revolution`] of that curve. `None` for
+/// other swept curves (ellipse, intersection curve).
+fn revolution_face(
+    face_index: usize,
+    profile: &solidcore_record::brep::Curve,
+    origin: [f64; 3],
+    axis: [f64; 3],
+    matrix: &[[f64; 4]; 4],
+    span: [f64; 2],
+    pts: &[[f64; 3]],
+) -> Option<AnalyticFace> {
+    use intuicam_geom::exact::Generatrix;
+    use solidcore_record::brep::Curve;
+    // column-major: matrix[c] is column c, matrix[3] the translation
+    let lin = |p: [f64; 3]| -> [f64; 3] {
+        std::array::from_fn(|i| (0..3).map(|j| matrix[j][i] * p[j]).sum::<f64>())
+    };
+    let map = |p: [f64; 3]| -> [f64; 3] {
+        let q = lin(p);
+        std::array::from_fn(|i| q[i] + matrix[3][i])
+    };
+    let map_h = |q: [f64; 4]| -> [f64; 4] {
+        let w = q[3];
+        let p = map([q[0] / w, q[1] / w, q[2] / w]);
+        [p[0] * w, p[1] * w, p[2] * w, w]
+    };
+    let o = map(origin);
+    let ax = DVec3::from_array(lin(axis)).normalize_or_zero();
+    if ax == DVec3::ZERO || !span.iter().all(|t| t.is_finite()) {
+        return None;
+    }
+    let (knots, points) = match profile {
+        Curve::Line { start, end } => {
+            let at = |t: f64| std::array::from_fn(|i| start[i] + t * (end[i] - start[i]));
+            let (a, b) = (map(at(span[0])), map(at(span[1])));
+            (
+                vec![span[0], span[0], span[1], span[1]],
+                vec![[a[0], a[1], a[2], 1.0], [b[0], b[1], b[2], 1.0]],
+            )
+        }
+        Curve::Polyline { points } => {
+            let n = points.len();
+            let mut k = vec![0.0];
+            k.extend((0..n).map(|i| i as f64));
+            k.push((n.max(1) - 1) as f64);
+            let pw = points
+                .iter()
+                .map(|p| {
+                    let q = map(*p);
+                    [q[0], q[1], q[2], 1.0]
+                })
+                .collect();
+            (k, pw)
+        }
+        Curve::Spline { knots, points } => (
+            knots.clone(),
+            points
+                .iter()
+                .map(|p| {
+                    let q = map(*p);
+                    [q[0], q[1], q[2], 1.0]
+                })
+                .collect(),
+        ),
+        Curve::RationalSpline { knots, homogeneous } => (
+            knots.clone(),
+            homogeneous.iter().map(|q| map_h(*q)).collect(),
+        ),
+        Curve::Circle { frame, radius } => {
+            // the circle's plane must hold the axis
+            let c = DVec3::from_array(map(frame.origin));
+            let ex = DVec3::from_array(lin(frame.x_axis));
+            let ey = DVec3::from_array(lin(frame.y_axis));
+            let n = ex.cross(ey).normalize_or_zero();
+            let (s, oo) = (ex.length(), DVec3::from_array(o));
+            if n == DVec3::ZERO
+                || (ey.length() - s).abs() > 1e-12 * s
+                || n.dot(ax).abs() > 1e-9
+                || n.dot(c - oo).abs() > 1e-9
+            {
+                return None;
+            }
+            let t = 0.5 * (span[0] + span[1]);
+            let mid = c + (ex * t.cos() + ey * t.sin()) * radius;
+            let r = radius * s;
+            let foot = oo + ax * (c - oo).dot(ax);
+            let major = (c - foot).length();
+            return Some(if major < intuicam_geom::exact::EXACT_TOL {
+                AnalyticFace::Sphere {
+                    face_index,
+                    center: foot.to_array(),
+                    radius: r,
+                    vertices: pts.to_vec(),
+                    interior: Some(mid.to_array()),
+                }
+            } else {
+                AnalyticFace::Torus {
+                    face_index,
+                    center: foot.to_array(),
+                    axis: ax.to_array(),
+                    major_radius: major,
+                    minor_radius: r,
+                    vertices: pts.to_vec(),
+                    interior: Some(mid.to_array()),
+                }
+            });
+        }
+        Curve::Ellipse { .. } | Curve::SurfaceIntersection { .. } => return None,
+    };
+    let generatrix = Generatrix {
+        knots,
+        points,
+        range: span,
+    };
+    generatrix.degree()?;
+    Some(AnalyticFace::Revolution {
+        face_index,
+        origin: o,
+        axis: ax.to_array(),
+        generatrix,
+        vertices: pts.to_vec(),
+    })
+}
+
 fn frame_point(frame: &Frame, x: f64, y: f64, z: f64) -> Option<[f64; 3]> {
     let (ex, ey) = (
         DVec3::from_array(frame.x_axis),
@@ -885,10 +1027,29 @@ fn extract_analytic_faces(brep: &Brep) -> Vec<AnalyticFace> {
                     face_index,
                     surface_kind: "rational_spline".into(),
                 },
-                Surface::PlacedRevolution { .. } => AnalyticFace::Freeform {
+                Surface::PlacedRevolution {
+                    profile,
+                    origin,
+                    axis,
+                    matrix,
+                    forward,
+                } => revolution_face(
+                    face_index,
+                    profile,
+                    *origin,
+                    *axis,
+                    matrix,
+                    if *forward {
+                        face.domain[0]
+                    } else {
+                        face.domain[1]
+                    },
+                    &pts,
+                )
+                .unwrap_or_else(|| AnalyticFace::Freeform {
                     face_index,
                     surface_kind: "placed_revolution".into(),
-                },
+                }),
                 Surface::Blend { .. } => AnalyticFace::Freeform {
                     face_index,
                     surface_kind: "blend".into(),
@@ -1042,6 +1203,22 @@ impl AnalyticFace {
                 vertices,
                 *interior,
             ),
+            AnalyticFace::Revolution {
+                face_index,
+                origin,
+                axis,
+                generatrix,
+                vertices,
+            } => (
+                *face_index,
+                ExactSurface::Revolution {
+                    origin: *origin,
+                    axis: *axis,
+                    generatrix: generatrix.clone(),
+                },
+                vertices,
+                None,
+            ),
             AnalyticFace::Freeform { .. } => return None,
         };
         Some(ExactFace {
@@ -1139,6 +1316,22 @@ fn placed(body: &Body, t: &Matrix4) -> Body {
                 *axis = transform_dir(*axis, t);
                 *major_radius *= s;
                 *minor_radius *= s;
+            }
+            AnalyticFace::Revolution {
+                origin,
+                axis,
+                generatrix,
+                vertices,
+                ..
+            } => {
+                move_points(vertices, t);
+                *origin = transform_point(*origin, t);
+                *axis = transform_dir(*axis, t);
+                for q in &mut generatrix.points {
+                    let w = q[3];
+                    let p = transform_point([q[0] / w, q[1] / w, q[2] / w], t);
+                    *q = [p[0] * w, p[1] * w, p[2] * w, w];
+                }
             }
             AnalyticFace::Freeform { .. } => {}
         }

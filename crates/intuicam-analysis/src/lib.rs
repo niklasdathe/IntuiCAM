@@ -196,6 +196,30 @@ pub fn analyze(
 const FINER_REASON: &str = "the ends are alike in size; the end that is smaller first, such as \
                             one with a chamfer, faces the tailstock, where this setup's tools reach it";
 
+/// The section pieces of each face that is a surface of revolution of a curve (not an
+/// analytic surface), as segments, one list per face.
+fn freeform_meridians(
+    faces: &[ExactFace],
+    sec: &ExactSection,
+) -> Vec<Vec<(intuicam_geom::lathe::Zr, intuicam_geom::lathe::Zr)>> {
+    use intuicam_geom::exact::{ExactSurface, SectionShape};
+    faces
+        .iter()
+        .filter(|f| matches!(f.surface, ExactSurface::Revolution { .. }))
+        .map(|f| {
+            sec.pieces
+                .iter()
+                .filter(|p| p.face_index == f.face_index)
+                .filter_map(|p| match p.shape {
+                    SectionShape::Line { a, b } => Some((a, b)),
+                    SectionShape::Arc { .. } => None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|v| !v.is_empty())
+        .collect()
+}
+
 /// [`analyze`] with the part's exact analytic faces (from its B-rep, in the mesh's world
 /// frame). When they give a complete turned section that agrees with the mesh profile
 /// ([`exact::MESH_AGREEMENT`]), the profile is built from it ([`exact::exact_profile`]);
@@ -278,7 +302,10 @@ pub fn analyze_with_faces(
         }
     }
     let fins = drop_fins(&mut profile.outer, MIN_FIN_WIDTH);
-    let features = recognize_features(&profile);
+    let mut features = recognize_features(&profile);
+    if let Some(sec) = &exact_section {
+        features = features::join_contours(features, &freeform_meridians(faces, sec));
+    }
     let stock = size_stock(&profile, chuck, &options.stock);
     let mut warnings = profile.warnings.clone();
     warnings.extend(fins);
