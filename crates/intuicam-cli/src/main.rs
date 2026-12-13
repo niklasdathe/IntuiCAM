@@ -690,9 +690,11 @@ fn build_job(a: &PlanArgs) -> Result<Job, String> {
         let fit = FitRequest::parse(f).ok_or_else(|| {
             format!("--fit: {f:?} is not a diameter and ISO 286 class, such as \"Ø20 h6\"")
         })?;
-        // a class given here replaces the file's on the same diameter and side
-        s.fits
-            .retain(|o| o.diameter_um != fit.diameter_um || o.side() != fit.side());
+        // a class given here replaces the file's on the same diameter and side (explicit
+        // limits from the file have no side: they are replaced too)
+        s.fits.retain(|o| {
+            o.diameter_um != fit.diameter_um || o.side().is_some_and(|s| Some(s) != fit.side())
+        });
         s.fits.push(fit);
     }
     Ok(job)

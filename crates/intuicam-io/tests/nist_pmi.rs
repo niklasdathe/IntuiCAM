@@ -34,9 +34,10 @@ fn the_g6_holes_of_test_case_10_read_as_drawn() {
         let path = dir.join(file);
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
         let m = intuicam_io::read_model(file, &bytes).expect("read");
-        assert_eq!(m.callouts.len(), 3, "{file}: {:?}", m.callouts);
+        let classes: Vec<_> = m.callouts.iter().filter(|c| c.has_class()).collect();
+        assert_eq!(classes.len(), 3, "{file}: {classes:?}");
         let mut axes: Vec<[f64; 3]> = Vec::new();
-        for c in &m.callouts {
+        for c in classes {
             assert_eq!(
                 (c.size.as_str(), c.letter.as_str(), c.grade),
                 ("diameter", "G", 6),
@@ -78,4 +79,133 @@ fn the_g6_holes_of_test_case_10_read_as_drawn() {
             }
         }
     }
+}
+
+/// The model of NIST's `file`, with its callouts.
+fn sizes(dir: &std::path::Path, file: &str) -> intuicam_io::Model {
+    let path = dir.join(file);
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+    intuicam_io::read_model(file, &bytes).expect("read")
+}
+
+/// Asserts that `m` has exactly the explicit-limit sizes `want` (name, nominal, lower,
+/// upper; mm) in some order, each once per count given.
+fn assert_sizes(file: &str, m: &intuicam_io::Model, want: &[(&str, f64, f64, f64, usize)]) {
+    let got: Vec<_> = m.callouts.iter().filter(|c| !c.has_class()).collect();
+    let total: usize = want.iter().map(|w| w.4).sum();
+    assert_eq!(got.len(), total, "{file}: {got:?}");
+    for &(size, nominal, lo, hi, n) in want {
+        let k = got
+            .iter()
+            .filter(|c| {
+                let (l, h) = c.limits.expect("limits");
+                c.size == size
+                    && (c.nominal - nominal).abs() < 1e-6
+                    && (l - lo).abs() < 1e-6
+                    && (h - hi).abs() < 1e-6
+            })
+            .count();
+        assert_eq!(k, n, "{file}: {size} {nominal} {lo}/{hi}: {got:?}");
+    }
+}
+
+/// Every linked face of a diameter callout that is a cylinder has the callout's radius.
+fn assert_linked_cylinders(file: &str, m: &intuicam_io::Model, at_least: usize) {
+    let mut checked = 0;
+    for c in m.callouts.iter().filter(|c| c.size == "diameter") {
+        for &i in &c.face_indices {
+            let f = m.faces.iter().find(|f| f.face_index == i).expect("face");
+            if let ExactSurface::Cylinder { radius, .. } = f.surface {
+                assert!(
+                    (2.0 * radius - c.nominal).abs() < 1e-4,
+                    "{file}: Ø{} linked to a cylinder of radius {radius}",
+                    c.nominal
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= at_least, "{file}: {checked} linked cylinders");
+}
+
+// Reference: NIST MBE PMI drawing nist_ctc_01_asme1_rd.pdf (rev D, mm): Ø35 0/−0.2,
+// Ø35 +0.2/0, Ø20 +0.05/−0.10, Ø20 +0.10/−0.05, Ø25 ±0.15 (`tolerance_value`) and two
+// limit dimensions Ø34.8–35.2 (no tolerance entity: 'lower limit' and 'upper limit'
+// measures, nominal 35). Each hole or boss is two half cylinders with the same four
+// vertices; the callout names both, so both are linked.
+#[test]
+fn the_toleranced_sizes_of_test_case_1_read_as_drawn() {
+    let Some(dir) = nist_dir() else { return };
+    let file = "nist_ctc_01_asme1_ap242-e1.stp";
+    let m = sizes(&dir, file);
+    assert_sizes(
+        file,
+        &m,
+        &[
+            ("diameter", 35.0, -0.2, 0.0, 1),
+            ("diameter", 35.0, 0.0, 0.2, 1),
+            ("diameter", 20.0, -0.1, 0.05, 1),
+            ("diameter", 20.0, -0.05, 0.1, 1),
+            ("diameter", 25.0, -0.15, 0.15, 1),
+            ("diameter", 35.0, -0.2, 0.2, 2),
+        ],
+    );
+    for c in &m.callouts {
+        assert_eq!(c.face_indices.len(), 2, "{file}: {c:?}");
+    }
+    assert_linked_cylinders(file, &m, 14);
+}
+
+// Reference: NIST MBE PMI drawing nist_ftc_06_asme1_rd.pdf (rev D, view A, inches;
+// 1 in = 25.4 mm exactly): 2X CR.50 ±.02, 2X Ø.562 ±.008 (model .5625), 2X SØ1.250 ±.008,
+// 2X Ø.812 ±.020 counterbore (model .8125), 4X Ø.281 ±.008, 4X Ø.40 ±.01, 4X Ø.415
+// ±.008, Ø.625 ±.020 counterbore, 24X R.125 ±.020; and Ø.250 ±.008 twice (view B). The
+// file's tolerances are in inches (`length_measure_with_unit` in a conversion-based unit).
+#[test]
+fn the_toleranced_sizes_of_test_case_6_read_in_inches() {
+    let Some(dir) = nist_dir() else { return };
+    let file = "nist_ftc_06_asme1_ap242-e2.stp";
+    let m = sizes(&dir, file);
+    let i = |v: f64| v * 25.4;
+    assert_sizes(
+        file,
+        &m,
+        &[
+            ("radius", i(0.5), i(-0.02), i(0.02), 1),
+            ("diameter", i(0.5625), i(-0.008), i(0.008), 1),
+            ("spherical diameter", i(1.25), i(-0.008), i(0.008), 1),
+            ("diameter", i(0.8125), i(-0.02), i(0.02), 1),
+            ("diameter", i(0.281), i(-0.008), i(0.008), 1),
+            ("diameter", i(0.4), i(-0.01), i(0.01), 1),
+            ("diameter", i(0.415), i(-0.008), i(0.008), 1),
+            ("diameter", i(0.625), i(-0.02), i(0.02), 1),
+            ("radius", i(0.125), i(-0.02), i(0.02), 1),
+            ("diameter", i(0.25), i(-0.008), i(0.008), 2),
+        ],
+    );
+    assert_linked_cylinders(file, &m, 8);
+}
+
+// Reference: NIST MBE PMI drawing nist_ftc_10_asme1_rb.pdf (rev B, view B): 4X Ø10 ±0.25
+// counterbores, Ø5.5 ±0.2 and Ø5.5 ±0.08; besides the three Ø3.5 G6 classes, the file
+// has 13 sizes with explicit limits (both views).
+#[test]
+fn test_case_10_has_its_explicit_limits_besides_the_classes() {
+    let Some(dir) = nist_dir() else { return };
+    let file = "nist_ftc_10_asme1_ap242-e2.stp";
+    let m = sizes(&dir, file);
+    let explicit: Vec<_> = m.callouts.iter().filter(|c| !c.has_class()).collect();
+    assert_eq!(explicit.len(), 13, "{file}: {explicit:?}");
+    let has = |d: f64, t: f64| {
+        explicit.iter().any(|c| {
+            (c.nominal - d).abs() < 1e-9
+                && c.limits
+                    .is_some_and(|(l, h)| (l + t).abs() < 1e-9 && (h - t).abs() < 1e-9)
+        })
+    };
+    assert!(
+        has(10.0, 0.25) && has(5.5, 0.2) && has(5.5, 0.08),
+        "{explicit:?}"
+    );
+    assert_linked_cylinders(file, &m, 20);
 }
