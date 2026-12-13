@@ -9,7 +9,8 @@ use intuicam_cam::{
     PlanRequest, Severity,
 };
 use intuicam_tooling::{
-    builtin_material, IndexAxis, MachineProfile, Quality, ToolChanger, ToolKind, ToolLibrary,
+    builtin_material, DrillMaterial, IndexAxis, MachineProfile, Quality, ToolChanger, ToolKind,
+    ToolLibrary,
 };
 
 fn plan_with(
@@ -90,6 +91,41 @@ fn drilled_only_h7_bore_is_indeterminate_with_a_quality_finding() {
         .findings()
         .iter()
         .any(|f| f.severity == Severity::Quality));
+}
+
+// Reference: ISO 286-1:2010 Table 1: IT11 at 10–18 mm = 110 µm, so Ø12 JS11 = ±0.055 mm;
+// Gühring technical section "Drill hole qualities" p. 15: HSS drills cut IT12, solid
+// carbide IT9 (ranges [11.973, 12.180] and [11.973, 12.043] as `drilled_hole_range`
+// gives them); ISO 14253-1:2017 §5.4 with U = 2 µm: the carbide range lies inside
+// [11.947, 12.053], the HSS one does not. The drill's material comes from the tool.
+#[test]
+fn the_drills_own_material_decides_the_drilled_hole() {
+    let machine = MachineProfile::generic_fanuc();
+    let fits = [FitRequest::parse("Ø12 JS11").unwrap()];
+    let hss = without_boring_bars(ToolLibrary::paulimot_12mm_with_drills());
+    let mut carbide = hss.clone();
+    for t in &mut carbide.tools {
+        if let ToolKind::Drill { material, .. } = &mut t.kind {
+            *material = DrillMaterial::SolidCarbide;
+        }
+    }
+    let (p, features) = plan_with(&machine, &hss, &fits);
+    assert!(p
+        .drilled_bores
+        .iter()
+        .all(|b| b.material == DrillMaterial::Hss));
+    assert_eq!(
+        bore_check(&p, &features, &fits).decision,
+        Decision::Indeterminate
+    );
+    let (p, features) = plan_with(&machine, &carbide, &fits);
+    assert!(p
+        .drilled_bores
+        .iter()
+        .any(|b| (b.diameter_mm - 12.0).abs() < 1e-6 && b.material == DrillMaterial::SolidCarbide));
+    let c = bore_check(&p, &features, &fits);
+    assert_eq!(c.decision, Decision::Conform, "{c:?}");
+    assert!(c.process_note.is_none());
 }
 
 // Reference: same as above; the capability applies to drilled-only bores, so a bore a

@@ -127,6 +127,7 @@ pub fn tool_outline(tool: &Tool) -> Option<Vec<Zr>> {
             point_angle_deg,
             flute_length,
             holder,
+            ..
         } => {
             let stickout = holder
                 .as_ref()

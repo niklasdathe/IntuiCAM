@@ -368,14 +368,14 @@ section (`Tool::boring_bar_parts`, `bar_section_conflict`; Ø17 minimum kept);
 internal rest boring (`OperationKind::RestBoring`); internal grooving that travels
 only through cleared stock; turret station findings (`station_findings`, DIN ISO
 10889-1); drilled-only bores judged by drilled-hole capability
-(`apply_drilling_capability`, HSS assumed: IT12); Sample 2 acceptance test
+(`apply_drilling_capability`, by each drill's own `ToolKind::Drill::material`: HSS IT12, solid carbide IT9); Sample 2 acceptance test
 (`tests/sleeve_acceptance.rs`, grooving and parting tools as test fixtures);
 posted-program readback of the stepped drilling (LinuxCNC part skips without
 `LINUXCNC_RS274`).
 
 **Still open.** Real internal grooving and parting tools in the library; the
 cone ring left at a shoulder above a passage narrower than Ø17 (needs a smaller
-bar or counterbore); drill material recorded per tool; the LinuxCNC differential
+bar or counterbore); the LinuxCNC differential
 run; the owner's caliper measurements (TODO(measure)); back turning.
 
 **Acceptance tests and outside references (CLAUDE.md rule 1).**
