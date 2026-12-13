@@ -457,3 +457,57 @@ fn parting_edge_stays_within_the_blades_reach() {
     assert!(lowest >= r_stock - reach - 1e-9, "{lowest}");
     assert!((lowest - (r_stock - reach)).abs() < 1e-9, "{lowest}");
 }
+
+#[test]
+fn a_roughness_no_feed_reaches_is_reported_and_one_that_is_not_a_roughness_refused() {
+    // Reference: kinematic roughness Ra = f²/(32 rε) (Sandvik Coromant turning
+    // formulas): at the finishing feed's floor f 0.030 mm/rev with the finishing tool's
+    // rε 0.4 (ISO 1832 code 04) Ra = 0.03²/(32·0.4) mm = 0.0703 µm; ISO 21920-2: Ra is a
+    // positive quantity. Regression for #296.
+    let q = Quality {
+        roughness_ra_um: 0.0001,
+        ..Quality::default()
+    };
+    let p = plan_of(&intuicam_cam::samples::collar_shaft_mesh(), q);
+    let finish = p
+        .operations
+        .iter()
+        .find(|o| o.kind == OperationKind::FinishTurning)
+        .unwrap();
+    let ra = finish.cutting.feed_per_rev.powi(2) / (32.0 * finish.nose_radius) * 1000.0;
+    assert!((finish.cutting.feed_per_rev - 0.03).abs() < 1e-9);
+    assert!((ra - 0.0703).abs() < 1e-3, "{ra}");
+    assert!(
+        p.warnings
+            .iter()
+            .any(|w| w.message.contains("Ra 0.0001 µm asked, Ra 0.07 µm")),
+        "{:?}",
+        p.warnings
+    );
+
+    for bad in [f64::NAN, 0.0, -1.0, f64::INFINITY] {
+        let machine = MachineProfile::generic_fanuc();
+        let mesh = intuicam_cam::samples::collar_shaft_mesh();
+        let a = analyze(&mesh, &machine.chuck, &AnalysisOptions::default()).unwrap();
+        let material = builtin_material("c45").unwrap();
+        let tools = ToolLibrary::default_lathe();
+        let r = plan(&PlanRequest {
+            profile: &a.profile,
+            features: &a.features,
+            stock: &a.stock,
+            material: &material,
+            machine: &machine,
+            tools: &tools,
+            quality: Quality {
+                roughness_ra_um: bad,
+                ..Quality::default()
+            },
+            fits: &[],
+            threads: &[],
+        });
+        assert!(
+            matches!(&r, Err(e) if e.to_string().contains("positive roughness")),
+            "{bad}"
+        );
+    }
+}
