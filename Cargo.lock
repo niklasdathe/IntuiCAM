@@ -1903,7 +1903,6 @@ dependencies = [
  "eframe",
  "egui",
  "env_logger",
- "geo",
  "intuicam-analysis",
  "intuicam-cam",
  "intuicam-geom",
@@ -1912,6 +1911,7 @@ dependencies = [
  "intuicam-project",
  "intuicam-theme",
  "intuicam-tooling",
+ "intuicam-view",
  "js-sys",
  "log",
  "rfd",
@@ -2099,6 +2099,18 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "intuicam-view"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "geo",
+ "intuicam-analysis",
+ "intuicam-cam",
+ "intuicam-geom",
+ "intuicam-theme",
 ]
 
 [[package]]
