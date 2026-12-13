@@ -274,25 +274,18 @@ pub struct DrilledBore {
     /// Nominal drill diameter (mm).
     pub diameter_mm: f64,
     /// Drill material, which decides the achievable hole tolerance.
-    #[serde(skip, default = "default_drill_material")]
+    #[serde(default)]
     pub material: DrillMaterial,
 }
 
-fn default_drill_material() -> DrillMaterial {
-    DrillMaterial::Hss
-}
-
 /// The bores a plan leaves as drilled: every drilling operation whose tool is a drill
-/// in `library` and after which the plan has no boring operation. Conservative: one
+/// in `library` and after which the plan has no boring operation, each with its drill's
+/// material. Conservative: one
 /// boring pass anywhere after the drill makes every drilled diameter count as possibly
 /// finished by it (stepped bores are matched per diameter by
 /// [`apply_drilling_capability`] on the measured bore).
 #[must_use]
-pub fn drilled_bores(
-    plan: &Plan,
-    library: &ToolLibrary,
-    material: DrillMaterial,
-) -> Vec<DrilledBore> {
+pub fn drilled_bores(plan: &Plan, library: &ToolLibrary) -> Vec<DrilledBore> {
     let mut out = Vec::new();
     for (i, op) in plan.operations.iter().enumerate() {
         if op.kind != OperationKind::Drilling {
@@ -309,10 +302,13 @@ pub fn drilled_bores(
         if bored_after {
             continue;
         }
-        if let Some(ToolKind::Drill { diameter, .. }) = library.get(&op.tool_id).map(|t| &t.kind) {
+        if let Some(ToolKind::Drill {
+            diameter, material, ..
+        }) = library.get(&op.tool_id).map(|t| &t.kind)
+        {
             out.push(DrilledBore {
                 diameter_mm: *diameter,
-                material,
+                material: *material,
             });
         }
     }

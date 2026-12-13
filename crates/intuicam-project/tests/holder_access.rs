@@ -300,6 +300,7 @@ fn undersized_er_collet_blocks_release() {
         name: "Ø11 drill in ER16".into(),
         number: 10,
         kind: ToolKind::Drill {
+            material: intuicam_tooling::DrillMaterial::Hss,
             diameter: 11.0,
             point_angle_deg: 118.0,
             flute_length: 55.0,

@@ -34,9 +34,13 @@
 use crate::tolerance::{it_tolerance, limit_deviations};
 
 /// Material of the drill, which decides the achievable hole grade.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum DrillMaterial {
     /// High-speed steel twist drill (DIN 338, DIN 1897, DIN 1414-1:2006-11).
+    #[default]
     Hss,
     /// Solid carbide drill.
     SolidCarbide,
