@@ -6,7 +6,8 @@
 
 use intuicam_geom::lathe::Zr;
 
-use geo::{BooleanOps, MultiPolygon, Polygon};
+use crate::grid::GridOps;
+use geo::{MultiPolygon, Polygon};
 
 use crate::config::ConfigSpace;
 use crate::path::Toolpath;
