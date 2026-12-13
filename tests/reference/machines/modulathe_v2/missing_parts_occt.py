@@ -387,7 +387,7 @@ def main(d, out, manifest_path):
     keep = {k: nut[k] for k in ("label", "part", "source")}
     nut.clear()
     nut.update(record(keep["label"], keep["part"], s, mat(((0, 0, -1), (0, -1, 0), (-1, 0, 0)),
-                                                          (30.0, 114.0, 0.5)), "cross_slide_x",
+                                                          (30.0, 114.0, 0.5)), "carriage_z",
                       None, keep["source"]))
     del nut["origin"]
     nut["placement"] = ("placed in BallNutMount2M5 on the SFU1204 axis (flange holes r 16 on "
@@ -403,7 +403,7 @@ def main(d, out, manifest_path):
     to_x = mat(I3, (-190.6, 114.0, 0.5))
     mx = mul(to_x, mul(rot, mul(to_origin, zmot["matrix"])))
     s = part_from_upstream("NEMA23-100.FCStd", "Body018", "NEMA23-100-Body018")
-    added.append(record("NEMA23_X", "NEMA23-100-Body018", s, mx, "carriage_z", {
+    added.append(record("NEMA23_X", "NEMA23-100-Body018", s, mx, "cross_slide_x", {
         "kind": "upstream-part", "what": "X-axis stepper on HM10-57 (README: 'NEMA23 motors')",
         "source": "NEMA23-100.FCStd:Body018", "license": MIT,
         "placement": "flange on HM10-57's motor face, pilot in its Ø38.1 bore, exact; the 100 mm "
@@ -495,10 +495,12 @@ def main(d, out, manifest_path):
     # a 20 mm shank's cutting-edge plane on the spindle axis (h1 = h, ISO 5608 §3.6.1). The
     # blade takes the chuck-side 20 mm of the cube (z -79.5 .. -59.5); the holder's shank
     # takes the tailstock-side 20 mm (z -39.5 .. -19.5), its corner 5 mm beyond (z -44.5),
-    # 30 mm out of the cube's -X face (x -10).
+    # 30 mm out of the cube's -X face (x -10 upstream, x 30 with the toolpost moved 40 mm;
+    # full_assembly_occt.TOOLPOST_SHIFT_X, issue #260).
     tt = generated("TurningToolSDJCR2020K11", turning_tool_sdjcr2020())
+    face = round(by["Toolpost60"]["min"][0], 3)  # -X face, OCCT box noise ~2e-6
     added.append(record("TurningToolSDJCR2020K11", "TurningToolSDJCR2020K11", tt,
-                        mat(I3, (-40.0, 0.0, -44.5)), "cross_slide_x", {
+                        mat(I3, (face - 30.0, 0.0, -44.5)), "cross_slide_x", {
         "kind": "generated", "what": "turning tool SDJCR 2020K11 with insert DCMT 11T304",
         "source": "ISO 5608 (h, b, l1, kappa_r 93°), ISO 1832 (D 55°, IC 9.525, s 3.97, "
                   "r 0.4); f 25 and head length unverified (IntuiCAM HolderBody::from_code)",

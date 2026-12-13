@@ -6,7 +6,8 @@
 //! This is an independent check of the toolpath generators, which never look at it.
 
 use geo::{
-    Area, BooleanOps, BoundingRect, ConvexHull, MultiPoint, MultiPolygon, Point, Polygon, Rect,
+    Area, BooleanOps, BoundingRect, ConvexHull, Intersects, MultiPoint, MultiPolygon, Point,
+    Polygon, Rect,
 };
 use intuicam_geom::lathe::{point_segment_distance, Zr};
 use serde::{Deserialize, Serialize};
@@ -119,6 +120,29 @@ fn hit(region: &Polygon<f64>, inside: &MultiPolygon<f64>, bbox: Option<Rect<f64>
     }
 }
 
+/// [`hit`] for `outline` moved from `from` to `to` (sweeping `region`), its depth the
+/// larger of [`depth_into`] on the swept hit and [`move_depth`].
+fn hit_moving(
+    region: &Polygon<f64>,
+    outline: &[Zr],
+    from: Zr,
+    to: Zr,
+    inside: &MultiPolygon<f64>,
+    bbox: Option<Rect<f64>>,
+) -> (f64, f64) {
+    if !overlap(region.bounding_rect(), bbox) {
+        return (0.0, 0.0);
+    }
+    let h = MultiPolygon(vec![region.clone()]).intersection(inside);
+    let a = h.unsigned_area();
+    if a > 0.0 {
+        let d = depth_into(&h, inside).max(move_depth(outline, from, to, inside, &h));
+        (a, d)
+    } else {
+        (0.0, 0.0)
+    }
+}
+
 /// How deep `region` (inside `part`) reaches: the largest distance of its corners from
 /// the part's boundary. The region is a union of slivers cut by straight sweeps, whose
 /// deepest points are corners.
@@ -142,6 +166,143 @@ pub fn depth_into(region: &MultiPolygon<f64>, part: &MultiPolygon<f64>) -> f64 {
         .map(|c| to_boundary(Zr::new(c.x, c.y)))
         .filter(|d| d.is_finite())
         .fold(0.0, f64::max)
+}
+
+/// Largest step (mm) between the tool positions [`move_depth`] measures along a move,
+/// and between the points it takes on the tool's outline: the depth it reports is short
+/// of the true one by at most this much.
+const DEPTH_STEP: f64 = 0.05;
+
+/// How deep `outline` (about the reference point), moved straight from `from` to `to`,
+/// runs into `material`: the largest distance from the material's boundary of a point
+/// of the outline standing inside the material, over every position along the move.
+/// `hit` is the part of the swept region inside the material, which bounds the search.
+///
+/// [`depth_into`] measured on the swept region cannot tell this: a rapid along z that
+/// runs 0.79 mm below a surface sweeps a band whose corners all lie on the material's
+/// boundary, where the band enters and leaves it (#297). A point of the tool at one
+/// position is never inside the material by more than its distance from the boundary,
+/// and that distance changes by at most the step between positions, so sampling the
+/// positions and the outline at [`DEPTH_STEP`] reports the depth to within that step,
+/// never more than it is.
+#[must_use]
+pub fn move_depth(
+    outline: &[Zr],
+    from: Zr,
+    to: Zr,
+    material: &MultiPolygon<f64>,
+    hit: &MultiPolygon<f64>,
+) -> f64 {
+    let Some(hb) = hit.bounding_rect() else {
+        return 0.0;
+    };
+    // the outline's boundary, densified
+    let mut pts: Vec<Zr> = Vec::new();
+    for (i, &p) in outline.iter().enumerate() {
+        let q = outline[(i + 1) % outline.len()];
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let n = (p.distance(q) / DEPTH_STEP).ceil().clamp(1.0, 2000.0) as usize;
+        #[allow(clippy::cast_precision_loss)]
+        pts.extend((0..n).map(|k| p + (q - p) * (k as f64 / n as f64)));
+    }
+    // boundary segments of the material near the hit: a point of the hit lies within
+    // the hit's diagonal of the boundary unless the whole sweep is inside the material
+    let diag = hb.width().hypot(hb.height());
+    let (lo, hi) = (
+        (hb.min().x - diag, hb.min().y - diag),
+        (hb.max().x + diag, hb.max().y + diag),
+    );
+    let mut segs: Vec<(Zr, Zr)> = Vec::new();
+    for poly in &material.0 {
+        for ring in std::iter::once(poly.exterior()).chain(poly.interiors()) {
+            for w in ring.0.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                if a.x.max(b.x) >= lo.0
+                    && a.x.min(b.x) <= hi.0
+                    && a.y.max(b.y) >= lo.1
+                    && a.y.min(b.y) <= hi.1
+                {
+                    segs.push((Zr::new(a.x, a.y), Zr::new(b.x, b.y)));
+                }
+            }
+        }
+    }
+    if segs.is_empty() {
+        return 0.0;
+    }
+    let d = to - from;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let n = (from.distance(to) / DEPTH_STEP).ceil().clamp(1.0, 4000.0) as usize;
+    let mut deepest: f64 = 0.0;
+    for i in 0..=n {
+        #[allow(clippy::cast_precision_loss)]
+        let at = from + d * (i as f64 / n as f64);
+        for &k in &pts {
+            let q = k + at;
+            if q.z < hb.min().x || q.z > hb.max().x || q.r < hb.min().y || q.r > hb.max().y {
+                continue;
+            }
+            let c = Point::new(q.z, q.r);
+            if !hit.intersects(&c) {
+                continue;
+            }
+            let b = segs
+                .iter()
+                .map(|&(a, b)| point_segment_distance(q, a, b))
+                .fold(f64::INFINITY, f64::min);
+            if b.is_finite() {
+                deepest = deepest.max(b);
+            }
+        }
+    }
+    deepest
+}
+
+/// The rapid moves of `cuts` that graze material that is not `part`: they touch the
+/// material standing at that moment, no deeper than `limit` (see [`move_depth`]), and
+/// none of the part. Such a move can run at feed instead and cut what it touches, a
+/// light cut. Each is `(cut, move)` indices, in order; the simulation of the moves
+/// after one counts it as cutting.
+#[must_use]
+pub fn grazing_rapids(
+    stock: &MultiPolygon<f64>,
+    part: &MultiPolygon<f64>,
+    cuts: &[Cut],
+    limit: f64,
+) -> Vec<(usize, usize)> {
+    let mut wp = stock.clone();
+    let mut out = Vec::new();
+    let part_box = part.bounding_rect();
+    for (ci, cut) in cuts.iter().enumerate() {
+        let mut batch: Vec<Polygon<f64>> = Vec::new();
+        for (mi, (a, m)) in cut.path.segments().enumerate() {
+            let s = sweep(&cut.outline, a, m.to);
+            if m.kind.cuts() {
+                batch.push(s);
+                continue;
+            }
+            if !batch.is_empty() {
+                wp = wp.difference(&union_all(std::mem::take(&mut batch)));
+            }
+            if !overlap(s.bounding_rect(), wp.bounding_rect()) {
+                continue;
+            }
+            let h = MultiPolygon(vec![s.clone()]).intersection(&wp);
+            if h.unsigned_area() <= 0.0 {
+                continue;
+            }
+            if move_depth(&cut.outline, a, m.to, &wp, &h) > limit || hit(&s, part, part_box).0 > 0.0
+            {
+                continue;
+            }
+            out.push((ci, mi));
+            wp = wp.difference(&MultiPolygon(vec![s]));
+        }
+        if !batch.is_empty() {
+            wp = wp.difference(&union_all(batch));
+        }
+    }
+    out
 }
 
 /// The material left after `cuts` (outline, toolpath) have been applied to `stock`.
@@ -278,11 +439,11 @@ pub fn verify_with(
                     &mut holder_depth,
                 );
                 let wp_box = wp.bounding_rect();
-                let (ar, d) = hit(&s, &wp, wp_box);
+                let (ar, d) = hit_moving(&s, &cut.outline, a, m.to, &wp, wp_box);
                 rapid_hit += ar;
                 rapid_depth = rapid_depth.max(d);
-                for h in &hs {
-                    let (ar, d) = hit(h, &wp, wp_box);
+                for (h, k) in hs.iter().zip(&cut.holder) {
+                    let (ar, d) = hit_moving(h, k, a, m.to, &wp, wp_box);
                     holder_hit += ar;
                     holder_depth = holder_depth.max(d);
                 }

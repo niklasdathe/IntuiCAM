@@ -28,7 +28,7 @@ use crate::config::ConfigSpace;
 use crate::finding::Finding;
 use crate::ops::{self, CLEARANCE};
 use crate::overrides::{self, PlanOverrides, RoughingStrategy};
-use crate::path::{Spindle, Toolpath};
+use crate::path::{MoveKind, Spindle, Toolpath};
 use crate::shape::{blade_outline, tool_outline, turning_outline};
 use crate::simulate::{verify_with, Cut, Verification};
 use crate::thread::{self as threading, ThreadCycle, ThreadRequest};
@@ -227,9 +227,9 @@ pub struct Plan {
     /// left whole, so the edges of its mouth do not exist on the part made (issue #213).
     #[serde(default)]
     pub bore_unmade: bool,
-    /// Boxes `[z0, z1, r0, r1]` of external grooves left uncut because no blade in the
-    /// library reaches their floor from the higher rim before its holder head widens
-    /// (issue #207); each has an Incomplete finding.
+    /// Boxes `[z0, z1, r0, r1]` of grooves left uncut: external ones no blade in the
+    /// library reaches from the higher rim before its holder head widens (issue #207),
+    /// internal ones no internal blade fits; each has an Incomplete finding.
     #[serde(default)]
     pub uncut_grooves: Vec<[f64; 4]>,
 }
@@ -1938,6 +1938,26 @@ fn plan_setup_with_relief(
     {
         let width = f.z_front - f.z_back;
         let inside = f.side == Side::Inner;
+        // a second setup holds the part from the jaws' face back: an outside groove
+        // there is under or behind the jaws, out of the blade's reach (#303)
+        if !inside && wp.initial_stock.is_some() && f.z_back < wp.remnant_start() - 1e-6 {
+            let rim = f.d_front.max(f.d_back) / 2.0;
+            let slot = MultiPolygon(vec![crate::config::rect(f.z_back, f.z_front, 0.0, rim)]);
+            let left = wp
+                .stock()
+                .intersection(&slot)
+                .difference(&wp.part())
+                .unsigned_area();
+            if left > 0.05 {
+                warnings.push(Finding::incomplete(format!(
+                    "the {width:.2} mm groove at z {:.2} is left uncut: it lies behind \
+                     z {:.2}, under the jaws of this setup ({left:.2} mm² stays in it)",
+                    f.z_front,
+                    wp.remnant_start()
+                )));
+            }
+            continue;
+        }
         // a blade as wide as the groove within the width tolerance makes it in one
         // plunge; it is planned at the measured width so it fits between the walls
         let tol = req.quality.tolerance_at(width);
@@ -1980,9 +2000,16 @@ fn plan_setup_with_relief(
                     )));
                 }
                 _ => {
-                    // released uncut (#208), and kept out of the turning passes' rest
-                    // machining like an undercut no blade reaches (#207)
-                    if !inside {
+                    if inside {
+                        // the undercut still stands as bar, from the smaller bore at
+                        // its rims out to its floor: a thread's run-out must stop
+                        // short of it as outside (#207)
+                        let rim = f.d_front.min(f.d_back) / 2.0;
+                        let floor = f.d_front.max(f.d_back) / 2.0 + f.depth;
+                        uncut_grooves.push([f.z_back, f.z_front, rim, floor]);
+                    } else {
+                        // released uncut (#208), and kept out of the turning passes'
+                        // rest machining like an undercut no blade reaches (#207, #321)
                         let floor = f.d_front.min(f.d_back) / 2.0 - f.depth;
                         uncut_grooves.push([
                             f.z_back,
@@ -2087,8 +2114,27 @@ fn plan_setup_with_relief(
         }
     }
     for (tool, mut path, k, rc, c, notes) in grooving {
-        path.rapid(Zr::new(home.z, path.end().r));
         let inside = tool.is_internal();
+        // out to the front: inside along the bore the blade is already within the
+        // narrowest bore in front of the groove; outside it first rises clear of the
+        // bar, since a diameter in front of the groove can be larger than its rims (#297)
+        if !inside {
+            let end = path.end();
+            let z_min = end.z + k.iter().map(|q| q.z).fold(f64::INFINITY, f64::min);
+            let lowest = end.r + k.iter().map(|q| q.r).fold(f64::INFINITY, f64::min);
+            let in_front = profile
+                .outer
+                .iter()
+                .filter(|q| q.z >= z_min - 1e-6)
+                .map(|q| q.r)
+                .fold(0.0, f64::max);
+            let safe = wp.stock_radius + rc + CLEARANCE;
+            // the blade's lowest point must stay above every diameter in front of it
+            if in_front + MODEL_TOL > lowest && end.r < safe {
+                path.rapid(Zr::new(end.z, safe));
+            }
+        }
+        path.rapid(Zr::new(home.z, path.end().r));
         push(
             OperationKind::Grooving,
             tool,
@@ -2512,6 +2558,40 @@ fn plan_setup_with_relief(
         &wp.fixture(),
         &cuts,
     );
+    // A rapid that grazes material no deeper than a light cut, and none of the part, is
+    // run at the operation's feed instead: the free space the paths are planned in is a
+    // polygon approximation, and an exit can brush a sliver an earlier tool left (#297).
+    if verification.rapid_collision_area > 1e-6
+        && verification.rapid_collision_depth > COLLISION_DEPTH
+    {
+        let grazes = crate::simulate::grazing_rapids(
+            &wp.stock(),
+            &protected_part(&wp, &thread_zones),
+            &cuts,
+            GRAZE_DEPTH,
+        );
+        let mut changed = false;
+        for (ci, mi) in grazes {
+            let op = &mut operations[ci];
+            if op.kind == OperationKind::Threading || op.cutting.feed_per_rev <= 0.0 {
+                continue;
+            }
+            op.path.moves[mi].kind = MoveKind::Feed {
+                feed: op.cutting.feed_per_rev,
+            };
+            changed = true;
+        }
+        if changed {
+            let cuts: Vec<Cut> = operations.iter().map(Operation::cut).collect();
+            (verification, standing) = verify_with(
+                &wp.stock(),
+                &protected_part(&wp, &thread_zones),
+                &wp.keep_after_turning(),
+                &wp.fixture(),
+                &cuts,
+            );
+        }
+    }
     // per bore interval: what the plan left standing, and why
     let sections = bore_sections(&profile);
     let inner_grooves: Vec<(f64, f64)> = req
@@ -3184,6 +3264,11 @@ pub(crate) fn protected_part(wp: &Workpiece, zones: &[[f64; 4]]) -> MultiPolygon
 /// collision: the model's own accuracy. Smaller is the polygon arithmetic and the
 /// tessellation of the model, not the toolpath.
 pub const COLLISION_DEPTH: f64 = MODEL_TOL;
+
+/// Deepest (mm) a rapid may graze material other than the part and still be run at
+/// feed instead (a light cut; the finishing allowance is 0.4 mm). Regression value, no
+/// outside reference.
+const GRAZE_DEPTH: f64 = 0.1;
 
 /// Whether the bar fits the machine: larger than the largest turning diameter it
 /// would hit the bed or the slides, larger than the chuck opens it cannot be held.
