@@ -14,6 +14,7 @@ pub mod machine_model;
 pub mod pmi;
 pub mod step;
 pub mod stl;
+pub mod tessellated;
 pub mod write;
 
 use intuicam_geom::mesh::TriMesh;
