@@ -219,7 +219,11 @@ pub fn show(
         *orbit = Orbit::default();
     }
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, Color32::from_rgb(236, 239, 243));
+    painter.rect_filled(
+        rect,
+        0.0,
+        intuicam_theme::current(ui.ctx()).view.background_3d.c(),
+    );
 
     let (right, up, toward) = axes(orbit);
     let (project, _, scale) = projection(view, orbit, rect);

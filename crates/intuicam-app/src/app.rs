@@ -24,13 +24,10 @@ use crate::lathe_view::{self, MaterialCache, Scene, View2};
 use crate::select::{self, FaceKind, Pick};
 use crate::view3d::{self, MeshView, Orbit, Overlay};
 
-/// Colours of the Part view's picks.
-const SELECTED: Color32 = Color32::from_rgb(40, 110, 230);
-const HOVERED: Color32 = Color32::from_rgb(120, 175, 245);
-const THREADED: Color32 = Color32::from_rgb(235, 150, 40);
-const CHAMFERED: Color32 = Color32::from_rgb(20, 150, 70);
-const ROUNDED: Color32 = Color32::from_rgb(150, 60, 190);
-const BROKEN: Color32 = Color32::from_rgb(70, 80, 100);
+/// The theme showing now.
+fn th(ui: &Ui) -> intuicam_theme::Theme {
+    intuicam_theme::current(ui.ctx())
+}
 
 /// How close (screen points) the pointer must come to an edge to pick it.
 const EDGE_PICK_PX: f64 = 7.0;
@@ -92,14 +89,33 @@ pub struct IntuiCamApp {
     show_safety_dialog: bool,
     pending_export: bool,
     export_checkbox: bool,
+    /// The theme file, re-read when it changes.
+    #[cfg(not(target_arch = "wasm32"))]
+    theme: intuicam_theme::file::Watcher,
 }
 
 impl IntuiCamApp {
     /// A new app with the sample part loaded.
     #[must_use]
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        cc.egui_ctx.set_visuals(egui::Visuals::light());
+        // the shared Intui theme (intuicam-theme): our own fonts first, egui's bundled
+        // ones kept as fallbacks for symbols; the user's theme file where there is one
+        #[cfg(not(target_arch = "wasm32"))]
+        let theme = intuicam_theme::file::Watcher::install(
+            &cc.egui_ctx,
+            intuicam_theme::Density::Desktop,
+            egui::FontDefinitions::default(),
+        );
+        #[cfg(target_arch = "wasm32")]
+        intuicam_theme::install(
+            &cc.egui_ctx,
+            &intuicam_theme::Themes::default(),
+            intuicam_theme::Density::Desktop,
+            egui::FontDefinitions::default(),
+        );
         let mut app = Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            theme,
             job: Job::new(Settings::default()),
             picked: Arc::default(),
             tab: Tab::Plan,
@@ -689,12 +705,12 @@ impl IntuiCamApp {
             .analysis()
             .map(|a| a.warnings.clone())
             .unwrap_or_default();
-        let warn = Color32::from_rgb(200, 90, 0);
+        let warn = th(ui).ui.warning.c();
         self.setup_switch(ui);
         let plan = match self.shown_plan() {
             Ok(p) => p,
             Err(e) => {
-                ui.colored_label(Color32::from_rgb(200, 40, 40), format!("No plan: {e}"));
+                ui.colored_label(th(ui).ui.error.c(), format!("No plan: {e}"));
                 for w in &part_warnings {
                     ui.colored_label(warn, w);
                 }
@@ -769,7 +785,7 @@ impl IntuiCamApp {
             }
             for f in &plan.warnings {
                 let colour = match f.severity {
-                    intuicam_cam::Severity::Critical => egui::Color32::from_rgb(200, 30, 30),
+                    intuicam_cam::Severity::Critical => th(ui).ui.error.c(),
                     intuicam_cam::Severity::Info => ui.visuals().text_color(),
                     _ => warn,
                 };
@@ -1036,7 +1052,7 @@ impl IntuiCamApp {
                          mode before cutting. Operator assumes all risk.",
                     )
                     .strong()
-                    .color(Color32::from_rgb(185, 65, 0)),
+                    .color(th(ui).ui.warning.c()),
                 );
                 ui.separator();
                 let (program, readback) = self.shown_program();
@@ -1047,7 +1063,7 @@ impl IntuiCamApp {
                 if let Some(r) = readback {
                     if r.findings.is_empty() {
                         ui.colored_label(
-                            Color32::from_rgb(40, 140, 60),
+                            th(ui).ui.ok.c(),
                             format!(
                                 "Read back and simulated: {} motions, no problems",
                                 r.motions
@@ -1056,9 +1072,9 @@ impl IntuiCamApp {
                     }
                     for f in &r.findings {
                         let colour = if f.is_critical() {
-                            Color32::from_rgb(200, 30, 30)
+                            th(ui).ui.error.c()
                         } else {
-                            Color32::from_rgb(190, 120, 0)
+                            th(ui).ui.warning.c()
                         };
                         ui.colored_label(colour, format!("{}: {f}", f.severity.label()));
                     }
@@ -1075,7 +1091,7 @@ impl IntuiCamApp {
         let analysis = match self.job.analysis() {
             Ok(a) => a.clone(),
             Err(e) => {
-                ui.colored_label(Color32::RED, e.to_string());
+                ui.colored_label(th(ui).ui.error.c(), e.to_string());
                 return;
             }
         };
@@ -1096,7 +1112,7 @@ impl IntuiCamApp {
         if self.part_view.is_none() {
             if let Some(m) = self.job.part() {
                 let local = m.to_local(&analysis.setup.frame);
-                self.part_view = Some(MeshView::new(&local, Color32::from_rgb(160, 185, 220)));
+                self.part_view = Some(MeshView::new(&local, th(ui).view.part.c()));
                 self.part_setup = Some(analysis.setup.clone());
             }
         }
@@ -1104,8 +1120,8 @@ impl IntuiCamApp {
         let front = st.front_allowance;
         let back = st.z_back();
         let r = st.radius();
-        let grey = Color32::from_rgba_unmultiplied(90, 90, 90, 160);
-        let orange = Color32::from_rgb(200, 120, 0);
+        let grey = th(ui).view.stock_ring.c();
+        let orange = th(ui).view.grip.c();
         let mut overlays = vec![
             Overlay {
                 points: view3d::ring(front, r),
@@ -1143,16 +1159,16 @@ impl IntuiCamApp {
                     intuicam_geom::DVec3::new(0.0, 0.0, back - 10.0),
                     intuicam_geom::DVec3::new(0.0, 0.0, front + 10.0),
                 ],
-                color: Color32::from_rgb(200, 40, 40),
+                color: th(ui).view.spindle_axis.c(),
                 width: 1.0,
             },
         ];
         // the finished edges: chamfers asked for, and the default breaks
         for c in finished.iter().flat_map(|f| &f.changes) {
             let (color, width) = match c.action {
-                EdgeAction::Chamfered => (CHAMFERED, 2.5),
-                EdgeAction::Rounded => (ROUNDED, 2.5),
-                EdgeAction::Broken => (BROKEN, 1.0),
+                EdgeAction::Chamfered => (th(ui).view.chamfered.c(), 2.5),
+                EdgeAction::Rounded => (th(ui).view.rounded.c(), 2.5),
+                EdgeAction::Broken => (th(ui).view.broken.c(), 1.0),
             };
             overlays.push(Overlay {
                 points: view3d::ring(c.corner.z, c.corner.r),
@@ -1160,7 +1176,10 @@ impl IntuiCamApp {
                 width,
             });
         }
-        for (pick, color) in [(self.hovered, HOVERED), (self.selection, SELECTED)] {
+        for (pick, color) in [
+            (self.hovered, th(ui).view.hovered.c()),
+            (self.selection, th(ui).view.picked.c()),
+        ] {
             if let Some(Pick::Edge(c)) = pick {
                 overlays.push(Overlay {
                     points: view3d::ring(c.at.z, c.at.r),
@@ -1200,11 +1219,11 @@ impl IntuiCamApp {
         };
         v.set_tints(key, |c, n| {
             if selection.is_some_and(|p| p.owns(c, n)) {
-                Some(SELECTED)
+                Some(th(ui).view.picked.c())
             } else if hovered.is_some_and(|p| p.owns(c, n)) {
-                Some(HOVERED)
+                Some(th(ui).view.hovered.c())
             } else if threaded.iter().any(|p| p.owns(c, n)) {
-                Some(THREADED)
+                Some(th(ui).view.threaded.c())
             } else {
                 None
             }
@@ -1314,7 +1333,7 @@ impl IntuiCamApp {
             ui.label(
                 RichText::new(threads[i].thread.designation())
                     .monospace()
-                    .color(THREADED),
+                    .color(th(ui).view.threaded.c()),
             );
             if ui.button("Remove thread").clicked() {
                 threads.remove(i);
@@ -1393,7 +1412,7 @@ impl IntuiCamApp {
             ui.label(
                 RichText::new(rounds[i].designation())
                     .monospace()
-                    .color(ROUNDED),
+                    .color(th(ui).view.rounded.c()),
             );
             let mut radius = rounds[i].radius;
             if ui
@@ -1438,7 +1457,7 @@ impl IntuiCamApp {
             ui.label(
                 RichText::new(chamfers[i].designation())
                     .monospace()
-                    .color(CHAMFERED),
+                    .color(th(ui).view.chamfered.c()),
             );
             let mut size = chamfers[i].size;
             if ui
@@ -1477,7 +1496,7 @@ impl IntuiCamApp {
         let plan = match self.shown_plan() {
             Ok(p) => p,
             Err(e) => {
-                ui.colored_label(Color32::RED, e);
+                ui.colored_label(th(ui).ui.error.c(), e);
                 return;
             }
         };
@@ -1595,7 +1614,7 @@ impl IntuiCamApp {
                                 "Fanuc output has not yet been verified against a real Fanuc control.",
                             )
                             .strong()
-                            .color(Color32::from_rgb(185, 65, 0)),
+                            .color(th(ui).ui.warning.c()),
                         );
                     }
                     ui.add_space(6.0);
@@ -1643,7 +1662,7 @@ fn safety_notice_body(ui: &mut Ui) {
              without independent verification.",
         )
         .strong()
-        .color(Color32::from_rgb(185, 65, 0)),
+        .color(th(ui).ui.warning.c()),
     );
     ui.add_space(8.0);
     ui.label(RichText::new("No warranty (AS IS)").strong());
@@ -1677,12 +1696,43 @@ fn safety_notice_body(ui: &mut Ui) {
     );
 }
 
+impl IntuiCamApp {
+    /// Light, dark or like the system; saved to the theme file IntuiGUI reads too.
+    fn theme_menu(&mut self, ui: &mut Ui) {
+        ui.menu_button("Theme", |ui| {
+            ui.vertical(|ui| {
+                let _changed = intuicam_theme::preference_selector(ui);
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    if let Some(p) = _changed {
+                        self.theme.save_preference(p);
+                    }
+                    if let Some(path) = intuicam_theme::file::path() {
+                        ui.separator();
+                        ui.label(RichText::new("Colours and font: edit").small());
+                        ui.label(
+                            RichText::new(path.display().to_string())
+                                .small()
+                                .monospace(),
+                        );
+                    }
+                    if let Some(e) = &self.theme.error {
+                        ui.colored_label(th(ui).ui.error.c(), e.to_string());
+                    }
+                }
+            });
+        });
+    }
+}
+
 impl eframe::App for IntuiCamApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let picked = self.picked.lock().unwrap().take();
         if let Some((name, bytes)) = picked {
             self.load(&name, &bytes);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.theme.poll(ui.ctx());
         egui::Panel::top("top").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading(RichText::new("IntuiCAM").strong());
@@ -1691,10 +1741,11 @@ impl eframe::App for IntuiCamApp {
                     if ui.button("Safety & Legal").clicked() {
                         self.show_safety_dialog = true;
                     }
+                    self.theme_menu(ui);
                     ui.label(
                         RichText::new("EXPERIMENTAL — VERIFY BEFORE MACHINING")
                             .strong()
-                            .color(Color32::from_rgb(185, 65, 0)),
+                            .color(th(ui).ui.warning.c()),
                     );
                 });
             });
@@ -1703,9 +1754,9 @@ impl eframe::App for IntuiCamApp {
             egui::Panel::bottom("message").show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let col = if error {
-                        Color32::RED
+                        th(ui).ui.error.c()
                     } else {
-                        Color32::from_rgb(200, 90, 0)
+                        th(ui).ui.warning.c()
                     };
                     ui.colored_label(col, text);
                     if ui.small_button("Dismiss").clicked() {
