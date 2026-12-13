@@ -265,6 +265,22 @@ fn plan_part(
     material_id: &str,
     threads: &[&str],
 ) -> Plan {
+    plan_part_with(
+        mesh,
+        machine,
+        material_id,
+        threads,
+        &ToolLibrary::default_lathe(),
+    )
+}
+
+fn plan_part_with(
+    mesh: &intuicam_geom::mesh::TriMesh,
+    machine: &MachineProfile,
+    material_id: &str,
+    threads: &[&str],
+    tools: &ToolLibrary,
+) -> Plan {
     let a = analyze(mesh, &machine.chuck, &AnalysisOptions::default()).expect("analysis");
     let thread_reqs: Vec<ThreadRequest> = threads
         .iter()
@@ -279,7 +295,7 @@ fn plan_part(
         stock: &a.stock,
         material: &builtin_material(material_id).unwrap(),
         machine,
-        tools: &ToolLibrary::default_lathe(),
+        tools,
         quality: Quality::default(),
         threads: &thread_reqs,
         fits: &[],
@@ -623,6 +639,120 @@ fn example_lathes_run_clean_in_virtual_linuxcnc() {
         false,
         None,
     );
+}
+
+// Stepped drilling of the M24 sleeve with the Paulimot set's MK2 drills (Ø18 to the
+// shoulder, then Ø16 through), run by live LinuxCNC on the bench lathe.
+// Reference 1, closed form for the 118° drill point (DIN 1897 point angle σ): the tip lies
+// h = (D/2)/tan(σ/2) below the last point at full diameter. Ø18 stops at full diameter
+// z = −18.399 (above the Ø16 shoulder at z = −19 of `threaded_sleeve_section`), tip
+// −18.399 − 9/tan 59° = −23.807; Ø16 goes through the 30 mm part with 1 mm breakthrough,
+// tip −31 − 8/tan 59° = −35.807 (the same numbers as `stepped_drilling_reads_back` in
+// readback.rs, there against `rs274`).
+// Reference 2, LinuxCNC's executed trajectory: with each tool's Z offset 0 in the tool
+// table, the deepest Z a drill reaches in the servo-rate trace is G54 Z plus its tip.
+#[test]
+fn stepped_drilled_sleeve_runs_in_virtual_linuxcnc() {
+    let Some((lcnc, sim)) = live_env() else {
+        eprintln!("skipped live virtual sim test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
+        return;
+    };
+    let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let machine_id = "bench-linuxcnc";
+    let ini_path = sim_ini_path(&sim, machine_id);
+    let mut machine = MachineProfile::bench_linuxcnc();
+    machine.travel = parse_ini_file(&ini_path)
+        .to_machine_profile(machine_id, None)
+        .unwrap()
+        .travel;
+    let p = plan_part_with(
+        &threaded_sleeve_mesh(),
+        &machine,
+        "c45",
+        &["M24x1.5-6H"],
+        &ToolLibrary::paulimot_12mm_with_drills(),
+    );
+    assert!(
+        p.warnings.iter().all(|f| !f.is_critical()),
+        "{:?}",
+        p.warnings
+    );
+    let prog = post(&p, &machine, PostDialect::LinuxCnc, &PostOptions::default());
+    let nc = read(&prog.text, Dialect::LinuxCnc).unwrap();
+    let lim = check_limits(&nc, &machine, None);
+    assert!(lim.findings.is_empty(), "{:?}", lim.findings);
+    let (fx, fz) = (lim.feasible_x_zero.unwrap(), lim.feasible_z_zero.unwrap());
+    let g54 = Zr::new(0.5 * (fz.min + fz.max), 0.5 * (fx.min + fx.max));
+
+    // the drills: the tools of the drilling operations, larger first
+    let mut drills: Vec<(u32, f64)> = Vec::new();
+    for op in &p.operations {
+        if op.kind == OperationKind::Drilling && !drills.iter().any(|d| d.0 == op.tool_number) {
+            let tip = op
+                .path
+                .moves
+                .iter()
+                .map(|m| m.to.z)
+                .fold(f64::INFINITY, f64::min);
+            drills.push((op.tool_number, tip));
+        }
+    }
+    assert_eq!(drills.len(), 2, "{drills:?}");
+    for ((_, tip), want) in drills.iter().zip([-23.807, -35.807]) {
+        assert!((tip - want).abs() < 1e-3, "drill tip {tip} vs {want}");
+    }
+
+    let trace_path =
+        std::env::temp_dir().join(format!("intuicam-sleeve-{}.csv", std::process::id()));
+    let trace_arg = trace_path.to_string_lossy().to_string();
+    let res = run_virtual_sim_with_args(
+        &lcnc,
+        &ini_path,
+        &prog.text,
+        Some(&prog.linuxcnc_tool_table()),
+        g54,
+        50.0,
+        &["--trace", &trace_arg],
+    );
+    assert!(
+        res.ok && !res.soft_limit_error && !res.timed_out && res.errors.is_empty(),
+        "{res:?}"
+    );
+    let csv = std::fs::read_to_string(&trace_path).expect("trace CSV");
+    let _ = std::fs::remove_file(&trace_path);
+    if let Ok(keep) = std::env::var("INTUICAM_KEEP_SLEEVE_TRACE") {
+        std::fs::write(&keep, &csv).unwrap();
+        std::fs::write(format!("{keep}.ngc"), &prog.text).unwrap();
+        std::fs::write(format!("{keep}.g54"), format!("{} {}\n", g54.z, g54.r)).unwrap();
+    }
+    let mut lines = csv.lines();
+    let header: Vec<&str> = lines.next().unwrap().split(',').collect();
+    let col = |name: &str| header.iter().position(|h| *h == name).unwrap();
+    let (cx, cz, ct) = (col("x_mm"), col("z_mm"), col("tool"));
+    let rows: Vec<Vec<f64>> = lines
+        .map(|l| l.split(',').map(|v| v.parse::<f64>().unwrap()).collect())
+        .collect();
+    for (tool, tip) in &drills {
+        assert!(res.tools_seen.contains(tool), "T{tool} not loaded: {res:?}");
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let mine: Vec<&Vec<f64>> = rows.iter().filter(|r| r[ct] as u32 == *tool).collect();
+        let deepest = mine
+            .iter()
+            .map(|r| r[cz])
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            (deepest - (g54.z + tip)).abs() < 1e-3,
+            "T{tool}: deepest Z {deepest} vs G54 {} + tip {tip}",
+            g54.z
+        );
+        // the drill stays on the axis while it is below the face (X is a diameter)
+        let off_axis = mine
+            .iter()
+            .filter(|r| r[cz] < g54.z - 1e-3)
+            .map(|r| (r[cx] - g54.r).abs())
+            .fold(0.0, f64::max);
+        assert!(off_axis < 1e-3, "T{tool}: {off_axis} mm off the axis");
+    }
 }
 
 // Reference: live LinuxCNC soft-limit enforcement (`MIN_LIMIT`/`MAX_LIMIT` in
