@@ -28,3 +28,4 @@ serde_json.workspace = true
 intuicam-perf.workspace = true
 
 [dev-dependencies]
+intuicam-job.workspace = true
