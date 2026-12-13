@@ -674,6 +674,10 @@ pub fn apply(ctx: &egui::Context, themes: &Themes, density: Density) {
             style.spacing.interact_size.y = TOUCH_MIN;
             style.spacing.button_padding = egui::vec2(space::M, space::S);
             style.spacing.item_spacing = egui::vec2(space::S, space::S);
+            // fields and buttons sit on cards (`surface`): give them an edge and the
+            // page colour, so they stand out from the card
+            style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, theme.ui.line.c());
+            style.visuals.extreme_bg_color = theme.ui.page.c();
             style
                 .text_styles
                 .insert(egui::TextStyle::Body, text::body());
