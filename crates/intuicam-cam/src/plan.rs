@@ -856,7 +856,12 @@ fn plan_setup_with_relief(
         .as_ref()
         .unwrap_or(&req.machine.chuck);
     let grip_radius = setup_opts.grip_radius.unwrap_or(wp.stock_radius);
-    wp.place_chuck_at(effective_chuck, grip_radius);
+    if setup_opts.custom_chuck.is_some() {
+        // setup 2: the end behind the grip may lie in the chuck's through bore (#315)
+        wp.place_chuck_with_open_bore(effective_chuck, grip_radius);
+    } else {
+        wp.place_chuck_at(effective_chuck, grip_radius);
+    }
     let d_stock = 2.0 * wp.stock_radius;
     let rapid = req.machine.rapid_rate;
     let mut operations: Vec<Operation> = Vec::new();
