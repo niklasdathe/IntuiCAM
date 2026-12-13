@@ -990,41 +990,39 @@ impl IntuiCamApp {
         self.export_checkbox = false;
     }
 
+    /// Writes what the machine needs: the program of each setup and the job file
+    /// (`.intuijob`) that names them, which the machine screen checks before a start
+    /// (issue #353). The files are named after the name the user picks for the first
+    /// program and written beside it, so the job file names them as written.
     fn perform_export(&mut self) {
         let name = self.job.part_name().to_string();
-        let programs = match self.export_programs() {
-            Ok(p) => p,
+        let ext = match self.job.settings.dialect() {
+            Dialect::Fanuc => "nc",
+            Dialect::LinuxCnc => "ngc",
+        };
+        let Some(target) = pick_export_target(&format!("{name}.{ext}")) else {
+            return;
+        };
+        let files = match self.job.machine_files(&target.stem) {
+            Ok(f) => f,
             Err(e) => {
                 // a program the simulation found unsafe is not written
                 self.message = Some((format!("Not exported: {e}"), true));
                 return;
             }
         };
-        let files: Vec<(String, String)> = programs
-            .into_iter()
-            .map(|(suffix, program)| {
-                let ext = match program.dialect {
-                    Dialect::Fanuc => "nc",
-                    Dialect::LinuxCnc => "ngc",
+        match target.write(&files) {
+            Ok(()) => {
+                let names: Vec<&str> = files.iter().map(|(f, _)| f.as_str()).collect();
+                let what = if files.len() > 2 {
+                    "one program per setup and the job for the machine screen"
+                } else {
+                    "the program and the job for the machine screen"
                 };
-                (format!("{name}{suffix}.{ext}"), program.text)
-            })
-            .collect();
-        if files.len() > 1 {
-            self.message = Some((
-                format!(
-                    "Exported {} programs, one per setup: {}",
-                    files.len(),
-                    files
-                        .iter()
-                        .map(|(f, _)| f.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-                false,
-            ));
+                self.message = Some((format!("Exported {what}: {}", names.join(", ")), false));
+            }
+            Err(e) => self.message = Some((format!("Not exported: {e}"), true)),
         }
-        save_texts(&files);
     }
 
     fn save_project(&mut self) {
@@ -1623,6 +1621,11 @@ impl IntuiCamApp {
                         );
                     }
                     ui.add_space(6.0);
+                    ui.label(
+                        "Writes the program of each setup and a job file (.intuijob) beside \
+                         them. The machine screen checks the programs against it before a start.",
+                    );
+                    ui.add_space(6.0);
                     ui.label("Before running this program on a physical machine:");
                     ui.label("• Verify tool geometry, nose radii, orientations, and tool offsets.");
                     ui.label("• Verify chuck, jaw, tailstock, turret-index clearances, and spindle speed limits.");
@@ -1783,41 +1786,43 @@ impl eframe::App for IntuiCamApp {
     }
 }
 
-/// Saves text through a save dialog (desktop) or as a download (web).
-/// Saves the first file where the user picks and each other one beside it under its
-/// own name (in the browser, each is downloaded).
-fn save_texts(files: &[(String, String)]) {
-    let Some(((first, text), rest)) = files.split_first() else {
-        return;
-    };
+/// Where an export goes: the folder and the file stem the user picked (desktop), or
+/// downloads named after the part (web).
+struct ExportTarget {
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(path) = rfd::FileDialog::new().set_file_name(first).save_file() {
-        if let Err(e) = std::fs::write(&path, text) {
-            log::error!("{}: {e}", path.display());
-        }
-        // beside it, named after the file the user chose: `part.ngc` -> `part_op2.ngc`
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("program");
-        let chosen_stem = std::path::Path::new(first)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("");
-        for (file, text) in rest {
-            let name = file.replacen(chosen_stem, stem, 1);
-            let other = path.with_file_name(name);
-            if let Err(e) = std::fs::write(&other, text) {
-                log::error!("{}: {e}", other.display());
-            }
-        }
+    dir: std::path::PathBuf,
+    stem: String,
+}
+
+/// Asks where the first program goes; `None` when the user cancels.
+fn pick_export_target(first: &str) -> Option<ExportTarget> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let path = rfd::FileDialog::new().set_file_name(first).save_file()?;
+        let stem = path.file_stem()?.to_str()?.to_string();
+        let dir = path.parent()?.to_path_buf();
+        Some(ExportTarget { dir, stem })
     }
     #[cfg(target_arch = "wasm32")]
     {
-        crate::web::download(first, text);
-        for (file, text) in rest {
+        let stem = first.rsplit_once('.').map_or(first, |(s, _)| s).to_string();
+        Some(ExportTarget { stem })
+    }
+}
+
+impl ExportTarget {
+    /// Writes each file into the folder (desktop) or downloads it (web).
+    fn write(&self, files: &[(String, String)]) -> Result<(), String> {
+        for (file, text) in files {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let path = self.dir.join(file);
+                std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+            #[cfg(target_arch = "wasm32")]
             crate::web::download(file, text);
         }
+        Ok(())
     }
 }
 

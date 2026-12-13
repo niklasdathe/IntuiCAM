@@ -174,4 +174,50 @@ impl Job {
         }
         m
     }
+
+    /// Everything the machine needs, named after `stem`: the program of each setup the
+    /// part is made in (`<stem>.ngc`, and `<stem>_op2.ngc` for a second setup; `.nc`
+    /// for Fanuc) and the job manifest `<stem>.intuijob` naming them (issue #353). The
+    /// files are meant to be written into one folder, as the manifest names its
+    /// programs by file name.
+    ///
+    /// These are the files the CLI writes with `plan --output <stem>.ngc --job
+    /// <stem>.intuijob`, with `--multi-setup auto` when [`Job::has_second_setup`] and
+    /// `off` otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Job::program`] or [`Job::setup_program`]: a program that is not
+    /// released is not handed on.
+    pub fn machine_files(&mut self, stem: &str) -> Result<Vec<(String, String)>, JobError> {
+        let ext = match self.settings.dialect() {
+            Dialect::Fanuc => "nc",
+            Dialect::LinuxCnc => "ngc",
+        };
+        let first = format!("{stem}.{ext}");
+        let (programs, manifest) = if self.has_second_setup() {
+            let mut posted = Vec::new();
+            for (n, file) in [(1u8, first), (2, format!("{stem}_op2.{ext}"))] {
+                let program = self.setup_program(n)?.clone();
+                let readback = self.setup_readback(n)?.clone();
+                posted.push((file, program, readback));
+            }
+            let multi = self.setups()?.clone();
+            let m = self.multi_setup_manifest(&multi, &posted);
+            (
+                posted
+                    .into_iter()
+                    .map(|(f, p, _)| (f, p.text))
+                    .collect::<Vec<_>>(),
+                m,
+            )
+        } else {
+            let text = self.program()?.text.clone();
+            let m = self.manifest(&first)?;
+            (vec![(first, text)], m)
+        };
+        let mut files = programs;
+        files.push((format!("{stem}.intuijob"), manifest.to_json()));
+        Ok(files)
+    }
 }
