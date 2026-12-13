@@ -588,6 +588,18 @@ fn build(
             format!("Depth from the tip to where the head's {word} side reaches {name}_max (more than head_s)."),
         );
     }
+    // a parameter's value as the script will hold it (measured, else the default)
+    let value = |name: &str| {
+        let default = match name {
+            "l2" => body.l2 + re,
+            "left_full_at" => left.full_at,
+            "right_full_at" => right.full_at,
+            "left_front" => left.front,
+            "right_front" => right.front,
+            _ => f64::NAN,
+        };
+        ov.get(name).copied().unwrap_or_else(|| round(default))
+    };
     let mut cmds = Vec::new();
     // head: front edge left → right, down the right side, across at l2, up the left
     let mut pts: Vec<[String; 2]> = Vec::new();
@@ -600,11 +612,20 @@ fn build(
             }
         }
         v.push([format!("{name}_max"), format!("{name}_full_at")]);
-        v.push([format!("{name}_max"), "l2".to_string()]);
+        // a side that reaches its max only at the shoulder (straight sides, no step) has
+        // no stretch at full width; a second point there would be a zero-length line,
+        // which SolidCraft refuses
+        if value(&format!("{name}_full_at")) < value("l2") - 1e-9 {
+            v.push([format!("{name}_max"), "l2".to_string()]);
+        }
         v
     };
     pts.extend(side_pts("right", &right));
     let mut l = side_pts("left", &left);
+    // chamfers that meet in a point at the front (no flat front face): one point there
+    if (value("left_front") - value("right_front")).abs() < 1e-9 && left.straight_to.is_none() {
+        l.remove(0);
+    }
     l.reverse();
     pts.extend(l);
     cmds.push(json!({"command":"sketch.create","params":{"plane":"XY","name":"Head outline","offset":"h - h1"}}));
@@ -1375,6 +1396,57 @@ mod tests {
 
     // Reference: ISO 5610-1 symbols and the library's photo-measured bodies (the
     // defaults until the owner's caliper values replace them); regression otherwise.
+    // No outside reference for the geometry (regression test): SolidCraft 0.62 refuses a
+    // `sketch.line` with two equal consecutive points ("zero-length line"), observed on
+    // the SSSCR1215H09 measured 2026-12-13 (chamfers meeting in a point at the front,
+    // straight sides with no step). The head outline must name each corner once.
+    #[test]
+    fn a_pointed_head_with_straight_sides_has_no_repeated_corner() {
+        let lib = ToolLibrary::paulimot_12mm();
+        let t = lib.get("ssscr-1215").unwrap();
+        let measured: BTreeMap<String, f64> = [
+            ("l2", 9.95),
+            ("left_front", 0.0),
+            ("right_front", 0.0),
+            ("left_full_at", 5.95),
+            ("right_full_at", 9.95),
+            ("head_s", 0.8),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        let m = tool_model_measured(t, &measured).unwrap();
+        let script: serde_json::Value = serde_json::from_str(&m.script()).unwrap();
+        let line = script["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["command"] == "sketch.line")
+            .unwrap();
+        let pts = line["params"]["points"].as_array().unwrap();
+        let value = |e: &serde_json::Value| -> f64 {
+            let e = e
+                .as_str()
+                .unwrap()
+                .trim_start_matches("-(")
+                .trim_end_matches(')');
+            m.param(e)
+                .map(|p| p.value)
+                .or_else(|| e.parse().ok())
+                .unwrap_or(f64::NAN)
+        };
+        let xy: Vec<(f64, f64)> = pts.iter().map(|p| (value(&p[0]), value(&p[1]))).collect();
+        for k in 0..xy.len() {
+            let (a, b) = (xy[k], xy[(k + 1) % xy.len()]);
+            assert!(
+                (a.0 - b.0).abs() + (a.1 - b.1).abs() > 1e-9,
+                "corner {k} repeated: {xy:?}"
+            );
+        }
+        // the point, the two chamfer ends and the two shoulder corners
+        assert_eq!(xy.len(), 4, "{xy:?}");
+    }
+
     #[test]
     fn defaults_are_the_library_bodies_in_the_corner_frame() {
         let lib = ToolLibrary::paulimot_12mm();
