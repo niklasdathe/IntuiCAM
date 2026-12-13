@@ -84,8 +84,10 @@ impl ToolLibrary {
         // replaced by `apply_paulimot_measurements` from the measurement files in
         // assets/tools/solidcraft/measurements/; the rest follow as they are measured.
         const PHOTO: &str = "measured on the seller's photo of set 2133 (±0.5 mm)";
+        // the owner measured the 12 mm shanks of the set at 11.9 mm (2026-12-13) and asked
+        // for 11.9 on every shank near 12 mm
         let body = |b: f64, f: f64, l2: f64, plan: &[[f64; 3]]| HolderBody {
-            h: 12.0,
+            h: 11.9,
             b,
             f,
             l1: 100.0,
@@ -119,7 +121,7 @@ impl ToolLibrary {
                     // the head's left side shows dark below the insert (a side face
                     // seen at a slant), kept: an envelope
                     body(
-                        12.0,
+                        11.9,
                         17.1,
                         16.7,
                         &[
@@ -148,7 +150,7 @@ impl ToolLibrary {
                     "DCMT070204",
                     "SDJCR1212-07",
                     body(
-                        12.0,
+                        11.9,
                         16.8,
                         18.9,
                         &[
@@ -174,7 +176,7 @@ impl ToolLibrary {
                     "DCMT070204",
                     "SDNCN1212-07",
                     body(
-                        12.0,
+                        11.9,
                         6.0,
                         13.4,
                         &[
@@ -216,7 +218,7 @@ impl ToolLibrary {
                     "CCMT060204",
                     "SCLCL1212-06",
                     body(
-                        12.0,
+                        11.9,
                         16.9,
                         16.2,
                         &[
@@ -288,7 +290,7 @@ impl ToolLibrary {
                         // clearance is finer than the photo shows); the head widens at a
                         // slant from 9.5 mm and steps to the shank at 33 mm
                         body: Some(body(
-                            12.0,
+                            11.9,
                             12.15,
                             33.1,
                             &[
@@ -318,7 +320,7 @@ impl ToolLibrary {
                         // the clamp from 4 mm behind the tip, its top slanting back to
                         // the right; a block stands out on the left at 17–21 mm
                         body: Some(body(
-                            12.0,
+                            11.9,
                             13.9,
                             22.3,
                             &[
@@ -531,27 +533,45 @@ impl ToolLibrary {
     /// also takes its measured insert width and the reach of its 2.5 mm neck, to where
     /// its inside radius starts.
     fn apply_paulimot_measurements(&mut self) {
-        const MEASURED: [(&str, &str); 3] = [
+        const MEASURED: [(&str, &str, &str); 6] = [
             (
                 "sclcr-1212",
+                "2026-12-12",
                 include_str!("../../../assets/tools/solidcraft/measurements/sclcr-1212.json"),
             ),
             (
                 "sclcl-1212",
+                "2026-12-12",
                 include_str!("../../../assets/tools/solidcraft/measurements/sclcl-1212.json"),
             ),
             (
                 "qa-1212",
+                "2026-12-12",
                 include_str!("../../../assets/tools/solidcraft/measurements/qa-1212.json"),
             ),
+            (
+                "ssscr-1215",
+                "2026-12-13",
+                include_str!("../../../assets/tools/solidcraft/measurements/ssscr-1215.json"),
+            ),
+            (
+                "sdjcr-1212",
+                "2026-12-13",
+                include_str!("../../../assets/tools/solidcraft/measurements/sdjcr-1212.json"),
+            ),
+            (
+                "sdncn-1212",
+                "2026-12-13",
+                include_str!("../../../assets/tools/solidcraft/measurements/sdncn-1212.json"),
+            ),
         ];
-        for (id, text) in MEASURED {
+        for (id, date, text) in MEASURED {
             let ov = crate::solidcraft::parse_measurements(text).expect("measurement file");
             let Some(tool) = self.tools.iter_mut().find(|t| t.id == id) else {
                 continue;
             };
             let source = format!(
-                "caliper-measured by the owner on the real tool, 2026-12-12 \
+                "caliper-measured by the owner on the real tool, {date} \
                  (assets/tools/solidcraft/measurements/{id}.json, ±0.05 mm)"
             );
             let body = crate::solidcraft::measured_body(tool, &ov, &source)
