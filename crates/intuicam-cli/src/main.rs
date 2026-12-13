@@ -919,7 +919,7 @@ fn print_clamping(setup: &SetupPlan) {
     println!(
         "clamping  {} — {} (SF_torque {:.2}, n_max_EN1550 {}, grip_len {})",
         setup.work_offset,
-        if c.clamping_ok { "OK" } else { "UNSAFE" },
+        setup.clamping_verdict().label(),
         c.torque_safety_factor,
         en1550,
         if c.grip_length_ok { "OK" } else { "SHORT" },

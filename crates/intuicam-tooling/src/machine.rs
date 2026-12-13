@@ -572,12 +572,16 @@ impl MachineProfile {
             // Soft limits of the virtual machine (linuxcnc-lathe-sim configs/modulathe_v2,
             // machine zero = tool tip on the axis at the stock face, jaw face at Z -40):
             // inside the mechanical travel measured on the assembly model with the machine
-            // twin (linuxcnc-lathe-sim#11). The X ball nut's flange (on the nut mount's +X
-            // face) meets the X screw support BF10 at X +70 (the mount alone at +78), the Z nut its fixed bearing block at Z -125 and the rear stop at
-            // Z +307, so X -5 .. 67, Z -120 .. 280 (with the tool tip in the toolpost's
-            // chuck-side face, issue #234; 30 mm less than with the tip on its centre).
-            // The 136 mm cross-slide stroke of the README (the stroke kept in `x`) reaches behind the axis to about X -58, which no
-            // rear tool uses here, so the soft limits hold 72 mm of it.
+            // twin (linuxcnc-lathe-sim#11). The X screw with BF10, HM10-57 and the X motor
+            // rides on the cross slide, the X nut in its mount on the carriage (issue #260);
+            // the slide's hard stops are HM10-57 at the end of its MiddlePlate pocket (X +77)
+            // and the short top-plate guard on the X rail blocks (X -45), with the toolpost
+            // bolted 40 mm out from the upstream position on the TopPlate's grid (#260). The
+            // Z nut meets its fixed bearing block at Z -125 and the rear stop at Z +307, so
+            // X -5 .. 67, Z -120 .. 280 (with the tool tip in the toolpost's chuck-side face,
+            // issue #234; 30 mm less than with the tip on its centre). The README's 136 mm
+            // cross-slide stroke (kept in `x`) is 122 mm in the upstream model; the soft
+            // limits hold 72 mm of it, none behind the axis, which no rear tool uses here.
             travel: Some(Travel {
                 x: 136.0,
                 z: 400.0,

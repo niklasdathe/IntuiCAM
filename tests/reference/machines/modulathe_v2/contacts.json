@@ -15,21 +15,13 @@
   {"a": "carriage_z/HGW15CC001", "b": "cross_slide_x/RailHGR15_300", "why": "X block on its rail"},
   {"a": "carriage_z/HGW15CC002", "b": "cross_slide_x/RailHGR15_301", "why": "X block on its rail"},
   {"a": "carriage_z/HGW15CC003", "b": "cross_slide_x/RailHGR15_301", "why": "X block on its rail"},
-  {"a": "carriage_z/HGW15CC001", "b": "cross_slide_x/TopPlateGuardShort2", "why": "guard face flush with the block face in the upstream model (zero gap)"},
-  {"a": "carriage_z/HGW15CC002", "b": "cross_slide_x/TopPlateGuardShort2", "why": "guard face flush with the block face in the upstream model (zero gap)"},
-  {"a": "carriage_z/BF10", "b": "cross_slide_x/TopPlate", "why": "X screw end support flush with the top plate's underside in the upstream model (zero gap)"},
-  {"a": "carriage_z/MiddlePlateGuard1", "b": "cross_slide_x/BallNutMount2M5", "why": "X nut mount flush with the guard in the upstream model (zero gap)"},
-  {"a": "carriage_z/SFU1204_X", "b": "cross_slide_x/BallNut1204", "why": "X ballscrew nut on its screw"},
+  {"a": "carriage_z/BallNut1204", "b": "cross_slide_x/SFU1204_X", "why": "X ballscrew nut (fixed in its mount on the carriage) on its screw (on the cross slide, issue #260)"},
   {"a": "static/SpindleBeltGT3_9", "b": "spindle/SpindleGear60GT3", "why": "spindle drive belt on the spindle pulley"}
  ],
  "flush_note": "Pairs that are flush in the upstream model (zero gap) but whose single-precision STLs stand a fraction of a micrometre apart, so zero distance never shows. The C1 gate checks they stay below 1 µm; the C3 run check leaves them out like the contacts.",
  "flush": [
-  {"a": "carriage_z/HM10_57", "b": "cross_slide_x/TopPlate", "why": "X motor mount flush with the top plate's underside in the upstream model (0.20 µm in the f32 STLs)"},
-  {"a": "carriage_z/HM10_57", "b": "cross_slide_x/TopPlateGuardShort2", "why": "X motor mount flush with the short guard in the upstream model (0.27 µm in the f32 STLs)"}
  ],
- "known_faults_note": "Pairs that overlap inside the soft limits because of a geometry fault with an open issue. They are reported on every run, not hidden: the C1 gate prints them and fails once one no longer touches (the issue is then fixed and the entry goes); the C3 run check leaves them out like the contacts, so that every program does not report the same fault. Before 2026-12-12 the mount pair stood in 'contacts' as flush, which hid an overlap of up to 7 421 mm3.",
+ "known_faults_note": "Pairs that overlap inside the soft limits because of a geometry fault with an open issue. They are reported on every run, not hidden: the C1 gate prints them and fails once one no longer touches (the issue is then fixed and the entry goes); the C3 run check leaves them out like the contacts, so that every program does not report the same fault. Before 2026-12-12 the X nut mount stood in 'contacts' as flush with the MiddlePlate, which hid an overlap of up to 7 421 mm3 (issue #260: the X screw, BF10, HM10-57 and the X motor had been put on the carriage and the nut on the cross slide, the other way round from the bolt holes).",
  "known_faults": [
-  {"a": "carriage_z/MiddlePlate", "b": "cross_slide_x/BallNutMount2M5", "issue": 260, "why": "X nut mount runs through the MiddlePlate land (x 27..63 at the model pose) for X about -24..60"},
-  {"a": "carriage_z/MiddlePlate", "b": "cross_slide_x/BallNut1204", "issue": 260, "why": "X ball nut flange meets the same MiddlePlate land"}
  ]
 }
