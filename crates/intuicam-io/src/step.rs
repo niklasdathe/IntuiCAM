@@ -589,7 +589,62 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
             Err(e) => failures.push(format!("#{} {}: not meshed: {e}", s.item, s.name)),
         }
     }
+    // parts given as triangles (AP242 tessellated geometry): a mesh without exact faces
+    for (t, skipped) in crate::tessellated::tessellated_solids(&ex) {
+        if t.triangles.is_empty() {
+            failures.push(format!(
+                "#{} {}: tessellated solid without triangles",
+                t.item, t.name
+            ));
+            continue;
+        }
+        let mut m = TriMesh::new();
+        m.positions = t
+            .points
+            .iter()
+            .map(|p| DVec3::new(p[0], p[1], p[2]))
+            .collect();
+        m.triangles = t.triangles;
+        let mut notes = vec![format!(
+            "#{}: tessellated geometry (no exact faces; sections from the triangles)",
+            t.item
+        )];
+        if skipped > 0 {
+            notes.push(format!(
+                "#{}: {skipped} items that are not triangulated faces left out",
+                t.item
+            ));
+        }
+        let body = Body {
+            name: t.name,
+            item: t.item,
+            mesh: m,
+            analytic_faces: Vec::new(),
+            solid: true,
+            left_out_faces: Vec::new(),
+            notes,
+        };
+        match placements.get(&t.item) {
+            Some(list) => {
+                for tr in list {
+                    bodies.push(placed(&body, tr));
+                    links.push(Vec::new());
+                }
+            }
+            None => {
+                bodies.push(body);
+                links.push(Vec::new());
+            }
+        }
+    }
     if bodies.is_empty() {
+        if failures.is_empty() {
+            failures.push(
+                "no solid in the file (MANIFOLD_SOLID_BREP, BREP_WITH_VOIDS, FACETED_BREP or \
+                 TESSELLATED_SOLID)"
+                    .into(),
+            );
+        }
         return Err(ImportError::NoBody(failures.join("; ")));
     }
     // face indices as `exact_faces` numbers them: each body's after the faces of the
