@@ -510,7 +510,8 @@ impl IntuiCamApp {
         let mut remove = None;
         for (i, f) in fits.iter().enumerate() {
             let used = cylinders.iter().any(|&(s, d)| {
-                s == f.side() && (d - f.diameter()).abs() <= intuicam_cam::fit::MATCH
+                f.side().is_none_or(|fs| fs == s)
+                    && (d - f.diameter()).abs() <= intuicam_cam::fit::MATCH
             });
             if !used {
                 ui.horizontal(|ui| {
@@ -532,7 +533,8 @@ impl IntuiCamApp {
         egui::Grid::new("fits").num_columns(2).show(ui, |ui| {
             for (side, d) in cylinders {
                 let at = fits.iter().position(|f| {
-                    f.side() == side && (d - f.diameter()).abs() <= intuicam_cam::fit::MATCH
+                    f.side().is_none_or(|s| s == side)
+                        && (d - f.diameter()).abs() <= intuicam_cam::fit::MATCH
                 });
                 ui.label(match side {
                     Side::Outer => format!("Ø{d:.3}"),
@@ -549,9 +551,12 @@ impl IntuiCamApp {
                 };
                 let selected = at.map_or_else(
                     || "none".to_string(),
-                    |i| {
-                        zone(&fits[i].class.to_string())
-                            .map_or_else(|| fits[i].class.to_string(), |z| z.1)
+                    |i| match &fits[i].class {
+                        Some(c) => zone(&c.to_string()).map_or_else(|| c.to_string(), |z| z.1),
+                        // explicit limits from the drawing (PMI)
+                        None => fits[i]
+                            .limits()
+                            .map_or_else(String::new, |(lo, hi)| format!("lim  {lo:+.3}/{hi:+.3}")),
                     },
                 );
                 let mut choice: Option<Option<ToleranceClass>> = None;
@@ -575,7 +580,7 @@ impl IntuiCamApp {
                         let Some((class, label)) = zone(c) else {
                             continue;
                         };
-                        let on = at.is_some_and(|i| fits[i].class == class);
+                        let on = at.is_some_and(|i| fits[i].class.as_ref() == Some(&class));
                         if ui
                             .selectable_label(on, RichText::new(label).monospace())
                             .clicked()

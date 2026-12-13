@@ -1,14 +1,18 @@
-//! Toleranced diameters: ISO 286 classes on the part's cylinders.
+//! Toleranced diameters: ISO 286 classes and explicit limits on the part's cylinders.
 //!
 //! A drawing callout such as `Ø20 h6` or `Ø12 H7` gives a cylinder a tolerance zone
-//! (ISO 286-1). The model carries the nominal diameter; the plan turns or bores the
-//! cylinder to the middle of the zone, the usual aim on the machine since it leaves the
-//! most room for tool wear and measuring error either way.
+//! (ISO 286-1); one such as `Ø20 ±0.02` or `Ø20 +0.05/−0.10` gives it the zone directly
+//! (limit deviations, ISO 14405-1:2016 §4 ± tolerancing). The model carries the nominal
+//! diameter; the plan turns or bores the cylinder to the middle of the zone, the usual
+//! aim on the machine since it leaves the most room for tool wear and measuring error
+//! either way. An explicit zone is judged like a class through its equivalent IT grade
+//! ([`FitRequest::it_grade`]).
 
 use intuicam_analysis::features::Side;
 use intuicam_analysis::{Feature, FeatureKind};
 use intuicam_geom::exact::{ExactFace, ExactSurface, SectionShape, ToleranceCallout};
 use intuicam_tooling::fits::ToleranceClass;
+use intuicam_tooling::tolerance::it_tolerance;
 use serde::{Deserialize, Serialize};
 
 /// How close (mm) a modelled cylinder must be to the callout's nominal diameter.
@@ -19,14 +23,21 @@ pub const MATCH: f64 = 0.005;
 /// **unverified**, no table with a cited edition and page is at hand).
 pub const FINISH_TURNING_IT: u8 = 6;
 
-/// A tolerance class on the cylinders of one nominal diameter, e.g. `Ø20 h6`. The
-/// class's case gives the side: shafts (`h6`) are outer cylinders, holes (`H7`) bores.
+/// A tolerance zone on the cylinders of one nominal diameter: an ISO 286 class, e.g.
+/// `Ø20 h6`, or explicit limit deviations, e.g. `Ø20 ±0.02`. A class's case gives the
+/// side: shafts (`h6`) are outer cylinders, holes (`H7`) bores. Explicit limits do not
+/// say; they apply to the cylinders of that diameter on either side (the linked faces,
+/// when the file names them, pick the one meant).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FitRequest {
     /// Nominal diameter (mm), in µm so that requests can be compared and hashed.
     pub diameter_um: u64,
-    /// ISO 286 tolerance class.
-    pub class: ToleranceClass,
+    /// ISO 286 tolerance class; `None` for a zone given by explicit limits only.
+    #[serde(default)]
+    pub class: Option<ToleranceClass>,
+    /// Explicit lower and upper limit deviations (nm) when there is no class.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits_nm: Option<[i64; 2]>,
     /// B-rep faces (`face_index`) of the exact faces the file's PMI attaches the class to;
     /// empty: every cylinder of that diameter and side.
     #[serde(default)]
@@ -45,11 +56,28 @@ impl FitRequest {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let r = Self {
             diameter_um: (diameter * 1000.0).round().max(0.0) as u64,
-            class,
+            class: Some(class),
+            limits_nm: None,
             faces: Vec::new(),
             on_um: Vec::new(),
         };
         r.limits().map(|_| r)
+    }
+
+    /// The zone `lower` … `upper` (limit deviations, mm) on the `diameter` mm cylinders,
+    /// if it is a zone: finite, lower below upper, and the size above 0.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn explicit(diameter: f64, lower: f64, upper: f64) -> Option<Self> {
+        let ok = diameter > 0.0 && lower.is_finite() && upper.is_finite() && lower < upper;
+        let nm = |v: f64| (v * 1e6).round() as i64;
+        ok.then(|| Self {
+            diameter_um: (diameter * 1000.0).round() as u64,
+            class: None,
+            limits_nm: Some([nm(lower), nm(upper)]),
+            faces: Vec::new(),
+            on_um: Vec::new(),
+        })
     }
 
     /// Reads a callout such as `20h6`, `Ø20 h6` or `12 H7`.
@@ -99,6 +127,25 @@ impl FitRequest {
         (fits, left_out)
     }
 
+    /// The zone of a model's callout: its class if it has one, else its explicit limits.
+    ///
+    /// # Errors
+    ///
+    /// As [`FitRequest::from_callout`]; for explicit limits, also when they are no zone.
+    pub fn from_tolerance_callout(c: &ToleranceCallout) -> Result<Self, String> {
+        if c.has_class() {
+            return Self::from_callout(&c.size, c.nominal, &c.letter, c.grade);
+        }
+        let Some((lo, hi)) = c.limits else {
+            return Err(format!("Ø{}: no tolerance", trim(c.nominal)));
+        };
+        let name = format!("Ø{} {}", trim(c.nominal), deviations(lo, hi));
+        if !c.size.eq_ignore_ascii_case("diameter") {
+            return Err(format!("{name}: a {}, not a diameter", c.size));
+        }
+        Self::explicit(c.nominal, lo, hi).ok_or_else(|| format!("{name}: not a tolerance zone"))
+    }
+
     /// Fits for a model's callouts as [`FitRequest::from_callouts`], but a callout the file
     /// attaches to faces (`ToleranceCallout::face_indices`, CAx-IF PMI linkage) is tied to
     /// those faces of `faces` that are cylinders. A callout whose link is missing, not
@@ -112,7 +159,7 @@ impl FitRequest {
         let mut fits: Vec<Self> = Vec::new();
         let (mut left_out, mut notes) = (Vec::new(), Vec::new());
         for c in callouts {
-            let fit = match Self::from_callout(&c.size, c.nominal, &c.letter, c.grade) {
+            let fit = match Self::from_tolerance_callout(c) {
                 Ok(f) => f,
                 Err(e) => {
                     left_out.push(e);
@@ -143,7 +190,10 @@ impl FitRequest {
                 continue;
             }
             let same = |f: &&mut Self| {
-                f.diameter_um == fit.diameter_um && f.class == fit.class && !f.faces.is_empty()
+                f.diameter_um == fit.diameter_um
+                    && f.class == fit.class
+                    && f.limits_nm == fit.limits_nm
+                    && !f.faces.is_empty()
             };
             if let Some(f) = fits.iter_mut().find(same) {
                 for i in linked {
@@ -191,7 +241,7 @@ impl FitRequest {
     #[allow(clippy::cast_precision_loss)]
     pub fn applies_to(&self, f: &Feature) -> bool {
         f.kind == FeatureKind::Diameter
-            && f.side == self.side()
+            && self.side().is_none_or(|s| s == f.side)
             && (f.d_front - self.diameter()).abs() <= MATCH
             && (self.on_um.is_empty()
                 || self.on_um.iter().any(|r| {
@@ -207,20 +257,40 @@ impl FitRequest {
         self.diameter_um as f64 / 1000.0
     }
 
-    /// The side its cylinders are on.
+    /// The side its cylinders are on: the class's; `None` (either) for explicit limits.
     #[must_use]
-    pub fn side(&self) -> Side {
-        if self.class.is_hole() {
-            Side::Inner
-        } else {
-            Side::Outer
+    pub fn side(&self) -> Option<Side> {
+        self.class.as_ref().map(|c| {
+            if c.is_hole() {
+                Side::Inner
+            } else {
+                Side::Outer
+            }
+        })
+    }
+
+    /// Lower and upper limit deviations (mm): the class's (ISO 286-1) or the explicit ones.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn limits(&self) -> Option<(f64, f64)> {
+        match (&self.class, self.limits_nm) {
+            (Some(c), _) => c.limit_deviations(self.diameter()),
+            (None, Some([lo, hi])) => Some((lo as f64 / 1e6, hi as f64 / 1e6)),
+            (None, None) => None,
         }
     }
 
-    /// Lower and upper limit deviations (mm), ISO 286-1.
+    /// The IT grade to judge the zone by: a class's own grade; for explicit limits the
+    /// coarsest standard tolerance grade (ISO 286-1 Table 1, at this nominal size) whose
+    /// tolerance fits inside the zone, so a process that holds that grade holds the zone.
+    /// 0 when the zone is narrower than IT1; `None` beyond the table (over 3150 mm).
     #[must_use]
-    pub fn limits(&self) -> Option<(f64, f64)> {
-        self.class.limit_deviations(self.diameter())
+    pub fn it_grade(&self) -> Option<u8> {
+        if let Some(c) = &self.class {
+            return Some(c.grade);
+        }
+        let (lo, hi) = self.limits()?;
+        equivalent_it(self.diameter(), hi - lo)
     }
 
     /// The diameter to machine: the middle of the tolerance zone.
@@ -239,9 +309,49 @@ impl FitRequest {
 
 impl std::fmt::Display for FitRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let d = self.diameter();
-        write!(f, "Ø{} {}", trim(d), self.class)
+        let d = trim(self.diameter());
+        match (&self.class, self.limits()) {
+            (Some(c), _) => write!(f, "Ø{d} {c}"),
+            (None, Some((lo, hi))) => write!(f, "Ø{d} {}", deviations(lo, hi)),
+            (None, None) => write!(f, "Ø{d}"),
+        }
     }
+}
+
+/// The coarsest IT grade (1–18) whose standard tolerance at `nominal` is at most `width`
+/// (both mm); 0 if even IT1 is wider. Reference: DIN EN ISO 286-1:2019-09, Table 1.
+fn equivalent_it(nominal: f64, width: f64) -> Option<u8> {
+    it_tolerance(1, nominal)?;
+    // 1 nm slack: limits read from a file in inches or with float noise
+    Some(
+        (1..=18)
+            .rev()
+            .find(|&g| it_tolerance(g, nominal).is_some_and(|t| t <= width + 1e-6))
+            .unwrap_or(0),
+    )
+}
+
+/// Limit deviations as a drawing writes them: `±0.02` when symmetric, else upper then
+/// lower, `+0.05/-0.1` (ISO 14405-1:2016 §4; zero written without sign).
+fn deviations(lo: f64, hi: f64) -> String {
+    let dev = |v: f64| {
+        if v.abs() < 5e-7 {
+            "0".to_string()
+        } else {
+            format!("{}{}", if v < 0.0 { "-" } else { "+" }, trim4(v.abs()))
+        }
+    };
+    if (lo + hi).abs() < 5e-7 {
+        format!("±{}", trim4(hi))
+    } else {
+        format!("{}/{}", dev(hi), dev(lo))
+    }
+}
+
+/// A deviation (mm) to 0.1 µm, trailing zeros dropped.
+fn trim4(v: f64) -> String {
+    let s = format!("{v:.4}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 fn trim(v: f64) -> String {
@@ -258,10 +368,13 @@ mod tests {
     #[test]
     fn callouts_aim_at_the_middle_of_the_zone() {
         let h6 = FitRequest::parse("Ø20 h6").unwrap();
-        assert_eq!((h6.side(), h6.to_string()), (Side::Outer, "Ø20 h6".into()));
+        assert_eq!(
+            (h6.side(), h6.to_string()),
+            (Some(Side::Outer), "Ø20 h6".into())
+        );
         assert!((h6.target().unwrap() - 19.9935).abs() < 1e-12);
         let h7 = FitRequest::parse("12H7").unwrap();
-        assert_eq!(h7.side(), Side::Inner);
+        assert_eq!(h7.side(), Some(Side::Inner));
         assert!((h7.target().unwrap() - 12.009).abs() < 1e-12);
         assert!(FitRequest::parse("20").is_none());
         assert!(FitRequest::parse("Ø20 x6").is_none());
@@ -287,5 +400,66 @@ mod tests {
         assert_eq!(left_out.len(), 2, "{left_out:?}");
         assert!(left_out[0].contains("a radius"));
         assert!(left_out[1].starts_with("Ø10 t6"));
+    }
+
+    // Reference: DIN EN ISO 286-1:2019-09, Table 1 (standard tolerances, µm): over 18 up
+    // to 30 mm IT7 21, IT8 33, IT9 52, IT11 130, IT12 210, IT13 330; over 3 up to 6 mm
+    // IT1 1, IT2 1.5. An explicit zone is judged by the coarsest grade that fits in it, and
+    // a class by its own grade (DIN EN ISO 286-2:2019-09 Table 22: Ø20 h6 = 0/−0.013).
+    #[test]
+    fn explicit_limits_are_judged_by_their_it_grade() {
+        let z = |d: f64, lo: f64, hi: f64| FitRequest::explicit(d, lo, hi).unwrap();
+        assert_eq!(z(20.0, -0.02, 0.02).it_grade(), Some(8)); // 40 µm: IT8 33 ≤ 40 < IT9 52
+        assert_eq!(z(25.0, -0.15, 0.15).it_grade(), Some(12)); // 300: IT12 210 ≤ 300 < 330
+        assert_eq!(z(20.0, 0.0, 0.021).it_grade(), Some(7)); // exactly IT7
+        assert_eq!(z(20.0, -0.013, 0.0).it_grade(), Some(6)); // the width of h6
+        assert_eq!(z(5.0, 0.0, 0.0012).it_grade(), Some(1)); // IT1 1 ≤ 1.2 < IT2 1.5
+        assert_eq!(z(5.0, 0.0, 0.0005).it_grade(), Some(0)); // narrower than IT1
+        assert_eq!(FitRequest::parse("Ø20 h6").unwrap().it_grade(), Some(6));
+        // the zone is the drawing's, on either side, and aimed at its middle
+        let f = z(20.0, -0.1, 0.05);
+        assert_eq!(f.side(), None);
+        assert_eq!(f.limits(), Some((-0.1, 0.05)));
+        assert!((f.target().unwrap() - 19.975).abs() < 1e-12);
+        assert!(FitRequest::explicit(20.0, 0.02, -0.02).is_none());
+        assert!(FitRequest::explicit(20.0, 0.0, 0.0).is_none());
+    }
+
+    // Reference: ISO 14405-1:2016 §4 (± tolerancing of a size): symmetric deviations
+    // written ±, others upper then lower; the NIST CTC 1 drawing (rev D) writes the same
+    // sizes as Ø25 ±0.15, Ø20 +0.05/−0.10 and Ø35 0/−0.2.
+    #[test]
+    fn explicit_limits_read_as_on_the_drawing() {
+        let name = |d: f64, lo: f64, hi: f64| FitRequest::explicit(d, lo, hi).unwrap().to_string();
+        assert_eq!(name(25.0, -0.15, 0.15), "Ø25 ±0.15");
+        assert_eq!(name(20.0, -0.1, 0.05), "Ø20 +0.05/-0.1");
+        assert_eq!(name(35.0, -0.2, 0.0), "Ø35 0/-0.2");
+        assert_eq!(name(7.1374, -0.2032, 0.2032), "Ø7.137 ±0.2032");
+    }
+
+    // Reference: CAx-IF Recommended Practices for PMI (AP242): a size with a
+    // `tolerance_value` only is a size with explicit limits; a 'radius' size is no diameter.
+    #[test]
+    fn callouts_with_limits_only_become_explicit_fits() {
+        let c = |size: &str, limits: Option<(f64, f64)>| ToleranceCallout {
+            size: size.into(),
+            nominal: 20.0,
+            limits,
+            ..ToleranceCallout::default()
+        };
+        let (fits, left_out, _) = FitRequest::from_linked_callouts(
+            &[
+                c("diameter", Some((-0.02, 0.02))),
+                c("diameter", Some((-0.02, 0.02))),
+                c("radius", Some((-0.1, 0.1))),
+                c("diameter", None),
+            ],
+            &[],
+        );
+        let names: Vec<String> = fits.iter().map(ToString::to_string).collect();
+        assert_eq!(names, ["Ø20 ±0.02"]);
+        assert_eq!(left_out.len(), 2, "{left_out:?}");
+        assert!(left_out[0].contains("a radius, not a diameter"));
+        assert!(left_out[1].contains("no tolerance"));
     }
 }
