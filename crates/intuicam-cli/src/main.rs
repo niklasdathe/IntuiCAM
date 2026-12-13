@@ -217,6 +217,11 @@ struct PlanArgs {
     /// Write the plan as JSON here.
     #[arg(long)]
     json: Option<PathBuf>,
+    /// Write the job for the machine screen (IntuiGUI) here: a `.intuijob` manifest with
+    /// each program's SHA-256 and every finding of the checks (docs/job-handoff.md).
+    /// Needs `--output`, in the same folder.
+    #[arg(long, value_name = "FILE", requires = "output")]
+    job: Option<PathBuf>,
     /// Write the program even when the simulation finds a gouge or a collision. It
     /// then names the problems in its header and stops with M00 before its first move.
     #[arg(long)]
@@ -751,6 +756,12 @@ fn run_single_setup(a: &PlanArgs, job: &mut Job) -> Result<(), String> {
         write(out, &program.linuxcnc_tool_table())?;
         println!("wrote {}", out.display());
     }
+    if let (Some(out), Some(prog)) = (&a.job, &a.output) {
+        same_folder(out, prog)?;
+        let manifest = job.manifest(&file_name(prog)?).map_err(|e| e.to_string())?;
+        write(out, &manifest.to_json())?;
+        println!("wrote {}", out.display());
+    }
     if let Some(out) = &a.step_nc {
         let stepnc = job.step_nc(None).map_err(|e| e.to_string())?;
         write(out, &stepnc.to_part21())?;
@@ -819,10 +830,24 @@ fn run_multi_setup(a: &PlanArgs, job: &mut Job, an: &PartAnalysis) -> Result<(),
         (Some(op2), Some(r)) => {
             let (prog2, rb2) = r.map_err(|e| e.to_string())?;
             print_readback(Some(op2.work_offset.g_code()), &rb2);
-            Some(prog2)
+            Some((prog2, rb2))
         }
         _ => None,
     };
+    if let (Some(out), Some(prog)) = (&a.job, &a.output) {
+        same_folder(out, prog)?;
+        let mut programs = vec![(file_name(prog)?, prog1.clone(), rb1.clone())];
+        if let Some((prog2, rb2)) = &posted_op2 {
+            programs.push((
+                file_name(&op2_output_path(prog))?,
+                prog2.clone(),
+                rb2.clone(),
+            ));
+        }
+        write(out, &job.multi_setup_manifest(&multi, &programs).to_json())?;
+        println!("wrote {}", out.display());
+    }
+    let posted_op2 = posted_op2.map(|(p, _)| p);
 
     if let Some(out) = &a.output {
         write(out, &prog1.text)?;
@@ -972,6 +997,32 @@ fn print_readback(label: Option<&str>, readback: &CheckReport) {
     for f in &readback.findings {
         println!("{prefix}{:<10} {f}", f.severity.label().to_lowercase());
     }
+}
+
+/// A job manifest names its programs by file name, so it must lie beside them.
+fn same_folder(job: &Path, program: &Path) -> Result<(), String> {
+    let dir = |p: &Path| {
+        p.parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+    };
+    if dir(job) == dir(program) {
+        Ok(())
+    } else {
+        Err(format!(
+            "--job {} must be in the folder of --output {}",
+            job.display(),
+            program.display()
+        ))
+    }
+}
+
+/// The file name of `path`, as a job manifest names its programs.
+fn file_name(path: &Path) -> Result<String, String> {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_string)
+        .ok_or_else(|| format!("{}: no file name", path.display()))
 }
 
 fn op2_output_path(path: &Path) -> PathBuf {

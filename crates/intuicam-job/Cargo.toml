@@ -1,0 +1,15 @@
+[package]
+name = "intuicam-job"
+description = "The job IntuiCAM hands to the machine screen (IntuiGUI): the posted programs, their SHA-256 and every finding of IntuiCAM's checks, so that the screen can refuse to start a program with a critical finding."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+sha2 = { version = "0.10", default-features = false }
