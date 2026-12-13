@@ -11,6 +11,13 @@ by Maxim Kachurovskiy (github.com/kachurovskiy/modulathe at 12fb197), MIT Licens
 Copyright (c) 2024 Maxim Kachurovskiy. The full licence text is in
 [`tests/reference/machines/modulathe_v2/LICENSE`](tests/reference/machines/modulathe_v2/LICENSE).
 
+## Roboto font
+
+`crates/intuicam-theme/assets/fonts/Roboto-Regular.ttf` and `Roboto-Medium.ttf` are
+Roboto 2.138 by Christian Robertson (Google), Apache License 2.0. The licence text is in
+[`crates/intuicam-theme/assets/fonts/LICENSE-Roboto`](crates/intuicam-theme/assets/fonts/LICENSE-Roboto).
+Both IntuiCAM and IntuiGUI use them through `intuicam-theme`.
+
 ## Reference outputs of other programs
 
 Files under `tests/reference/` recorded from LinuxCNC (GPL-2.0) and Open CASCADE

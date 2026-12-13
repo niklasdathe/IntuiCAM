@@ -139,8 +139,9 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
             c.y - ((p.r - v.centre.r) * v.scale) as f32,
         )
     };
+    let tv = intuicam_theme::current(ui.ctx()).view;
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, Color32::from_rgb(248, 249, 251));
+    painter.rect_filled(rect, 0.0, tv.background.c());
     let plan = scene.plan;
     let w = &plan.workpiece;
 
@@ -160,8 +161,8 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
     let shown = scene.selected;
     let raw = cache.after(plan, None);
     let left = cache.after(plan, shown);
-    painter.add(fill(&raw, Color32::from_rgb(226, 230, 236)));
-    painter.add(fill(&left, Color32::from_rgb(150, 170, 196)));
+    painter.add(fill(&raw, tv.raw_stock.c()));
+    painter.add(fill(&left, tv.stock.c()));
 
     // chuck body & jaws drawn over the clamped stock border so jaw engagement is visible
     if !w.chuck.is_empty() {
@@ -180,19 +181,16 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
             if let Some(first) = pts.first().copied() {
                 pts.push(first);
             }
-            painter.add(Shape::line(pts, Stroke::new(1.0, Color32::from_gray(85))));
+            painter.add(Shape::line(pts, Stroke::new(1.0, tv.chuck_line.c())));
         }
-        painter.add(fill(
-            &tris,
-            Color32::from_rgba_unmultiplied(120, 125, 134, 155),
-        ));
+        painter.add(fill(&tris, tv.chuck_fill.c()));
     } else {
         let jaw_len = w.grip_length.clamp(24.0, 40.0);
         let jaw = Rect::from_two_pos(
             to(Zr::new(w.chuck_face - jaw_len, w.stock_radius + 8.0)),
             to(Zr::new(w.chuck_face, w.stock_radius)),
         );
-        painter.rect_filled(jaw, 0.0, Color32::from_gray(145));
+        painter.rect_filled(jaw, 0.0, tv.jaw.c());
     }
     if w.grip_length > 1e-3 {
         let clamped_rect = Rect::from_two_pos(
@@ -202,7 +200,7 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
         painter.rect_stroke(
             clamped_rect,
             0.0,
-            Stroke::new(1.2, Color32::from_rgb(200, 120, 0)),
+            Stroke::new(1.2, tv.grip.c()),
             egui::StrokeKind::Inside,
         );
     }
@@ -212,16 +210,13 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
     if let Some(f) = section.first().copied() {
         section.push(f);
     }
-    painter.add(Shape::line(
-        section,
-        Stroke::new(1.5, Color32::from_rgb(30, 40, 60)),
-    ));
+    painter.add(Shape::line(section, Stroke::new(1.5, tv.section.c())));
     painter.add(Shape::dashed_line(
         &[
             to(Zr::new(w.stock_back().min(w.chuck_face - 30.0) - 4.0, 0.0)),
             to(Zr::new(plan.tool_change.z + 5.0, 0.0)),
         ],
-        Stroke::new(1.0, Color32::from_gray(120)),
+        Stroke::new(1.0, tv.axis.c()),
         8.0,
         4.0,
     ));
@@ -230,8 +225,8 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
     if let Some(op) = shown.and_then(|k| plan.operations.get(k)) {
         for (from, m) in op.path.segments() {
             let (col, width) = match m.kind {
-                MoveKind::Rapid => (Color32::from_rgb(220, 60, 60), 1.0),
-                _ => (Color32::from_rgb(20, 110, 220), 1.4),
+                MoveKind::Rapid => (tv.rapid.c(), 1.0),
+                _ => (tv.feed.c(), 1.4),
             };
             painter.line_segment([to(from), to(m.to)], Stroke::new(width, col));
         }
@@ -239,37 +234,29 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
             for part in &op.holder {
                 if op.kind == OperationKind::Drilling {
                     for [a, b] in holder_display_edges(part, true) {
-                        painter.line_segment(
-                            [to(a + p), to(b + p)],
-                            Stroke::new(1.2, Color32::from_rgb(95, 105, 120)),
-                        );
+                        painter
+                            .line_segment([to(a + p), to(b + p)], Stroke::new(1.2, tv.holder.c()));
                     }
                 } else {
                     let mut pts: Vec<Pos2> = part.iter().map(|q| to(*q + p)).collect();
                     if let Some(f) = pts.first().copied() {
                         pts.push(f);
                     }
-                    painter.add(Shape::line(
-                        pts,
-                        Stroke::new(1.2, Color32::from_rgb(95, 105, 120)),
-                    ));
+                    painter.add(Shape::line(pts, Stroke::new(1.2, tv.holder.c())));
                 }
             }
             let mut outline: Vec<Pos2> = op.outline.iter().map(|q| to(*q + p)).collect();
             if let Some(f) = outline.first().copied() {
                 outline.push(f);
             }
-            painter.add(Shape::line(
-                outline,
-                Stroke::new(1.5, Color32::from_rgb(230, 140, 20)),
-            ));
+            painter.add(Shape::line(outline, Stroke::new(1.5, tv.insert.c())));
         }
         painter.text(
             rect.left_top() + Vec2::new(10.0, 8.0),
             Align2::LEFT_TOP,
             format!("{}: {}", op.kind.label(), op.tool_name),
             FontId::proportional(15.0),
-            Color32::from_gray(40),
+            tv.caption.c(),
         );
     }
     painter.text(
@@ -277,7 +264,7 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
         Align2::LEFT_BOTTOM,
         "+Z to the right, +X up   (drag: pan, scroll: zoom, double-click: fit)",
         FontId::proportional(12.0),
-        Color32::from_gray(110),
+        tv.hint.c(),
     );
 }
 

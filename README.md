@@ -100,6 +100,12 @@ the corpus itself stays on the generic Fanuc lathe).
 The same programs run on a virtual LinuxCNC lathe (AXIS and Vismach) in
 [linuxcnc-lathe-sim](https://github.com/niklasdathe/linuxcnc-lathe-sim).
 
+**Light or dark, your colours.** The Theme menu switches between light, dark and the
+system's choice; a theme file changes any colour ([`docs/theme.md`](docs/theme.md)).
+IntuiGUI reads the same file, so both apps always look alike.
+
+![The toolpath view in the dark theme](docs/images/theme/dark.png)
+
 ## Use it
 
 Try the hosted web preview directly in your browser at **[niklasdathe.github.io/IntuiCAM](https://niklasdathe.github.io/IntuiCAM/)**, or build and run locally:
@@ -159,7 +165,8 @@ lathe** for end-to-end testing.
 ## Docs
 
 [`docs/standards.md`](docs/standards.md) — the standards IntuiCAM follows ·
-[`docs/references.md`](docs/references.md) — every test reference and its status
+[`docs/references.md`](docs/references.md) — every test reference and its status ·
+[`docs/theme.md`](docs/theme.md) — the shared theme and its file
 
 ## Safety and Disclaimer
 
