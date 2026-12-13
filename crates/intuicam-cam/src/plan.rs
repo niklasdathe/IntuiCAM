@@ -2046,10 +2046,43 @@ fn plan_setup_with_relief(
         let wide_enough = |(_, w, _, _, internal): &&(&Tool, f64, f64, f64, bool)| {
             *internal == inside && *w <= width + tol
         };
+        // A blade whose holder is modelled is held to that body instead: every plunge
+        // must reach the floor with the holder clear of the part beside the slot. A
+        // head that widens only away from its corner (the measured QA1212R-03) then
+        // goes down beside a shoulder at the groove's back wall.
+        let reaches = |tool: &Tool, w: f64, rc: f64, max_depth: f64| {
+            let parts = tool.holder_parts();
+            if inside || parts.is_empty() {
+                return max_depth >= reach_needed - 1e-9;
+            }
+            if max_depth < f.depth - 1e-9 {
+                return false;
+            }
+            let floor = f.d_front.min(f.d_back) / 2.0 - f.depth;
+            let top = f.d_front.max(f.d_back) / 2.0;
+            let w_plan = w.min(width - 2.0 * MODEL_TOL);
+            let shift = (w - w_plan) / 2.0;
+            let k_plan: Vec<Zr> = blade_outline(w_plan, rc, top - floor + 5.0)
+                .into_iter()
+                .map(|q| Zr::new(q.z + shift, q.r))
+                .collect();
+            let cs = ConfigSpace::with_axial_holder(&wp.protected(0.0), &k_plan, &parts);
+            let r_top = top + rc + CLEARANCE;
+            ops::groove_positions(f.z_back + MODEL_TOL, f.z_front - MODEL_TOL, w_plan, rc)
+                .into_iter()
+                .map(|z| z - shift)
+                .all(|z| {
+                    cs.free_intervals_at_z(z, r_top - 1000.0, r_top)
+                        .first()
+                        .is_some_and(|&(lo, hi)| {
+                            hi >= r_top - 1e-9 && lo <= floor + rc + MODEL_TOL + 1e-3
+                        })
+                })
+        };
         let Some(&(tool, w, rc, _, _)) = blades
             .iter()
             .filter(wide_enough)
-            .filter(|(_, _, _, depth, _)| *depth >= reach_needed - 1e-9)
+            .filter(|(t, w, rc, depth, _)| reaches(t, *w, *rc, *depth))
             // the widest blade; of equal ones a grooving blade before a parting blade
             .max_by(|a, b| {
                 let grooving = |t: &Tool| matches!(t.kind, ToolKind::Grooving { .. });
@@ -2347,15 +2380,26 @@ fn plan_setup_with_relief(
         };
         // where the run-out may end: the insert, body and all, must stay clear of the
         // part behind the thread over every pass (the same sweep the verification makes)
+        // the holder too, where it is modelled: a holder wider than the insert on the
+        // shoulder side meets the shoulder behind a cut undercut before the insert does
+        let holder_parts = if th.internal {
+            Vec::new()
+        } else {
+            tool.holder_parts()
+        };
         let touches = |c: &ThreadCycle| {
             path_of(c).segments().any(|(a, m)| {
                 // an overlap is a touch when it reaches deeper into the part than the
                 // model is accurate, as in the verification: a sliver of the tool
                 // grazing the thread's own root is polygon arithmetic, not a touch
-                let overlap = MultiPolygon(vec![crate::simulate::sweep(&outline, a, m.to)])
-                    .intersection(&keep);
-                overlap.unsigned_area() > 1e-6
-                    && crate::simulate::depth_into(&overlap, &keep) > COLLISION_DEPTH
+                std::iter::once(&outline)
+                    .chain(holder_parts.iter().filter(|q| q.len() >= 3))
+                    .any(|shape| {
+                        let overlap = MultiPolygon(vec![crate::simulate::sweep(shape, a, m.to)])
+                            .intersection(&keep);
+                        overlap.unsigned_area() > 1e-6
+                            && crate::simulate::depth_into(&overlap, &keep) > COLLISION_DEPTH
+                    })
             })
         };
         let wanted = z_end;
