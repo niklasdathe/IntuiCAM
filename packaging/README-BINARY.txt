@@ -28,3 +28,5 @@ Unsigned builds
   Windows: SmartScreen > More info > Run anyway.
 
 Licence: proprietary, all rights reserved (LICENSE, THIRD_PARTY_NOTICES.md).
+  The open-source crates built into the binaries keep their own licences;
+  their texts and copyright notices are in THIRD_PARTY_LICENSES.html.
