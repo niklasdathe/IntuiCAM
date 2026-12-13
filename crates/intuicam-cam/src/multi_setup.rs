@@ -431,10 +431,51 @@ fn placed_jaws(chuck: &Chuck, dia: f64, z_seat: f64, grip: f64, step: f64) -> Mu
         )
     };
     let mut parts = vec![at(&jaw, 0.5 * dia)];
-    if chuck.body.len() >= 3 {
-        parts.push(at(&chuck.body, 0.0));
-    }
+    parts.extend(chuck.body_with_bore().iter().map(|b| at(b, 0.0)));
     crate::config::union_all(parts)
+}
+
+/// How far (mm) the part reaches back from `z_seat` with material at `r > r_free`: the
+/// length of the end behind the seat that cannot pass into the chuck's through bore and
+/// so must stay in front of the body. `r_free = 0` gives the whole end, `z_seat + L`.
+///
+/// Reference: closed form, the farthest-back point of the outline `profile.outer` (a
+/// polyline in `(z, r)`) above `r_free`, found on each segment by linear interpolation.
+fn wide_tail_len(outer: &[Zr], z_seat: f64, r_free: f64) -> f64 {
+    let mut z_min = z_seat;
+    for w in outer.windows(2) {
+        let (mut a, mut b) = (w[0], w[1]);
+        // clip the segment to z <= z_seat
+        if a.z > z_seat && b.z > z_seat {
+            continue;
+        }
+        let clip = |p: Zr, q: Zr| {
+            let t = (z_seat - p.z) / (q.z - p.z);
+            Zr::new(z_seat, p.r + t * (q.r - p.r))
+        };
+        if a.z > z_seat {
+            a = clip(a, b);
+        } else if b.z > z_seat {
+            b = clip(b, a);
+        }
+        let (ina, inb) = (a.r > r_free, b.r > r_free);
+        if !ina && !inb {
+            continue;
+        }
+        let mut z = f64::INFINITY;
+        if ina {
+            z = z.min(a.z);
+        }
+        if inb {
+            z = z.min(b.z);
+        }
+        if ina != inb {
+            let t = (r_free - a.r) / (b.r - a.r);
+            z = z.min(a.z + t * (b.z - a.z));
+        }
+        z_min = z_min.min(z);
+    }
+    (z_seat - z_min).max(0.0)
 }
 
 /// Builds the grip on Ø`dia` (`z_back..z_front`, setup 2 frame): bored soft jaws over the
@@ -487,16 +528,30 @@ fn grip_option(
     } else {
         f64::INFINITY
     };
-    let room = body_depth - tail_len - 1.0;
+    // an end slim enough for the through bore runs into it (issue #315): only the part
+    // of the end wider than the bore has to stay in front of the body
+    let blocked_len = match chuck.bore_radius {
+        Some(rb) if rb > TAIL_RADIAL_CLEARANCE && tail_len > 1e-6 => {
+            wide_tail_len(&profile.outer, z_seat, rb - TAIL_RADIAL_CLEARANCE).min(tail_len)
+        }
+        _ => tail_len,
+    };
+    let room = body_depth - blocked_len - 1.0;
     let full = grip_wanted.min(seg_len).max(4.0);
     let fitted = if explicit { full } else { full.min(room) };
     let mut problem = None;
     let mut grip = fitted;
     if fitted < 4.0 {
         grip = full;
+        let bore = chuck.bore_radius.map_or(String::new(), |rb| {
+            format!(
+                " ({blocked_len:.1} mm of it wider than the chuck's Ø{:.2} through bore)",
+                2.0 * rb
+            )
+        });
         problem = Some(format!(
-            "the end behind it (z {:.2}…{z_seat:.2}) is {tail_len:.1} mm long, and the chuck \
-             body {body_depth:.1} mm behind the jaws' face leaves no room for it",
+            "the end behind it (z {:.2}…{z_seat:.2}) is {tail_len:.1} mm long{bore}, and the \
+             chuck body {body_depth:.1} mm behind the jaws' face leaves no room for it",
             -part_l
         ));
     } else if tail_len > 1e-6 && step < MIN_BACKSTOP_STEP {
@@ -641,6 +696,7 @@ pub fn select_op2_clamping(
         grip_length: op2_grip_len,
         jaw_clearance: 1.5,
         body: chuck.body.clone(),
+        bore_radius: chuck.bore_radius,
         jaw: jaw_poly,
         workholding: Some(WorkholdingSpec {
             jaw_type,
@@ -1566,13 +1622,17 @@ mod tests {
     // the jaw step; the Ø30 end behind it is 10 mm long, and the ModuLathe v2 chuck body
     // stands 26.0 mm behind the jaws' face (`MachineProfile::modulathe_chuck_body`,
     // measured), so the grip is at most 26 - 10 - 1 = 15 mm: jaws over z₂ ∈ [-40, -25].
-    // The jaw step bore, r = 25 - 2.5 = 22.5, clears the Ø30 end (r = 15).
+    // The jaw step bore, r = 25 - 2.5 = 22.5, clears the Ø30 end (r = 15). The chuck is
+    // taken without its through bore here (`bore_radius: None`), so the whole end stays in
+    // front of the body; the bore's effect is tested in
+    // `op2_end_slimmer_than_the_chuck_bore_passes_into_it`.
     #[test]
     fn op2_jaws_grip_the_chosen_cylinder_from_its_shoulder() {
         // the Ø30 end tapers to Ø24 (no cylinder there for the jaws to prefer)
         let mut prof = stepped(&[(10.0, 15.0), (30.0, 25.0), (10.0, 12.0)]);
         prof.outer[0] = Zr::new(0.0, 12.0);
-        let machine = MachineProfile::modulathe_v2();
+        let mut machine = MachineProfile::modulathe_v2();
+        machine.chuck.bore_radius = None;
         let op2 = reverse_turn_profile(&prof);
         let dt = select_op2_clamping(&op2, &recognize_features(&op2), &machine.chuck, None);
         assert!(dt.grip_problem.is_none(), "{:?}", dt.grip_problem);
@@ -1631,6 +1691,120 @@ mod tests {
             .warnings
             .iter()
             .any(|w| w.is_critical() && w.message.starts_with("workholding")));
+    }
+
+    /// Setup 2 profile of issue #315's repro (setup 2 frame, front first): a Ø16→Ø20 taper
+    /// × 5, Ø50 × 30, Ø20 × 30, a Ø20→Ø16 taper × 5; the end behind the Ø50 is `tail`.
+    fn bore_part(tail: &[Zr]) -> TurnProfile {
+        let mut outer = vec![
+            Zr::new(0.0, 8.0),
+            Zr::new(-5.0, 10.0),
+            Zr::new(-5.0, 25.0),
+            Zr::new(-35.0, 25.0),
+        ];
+        outer.extend_from_slice(tail);
+        let length = -outer.last().unwrap().z;
+        TurnProfile {
+            outer,
+            inner: Vec::new(),
+            length,
+            max_radius: 25.0,
+            through_bore: false,
+            warnings: Vec::new(),
+        }
+    }
+
+    fn bore_grip(prof: &TurnProfile, chuck: &Chuck) -> DatumTransfer {
+        select_op2_clamping(prof, &recognize_features(prof), chuck, None)
+    }
+
+    // Reference: closed form (#315). The ModuLathe v2 chuck's through bore is Ø30 (D3 on
+    // the Hare & Forbes C202 sheet, r 15.0 measured on the VEVOR model,
+    // `MachineProfile::MODULATHE_CHUCK_BORE_RADIUS`), its body 26.0 mm behind the jaws'
+    // face. The part's Ø20 end (r 10 < 15 - 0.5 clearance) behind the Ø50 shoulder at
+    // z₂ = -35 is 35 mm long: it passes into the bore, so nothing of the end has to stay in
+    // front of the body and the grip is min(30 mm cylinder, 26 - 0 - 1) = 25 mm, jaws over
+    // z₂ ∈ [-35, -10]. Without the bore (the old solid body) the 35 mm end leaves no room.
+    #[test]
+    fn op2_end_slimmer_than_the_chuck_bore_passes_into_it() {
+        let prof = bore_part(&[
+            Zr::new(-35.0, 10.0),
+            Zr::new(-65.0, 10.0),
+            Zr::new(-70.0, 8.0),
+        ]);
+        let chuck = MachineProfile::modulathe_v2().chuck;
+        assert_eq!(chuck.bore_radius, Some(15.0));
+        let dt = bore_grip(&prof, &chuck);
+        assert!(dt.grip_problem.is_none(), "{:?}", dt.grip_problem);
+        assert!((dt.radial_datum_diameter_mm - 50.0).abs() < 1e-6);
+        let AxialDatum::JawStepBackstop { z_back_mm } = dt.axial_datum else {
+            panic!("{:?}", dt.axial_datum)
+        };
+        assert!((z_back_mm + 35.0).abs() < 1e-6, "seat {z_back_mm}");
+        assert!(
+            (dt.op2_grip_length_mm - 25.0).abs() < 1e-6,
+            "grip {}",
+            dt.op2_grip_length_mm
+        );
+        assert_eq!(dt.op2_chuck.bore_radius, Some(15.0));
+
+        let solid = Chuck {
+            bore_radius: None,
+            ..chuck
+        };
+        let refused = bore_grip(&prof, &solid)
+            .grip_problem
+            .expect("solid body refuses");
+        assert!(refused.contains("leaves no room"), "{refused}");
+    }
+
+    // Reference: closed form (#315). An end wider than the bore clearance everywhere (a
+    // Ø32→Ø30.4 cone, r 16 → 15.2 > 14.5) cannot enter it: the 35 mm end must stand in
+    // front of the 26.0 mm body, so the grip is refused as with a solid body.
+    #[test]
+    fn op2_end_wider_than_the_chuck_bore_is_still_refused() {
+        let prof = bore_part(&[Zr::new(-35.0, 16.0), Zr::new(-70.0, 15.2)]);
+        let chuck = MachineProfile::modulathe_v2().chuck;
+        let why = bore_grip(&prof, &chuck).grip_problem.expect("refused");
+        assert!(why.contains("Ø30.00 through bore"), "{why}");
+        assert!(why.contains("35.0 mm of it wider"), "{why}");
+    }
+
+    // Reference: closed form (#315). A cone behind the shoulder, r 20 at z₂ = -35 down to
+    // r 2.5 at -70, drops below the bore clearance r 14.5 at 35·(20 - 14.5)/17.5 = 11 mm
+    // behind the seat. Those 11 mm stay in front of the body: grip = 26.0 - 11 - 1 = 14 mm;
+    // the slim rest of the cone lies in the bore.
+    #[test]
+    fn op2_tapered_end_enters_the_chuck_bore_where_it_is_slim_enough() {
+        let prof = bore_part(&[Zr::new(-35.0, 20.0), Zr::new(-70.0, 2.5)]);
+        let chuck = MachineProfile::modulathe_v2().chuck;
+        let dt = bore_grip(&prof, &chuck);
+        assert!(dt.grip_problem.is_none(), "{:?}", dt.grip_problem);
+        assert!(
+            (dt.op2_grip_length_mm - 14.0).abs() < 1e-6,
+            "grip {}",
+            dt.op2_grip_length_mm
+        );
+        assert!((wide_tail_len(&prof.outer, -35.0, 14.5) - 11.0).abs() < 1e-9);
+        assert!((wide_tail_len(&prof.outer, -35.0, 0.0) - 35.0).abs() < 1e-9);
+    }
+
+    // Reference: closed form (#315). Cutting the Ø30 bore out of the ModuLathe v2 body,
+    // Ø125 over z ∈ [-83.3, -26.0], leaves the rectangle r ∈ [15, 62.5]: area
+    // 57.3 × 47.5 mm².
+    #[test]
+    fn chuck_body_with_bore_is_the_annulus_section() {
+        let chuck = MachineProfile::modulathe_v2().chuck;
+        let cut = chuck.body_with_bore();
+        assert_eq!(cut.len(), 1);
+        let area = polygon(&cut[0]).unsigned_area();
+        assert!((area - 57.3 * 47.5).abs() < 1e-6, "area {area}");
+        assert!(cut[0].iter().all(|p| p.r >= 15.0 - 1e-12));
+        let solid = Chuck {
+            bore_radius: None,
+            ..chuck
+        };
+        assert_eq!(solid.body_with_bore(), vec![solid.body.clone()]);
     }
 
     // Reference: closed form, on issue #303's repro part p319 (its setup 2 outline,

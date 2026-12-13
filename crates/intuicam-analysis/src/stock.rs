@@ -271,6 +271,7 @@ mod tests {
             grip_length: 30.0,
             jaw_clearance: 5.0,
             body: Vec::new(),
+            bore_radius: None,
             jaw: Vec::new(),
             workholding: None,
         }
