@@ -169,9 +169,10 @@ fn keep_out_is_safe_and_leaves_less_than_the_longitudinal_shadow() {
         "the part alone is not enough: {vb:?}"
     );
     let vs = simulate(&s, &run(&shadow));
-    // measured on this part: 137 mm² left with the shadow, 110 mm² with the keep-out
+    // measured on this part with the caliper-measured SCLCR1212 (#277): 137 mm² left
+    // with the shadow, 123 mm² with the keep-out (110 with the photo's body)
     assert!(
-        v.leftover_area < vs.leftover_area - 20.0,
+        v.leftover_area < vs.leftover_area - 10.0,
         "keep-out {:.1} mm², shadow {:.1} mm²",
         v.leftover_area,
         vs.leftover_area

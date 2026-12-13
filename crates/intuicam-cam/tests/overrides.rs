@@ -801,3 +801,64 @@ fn boring_stops_at_the_drilled_hole_and_never_crosses_the_axis() {
         );
     }
 }
+
+#[test]
+fn cutting_data_outside_its_usable_range_keeps_the_planners_values() {
+    // Reference: none for the bounds (regression values, see `overrides::AP_RANGE`):
+    // #306, where ap 1e-7 ran the planner out of memory and fn 1e-9 posted G1 with F0.
+    // The planner's own values are those of the plan without edits.
+    let base = shaft_plan(PlanOverrides::default());
+    let data = |p: &Plan, k| {
+        p.operations
+            .iter()
+            .find(|o| o.kind == k)
+            .map(|o| o.cutting)
+            .unwrap()
+    };
+    for (kind, o) in [
+        (
+            OperationKind::RoughTurning,
+            OperationOverride {
+                depth_of_cut: Some(1e-7),
+                ..edit(OperationKind::RoughTurning)
+            },
+        ),
+        (
+            OperationKind::FinishTurning,
+            OperationOverride {
+                feed_per_rev: Some(1e-9),
+                ..edit(OperationKind::FinishTurning)
+            },
+        ),
+        (
+            OperationKind::RoughTurning,
+            OperationOverride {
+                cutting_speed: Some(1e9),
+                ..edit(OperationKind::RoughTurning)
+            },
+        ),
+    ] {
+        let t = std::time::Instant::now();
+        let p = shaft_plan(PlanOverrides {
+            operations: vec![o],
+            ..PlanOverrides::default()
+        });
+        assert!(
+            t.elapsed().as_secs_f64() < 10.0,
+            "{kind:?} took {:?}",
+            t.elapsed()
+        );
+        let (a, b) = (data(&p, kind), data(&base, kind));
+        assert_eq!(a.depth_of_cut, b.depth_of_cut, "{kind:?}");
+        assert_eq!(a.feed_per_rev, b.feed_per_rev, "{kind:?}");
+        assert_eq!(a.cutting_speed, b.cutting_speed, "{kind:?}");
+        assert!(
+            p.warnings
+                .iter()
+                .any(|w| w.severity == Severity::Incomplete
+                    && w.message.contains("outside the usable")),
+            "{kind:?}: {:?}",
+            p.warnings
+        );
+    }
+}

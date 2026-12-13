@@ -3,8 +3,9 @@
 //!
 //! No standard governs a partial cut; the expected values are closed-form geometry (the
 //! web radius is the bar radius minus the blade's catalogue reach, `r_web = R - reach`,
-//! reach 9.5 mm measured on the Paulimot QA1212R-03 blade, see
-//! `tests/reference/tooling/`). The "not cut off" refusal with the option off is a
+//! reach 10.8 mm caliper-measured by the owner on the Paulimot QA1212R-03 blade: its
+//! 2.5 mm neck keeps its width to 10.8 mm behind the tip, see
+//! `assets/tools/solidcraft/measurements/qa-1212.json`). The "not cut off" refusal with the option off is a
 //! regression test (no outside reference).
 
 use intuicam_analysis::{StockForm, StockSpec, TurnProfile};
@@ -15,7 +16,7 @@ use intuicam_cam::{
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolKind, ToolLibrary};
 
-const REACH: f64 = 9.5;
+const REACH: f64 = 10.8;
 
 fn profile(r: f64, bore_r: Option<f64>) -> TurnProfile {
     let inner = bore_r.map_or(vec![], |b| vec![Zr::new(-40.0, b), Zr::new(0.0, b)]);
@@ -94,7 +95,7 @@ fn has(p: &Plan, sev: Severity, text: &str) -> bool {
 }
 
 #[test]
-fn library_blade_reaches_9_5_mm() {
+fn library_blade_reaches_10_8_mm() {
     let lib = ToolLibrary::builtin().remove(0);
     let max = lib
         .tools
@@ -107,7 +108,7 @@ fn library_blade_reaches_9_5_mm() {
     assert!((max - REACH).abs() < 1e-9, "{max}");
 }
 
-// Reference: closed-form geometry, r_web = R - reach = 15 - 9.5 = 5.5 mm (web Ø11.0).
+// Reference: closed-form geometry, r_web = R - reach = 15 - 10.8 = 4.2 mm (web Ø8.4).
 #[test]
 fn big_bar_is_parted_partway_by_default() {
     let p = plan_for(30.0, None, &SetupPlanOptions::default());
@@ -117,9 +118,9 @@ fn big_bar_is_parted_partway_by_default() {
         lowest_r(&p)
     );
     let pp = p.partial_parting.as_ref().expect("partial");
-    assert!((pp.web_diameter - 11.0).abs() < 1e-6);
+    assert!((pp.web_diameter - 8.4).abs() < 1e-6);
     assert!(pp.inner_diameter.abs() < 1e-9);
-    assert!((pp.web_depth() - 5.5).abs() < 1e-6);
+    assert!((pp.web_depth() - 4.2).abs() < 1e-6);
     assert!((pp.reach - REACH).abs() < 1e-9 && (pp.needed - 15.0).abs() < 1e-6);
     assert!((pp.cut_z - (-40.0)).abs() < 5.0, "{}", pp.cut_z);
     assert!(has(&p, Severity::Incomplete, "PARTIAL PARTING"));
@@ -154,7 +155,7 @@ fn option_off_keeps_the_refusal() {
     assert!(p.partial_parting.is_none());
 }
 
-// Reference: closed-form geometry: a Ø16 bar (R = 8) is within the 9.5 mm reach.
+// Reference: closed-form geometry: a Ø16 bar (R = 8) is within the 10.8 mm reach.
 #[test]
 fn bar_within_reach_is_parted_fully() {
     let p = plan_for(16.0, None, &SetupPlanOptions::default());
@@ -165,7 +166,7 @@ fn bar_within_reach_is_parted_fully() {
 
 // Reference: closed-form geometry: a drilled through bore Ø16 (r 8) in a Ø40 bar (R 20)
 // leaves a wall from r 7.5 (bore wall less the 0.5 mm the cut keeps off it) to 20, i.e.
-// 12.5 mm > 9.5; the blade stops at R - reach = 10.5, a ring from Ø15 to Ø21.
+// 12.5 mm > 10.8; the blade stops at R - reach = 9.2, a ring from Ø15 to Ø18.4.
 #[test]
 fn bore_wall_beyond_reach_leaves_a_ring() {
     let p = plan_for(40.0, Some(8.0), &SetupPlanOptions::default());
@@ -173,10 +174,10 @@ fn bore_wall_beyond_reach_leaves_a_ring() {
         .partial_parting
         .as_ref()
         .unwrap_or_else(|| panic!("no partial parting: {:?}", p.warnings));
-    assert!((pp.web_diameter - 21.0).abs() < 1e-6, "{pp:?}");
+    assert!((pp.web_diameter - 18.4).abs() < 1e-6, "{pp:?}");
     assert!((pp.inner_diameter - 15.0).abs() < 1e-6, "{pp:?}");
-    assert!((pp.web_depth() - 3.0).abs() < 1e-6);
-    assert!((lowest_r(&p) - 10.5).abs() < 1e-6);
+    assert!((pp.web_depth() - 1.7).abs() < 1e-6);
+    assert!((lowest_r(&p) - 9.2).abs() < 1e-6);
     assert!(has(&p, Severity::Incomplete, "a ring from"));
 }
 
@@ -244,7 +245,7 @@ fn parting_override(id: &str) -> PlanOverrides {
 #[test]
 fn short_parting_override_is_accepted_as_partial() {
     let lib = lib_with_short_blade();
-    // planner alone: the longest blade, reach 9.5
+    // planner alone: the longest blade, reach 10.8
     let base = plan_with_lib(30.0, &lib, &SetupPlanOptions::default());
     assert!((base.partial_parting.as_ref().unwrap().reach - REACH).abs() < 1e-9);
     let p = plan_with_lib(
@@ -288,10 +289,10 @@ fn short_parting_override_is_refused_when_partial_is_off() {
 }
 
 // Two setups, Op1 partial. Regression (no outside reference; geometry is closed form).
-// Op1 parts a Ø30 bar with the 9.5 mm blade and leaves a Ø11 web at z -41 (1 mm
+// Op1 parts a Ø30 bar with the 10.8 mm blade and leaves a Ø8.4 web at z -41 (1 mm
 // back-face allowance); the web is sawn by hand before the flip, so Op2's blank is the
 // part with its allowance, and what the saw leaves behind is only the web's sliver
-// behind the allowance, r < 5.5 mm, which Op2's facing removes. Op2 must plan cleanly:
+// behind the allowance, r < 4.2 mm, which Op2's facing removes. Op2 must plan cleanly:
 // no partial parting of its own, no critical finding, no gouge, nothing left over.
 #[test]
 fn op1_partial_then_op2_flip() {
@@ -329,16 +330,23 @@ fn op1_partial_then_op2_flip() {
     )
     .expect("two setups");
     let pp = m.op1.plan.partial_parting.as_ref().expect("Op1 partial");
-    assert!((pp.web_diameter - 11.0).abs() < 1e-6);
+    assert!((pp.web_diameter - 8.4).abs() < 1e-6);
     let op2 = m.op2.as_ref().expect("Op2");
     assert!(op2.plan.partial_parting.is_none());
     assert!((pp.cut_z - (-41.0)).abs() < 1e-6, "{}", pp.cut_z);
     assert!(!m.warnings.iter().any(|f| f.severity == Severity::Critical));
-    assert!(m.final_gouge_area < 1e-3 && m.final_leftover_area < 1e-6);
+    // nothing left over beyond the polygon booleans' rounding (a few 1e-6 mm² with the
+    // 3.5 mm blade)
+    assert!(
+        m.final_gouge_area < 1e-3 && m.final_leftover_area < 1e-5,
+        "gouge {} leftover {}",
+        m.final_gouge_area,
+        m.final_leftover_area
+    );
     let kinds: Vec<_> = op2.plan.operations.iter().map(|o| o.kind).collect();
     assert!(kinds.contains(&OperationKind::Facing), "{kinds:?}");
     assert!(!kinds.contains(&OperationKind::PartingOff));
-    // the carried blank: anything behind the 1 mm allowance is web stub, r <= 5.5 plus the
+    // the carried blank: anything behind the 1 mm allowance is web stub, r <= 4.2 plus the
     // blade corner's RC fillet at the web's root, thin
     let behind: Vec<_> = m
         .carried_stock_op2
@@ -347,7 +355,7 @@ fn op1_partial_then_op2_flip() {
         .filter(|q| q.z > 1.0 + 1e-3)
         .collect();
     assert!(
-        behind.iter().all(|q| q.r <= 5.5 + RC + 1e-6 && q.z < 1.5),
+        behind.iter().all(|q| q.r <= 4.2 + RC + 1e-6 && q.z < 1.5),
         "{behind:?}"
     );
 }

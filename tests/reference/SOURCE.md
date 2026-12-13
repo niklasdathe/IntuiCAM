@@ -293,6 +293,18 @@ shank cross-sections 12 × 12, 12 × 15 and 13 × 12 mm, overall lengths 100, 10
 DCMT 070204 insert, whose width is known from ISO 1832 in closed form: the photo shows it
 up to 0.45 mm wider per side. Used by `crates/intuicam-tooling/tests/paulimot_photo.rs`.
 
+## Caliper measurements of the Paulimot holders (`assets/tools/solidcraft/measurements/`)
+
+The owner's own caliper and depth-gauge readings of the real Paulimot set 2133 tools,
+taken on 2026-12-12 (SCLCR1212-06, SCLCL1212-06, QA1212R-03 so far), one JSON file per
+tool in the SolidCraft models' parameter names (see that folder's README). They are the
+owner's work, under the repository's licence. They replace the photo silhouettes above
+for those holders: `ToolLibrary::paulimot_12mm` builds their collision plans from them
+(`intuicam_tooling::solidcraft::measured_body`, #277), checked by
+`measured_bodies_reproduce_the_caliper_values`; the photo test no longer judges them.
+Readings to about ±0.05 mm; heights and lengths the owner could not take are marked as
+photo estimates in the thread of #275, and only the plan (top view) enters the CAM.
+
 ## Sandvik Coromant, "Tips for step and chamfer drilling" (quoted, no file)
 
 - **What:** the rule behind the order of drills in a stepped bore

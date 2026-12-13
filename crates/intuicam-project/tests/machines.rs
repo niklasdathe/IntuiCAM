@@ -79,24 +79,20 @@ fn modulathe_stops_for_every_tool_change() {
 
 #[test]
 fn the_haas_refuses_a_bar_it_cannot_swing() {
-    // the collar shaft is turned from a Ø32 bar; the Haas cuts up to Ø19.05
+    // the collar shaft is turned from a Ø32 bar; the Haas cuts up to Ø19.05 (its
+    // largest turning diameter, 0.75 in): refused before planning (#295)
     let mut j = job(
         MachineProfile::haas_desktop_lathe(),
         "collar shaft",
         collar_shaft_mesh(),
     );
-    let p = j.plan().unwrap();
-    let d = 2.0 * p.workpiece.stock_radius;
+    let d = j.analysis().unwrap().stock.diameter;
     assert!(d > 0.75 * 25.4);
-    match j.program() {
-        Err(JobError::NotReleased(f)) => {
-            assert!(
-                f.iter().any(|f| f.contains("largest turning diameter")),
-                "{f:?}"
-            );
-        }
-        other => panic!("released: {other:?}"),
+    match j.plan() {
+        Err(e) => assert!(e.to_string().contains("largest turning diameter"), "{e}"),
+        Ok(p) => panic!("planned: {:?}", p.warnings),
     }
+    assert!(matches!(j.program(), Err(JobError::Plan(_))));
 }
 
 #[test]
