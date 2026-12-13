@@ -278,6 +278,9 @@ pub fn rough_pockets(
     )
 }
 
+/// A tool's insert and holder outlines and the material standing before its passes.
+type ToolStock<'a> = (&'a [Zr], &'a [Vec<Zr>], &'a MultiPolygon<f64>);
+
 /// The passes of [`rough_turn`] (`pockets_only` false) or [`rough_pockets`]. With
 /// `front_floor` the front passes stop at the floor the obstacle has just behind the
 /// front face (a G71 type I profile, monotonic from its start); without it (the
@@ -298,7 +301,7 @@ fn rough_levels(
     pockets_only: bool,
     front_floor: bool,
     mut keep: Option<&mut Standing>,
-    tool: Option<(&[Zr], &[Vec<Zr>], &MultiPolygon<f64>)>,
+    tool: Option<ToolStock<'_>>,
 ) -> Toolpath {
     let z_start = z_front + nose_radius + CLEARANCE;
     let top = stock_radius + nose_radius + CLEARANCE;
