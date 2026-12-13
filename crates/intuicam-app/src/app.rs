@@ -1,7 +1,7 @@
 //! The window: settings on the left, the part and the plan in the middle, operations on
 //! the right. Every change re-plans what it affects (`intuicam_project::Job`), as a
 //! slicer re-slices. In the Part view the user picks faces and edges of the part to
-//! thread or chamfer them ([`crate::select`]).
+//! thread or chamfer them ([`intuicam_view::select`]).
 
 use std::sync::{Arc, Mutex};
 
@@ -20,9 +20,9 @@ use intuicam_tooling::fits::{
 use intuicam_tooling::tolerance::GeneralTolerance;
 use intuicam_tooling::{builtin_materials, MachineProfile, ToolLibrary};
 
-use crate::lathe_view::{self, MaterialCache, Scene, View2};
-use crate::select::{self, FaceKind, Pick};
-use crate::view3d::{self, MeshView, Orbit, Overlay};
+use intuicam_view::lathe::{self as lathe_view, MaterialCache, Scene, View2};
+use intuicam_view::select::{self, FaceKind, Pick};
+use intuicam_view::view3d::{self, MeshView, Orbit, Overlay};
 
 /// The theme showing now.
 fn th(ui: &Ui) -> intuicam_theme::Theme {

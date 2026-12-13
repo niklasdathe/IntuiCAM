@@ -31,7 +31,7 @@ intuicam-cam = { path = "crates/intuicam-cam" }
 intuicam-post = { path = "crates/intuicam-post" }
 intuicam-nc = { path = "crates/intuicam-nc" }
 intuicam-project = { path = "crates/intuicam-project" }
-intuicam-render = { path = "crates/intuicam-render" }
+intuicam-view = { path = "crates/intuicam-view" }
 intuicam-plugin = { path = "crates/intuicam-plugin" }
 intuicam-perf = { path = "crates/intuicam-perf" }
 intuicam-theme = { path = "crates/intuicam-theme" }

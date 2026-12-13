@@ -117,7 +117,7 @@ jobs:
         run: >
           cargo build --locked --target wasm32-unknown-unknown
           -p intuicam-geom -p intuicam-analysis -p intuicam-tooling -p intuicam-cam
-          -p intuicam-post -p intuicam-project -p intuicam-io
+          -p intuicam-post -p intuicam-project -p intuicam-io -p intuicam-view
       - name: The web app
         if: (github.event_name != 'push' || github.ref == 'refs/heads/main')
         run: |
