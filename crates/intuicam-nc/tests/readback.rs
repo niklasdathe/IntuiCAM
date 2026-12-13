@@ -905,3 +905,40 @@ fn stepped_drilling_reads_back() {
         );
     }
 }
+
+// Reference: LinuxCNC's interpreter (differential) and the LinuxCNC documentation, G-code
+// overview, "Comments" (issue #348). The posted program with `;` comments on their own
+// lines, after the words, and inside a parenthesis comment must read as LinuxCNC reads it.
+#[test]
+fn semicolon_comments_read_as_linuxcnc_reads_them() {
+    let machine = MachineProfile::bench_linuxcnc();
+    let p = shaft(&machine);
+    let prog = post(
+        &p,
+        &machine,
+        intuicam_post::Dialect::LinuxCnc,
+        &PostOptions::default(),
+    );
+    let mut text = String::new();
+    for (i, line) in prog.text.lines().enumerate() {
+        if line.trim() == "%" {
+            text.push_str("%\n");
+            continue;
+        }
+        match i % 3 {
+            0 => text.push_str(&format!("; note {i}\n{line}\n")),
+            1 if !line.trim().is_empty() && !line.contains('(') => {
+                text.push_str(&format!("{line} ; X99 after the words\n"))
+            }
+            _ => text.push_str(&format!("{line} (a ; inside)\n")),
+        }
+    }
+    let ours_plain = ours(&prog.text);
+    assert_eq!(ours(&text), ours_plain, "comments change nothing");
+    let Some(lc) = rs274(&text, &prog.linuxcnc_tool_table()) else {
+        eprintln!("skipped: set LINUXCNC_RS274");
+        return;
+    };
+    let lc = lc.expect("LinuxCNC reads the commented program");
+    same(&ours(&text), &canon(&lc)).unwrap();
+}
