@@ -56,6 +56,14 @@ jobs:
           LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
           cargo test -p intuicam-cli --test verify --locked -- --nocapture
 
+      - name: Semantic PMI of NIST's MBE PMI test models (not in the repository)
+        if: runner.os == 'Linux'
+        run: |
+          curl -sSfL --retry 5 -o nist-pmi.zip https://www.nist.gov/document/nist-pmi-step-files
+          unzip -q nist-pmi.zip -d nist-pmi
+          INTUICAM_NIST_PMI_DIR="$PWD/nist-pmi/NIST-PMI-STEP-Files" \
+            cargo test -p intuicam-io --test nist_pmi --locked -- --nocapture
+
   lint:
     runs-on: ubuntu-latest
     steps:
