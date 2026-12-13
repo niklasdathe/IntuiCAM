@@ -253,8 +253,10 @@ fn a_measured_length_moves_only_the_shank_end() {
         .into_iter()
         .find(|m| m.id == "sclcl-1212")
         .unwrap();
+    // 10 mm longer than the library's (caliper-measured, #277) length
+    let l1 = m.param("l1").unwrap().value + 10.0;
     let a = eval(&cli, &m, &[]);
-    let c = eval(&cli, &m, &[("l1", "110 mm")]);
+    let c = eval(&cli, &m, &[("l1", &format!("{l1} mm"))]);
     let va = body(&a, "Holder")["volume_mm3"].as_f64().unwrap();
     let vc = body(&c, "Holder")["volume_mm3"].as_f64().unwrap();
     let b = m.param("b").unwrap().value;
@@ -262,7 +264,7 @@ fn a_measured_length_moves_only_the_shank_end() {
     // Closed form: only the shank's prism b·h grows, by Δl1 = 10 mm
     assert!(((vc - va) - b * h * 10.0).abs() < 1e-3, "Δl1: {}", vc - va);
     let (min, _) = bbox(body(&c, "Holder"));
-    assert!((min[1] + 110.0).abs() < 1e-6);
+    assert!((min[1] + l1).abs() < 1e-6);
     // the insert does not move
     assert_eq!(bbox(body(&a, "Insert")), bbox(body(&c, "Insert")));
 }
