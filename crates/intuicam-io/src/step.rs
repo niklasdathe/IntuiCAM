@@ -530,7 +530,8 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
     let placements = placements(&ex, &mut failures);
     let mut callouts = crate::pmi::tolerance_callouts(&ex);
     let wanted: Vec<u64> = callouts.iter().flat_map(|c| c.faces.clone()).collect();
-    let mut links: Vec<(u64, usize)> = Vec::new();
+    // per body: the STEP face ids found in its B-rep, by local face index
+    let mut links: Vec<Vec<(u64, usize)>> = Vec::new();
     let mut bodies = Vec::new();
     drop(brep_span);
     for s in read.solids {
@@ -557,7 +558,7 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
                     .map(|p| DVec3::new(p.x, p.y, p.z))
                     .collect();
                 m.triangles = welded.triangles;
-                links = link_faces(&ex, &s.brep, &wanted);
+                let found = link_faces(&ex, &s.brep, &wanted);
                 let body = Body {
                     name: s.name,
                     item: s.item,
@@ -572,8 +573,16 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
                     notes: s.notes,
                 };
                 match placements.get(&s.item) {
-                    Some(list) => bodies.extend(list.iter().map(|t| placed(&body, t))),
-                    None => bodies.push(body),
+                    Some(list) => {
+                        for t in list {
+                            bodies.push(placed(&body, t));
+                            links.push(found.clone());
+                        }
+                    }
+                    None => {
+                        bodies.push(body);
+                        links.push(found);
+                    }
                 }
             }
             Err(e) => failures.push(format!("#{} {}: not meshed: {e}", s.item, s.name)),
@@ -582,15 +591,19 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
     if bodies.is_empty() {
         return Err(ImportError::NoBody(failures.join("; ")));
     }
-    // face indices are only meaningful for a file with one body (as `Model::faces`)
-    if bodies.len() == 1 {
-        for c in &mut callouts {
-            c.face_indices = c
-                .faces
+    // face indices as `exact_faces` numbers them: each body's after the faces of the
+    // bodies before it; a face of a body placed twice is linked in both places
+    let offsets = face_offsets(&bodies);
+    for c in &mut callouts {
+        c.face_indices =
+            c.faces
                 .iter()
-                .filter_map(|id| links.iter().find(|l| l.0 == *id).map(|l| l.1))
+                .flat_map(|id| {
+                    links.iter().zip(&offsets).filter_map(move |(l, off)| {
+                        l.iter().find(|x| x.0 == *id).map(|x| off + x.1)
+                    })
+                })
                 .collect();
-        }
     }
     Ok(StepModel {
         bodies,
@@ -1226,8 +1239,43 @@ impl AnalyticFace {
             surface,
             vertices: vertices.clone(),
             interior,
+            body: 0,
         })
     }
+}
+
+/// Where each body's faces start in the numbering of [`exact_faces`].
+fn face_offsets(bodies: &[Body]) -> Vec<usize> {
+    bodies
+        .iter()
+        .scan(0, |n, b| {
+            let o = *n;
+            *n += b.analytic_faces.len();
+            Some(o)
+        })
+        .collect()
+}
+
+/// The exact faces ([`AnalyticFace::to_exact`]) of all bodies, numbered across the file:
+/// a body's face `i` is `face_index` = `i` plus the faces of the bodies before it, and
+/// carries the body's position as `body`. Freeform faces are left out (their numbers stay
+/// used). PMI `face_indices` use the same numbering.
+#[must_use]
+pub fn exact_faces(bodies: &[Body]) -> Vec<intuicam_geom::exact::ExactFace> {
+    bodies
+        .iter()
+        .zip(face_offsets(bodies))
+        .enumerate()
+        .flat_map(|(k, (b, off))| {
+            b.analytic_faces.iter().filter_map(move |f| {
+                f.to_exact().map(|mut e| {
+                    e.face_index += off;
+                    e.body = k;
+                    e
+                })
+            })
+        })
+        .collect()
 }
 
 /// `body` moved by `t`; a mirroring placement turns its triangles so they still face out.

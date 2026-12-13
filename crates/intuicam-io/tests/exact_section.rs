@@ -381,6 +381,7 @@ fn flat_parallel_to_the_axis_is_not_of_revolution() {
             normal: [1.0, 0.0, 0.0],
         },
         vertices: vec![[9.0, -3.0, -5.0], [9.0, 3.0, -5.0], [9.0, 3.0, -15.0]],
+        body: 0,
         interior: None,
     };
     let sec = exact_section(&[flat], Z_AXIS);

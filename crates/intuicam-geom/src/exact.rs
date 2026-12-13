@@ -194,6 +194,10 @@ pub struct ExactFace {
     /// A point on the face away from its boundary; tells which side of a torus tube or
     /// sphere the face is. Without it the shorter arc is taken.
     pub interior: Option<[f64; 3]>,
+    /// The body (solid) of the file the face belongs to, 0 for the first; faces of
+    /// different bodies that coincide are where the bodies touch.
+    #[serde(default)]
+    pub body: usize,
 }
 
 /// The part axis: a point on it and the unit direction `z` grows along.
@@ -247,6 +251,10 @@ pub struct ExactSection {
     /// Faces that are not a surface of revolution about the axis (or whose section cannot be
     /// read from their vertices), by face index.
     pub not_of_revolution: Vec<usize>,
+    /// Where bodies touch: stretches of their faces' sections that lie on each other and
+    /// are inside the bodies' union, so no piece.
+    #[serde(default)]
+    pub contacts: Vec<SectionShape>,
 }
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -363,7 +371,131 @@ pub fn exact_section(faces: &[ExactFace], axis: PartAxis) -> ExactSection {
             None => out.not_of_revolution.push(f.face_index),
         }
     }
+    let body = |i: usize| {
+        faces
+            .iter()
+            .find(|f| f.face_index == i)
+            .map_or(0, |f| f.body)
+    };
+    (out.pieces, out.contacts) = coincident(out.pieces, body);
     out
+}
+
+/// Pieces that lie on each other: a face split in two halves along its seam gives the same
+/// piece twice (kept once), and where bodies touch, the meridian lines of their touching
+/// planes or cylinders overlap. On one line (`z = c` or `r = c`) a stretch covered by an
+/// even number of bodies is inside the union of the bodies and is dropped; one covered by
+/// an odd number is boundary and stays, with the face of the first piece covering it.
+/// Returns the pieces and the dropped stretches.
+fn coincident(
+    pieces: Vec<SectionPiece>,
+    body: impl Fn(usize) -> usize,
+) -> (Vec<SectionPiece>, Vec<SectionShape>) {
+    let same = |a: Zr, b: Zr| (a.z - b.z).abs() < EXACT_TOL && (a.r - b.r).abs() < EXACT_TOL;
+    let ends = |s: &SectionShape| match *s {
+        SectionShape::Line { a, b } | SectionShape::Arc { a, b, .. } => (a, b),
+    };
+    // 1. a piece repeated in its own body (split faces) is kept once
+    let mut kept: Vec<SectionPiece> = Vec::with_capacity(pieces.len());
+    for p in pieces {
+        let (a, b) = ends(&p.shape);
+        let twin = kept.iter().any(|q| {
+            let (c, d) = ends(&q.shape);
+            body(q.face_index) == body(p.face_index)
+                && std::mem::discriminant(&q.shape) == std::mem::discriminant(&p.shape)
+                && ((same(a, c) && same(b, d)) || (same(a, d) && same(b, c)))
+        });
+        if !twin {
+            kept.push(p);
+        }
+    }
+    // 2. axis-aligned lines of several bodies on one line: the parity of the bodies
+    // covering each stretch. A line as (radial?, its constant, lo, hi).
+    let line_of = |p: &SectionPiece| -> Option<(bool, f64, f64, f64)> {
+        let SectionShape::Line { a, b } = p.shape else {
+            return None;
+        };
+        if (a.z - b.z).abs() < EXACT_TOL && (a.r - b.r).abs() >= EXACT_TOL {
+            Some((true, a.z, a.r.min(b.r), a.r.max(b.r)))
+        } else if (a.r - b.r).abs() < EXACT_TOL && (a.z - b.z).abs() >= EXACT_TOL {
+            Some((false, a.r, a.z.min(b.z), a.z.max(b.z)))
+        } else {
+            None
+        }
+    };
+    let mut groups: Vec<(bool, f64, Vec<usize>)> = Vec::new();
+    for (i, p) in kept.iter().enumerate() {
+        if let Some((radial, c, ..)) = line_of(p) {
+            match groups
+                .iter_mut()
+                .find(|g| g.0 == radial && (g.1 - c).abs() < EXACT_TOL)
+            {
+                Some(g) => g.2.push(i),
+                None => groups.push((radial, c, vec![i])),
+            }
+        }
+    }
+    let mut drop = vec![false; kept.len()];
+    let mut added = Vec::new();
+    let mut contacts = Vec::new();
+    for (radial, c, idx) in groups {
+        let mut bodies: Vec<usize> = idx.iter().map(|&i| body(kept[i].face_index)).collect();
+        bodies.sort_unstable();
+        bodies.dedup();
+        if bodies.len() < 2 {
+            continue;
+        }
+        let span = |i: usize| line_of(&kept[i]).map_or((0.0, 0.0), |l| (l.2, l.3));
+        let mut cuts: Vec<f64> = idx.iter().flat_map(|&i| [span(i).0, span(i).1]).collect();
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup_by(|x, y| (*x - *y).abs() < EXACT_TOL);
+        let mut out: Vec<(f64, f64, usize)> = Vec::new();
+        for w in cuts.windows(2) {
+            let mid = 0.5 * (w[0] + w[1]);
+            let covering: Vec<usize> = idx
+                .iter()
+                .copied()
+                .filter(|&i| span(i).0 < mid && mid < span(i).1)
+                .collect();
+            let mut covered: Vec<usize> =
+                covering.iter().map(|&i| body(kept[i].face_index)).collect();
+            covered.sort_unstable();
+            covered.dedup();
+            let pt = |t: f64| if radial { Zr::new(c, t) } else { Zr::new(t, c) };
+            if covered.len() % 2 == 0 {
+                if !covered.is_empty() {
+                    contacts.push(SectionShape::Line {
+                        a: pt(w[0]),
+                        b: pt(w[1]),
+                    });
+                }
+                continue;
+            }
+            let face = kept[covering[0]].face_index;
+            match out.last_mut() {
+                Some(l) if l.2 == face && (l.1 - w[0]).abs() < EXACT_TOL => l.1 = w[1],
+                _ => out.push((w[0], w[1], face)),
+            }
+        }
+        for &i in &idx {
+            drop[i] = true;
+        }
+        let pt = |t: f64| if radial { Zr::new(c, t) } else { Zr::new(t, c) };
+        added.extend(out.into_iter().map(|(lo, hi, face_index)| SectionPiece {
+            face_index,
+            shape: SectionShape::Line {
+                a: pt(lo),
+                b: pt(hi),
+            },
+        }));
+    }
+    let pieces = kept
+        .into_iter()
+        .zip(drop)
+        .filter_map(|(p, d)| (!d).then_some(p))
+        .chain(added)
+        .collect();
+    (pieces, contacts)
 }
 
 fn pieces(cx: &Ctx, f: &ExactFace) -> Option<Vec<SectionShape>> {
@@ -582,7 +714,7 @@ pub struct ToleranceCallout {
     #[serde(default)]
     pub faces: Vec<u64>,
     /// `face_index` ([`ExactFace`]) of those of `faces` found in the body's B-rep, set
-    /// by the STEP reader for a file with one body; empty when not resolved.
+    /// by the STEP reader (numbered across the file's bodies); empty when not resolved.
     #[serde(default)]
     pub face_indices: Vec<usize>,
 }
@@ -645,6 +777,7 @@ mod tests {
             },
             vertices: vec![[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
             interior: None,
+            body: 0,
         };
         let sec = exact_section(&[face], Z);
         assert!(sec.not_of_revolution.is_empty());
@@ -681,6 +814,7 @@ mod tests {
             surface: s,
             vertices: v,
             interior: None,
+            body: 0,
         };
         let ok = exact_section(
             &[face(
@@ -694,5 +828,56 @@ mod tests {
         assert_eq!(off.not_of_revolution, vec![0]);
         let bad = exact_section(&[face(line([0.0; 3]), vec![[6.0, 0.0, -5.0]])], Z);
         assert_eq!(bad.not_of_revolution, vec![0]);
+    }
+
+    // Reference: geometry of solids touching at a plane square to the axis (no outside
+    // reference beyond that): bodies 0 and 1 each have an end face at z = -30, body 0's a
+    // disc to r = 10, body 1's to r = 15. Inside the union stays r ∈ [0, 10] (both bodies:
+    // a contact); r ∈ [10, 15] is body 1's shoulder. A face of body 1 split in two along its
+    // seam gives its piece twice, kept once.
+    #[test]
+    fn touching_bodies_leave_only_the_outside() {
+        let disc = |i: usize, body: usize, r: f64| ExactFace {
+            face_index: i,
+            surface: ExactSurface::Plane {
+                origin: [0.0, 0.0, -30.0],
+                normal: [0.0, 0.0, 1.0],
+            },
+            vertices: vec![[r, 0.0, -30.0]],
+            interior: None,
+            body,
+        };
+        let cyl = |i: usize| ExactFace {
+            face_index: i,
+            surface: ExactSurface::Cylinder {
+                origin: [0.0; 3],
+                axis: [0.0, 0.0, 1.0],
+                radius: 15.0,
+            },
+            vertices: vec![[15.0, 0.0, -30.0], [15.0, 0.0, -60.0]],
+            interior: None,
+            body: 1,
+        };
+        let sec = exact_section(&[disc(0, 0, 10.0), disc(1, 1, 15.0), cyl(2), cyl(3)], Z);
+        let lines: Vec<(usize, Zr, Zr)> = sec
+            .pieces
+            .iter()
+            .map(|p| match p.shape {
+                SectionShape::Line { a, b } => (p.face_index, a, b),
+                SectionShape::Arc { .. } => panic!("lines only"),
+            })
+            .collect();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines
+            .iter()
+            .any(|&(f, a, b)| f == 1 && a == Zr::new(-30.0, 10.0) && b == Zr::new(-30.0, 15.0)));
+        assert!(lines.iter().any(|&(f, ..)| f == 2));
+        assert_eq!(
+            sec.contacts,
+            vec![SectionShape::Line {
+                a: Zr::new(-30.0, 0.0),
+                b: Zr::new(-30.0, 10.0)
+            }]
+        );
     }
 }
