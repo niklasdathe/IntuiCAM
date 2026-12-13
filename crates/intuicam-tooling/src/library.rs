@@ -78,9 +78,11 @@ impl ToolLibrary {
         // steps from head to shank, and the heads relieved behind the inserts; b, f and
         // l2 only describe it. The 12 mm offset holders measure f = 16.8–17.1, a little
         // more than the 16 of ISO 5610 holders (Hoffmann Group data sheets).
-        // TODO(measure): every photo-measured dimension below (b, f, l1, l2 and each
-        // `plan` row, ±0.5 mm) awaits the owner's caliper measurement of the real set;
-        // replace them and record the measurement in tests/reference/tooling/.
+        // TODO(measure): the photo-measured dimensions below (b, f, l1, l2 and each
+        // `plan` row, ±0.5 mm) await the owner's caliper measurement of the real set.
+        // SCLCR1212-06, SCLCL1212-06 and QA1212R-03 are measured: their bodies are
+        // replaced by `apply_paulimot_measurements` from the measurement files in
+        // assets/tools/solidcraft/measurements/; the rest follow as they are measured.
         const PHOTO: &str = "measured on the seller's photo of set 2133 (±0.5 mm)";
         let body = |b: f64, f: f64, l2: f64, plan: &[[f64; 3]]| HolderBody {
             h: 12.0,
@@ -104,7 +106,7 @@ impl ToolLibrary {
                     body: Some(body),
                 },
             };
-        Self {
+        let mut lib = Self {
             id: "paulimot-12mm".into(),
             name: "Paulimot 12 mm set (9 tools)".into(),
             tools: vec![
@@ -376,7 +378,9 @@ impl ToolLibrary {
                     },
                 },
             ],
-        }
+        };
+        lib.apply_paulimot_measurements();
+        lib
     }
 
     /// A practical default library for a two-axis lathe with a 12-station turret.
@@ -516,6 +520,57 @@ impl ToolLibrary {
                 drill(11, 14.0, 180.0, ErColletSize::Er25),
                 drill(12, 20.0, 210.0, ErColletSize::Er32),
             ],
+        }
+    }
+
+    /// The owner's caliper measurements of the real Paulimot holders (2026-12-12, the
+    /// SolidCraft measurement files in `assets/tools/solidcraft/measurements/`) replace
+    /// the photo-measured bodies of the tools measured so far: their plan is built from
+    /// the measured outline by [`crate::solidcraft::measured_body`]. The parting blade
+    /// also takes its measured insert width and the reach of its 2.5 mm neck, to where
+    /// its inside radius starts.
+    fn apply_paulimot_measurements(&mut self) {
+        const MEASURED: [(&str, &str); 3] = [
+            (
+                "sclcr-1212",
+                include_str!("../../../assets/tools/solidcraft/measurements/sclcr-1212.json"),
+            ),
+            (
+                "sclcl-1212",
+                include_str!("../../../assets/tools/solidcraft/measurements/sclcl-1212.json"),
+            ),
+            (
+                "qa-1212",
+                include_str!("../../../assets/tools/solidcraft/measurements/qa-1212.json"),
+            ),
+        ];
+        for (id, text) in MEASURED {
+            let ov = crate::solidcraft::parse_measurements(text).expect("measurement file");
+            let Some(tool) = self.tools.iter_mut().find(|t| t.id == id) else {
+                continue;
+            };
+            let source = format!(
+                "caliper-measured by the owner on the real tool, 2026-12-12 \
+                 (assets/tools/solidcraft/measurements/{id}.json, ±0.05 mm)"
+            );
+            let body = crate::solidcraft::measured_body(tool, &ov, &source)
+                .expect("a measured holder body");
+            match &mut tool.kind {
+                ToolKind::Turning { body: b, .. } => *b = Some(body),
+                ToolKind::Parting {
+                    width,
+                    max_depth,
+                    body: b,
+                } => {
+                    *width = ov["w"];
+                    // the neck keeps its width to where its inside radius starts
+                    let st =
+                        ov["right_straight_to"] - ov.get("right_neck_r").copied().unwrap_or(0.0);
+                    *max_depth = (st * 100.0).round() / 100.0;
+                    *b = Some(body);
+                }
+                _ => {}
+            }
         }
     }
 

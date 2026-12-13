@@ -223,6 +223,140 @@ enum InsertModel {
     Thread { angle: f64, internal: bool },
 }
 
+/// A holder body's caliper measurements turned into the planner's collision plan: the
+/// head and shank outline of [`HolderBody::plan`], rows `[s, c_lo, c_hi]` about the
+/// insert's nose centre, from the same parameters the SolidCraft model takes (the
+/// measurement file's values over the defaults).
+///
+/// Seen from above only: the head's front at `head_s`, each side's straight run,
+/// shoulder and neck radius (`*_straight_to`, `*_shoulder_c`, `*_neck_r`), its widest
+/// point (`*_max` at `*_full_at`), the step into the shank at `l2` with its radius
+/// (`*_step_r`), and the shank to `l1`. The radii are kept as polylines through their
+/// arcs; a `seat_inset` front face is left square, which only makes the plan a little
+/// larger: it stays an envelope. Heights (`h1`, `head_h`, `head_d`, the clamp) do not
+/// enter the plan.
+///
+/// # Errors
+///
+/// As [`tool_model`].
+pub fn measured_body(
+    tool: &Tool,
+    measured: &BTreeMap<String, f64>,
+    source: &str,
+) -> Result<HolderBody, ModelError> {
+    let m = tool_model_measured(tool, measured)?;
+    let v = |n: &str| m.param(n).map(|q| q.value);
+    let g = |n: &str| v(n).unwrap_or(0.0);
+    let re = tool.nose_radius();
+    let (hand, corner_side) = match &tool.kind {
+        ToolKind::Turning { holder, .. } => {
+            let h = HolderSpec::parse(holder).map_err(|e| ModelError::Code(e.to_string()))?;
+            (h.hand, h.entering_angle_deg >= 90.0 - 1e-9)
+        }
+        ToolKind::Parting { .. } => (Hand::Right, true),
+        _ => return Err(ModelError::Kind(tool.id.clone())),
+    };
+    let sig: f64 = match (corner_side, hand == Hand::Left) {
+        (false, _) => 0.0,
+        (true, false) => 1.0,
+        (true, true) => -1.0,
+    };
+    let (b, f, l1, l2) = (g("b"), g("f"), g("l1"), g("l2"));
+    let (shank_lo, shank_hi) = if hand == Hand::Left {
+        (-f, b - f)
+    } else {
+        (f - b, f)
+    };
+    // one side as a polyline (depth, x) in the corner frame; `out` is +1 for the right
+    // side (+x), −1 for the left
+    let side = |name: &str, out: f64, edge: f64| -> Vec<(f64, f64)> {
+        let n = |k: &str| v(&format!("{name}_{k}"));
+        let front = g(&format!("{name}_front"));
+        let max = g(&format!("{name}_max"));
+        let mut pts = vec![(g("head_s"), front)];
+        if let Some(st) = n("straight_to") {
+            let c = n("shoulder_c");
+            match n("neck_r") {
+                Some(r) if r > 0.0 => {
+                    pts.push((st - r, front));
+                    for k in 1..=8 {
+                        let t = f64::from(k) * std::f64::consts::FRAC_PI_2 / 8.0;
+                        pts.push((st - r + r * t.sin(), front + out * (r - r * t.cos())));
+                    }
+                }
+                _ => pts.push((st, front)),
+            }
+            if let Some(c) = c {
+                pts.push((st, c));
+            }
+        }
+        pts.push((g(&format!("{name}_full_at")), max));
+        pts.push((l2, max));
+        // the step into the shank, with its radius when the head stands out
+        match n("step_r") {
+            Some(r) if (max - edge) * out >= r - 1e-9 => {
+                pts.push((l2, edge + out * r));
+                for k in 1..=8 {
+                    let t = f64::from(k) * std::f64::consts::FRAC_PI_2 / 8.0;
+                    pts.push((l2 + r - r * t.cos(), edge + out * (r - r * t.sin())));
+                }
+            }
+            _ => pts.push((l2, edge)),
+        }
+        pts.push((l1, edge));
+        pts
+    };
+    let left = side("left", -1.0, shank_lo);
+    let right = side("right", 1.0, shank_hi);
+    // x of a side just before (`after` false) or just after a depth
+    let at = |pts: &[(f64, f64)], d: f64, after: bool| -> f64 {
+        let eps = 1e-9;
+        if after {
+            if let Some(p) = pts.iter().rev().find(|p| (p.0 - d).abs() < eps) {
+                return p.1;
+            }
+        } else if let Some(p) = pts.iter().find(|p| (p.0 - d).abs() < eps) {
+            return p.1;
+        }
+        for w in pts.windows(2) {
+            let (a, c) = (w[0], w[1]);
+            if a.0 <= d && d <= c.0 && c.0 - a.0 > eps {
+                return a.1 + (d - a.0) / (c.0 - a.0) * (c.1 - a.1);
+            }
+        }
+        pts.last().map_or(0.0, |p| p.1)
+    };
+    let mut depths: Vec<f64> = left.iter().chain(&right).map(|p| p.0).collect();
+    depths.sort_by(f64::total_cmp);
+    depths.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    let row = |d: f64, lo: f64, hi: f64| [d - re, lo - sig * re, hi - sig * re];
+    let mut plan: Vec<[f64; 3]> = Vec::new();
+    for (i, &d) in depths.iter().enumerate() {
+        let before = (at(&left, d, false), at(&right, d, false));
+        let after = (at(&left, d, true), at(&right, d, true));
+        if i > 0 {
+            plan.push(row(d, before.0, before.1));
+        }
+        if i == 0 || (after.0 - before.0).abs() > 1e-9 || (after.1 - before.1).abs() > 1e-9 {
+            plan.push(row(d, after.0, after.1));
+        }
+    }
+    for r in &mut plan {
+        for x in r.iter_mut() {
+            *x = (*x * 1e4).round() / 1e4;
+        }
+    }
+    Ok(HolderBody {
+        h: g("h"),
+        b,
+        f: f - sig.abs() * re,
+        l1,
+        l2: l2 - re,
+        source: source.into(),
+        plan,
+    })
+}
+
 /// The model of one tool.
 ///
 /// # Errors
@@ -1288,13 +1422,89 @@ mod tests {
         }
     }
 
-    // The 3 mm blade of QA1212R-03 keeps its width to its reach (#207): the model's
-    // blade side runs straight until it widens.
+    // The blade of QA1212R-03 keeps its width to its reach (#207): the model built from
+    // the library's (measured) body runs its blade side straight at least that far.
+    // Reference: the owner's caliper values (measurements/qa-1212.json): a 3.5 mm insert
+    // on a neck that keeps its width to 10.8 mm behind the tip.
     #[test]
     fn the_parting_blade_keeps_its_width_to_its_reach() {
-        let m = tool_model(ToolLibrary::paulimot_12mm().get("qa-1212").unwrap()).unwrap();
+        let lib = ToolLibrary::paulimot_12mm();
+        let t = lib.get("qa-1212").unwrap();
+        let ToolKind::Parting {
+            width, max_depth, ..
+        } = &t.kind
+        else {
+            panic!("a parting tool")
+        };
+        assert_eq!(*width, 3.5);
+        assert!((max_depth - 10.8).abs() < 1e-9, "{max_depth}");
+        let m = tool_model(t).unwrap();
         let s = m.param("right_straight_to").unwrap().value;
-        assert!((s - 9.6).abs() < 0.6, "{s}");
-        assert_eq!(m.param("w").unwrap().value, 3.0);
+        assert!(s >= max_depth - 0.3, "{s}");
+        assert_eq!(m.param("w").unwrap().value, 3.5);
+    }
+
+    // The library's measured holder bodies reproduce the caliper values they come from.
+    // Reference: the owner's caliper measurements of the real Paulimot holders,
+    // assets/tools/solidcraft/measurements/<id>.json (2026-12-12); the plan is about the
+    // nose centre, so a corner-frame value x sits at x − rε (right hand) or x + rε (left)
+    // and a depth d at d − rε.
+    #[test]
+    fn measured_bodies_reproduce_the_caliper_values() {
+        let lib = ToolLibrary::paulimot_12mm();
+        for (id, text) in [
+            (
+                "sclcr-1212",
+                include_str!("../../../assets/tools/solidcraft/measurements/sclcr-1212.json"),
+            ),
+            (
+                "sclcl-1212",
+                include_str!("../../../assets/tools/solidcraft/measurements/sclcl-1212.json"),
+            ),
+            (
+                "qa-1212",
+                include_str!("../../../assets/tools/solidcraft/measurements/qa-1212.json"),
+            ),
+        ] {
+            let ov = parse_measurements(text).unwrap();
+            let t = lib.get(id).unwrap();
+            let b = t.body().unwrap();
+            assert!(b.source.contains("caliper"), "{id}");
+            let re = t.nose_radius();
+            let shift = if id == "sclcl-1212" { -re } else { re };
+            let lo = b.plan.iter().map(|r| r[1]).fold(f64::INFINITY, f64::min);
+            let hi = b
+                .plan
+                .iter()
+                .map(|r| r[2])
+                .fold(f64::NEG_INFINITY, f64::max);
+            let first = b.plan.first().unwrap();
+            let last = b.plan.last().unwrap();
+            let close = |a: f64, e: f64, what: &str| {
+                assert!((a - e).abs() < 1e-3, "{id} {what}: {a} vs {e}")
+            };
+            close(first[0], ov["head_s"] - re, "head front");
+            close(first[1], ov["left_front"] - shift, "left front");
+            close(first[2], ov["right_front"] - shift, "right front");
+            let (f, w) = (ov["f"], ov["b"]);
+            let (shank_lo, shank_hi) = if id == "sclcl-1212" {
+                (-f, w - f)
+            } else {
+                (f - w, f)
+            };
+            close(
+                lo,
+                ov["left_max"].min(ov["left_front"]).min(shank_lo) - shift,
+                "leftmost",
+            );
+            close(
+                hi,
+                ov["right_max"].max(ov["right_front"]).max(shank_hi) - shift,
+                "rightmost",
+            );
+            close(last[0], ov["l1"] - re, "shank end");
+            close(last[2] - last[1], ov["b"], "shank width");
+            close(b.l1, ov["l1"], "l1");
+        }
     }
 }

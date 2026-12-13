@@ -267,6 +267,32 @@ pub fn check(
         within.gouge_area = 0.0;
         within.gouge_depth = 0.0;
     }
+    // The same tolerance holds for the holder and for rapids: the plan's own paths are
+    // checked clean, and the program places them up to `deviation` off (#310). A graze
+    // that shallow is a quality matter; deeper is a collision like any other.
+    let graze_limit = COLLISION_DEPTH + deviation;
+    if v.holder_collision_depth <= graze_limit {
+        if v.holder_collision_area > 0.0 && v.holder_collision_depth > COLLISION_DEPTH {
+            findings.push(Finding::quality(format!(
+                "posted program: a tool holder grazes {:.4} mm² of material, up to {:.4} mm \
+                 deep, within the post's {deviation:.4} mm tolerance",
+                v.holder_collision_area, v.holder_collision_depth
+            )));
+        }
+        within.holder_collision_area = 0.0;
+        within.holder_collision_depth = 0.0;
+    }
+    if v.rapid_collision_depth <= graze_limit {
+        if v.rapid_collision_area > 0.0 && v.rapid_collision_depth > COLLISION_DEPTH {
+            findings.push(Finding::quality(format!(
+                "posted program: a rapid grazes {:.4} mm² of material, up to {:.4} mm deep, \
+                 within the post's {deviation:.4} mm tolerance",
+                v.rapid_collision_area, v.rapid_collision_depth
+            )));
+        }
+        within.rapid_collision_area = 0.0;
+        within.rapid_collision_depth = 0.0;
+    }
     findings.extend(simulation_findings(&within, "posted program"));
     // material the program leaves that the plan's own toolpaths remove: judged, like a
     // gouge, by its area and by how far it stands out of what the plan leaves

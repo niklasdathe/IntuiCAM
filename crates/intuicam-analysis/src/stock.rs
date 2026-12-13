@@ -44,6 +44,57 @@ pub struct StockOptions {
     pub available_diameters: Vec<f64>,
 }
 
+impl StockOptions {
+    /// Whether every size is a usable length: finite, positive where a size must be
+    /// (diameters, lengths, the parting blade), not negative where it may be zero
+    /// (allowances, clearances), and no larger than `max` (mm). Sizes from a project
+    /// file or the command line reach the planner's polygon arithmetic, which panics on
+    /// NaN, infinite or out-of-range coordinates (#305).
+    ///
+    /// # Errors
+    ///
+    /// A sentence naming the first bad setting and its value.
+    pub fn check(&self, max: f64) -> Result<(), String> {
+        let size = |name: &str, v: f64| {
+            if v.is_finite() && v > 0.0 && v <= max {
+                Ok(())
+            } else {
+                Err(format!(
+                    "the stock's {name} is {v}: it must be a length above 0 and at most {max} mm"
+                ))
+            }
+        };
+        let gap = |name: &str, v: f64| {
+            if v.is_finite() && v >= 0.0 && v <= max {
+                Ok(())
+            } else {
+                Err(format!(
+                    "the stock's {name} is {v}: it must be a length of 0 or more, at most {max} mm"
+                ))
+            }
+        };
+        if let Some(d) = self.diameter {
+            size("diameter", d)?;
+        }
+        if let Some(l) = self.length {
+            size("length", l)?;
+        }
+        match self.form {
+            StockForm::Tube { inner_diameter } => size("inner diameter", inner_diameter)?,
+            StockForm::HexBar { across_flats } => size("width across flats", across_flats)?,
+            StockForm::RoundBar => {}
+        }
+        gap("radial allowance", self.min_radial_allowance)?;
+        gap("face allowance", self.face_allowance)?;
+        size("parting width", self.parting_width)?;
+        gap("parting clearance", self.parting_clearance)?;
+        for &d in &self.available_diameters {
+            size("bar diameter in the list of bars", d)?;
+        }
+        Ok(())
+    }
+}
+
 impl Default for StockOptions {
     fn default() -> Self {
         Self {
@@ -220,6 +271,7 @@ mod tests {
             grip_length: 30.0,
             jaw_clearance: 5.0,
             body: Vec::new(),
+            bore_radius: None,
             jaw: Vec::new(),
             workholding: None,
         }
