@@ -14,6 +14,7 @@ use intuicam_geom::lathe::Zr;
 use intuicam_post::{Dialect, PostOptions, Program};
 use intuicam_project::{ChamferRequest, RoundRequest};
 use intuicam_project::{Job, Project, Settings};
+use intuicam_tips::TipId;
 use intuicam_tooling::fits::{
     ToleranceClass, FIRST_CHOICE_HOLES, FIRST_CHOICE_SHAFTS, GENERAL_HOLES, GENERAL_SHAFTS,
 };
@@ -139,6 +140,8 @@ pub struct IntuiCamApp {
     /// The theme file, re-read when it changes.
     #[cfg(not(target_arch = "wasm32"))]
     theme: intuicam_theme::file::Watcher,
+    /// The illustrated tips on the settings.
+    tips: crate::tips::Tips,
 }
 
 impl IntuiCamApp {
@@ -198,6 +201,7 @@ impl IntuiCamApp {
             show_safety_dialog: false,
             pending_export: false,
             export_checkbox: false,
+            tips: crate::tips::Tips::default(),
         };
         app.load_sample(&SAMPLES[0]);
         app
@@ -337,8 +341,11 @@ impl IntuiCamApp {
                 }
             });
         ui.separator();
-        ui.label("Surface roughness Ra (µm, ISO 21920-2)");
-        ui.add(egui::Slider::new(&mut s.quality.roughness_ra_um, 0.4..=12.5).logarithmic(true));
+        let r = ui.label("Surface roughness Ra (µm, ISO 21920-2)");
+        self.tips.attach(r, TipId::SurfaceRoughness);
+        let r =
+            ui.add(egui::Slider::new(&mut s.quality.roughness_ra_um, 0.4..=12.5).logarithmic(true));
+        self.tips.attach(r, TipId::SurfaceRoughness);
         ui.label("General tolerance (ISO 2768-1)");
         egui::ComboBox::from_id_salt("tolerance")
             .selected_text(format!("{:?}", s.quality.general_tolerance))
@@ -894,12 +901,13 @@ impl IntuiCamApp {
                 } else {
                     &mut self.job.settings.overrides
                 };
-                ui.horizontal(|ui| {
-                    ui.label("Finishing allowance");
-                    opt_drag(ui, &mut ov.finish_allowance, 0.2, 0.0..=3.0, 0.01, " mm");
-                })
-                .response
-                .on_hover_text("Radial stock roughing leaves for the finishing cut");
+                let r = ui
+                    .horizontal(|ui| {
+                        ui.label("Finishing allowance");
+                        opt_drag(ui, &mut ov.finish_allowance, 0.2, 0.0..=3.0, 0.01, " mm");
+                    })
+                    .response;
+                self.tips.attach(r, TipId::FinishingAllowance);
                 let Some(op) = self.selected.and_then(|i| plan.operations.get(i)) else {
                     ui.weak("Select an operation to edit it.");
                     return;
@@ -1018,26 +1026,26 @@ impl IntuiCamApp {
                         &mut self.job.settings.overrides.roughing
                     };
                     let shown = roughing.or(op.roughing).unwrap_or_default();
+                    let tips = &mut self.tips;
                     ui.add_enabled_ui(o.enabled, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("Strategy");
-                            egui::ComboBox::from_id_salt("rough_strategy")
-                                .selected_text(shown.label())
-                                .width(170.0)
-                                .show_ui(ui, |ui| {
-                                    for s in RoughingStrategy::ALL {
-                                        if ui.selectable_label(shown == s, s.label()).clicked() {
-                                            *roughing =
-                                                (s != RoughingStrategy::default()).then_some(s);
+                        let r = ui
+                            .horizontal(|ui| {
+                                ui.label("Strategy");
+                                egui::ComboBox::from_id_salt("rough_strategy")
+                                    .selected_text(shown.label())
+                                    .width(170.0)
+                                    .show_ui(ui, |ui| {
+                                        for s in RoughingStrategy::ALL {
+                                            if ui.selectable_label(shown == s, s.label()).clicked()
+                                            {
+                                                *roughing =
+                                                    (s != RoughingStrategy::default()).then_some(s);
+                                            }
                                         }
-                                    }
-                                });
-                        })
-                        .response
-                        .on_hover_text(
-                            "Longitudinal: passes along the axis, for shafts. Transverse: \
-                             passes towards the axis, for discs and flanges.",
-                        );
+                                    });
+                            })
+                            .response;
+                        tips.attach(r, TipId::RoughingStrategy);
                     });
                 }
                 if o != current {
@@ -2194,6 +2202,7 @@ impl eframe::App for IntuiCamApp {
             .default_size(270.0)
             .show(ui, |ui| self.operations_panel(ui));
         egui::CentralPanel::default().show(ui, |ui| self.central(ui));
+        self.tips.frame(ui.ctx(), &self.job.settings);
         self.show_safety_modals(ui);
     }
 }

@@ -4,6 +4,7 @@
 mod app;
 mod machine_brep;
 mod playback;
+mod tips;
 #[cfg(target_arch = "wasm32")]
 mod web;
 

@@ -1,0 +1,16 @@
+[package]
+name = "intuicam-tips"
+description = "Illustrated tips on the settings: what each setting does, in words and in a drawing computed by the planner or a closed form. Host-independent (wasm), shared by IntuiCAM and IntuiGUI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+intuicam-geom.workspace = true
+intuicam-analysis.workspace = true
+intuicam-tooling.workspace = true
+intuicam-cam.workspace = true
+geo.workspace = true
