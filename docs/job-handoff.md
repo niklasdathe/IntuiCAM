@@ -1,0 +1,60 @@
+# Job hand-off to the machine screen
+
+IntuiCAM hands a job to the machine screen (IntuiGUI) as plain files in one folder: the
+posted programs and a small JSON manifest beside them, `<name>.intuijob`. The manifest
+carries what IntuiCAM's checks found, so the screen can refuse to start a program while
+a critical finding stands (IntuiCAM issue #343; IntuiGUI roadmap 3.3 and 5.5, issue
+IntuiGUI #53).
+
+```
+flange.ngc          program, setup 1 (G54)
+flange_op2.ngc      program, setup 2 (G55), when the part is turned round
+flange.intuijob     the manifest
+```
+
+Write it with the CLI:
+
+```
+intuicam plan flange.step --output flange.ngc --job flange.intuijob [--multi-setup auto]
+```
+
+or from code with `Job::manifest` / `Job::multi_setup_manifest`
+(`intuicam-project::handoff`). The format lives in the crate `intuicam-job` (serde and
+SHA-256 only, no CAM code, builds for wasm), which IntuiGUI depends on.
+
+## What the manifest holds
+
+| Field | Meaning |
+|---|---|
+| `format`, `version` | `"intuicam-job"`, `1`. A reader refuses newer versions: a newer writer may add a reason to block that an older reader would miss. |
+| `generator`, `part`, `machine`, `material` | For people and for matching the machine. |
+| `findings` | Findings about the job as a whole (clamping, the turn-round between setups). They gate every setup. |
+| `setups[]` | One per clamping, in order. |
+| `setups[].work_offset` | `G54` … `G59` (ISO 6983-1) the program selects, or `null`. |
+| `setups[].program` | `file` (name beside the manifest), `sha256` (FIPS 180-4, lower-case hex of the file's bytes), `bytes`, `dialect`. |
+| `setups[].blank` | What the setup starts from, in words. |
+| `setups[].tools[]` | `number`, `name`, `nose_radius_mm` (ISO 13399 `RE`), LinuxCNC lathe `orientation`. |
+| `setups[].cycle_time_s` | Planned cycle time. |
+| `setups[].released_unverified` | Written although a finding is critical, because the user released it on purpose. |
+| `setups[].findings[]` | `source` (`plan`, `readback`, `setup`), `severity` (`info`, `quality`, `incomplete`, `critical`), `message`. |
+
+## The gate
+
+`Setup::gate(program_bytes, job_findings)` (`intuicam-job`) decides, and the screen
+uses exactly this function:
+
+- **Blocked** when the file's SHA-256 differs from the manifest (the program was edited
+  or replaced after the check), or when any critical finding stands for the setup or
+  the job. A program released unverified is still blocked at the machine: releasing it
+  is a choice to write the file, not to run it.
+- **Clear** otherwise, with the worst finding (quality, incomplete or info) for the
+  screen to show.
+
+The severities and the rule are those of the release gate (`intuicam_project::release`,
+roadmap phase 1, after ISO 12100); `tests/handoff.rs` in `intuicam-project` checks that
+the manifest blocks exactly what the release gate refuses. The gate is an operator aid,
+not a safety function: limits, E-stop and feed hold stay with the controller and the
+hardware.
+
+No standard describes the hand-off of a checked CAM job to a machine screen; ISO 14649
+(STEP-NC) carries the process, not the verdict of a check. The format is IntuiCAM's own.

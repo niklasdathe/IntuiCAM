@@ -1,0 +1,177 @@
+//! The job handed to the machine screen (IntuiGUI): an [`intuicam_job::Manifest`] built
+//! from the plans, the posted programs and what reading them back found (issue #343).
+//!
+//! Every finding of the plan and of the program read back goes into the manifest with
+//! its severity, so the screen applies the same rule as [`crate::release`]: a critical
+//! finding blocks the start. A program released on purpose with critical findings
+//! ([`crate::Settings::release_unverified`]) is marked so, and the screen still blocks
+//! it: releasing unverified is a CAM-side choice to write the file, not to run it
+//! unattended.
+
+use intuicam_cam::{Finding, Plan, Severity};
+use intuicam_job::{Manifest, ProgramFile, Setup, Source, Tool};
+use intuicam_nc::CheckReport;
+use intuicam_post::{Dialect, Program};
+
+use crate::{Job, JobError, MultiSetupPlan};
+
+/// The `generator` this build writes.
+pub const GENERATOR: &str = concat!("IntuiCAM ", env!("CARGO_PKG_VERSION"));
+
+/// The manifest's severity for IntuiCAM's (the same four classes; a new class in
+/// `intuicam_cam` must be added here, which the exhaustive match enforces).
+#[must_use]
+pub fn severity(s: Severity) -> intuicam_job::Severity {
+    match s {
+        Severity::Info => intuicam_job::Severity::Info,
+        Severity::Quality => intuicam_job::Severity::Quality,
+        Severity::Incomplete => intuicam_job::Severity::Incomplete,
+        Severity::Critical => intuicam_job::Severity::Critical,
+    }
+}
+
+fn findings(source: Source, fs: &[Finding]) -> impl Iterator<Item = intuicam_job::Finding> + '_ {
+    fs.iter().map(move |f| intuicam_job::Finding {
+        source,
+        severity: severity(f.severity),
+        message: f.message.clone(),
+    })
+}
+
+/// One setup's entry: `program` as written to `file`, the plan it was posted from and
+/// what reading it back found.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn setup(
+    number: u8,
+    work_offset: Option<&str>,
+    file: &str,
+    plan: &Plan,
+    program: &Program,
+    readback: &CheckReport,
+    blank: String,
+    release_unverified: bool,
+) -> Setup {
+    let all: Vec<intuicam_job::Finding> = findings(Source::Plan, &plan.warnings)
+        .chain(findings(Source::Readback, &readback.findings))
+        .collect();
+    let critical = all
+        .iter()
+        .any(|f| f.severity == intuicam_job::Severity::Critical);
+    Setup {
+        number,
+        work_offset: work_offset.map(str::to_string),
+        program: ProgramFile::new(
+            file,
+            program.text.as_bytes(),
+            match program.dialect {
+                Dialect::LinuxCnc => "linuxcnc",
+                Dialect::Fanuc => "fanuc",
+            },
+        ),
+        blank,
+        tools: program
+            .tools
+            .iter()
+            .map(|t| Tool {
+                number: t.number,
+                name: t.name.clone(),
+                nose_radius_mm: t.nose_radius,
+                orientation: t.orientation,
+            })
+            .collect(),
+        cycle_time_s: plan.cycle_time_s,
+        released_unverified: release_unverified && critical,
+        findings: all,
+    }
+}
+
+/// What a plan starts from, for people: the bar and the part's length.
+#[must_use]
+pub fn bar_blank(plan: &Plan) -> String {
+    format!(
+        "Ø{:.1} mm bar, part {:.1} mm long",
+        2.0 * plan.workpiece.stock_radius,
+        plan.workpiece.length
+    )
+}
+
+impl Job {
+    fn manifest_head(&self) -> Manifest {
+        Manifest::new(
+            GENERATOR,
+            self.part_name(),
+            self.settings.machine.name.clone(),
+            self.settings.material.name.clone(),
+        )
+    }
+
+    /// The manifest of the single-setup job, its program written to `file` (a file name
+    /// beside the manifest).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Job::program`]: a program that is not released is not handed on.
+    pub fn manifest(&mut self, file: &str) -> Result<Manifest, JobError> {
+        let program = self.program()?.clone();
+        let readback = self.readback()?.clone();
+        let plan = self.plan()?.clone();
+        let mut m = self.manifest_head();
+        m.setups.push(setup(
+            1,
+            self.settings.post.work_offset.map(|w| w.g_code()),
+            file,
+            &plan,
+            &program,
+            &readback,
+            bar_blank(&plan),
+            self.settings.release_unverified,
+        ));
+        Ok(m)
+    }
+
+    /// The manifest of a multi-setup job: `programs` holds, per setup of `multi` in order,
+    /// the file name it was written to, the program and its read-back (as
+    /// [`crate::post_setup`] returns them). Findings of [`MultiSetupPlan::warnings`] that
+    /// no setup's plan holds concern the job as a whole.
+    #[must_use]
+    pub fn multi_setup_manifest(
+        &self,
+        multi: &MultiSetupPlan,
+        programs: &[(String, Program, CheckReport)],
+    ) -> Manifest {
+        let mut m = self.manifest_head();
+        // `warnings` repeats each setup's plan findings; keep only what is not in a setup
+        let in_setup = |f: &&Finding| {
+            std::iter::once(&multi.op1)
+                .chain(multi.op2.as_ref())
+                .any(|s| s.plan.warnings.contains(f))
+        };
+        let job_wide: Vec<Finding> = multi
+            .warnings
+            .iter()
+            .filter(|f| !in_setup(f))
+            .cloned()
+            .collect();
+        m.findings = findings(Source::Setup, &job_wide).collect();
+        let setups = std::iter::once(&multi.op1).chain(multi.op2.as_ref());
+        for (s, (file, program, readback)) in setups.zip(programs) {
+            let blank = if s.setup_number == 1 {
+                bar_blank(&s.plan)
+            } else {
+                crate::setup2_blank(multi)
+            };
+            m.setups.push(setup(
+                s.setup_number,
+                Some(s.work_offset.g_code()),
+                file,
+                &s.plan,
+                program,
+                readback,
+                blank,
+                self.settings.release_unverified,
+            ));
+        }
+        m
+    }
+}

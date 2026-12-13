@@ -590,3 +590,53 @@ fn a_cylinder_carries_one_thread() {
     assert_eq!(ops(&other), 1, "{other}");
     assert!(other.contains("M20x1-6g replaces M20x1.5-6g"), "{other}");
 }
+
+// Reference: `intuicam-project`'s `Job::manifest` (itself checked against the release
+// gate in `tests/handoff.rs`) and FIPS 180-4 for the digest: the manifest the CLI
+// writes must name the program file it wrote, by its SHA-256, and clear it.
+#[test]
+fn writes_the_job_for_the_machine_screen() {
+    let step = root().join("assets/models/collar_shaft.step");
+    let dir = out_dir().join("job");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (ngc, job) = (dir.join("c.ngc"), dir.join("c.intuijob"));
+    for multi in ["off", "two"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+            .args(["plan", step.to_str().unwrap(), "--multi-setup", multi])
+            .arg("--output")
+            .arg(&ngc)
+            .arg("--job")
+            .arg(&job)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let m = intuicam_job::Manifest::from_json(&std::fs::read_to_string(&job).unwrap()).unwrap();
+        let files: Vec<&str> = m.setups.iter().map(|s| s.program.file.as_str()).collect();
+        let want: &[&str] = if multi == "off" {
+            &["c.ngc"]
+        } else {
+            &["c.ngc", "c_op2.ngc"]
+        };
+        assert_eq!(files, want);
+        for s in &m.setups {
+            let bytes = std::fs::read(dir.join(&s.program.file)).unwrap();
+            assert_eq!(s.program.sha256, intuicam_job::sha256_hex(&bytes));
+            assert!(m.gate(&s.program.file, &bytes).is_some());
+        }
+    }
+    // the manifest names programs by file name, so it must lie beside them
+    let other = out_dir().join("elsewhere.intuijob");
+    let out = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+        .args(["plan", step.to_str().unwrap(), "--output"])
+        .arg(&ngc)
+        .arg("--job")
+        .arg(&other)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("must be in the folder"));
+}
