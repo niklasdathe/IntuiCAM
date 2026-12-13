@@ -232,6 +232,11 @@ pub struct Plan {
     /// internal ones no internal blade fits; each has an Incomplete finding.
     #[serde(default)]
     pub uncut_grooves: Vec<[f64; 4]>,
+    /// Boxes `[z0, z1, r0, r1]` of outside grooves cut by a blade wider than the
+    /// groove, within its width tolerance, widened by the excess at each wall: the
+    /// simulation does not count those walls as part (#330).
+    #[serde(default)]
+    pub groove_allowances: Vec<[f64; 4]>,
 }
 
 /// A parting-off cut that stops short of the centre (or the bore wall) because the
@@ -2017,6 +2022,7 @@ fn plan_setup_with_relief(
     type GrooveJob<'t> = (&'t Tool, Toolpath, Vec<Zr>, f64, CuttingData, Vec<String>);
     let mut grooving: Vec<GrooveJob<'_>> = Vec::new();
     let mut uncut_grooves: Vec<[f64; 4]> = Vec::new();
+    let mut groove_allowances: Vec<[f64; 4]> = Vec::new();
     for f in req
         .features
         .iter()
@@ -2166,6 +2172,12 @@ fn plan_setup_with_relief(
         // the program and the simulation use the real blade.
         let w_plan = w.min(width - 2.0 * MODEL_TOL);
         let shift = (w - w_plan) / 2.0;
+        // a blade wider than the groove, within its width tolerance, takes the excess
+        // from both walls on purpose: the simulation does not count that as a gouge
+        if !inside && w > width {
+            let over = (w - width) / 2.0 + MODEL_TOL;
+            push_groove_allowance(&mut groove_allowances, f, over);
+        }
         let k = blade_outline(w, rc, f.depth + 5.0);
         let k_plan: Vec<Zr> = blade_outline(w_plan, rc, f.depth + 5.0)
             .into_iter()
@@ -2696,7 +2708,13 @@ fn plan_setup_with_relief(
         }
     }
 
-    // simulation and time
+    // simulation and time: what the simulation does not count as part, threads and the
+    // walls of grooves cut by a wider blade
+    let protect_zones: Vec<[f64; 4]> = thread_zones
+        .iter()
+        .chain(&groove_allowances)
+        .copied()
+        .collect();
     let cuts: Vec<Cut> = operations.iter().map(Operation::cut).collect();
     for (op, c) in operations
         .iter_mut()
@@ -2707,7 +2725,7 @@ fn plan_setup_with_relief(
     }
     let (mut verification, mut standing) = verify_with(
         &wp.stock(),
-        &protected_part(&wp, &thread_zones),
+        &protected_part(&wp, &protect_zones),
         &wp.keep_after_turning(),
         &wp.fixture(),
         &cuts,
@@ -2720,7 +2738,7 @@ fn plan_setup_with_relief(
     {
         let grazes = crate::simulate::grazing_rapids(
             &wp.stock(),
-            &protected_part(&wp, &thread_zones),
+            &protected_part(&wp, &protect_zones),
             &cuts,
             GRAZE_DEPTH,
         );
@@ -2739,7 +2757,7 @@ fn plan_setup_with_relief(
             let cuts: Vec<Cut> = operations.iter().map(Operation::cut).collect();
             (verification, standing) = verify_with(
                 &wp.stock(),
-                &protected_part(&wp, &thread_zones),
+                &protected_part(&wp, &protect_zones),
                 &wp.keep_after_turning(),
                 &wp.fixture(),
                 &cuts,
@@ -2805,7 +2823,7 @@ fn plan_setup_with_relief(
                     let cuts: Vec<Cut> = operations.iter().map(Operation::cut).collect();
                     (verification, standing) = verify_with(
                         &wp.stock(),
-                        &protected_part(&wp, &thread_zones),
+                        &protected_part(&wp, &protect_zones),
                         &wp.keep_after_turning(),
                         &wp.fixture(),
                         &cuts,
@@ -2820,7 +2838,7 @@ fn plan_setup_with_relief(
             req,
             wp: &wp,
             outer: &profile.outer,
-            thread_zones: &thread_zones,
+            thread_zones: &protect_zones,
             tool_change,
             finish_nose: gf.nose_radius,
             data: &data,
@@ -2831,6 +2849,64 @@ fn plan_setup_with_relief(
         &mut standing,
         &mut warnings,
     );
+    // 5c. a grooving or parting blade plunging at rapid into material an earlier
+    // operation left above its rim (behind a shoulder no right-hand tool reached) feeds
+    // in from just above that material instead (#330)
+    if verification.rapid_collision_area > 1e-6
+        && verification.rapid_collision_depth > COLLISION_DEPTH
+    {
+        let cuts: Vec<Cut> = operations.iter().map(Operation::cut).collect();
+        let blade: Vec<bool> = operations
+            .iter()
+            .map(|o| matches!(o.kind, OperationKind::Grooving | OperationKind::PartingOff))
+            .collect();
+        let plunges = crate::simulate::material_plunges(
+            &wp.stock(),
+            &protected_part(&wp, &protect_zones),
+            &cuts,
+            &blade,
+            PLUNGE_GAP,
+        );
+        let mut changed = vec![false; operations.len()];
+        // last move first, so the moves inserted keep the indices still to come valid
+        for (ci, mi, r) in plunges.into_iter().rev() {
+            let op = &mut operations[ci];
+            let feed = op.cutting.feed_per_rev;
+            if feed <= 0.0 {
+                continue;
+            }
+            let from = if mi == 0 {
+                op.path.start
+            } else {
+                op.path.moves[mi - 1].to
+            };
+            let to = op.path.moves[mi].to;
+            op.path.moves[mi].kind = MoveKind::Feed { feed };
+            if r < from.r - 1e-9 {
+                op.path.moves.insert(
+                    mi,
+                    crate::path::Move {
+                        kind: MoveKind::Rapid,
+                        to: Zr::new(to.z, r),
+                    },
+                );
+            }
+            changed[ci] = true;
+        }
+        if changed.iter().any(|&c| c) {
+            for (op, _) in operations.iter_mut().zip(&changed).filter(|(_, &c)| c) {
+                op.time_s = op.path.time_s(&op.spindle, req.machine.rapid_rate);
+            }
+            let cuts: Vec<Cut> = operations.iter().map(Operation::cut).collect();
+            (verification, standing) = verify_with(
+                &wp.stock(),
+                &protected_part(&wp, &protect_zones),
+                &wp.keep_after_turning(),
+                &wp.fixture(),
+                &cuts,
+            );
+        }
+    }
     warnings.extend(simulation_findings(&verification, "simulation"));
     warnings.extend(axis_findings(&operations));
     // what an operation left out by an override would have removed stays on the part
@@ -3000,6 +3076,7 @@ fn plan_setup_with_relief(
             bore_unmade,
             threads_without_tool,
             uncut_grooves,
+            groove_allowances,
         },
         wants_relief,
     ))
@@ -3409,6 +3486,19 @@ fn slender_findings_under(
 }
 
 /// The part less the zones threads cut into (the model draws a thread as its cylinder).
+/// Records the box `[z0, z1, r0, r1]` of an outside groove `f` widened by `over` at
+/// each wall, from its floor to its higher rim: the walls a blade wider than the groove
+/// (within the width tolerance) cuts back (#330).
+fn push_groove_allowance(boxes: &mut Vec<[f64; 4]>, f: &Feature, over: f64) {
+    let floor = f.d_front.min(f.d_back) / 2.0 - f.depth;
+    boxes.push([
+        f.z_back - over,
+        f.z_front + over,
+        floor - MODEL_TOL,
+        f.d_front.max(f.d_back) / 2.0 + MODEL_TOL,
+    ]);
+}
+
 pub(crate) fn protected_part(wp: &Workpiece, zones: &[[f64; 4]]) -> MultiPolygon<f64> {
     let zones: Vec<_> = zones
         .iter()
@@ -3426,6 +3516,12 @@ pub const COLLISION_DEPTH: f64 = MODEL_TOL;
 /// feed instead (a light cut; the finishing allowance is 0.4 mm). Regression value, no
 /// outside reference.
 const GRAZE_DEPTH: f64 = 0.1;
+
+/// Height (mm) above the material standing over a groove's rim at which a blade's
+/// plunge turns from rapid to feed ([`crate::simulate::material_plunges`]). Regression
+/// value, no outside reference: the clearance of a feed-in, as small as keeps the slow
+/// grooving feed short.
+const PLUNGE_GAP: f64 = 0.5;
 
 /// Bars the machine cannot take at all, before planning: larger than its largest
 /// turning diameter, or gripped across more than the chuck opens (a hexagon is gripped
@@ -3656,11 +3752,22 @@ impl Plan {
     pub fn simulate_material(&self, cuts: &[Cut]) -> (Verification, MultiPolygon<f64>) {
         verify_with(
             &self.workpiece.stock(),
-            &protected_part(&self.workpiece, &self.thread_zones),
+            &protected_part(&self.workpiece, &self.protected_zones()),
             &self.workpiece.keep_after_turning(),
             &self.workpiece.fixture(),
             cuts,
         )
+    }
+
+    /// Boxes the simulation does not count as part: [`Plan::thread_zones`] and
+    /// [`Plan::groove_allowances`].
+    #[must_use]
+    pub fn protected_zones(&self) -> Vec<[f64; 4]> {
+        self.thread_zones
+            .iter()
+            .chain(&self.groove_allowances)
+            .copied()
+            .collect()
     }
 
     /// The plan's own operations as the simulation runs them.

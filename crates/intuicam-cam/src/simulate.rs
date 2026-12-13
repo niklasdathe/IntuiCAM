@@ -305,6 +305,64 @@ pub fn grazing_rapids(
     out
 }
 
+/// The radial rapid plunges of the cuts `blade` marks (grooving and parting blades) that
+/// run into material that is not `part`: material an earlier operation could not reach
+/// stands above the groove's rim (#330). A blade plunging straight in cuts it, so such a
+/// move can run at feed from just above that material instead. Each is `(cut, move,
+/// r)`: the reference point's radius at which the move turns from rapid to feed, `gap`
+/// above where the outline first meets the material standing at that moment (the
+/// move's start where that is higher). The simulation of the moves after one counts it
+/// as cutting.
+#[must_use]
+pub fn material_plunges(
+    stock: &MultiPolygon<f64>,
+    part: &MultiPolygon<f64>,
+    cuts: &[Cut],
+    blade: &[bool],
+    gap: f64,
+) -> Vec<(usize, usize, f64)> {
+    let mut wp = stock.clone();
+    let mut out = Vec::new();
+    let part_box = part.bounding_rect();
+    for (ci, cut) in cuts.iter().enumerate() {
+        let selected = blade.get(ci).copied().unwrap_or(false);
+        let low = cut
+            .outline
+            .iter()
+            .map(|k| k.r)
+            .fold(f64::INFINITY, f64::min);
+        let mut batch: Vec<Polygon<f64>> = Vec::new();
+        for (mi, (a, m)) in cut.path.segments().enumerate() {
+            let s = sweep(&cut.outline, a, m.to);
+            if m.kind.cuts() {
+                batch.push(s);
+                continue;
+            }
+            if !batch.is_empty() {
+                wp = wp.difference(&union_all(std::mem::take(&mut batch)));
+            }
+            let radial = (a.z - m.to.z).abs() <= 1e-9 && m.to.r < a.r;
+            if !selected || !radial || !overlap(s.bounding_rect(), wp.bounding_rect()) {
+                continue;
+            }
+            let h = MultiPolygon(vec![s.clone()]).intersection(&wp);
+            let Some(hb) = h.bounding_rect() else {
+                continue;
+            };
+            if h.unsigned_area() <= 0.0 || hit(&s, part, part_box).0 > 0.0 {
+                continue;
+            }
+            let entry = (hb.max().y - low + gap).clamp(m.to.r, a.r);
+            out.push((ci, mi, entry));
+            wp = wp.difference(&MultiPolygon(vec![s]));
+        }
+        if !batch.is_empty() {
+            wp = wp.difference(&union_all(batch));
+        }
+    }
+    out
+}
+
 /// The material left after `cuts` (outline, toolpath) have been applied to `stock`.
 #[must_use]
 pub fn remove(stock: &MultiPolygon<f64>, cuts: &[(Vec<Zr>, Toolpath)]) -> MultiPolygon<f64> {
