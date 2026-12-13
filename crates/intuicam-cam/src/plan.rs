@@ -1556,6 +1556,12 @@ fn plan_setup_with_relief(
         }
     }
 
+    // the material standing when roughing starts: the bar faced to z 0
+    let faced = wp
+        .stock()
+        .intersection(&MultiPolygon(vec![crate::config::rect(
+            -1e4, 0.0, -1e4, 1e4,
+        )]));
     // 3. rough turning: G71-style passes, then a contour pass at the allowance
     // (the holder too: a pass stops where its holder would meet the part)
     let cs_r = ConfigSpace::with_holder(
@@ -1570,8 +1576,11 @@ fn plan_setup_with_relief(
     // swept down against the part, meets it or the stock the passes before left (#251)
     let (mut roughing, standing) = match strategy {
         RoughingStrategy::Longitudinal => (
-            ops::rough_turn(
+            ops::rough_turn_with_holder(
                 &cs_r,
+                &kr,
+                &rough.tool.holder_parts(),
+                &faced,
                 wp.stock_radius,
                 0.0,
                 wp.remnant_start(),
@@ -1611,6 +1620,7 @@ fn plan_setup_with_relief(
         rough_data.feed_per_rev,
         home,
     ));
+    let after_roughing = crate::simulate::remove(&faced, &[(kr.clone(), roughing.clone())]);
     push(
         OperationKind::RoughTurning,
         rough.tool,
@@ -1691,8 +1701,11 @@ fn plan_setup_with_relief(
     if left > finish_data.depth_of_cut {
         let rest_data = data_for(OperationKind::RoughTurning, finish.tool, d_stock);
         let rhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
-        let mut rest = ops::rough_pockets(
+        let mut rest = ops::rough_pockets_with_holder(
             &cs_rest,
+            &kf,
+            &finish.tool.holder_parts(),
+            &after_roughing,
             wp.stock_radius,
             0.0,
             wp.remnant_start(),
