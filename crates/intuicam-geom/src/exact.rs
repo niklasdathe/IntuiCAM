@@ -693,8 +693,10 @@ fn piece(cx: &Ctx, f: &ExactFace) -> Option<SectionShape> {
     }
 }
 
-/// A size with an ISO 286 class in a STEP file's semantic PMI (ISO 10303-242), such as
-/// `Ø20 h6`. Lives here so projects can store it without depending on the STEP reader.
+/// A toleranced size in a STEP file's semantic PMI (ISO 10303-242): one with an ISO 286
+/// class, such as `Ø20 h6`, or with explicit limit deviations only, such as `Ø20 ±0.02`
+/// or `Ø34.8–35.2`. Lives here so projects can store it without depending on the STEP
+/// reader.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ToleranceCallout {
     /// The size's name in the file (`diameter`, `radius`, ...).
@@ -702,11 +704,14 @@ pub struct ToleranceCallout {
     /// Nominal size (mm).
     pub nominal: f64,
     /// Fundamental deviation letter, upper case for holes, lower case for shafts
-    /// (`H`, `h`, `js`).
+    /// (`H`, `h`, `js`); empty for a size with explicit limits only.
+    #[serde(default)]
     pub letter: String,
-    /// Standard tolerance grade (IT number).
+    /// Standard tolerance grade (IT number); 0 for a size with explicit limits only.
+    #[serde(default)]
     pub grade: u8,
-    /// Lower and upper limit deviations (mm) the file also gives, if any.
+    /// Lower and upper limit deviations (mm) the file gives (`tolerance_value`, or a
+    /// limit dimension's limits less its nominal value), if any.
     pub limits: Option<(f64, f64)>,
     /// STEP entity ids of the `ADVANCED_FACE`s the size is attached to (semantic PMI
     /// linkage, CAx-IF Recommended Practices for Representation and Presentation of PMI
@@ -717,6 +722,14 @@ pub struct ToleranceCallout {
     /// by the STEP reader (numbered across the file's bodies); empty when not resolved.
     #[serde(default)]
     pub face_indices: Vec<usize>,
+}
+
+impl ToleranceCallout {
+    /// Whether the size carries an ISO 286 class (else only explicit limits).
+    #[must_use]
+    pub fn has_class(&self) -> bool {
+        !self.letter.is_empty() && self.grade > 0
+    }
 }
 
 #[cfg(test)]

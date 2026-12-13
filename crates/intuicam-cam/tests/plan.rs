@@ -272,6 +272,86 @@ fn toleranced_diameters_are_machined_to_the_middle_of_their_zone() {
     }
 }
 
+#[test]
+fn explicit_limits_plan_like_the_class_they_equal() {
+    // Reference: DIN EN ISO 286-2:2019-09, Table 22: Ø20 h6 = 0/−0.013, Table 6: Ø12 H7 =
+    // +0.018/0. A drawing that writes these limits as numbers (ISO 14405-1 ± tolerancing,
+    // as STEP PMI `tolerance_value`) gives the same zone, so the finishing passes must run
+    // at the same radii as for the class: the middles Ø19.9935 and Ø12.009 ± rε (VBMT rε
+    // 0.4 outside, DCMT rε 0.2 in the bore). ISO 286-1:2019 Table 1 at Ø30 (over 18 up
+    // to 30): IT4 = 6 µm, IT5 = 9 µm, so ±0.004 (8 µm) is held only by IT4, finer than
+    // finish turning.
+    use intuicam_cam::FitRequest;
+    let machine = MachineProfile::generic_fanuc();
+    let a = analyze(
+        &intuicam_cam::samples::collar_shaft_mesh(),
+        &machine.chuck,
+        &AnalysisOptions::default(),
+    )
+    .expect("analysis");
+    let fits = [
+        FitRequest::explicit(20.0, -0.013, 0.0).unwrap(),
+        FitRequest::explicit(12.0, 0.0, 0.018).unwrap(),
+        FitRequest::explicit(30.0, -0.004, 0.004).unwrap(),
+    ];
+    assert_eq!(fits[2].it_grade(), Some(4));
+    let p = plan(&PlanRequest {
+        profile: &a.profile,
+        features: &a.features,
+        stock: &a.stock,
+        material: &builtin_material("c45").unwrap(),
+        machine: &machine,
+        tools: &ToolLibrary::default_lathe(),
+        quality: Quality::default(),
+        threads: &[],
+        fits: &fits,
+    })
+    .expect("plan");
+    assert_eq!(p.warnings.len(), 1, "{:?}", p.warnings);
+    assert!(
+        p.warnings[0].contains("Ø30 ±0.004: a 0.0080 mm zone is IT4 at Ø30"),
+        "{:?}",
+        p.warnings
+    );
+    let radii = |kind: OperationKind, z0: f64, z1: f64| -> Vec<f64> {
+        let op = p.operations.iter().find(|o| o.kind == kind).unwrap();
+        op.path
+            .segments()
+            .filter(|(a, m)| {
+                m.kind.cuts() && (a.r - m.to.r).abs() < 1e-12 && (a.z - m.to.z).abs() > 1.0
+            })
+            .filter(|(a, m)| (z0..=z1).contains(&((a.z + m.to.z) / 2.0)))
+            .map(|(_, m)| m.to.r)
+            .collect()
+    };
+    let outside = radii(OperationKind::FinishTurning, -21.0, -1.0);
+    assert!(!outside.is_empty());
+    for r in outside {
+        let off = r - (19.9935 / 2.0 + 0.4);
+        assert!((-1e-9..=ARC_TOLERANCE).contains(&off), "{r}");
+    }
+    let fin = p
+        .operations
+        .iter()
+        .find(|o| o.kind == OperationKind::FinishTurning)
+        .unwrap();
+    assert!(
+        fin.reason
+            .contains("Ø20 0/-0.013 (-0.013/+0.000, drawing limits) to Ø19.9935"),
+        "{}",
+        fin.reason
+    );
+    let bore: Vec<f64> = radii(OperationKind::FinishBoring, -9.0, 0.0)
+        .into_iter()
+        .filter(|r| r.abs() > 5.0)
+        .collect();
+    assert!(!bore.is_empty());
+    for r in bore {
+        let off = (12.009 / 2.0 - 0.2) - r.abs();
+        assert!((-1e-9..=ARC_TOLERANCE).contains(&off), "{r}");
+    }
+}
+
 /// A deliberate interference: after the plan, a square tool of side `w` feeds `l` along
 /// the Ø20 shaft `d` below its surface.
 // Reference: closed form. A square translated along z sweeps the rectangle

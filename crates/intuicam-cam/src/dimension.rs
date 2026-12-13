@@ -47,6 +47,8 @@ pub enum Decision {
 pub enum ToleranceSource {
     /// Specific ISO 286 fit class (e.g. `h6`, `H7`).
     Iso286(ToleranceClass),
+    /// Limit deviations given on the drawing (e.g. `Ø20 ±0.02`), ISO 14405-1 ± tolerancing.
+    Explicit,
     /// ISO 2768-1 general linear tolerance class (`f`, `m`, `c`, `v`).
     Iso2768(GeneralTolerance),
     /// Tighter per-job general tolerance (`Quality::tolerance_mm`).
@@ -57,6 +59,7 @@ impl std::fmt::Display for ToleranceSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Iso286(c) => write!(f, "ISO 286 {c}"),
+            Self::Explicit => f.write_str("drawing limits"),
             Self::Iso2768(g) => write!(f, "ISO 2768-{}", g.letter()),
             Self::TighterGeneral => f.write_str("general tolerance"),
         }
@@ -443,6 +446,9 @@ pub fn verify_dimensions(
                 };
                 let fit_suffix = match &zone.source {
                     ToleranceSource::Iso286(c) => format!(" {c}"),
+                    ToleranceSource::Explicit => {
+                        format!(" {:+.3}/{:+.3}", zone.upper_dev_mm, zone.lower_dev_mm)
+                    }
                     _ => String::new(),
                 };
                 let label = format!("{side_prefix}{:.3}{fit_suffix}", feat.d_front);
@@ -692,7 +698,10 @@ fn diameter_zone(feat: &Feature, fits: &[FitRequest], quality: Quality) -> Optio
                 nominal_mm: fit.diameter(),
                 lower_dev_mm: lo,
                 upper_dev_mm: hi,
-                source: ToleranceSource::Iso286(fit.class.clone()),
+                source: fit
+                    .class
+                    .clone()
+                    .map_or(ToleranceSource::Explicit, ToleranceSource::Iso286),
             });
         }
     }
@@ -1220,5 +1229,36 @@ mod tests {
         let mut r = report(od);
         apply_drilling_capability(&mut r, &drill);
         assert_eq!(r.checks[0].decision, Decision::Conform);
+    }
+
+    // Reference: ISO 14253-1:2017 §5.2 judges a measurement against the specification
+    // zone whatever its source: a drawing's explicit limits (ISO 14405-1 ±) equal to Ø20
+    // h6 (DIN EN ISO 286-2:2019-09 Table 22: 0/−0.013) give the same zone, labelled as
+    // drawing limits, and apply to a bore of that diameter as much as to a shaft.
+    #[test]
+    fn explicit_limits_give_the_zone_of_the_drawing() {
+        let cyl = |side: Side| Feature {
+            kind: FeatureKind::Diameter,
+            side,
+            z_front: -1.0,
+            z_back: -18.0,
+            d_front: 20.0,
+            d_back: 20.0,
+            depth: 0.0,
+            profile: Vec::new(),
+        };
+        let fits = [FitRequest::explicit(20.0, -0.013, 0.0).unwrap()];
+        let class = [FitRequest::parse("Ø20 h6").unwrap()];
+        for side in [Side::Outer, Side::Inner] {
+            let z = diameter_zone(&cyl(side), &fits, Quality::default()).unwrap();
+            assert_eq!(z.source, ToleranceSource::Explicit);
+            assert_eq!(z.source.to_string(), "drawing limits");
+            assert!((z.lower_dev_mm + 0.013).abs() < 1e-12 && z.upper_dev_mm.abs() < 1e-12);
+        }
+        let h6 = diameter_zone(&cyl(Side::Outer), &class, Quality::default()).unwrap();
+        let ex = diameter_zone(&cyl(Side::Outer), &fits, Quality::default()).unwrap();
+        for (lo, hi) in [(19.988, 19.999), (19.98, 19.99), (19.99, 20.002)] {
+            assert_eq!(ex.evaluate(lo, hi, 0.002), h6.evaluate(lo, hi, 0.002));
+        }
     }
 }

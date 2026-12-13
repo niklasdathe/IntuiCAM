@@ -530,8 +530,9 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
     let placements = placements(&ex, &mut failures);
     let mut callouts = crate::pmi::tolerance_callouts(&ex);
     let wanted: Vec<u64> = callouts.iter().flat_map(|c| c.faces.clone()).collect();
-    // per body: the STEP face ids found in its B-rep, by local face index
-    let mut links: Vec<Vec<(u64, usize)>> = Vec::new();
+    // per body: the STEP face ids found in its B-rep, with every local face index that
+    // matches
+    let mut links: Vec<Vec<(u64, Vec<usize>)>> = Vec::new();
     let mut bodies = Vec::new();
     drop(brep_span);
     for s in read.solids {
@@ -558,7 +559,7 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
                     .map(|p| DVec3::new(p.x, p.y, p.z))
                     .collect();
                 m.triangles = welded.triangles;
-                let found = link_faces(&ex, &s.brep, &wanted);
+                let found = link_faces(&ex, &s.brep, &wanted, length_factor(&ex, s.item));
                 let body = Body {
                     name: s.name,
                     item: s.item,
@@ -650,15 +651,30 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
     // bodies before it; a face of a body placed twice is linked in both places
     let offsets = face_offsets(&bodies);
     for c in &mut callouts {
-        c.face_indices =
-            c.faces
-                .iter()
-                .flat_map(|id| {
-                    links.iter().zip(&offsets).filter_map(move |(l, off)| {
-                        l.iter().find(|x| x.0 == *id).map(|x| off + x.1)
-                    })
-                })
-                .collect();
+        let mut indices: Vec<usize> = Vec::new();
+        for (l, off) in links.iter().zip(&offsets) {
+            for id in &c.faces {
+                let Some((_, hits)) = l.iter().find(|x| x.0 == *id) else {
+                    continue;
+                };
+                // faces with the same vertices (the two halves of a split cylinder) cannot
+                // be told apart: they are linked only when the callout names as many such
+                // faces as there are, so it names them all
+                let alike = c
+                    .faces
+                    .iter()
+                    .filter(|o| l.iter().any(|x| x.0 == **o && x.1 == *hits))
+                    .count();
+                if hits.len() == 1 || alike >= hits.len() {
+                    for h in hits {
+                        if !indices.contains(&(off + h)) {
+                            indices.push(off + h);
+                        }
+                    }
+                }
+            }
+        }
+        c.face_indices = indices;
     }
     Ok(StepModel {
         bodies,
@@ -724,14 +740,25 @@ pub fn mesh_brep(brep: &Brep, chord: f64) -> Result<TriMesh, String> {
 /// be the same: the 12 digits STEP writers print, with some room.
 const LINK_TOL: f64 = 1e-7;
 
-/// Which B-rep face each `ADVANCED_FACE` in `wanted` is, as `(entity id, face_index)`.
+/// Which B-rep faces each `ADVANCED_FACE` in `wanted` may be, as `(entity id,
+/// face_indices)`; faces with no partner are left out.
 ///
 /// The solidcore reader does not keep the source entity id per B-rep face, so the face is
 /// found by geometry: the `VERTEX_POINT`s on its boundary loops must be the same point set
 /// as a face's of the B-rep (within [`LINK_TOL`]) and, for a `CYLINDRICAL_SURFACE`, the
-/// radius must be the same; a face with no unique such partner is left unlinked.
-fn link_faces(ex: &p21::Exchange, brep: &Brep, wanted: &[u64]) -> Vec<(u64, usize)> {
-    let near = |a: &[f64; 3], b: &[f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() <= LINK_TOL);
+/// radius must be the same. More than one partner is possible: the two halves of a
+/// cylinder split along two seams have the same four vertices.
+///
+/// `scale` is the solid's length unit in mm ([`length_factor`]): the reader gives the
+/// B-rep in mm, the STEP vertices are in the file's unit.
+fn link_faces(
+    ex: &p21::Exchange,
+    brep: &Brep,
+    wanted: &[u64],
+    scale: f64,
+) -> Vec<(u64, Vec<usize>)> {
+    let tol = LINK_TOL * scale.max(1.0);
+    let near = |a: &[f64; 3], b: &[f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() <= tol);
     let same = |a: &[[f64; 3]], b: &[[f64; 3]]| {
         !a.is_empty()
             && a.iter().all(|p| b.iter().any(|q| near(p, q)))
@@ -739,23 +766,53 @@ fn link_faces(ex: &p21::Exchange, brep: &Brep, wanted: &[u64]) -> Vec<(u64, usiz
     };
     let mut out = Vec::new();
     for &id in wanted {
-        if out.iter().any(|l: &(u64, usize)| l.0 == id) {
+        if out.iter().any(|l: &(u64, Vec<usize>)| l.0 == id) {
             continue;
         }
         let (pts, radius) = crate::pmi::face_vertices(ex, id);
-        let mut hit = brep.faces.iter().enumerate().filter(|(_, f)| {
-            let radius_ok = match (radius, &f.surface) {
-                (Some(r), Surface::Cylinder { radius, .. }) => (r - radius).abs() <= LINK_TOL,
-                (Some(_), _) => false,
-                _ => true,
-            };
-            radius_ok && same(&pts, &face_vertex_points(brep, f))
-        });
-        if let (Some((i, _)), None) = (hit.next(), hit.next()) {
-            out.push((id, i));
+        let pts: Vec<[f64; 3]> = pts.iter().map(|p| p.map(|v| v * scale)).collect();
+        let radius = radius.map(|r| r * scale);
+        let hits: Vec<usize> = brep
+            .faces
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| {
+                let radius_ok = match (radius, &f.surface) {
+                    (Some(r), Surface::Cylinder { radius, .. }) => (r - radius).abs() <= LINK_TOL,
+                    (Some(_), _) => false,
+                    _ => true,
+                };
+                radius_ok && same(&pts, &face_vertex_points(brep, f))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if !hits.is_empty() {
+            out.push((id, hits));
         }
     }
     out
+}
+
+/// The length unit (mm) of the representation context of solid `item`: the context of a
+/// representation that lists it (ISO 10303-43), as the solidcore reader scales the solid
+/// by. 1 when none is found. NIST's STC 9 and FTC 8 AP242 files are in inches.
+fn length_factor(ex: &p21::Exchange, item: u64) -> f64 {
+    for e in ex.entities.values() {
+        for r in &e.records {
+            if !r.name.ends_with("REPRESENTATION") {
+                continue;
+            }
+            let lists = r
+                .params
+                .get(1)
+                .and_then(p21::Param::as_list)
+                .is_some_and(|l| l.iter().any(|i| i.as_ref_id() == Some(item)));
+            if let (true, Some(ctx)) = (lists, r.params.get(2).and_then(p21::Param::as_ref_id)) {
+                return solidcore_step::units::context(ex, ctx).units.len;
+            }
+        }
+    }
+    1.0
 }
 
 fn frame_axis(frame: &Frame) -> DVec3 {
