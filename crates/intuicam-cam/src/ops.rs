@@ -6,6 +6,8 @@
 
 use intuicam_geom::lathe::Zr;
 
+use geo::{BooleanOps, MultiPolygon, Polygon};
+
 use crate::config::ConfigSpace;
 use crate::path::Toolpath;
 use crate::standing::Standing;
@@ -90,6 +92,77 @@ pub fn rough_turn(
         false,
         true,
         None,
+        None,
+    )
+}
+
+/// [`rough_turn`] for a tool with a holder: `insert` and `holder` are its convex
+/// outlines about the reference point, `standing` the material standing before the
+/// operation. A pocket behind an obstacle higher than the front passes reach is then
+/// roughed from above only where the holder and the rapids clear the stock the passes
+/// before left at the obstacle's foot (#299).
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn rough_turn_with_holder(
+    cs: &ConfigSpace,
+    insert: &[Zr],
+    holder: &[Vec<Zr>],
+    standing: &MultiPolygon<f64>,
+    stock_radius: f64,
+    z_front: f64,
+    z_limit: f64,
+    nose_radius: f64,
+    r_min: f64,
+    ap: f64,
+    feed: f64,
+) -> Toolpath {
+    rough_levels(
+        cs,
+        stock_radius,
+        z_front,
+        z_limit,
+        nose_radius,
+        r_min,
+        ap,
+        feed,
+        false,
+        true,
+        None,
+        Some((insert, holder, standing)),
+    )
+}
+
+/// [`rough_pockets`] for a tool with a holder, as [`rough_turn_with_holder`]: the front
+/// levels are taken as cut, the stock checked against is `standing` as the operations
+/// before left it.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn rough_pockets_with_holder(
+    cs: &ConfigSpace,
+    insert: &[Zr],
+    holder: &[Vec<Zr>],
+    standing: &MultiPolygon<f64>,
+    stock_radius: f64,
+    z_front: f64,
+    z_limit: f64,
+    nose_radius: f64,
+    r_min: f64,
+    ap: f64,
+    feed: f64,
+) -> Toolpath {
+    rough_levels(
+        cs,
+        stock_radius,
+        z_front,
+        z_limit,
+        nose_radius,
+        r_min,
+        ap,
+        feed,
+        true,
+        true,
+        None,
+        Some((insert, holder, standing)),
     )
 }
 
@@ -125,6 +198,7 @@ pub fn rough_face(
         feed,
         false,
         false,
+        None,
         None,
     )
     .transposed()
@@ -167,6 +241,7 @@ pub fn rough_face_with_holder(
         false,
         false,
         Some(&mut standing),
+        None,
     )
     .transposed();
     (path, standing)
@@ -199,6 +274,7 @@ pub fn rough_pockets(
         true,
         true,
         None,
+        None,
     )
 }
 
@@ -222,10 +298,15 @@ fn rough_levels(
     pockets_only: bool,
     front_floor: bool,
     mut keep: Option<&mut Standing>,
+    tool: Option<(&[Zr], &[Vec<Zr>], &MultiPolygon<f64>)>,
 ) -> Toolpath {
     let z_start = z_front + nose_radius + CLEARANCE;
     let top = stock_radius + nose_radius + CLEARANCE;
     let mut p = Toolpath::new(Zr::new(z_start, top));
+    // the stock the passes leave standing, for the holder of a pocket entered from above
+    let mut left = tool
+        .filter(|_| keep.is_none())
+        .map(|(insert, holder, standing)| Stock::new(standing, insert, holder));
     // The deepest level is where the obstacle stands just behind the front face: as in
     // a G71 cycle, passes step down to the profile's start, and each stops where the
     // profile rises. The stairs left behind (< ap) go with the cleanup contour.
@@ -272,9 +353,14 @@ fn rough_levels(
         all.extend(levels(base, deepest - nose_radius, ap));
     }
     let mut rc_prev = top;
+    // The z spans each level's passes cut (or, for rest roughing, took as cut), top
+    // down: a pocket behind an obstacle that stands higher than the front passes
+    // reached is entered from above only where every level over it has been cut (#299).
+    let mut cut_levels: Vec<(f64, Vec<(f64, f64)>)> = Vec::new();
     for level in all {
         let rc = level + nose_radius;
         let above = std::mem::replace(&mut rc_prev, rc);
+        let mut spans: Vec<(f64, f64)> = Vec::new();
         if rc < floor - 1e-9 {
             front_open = false; // below the front's floor only pockets remain
         }
@@ -341,52 +427,209 @@ fn rough_levels(
                     p.rapid(Zr::new(z_start, p.end().r));
                 }
                 clear = Some((rc, z_end));
+                spans.push((z_end, z_start));
                 continue;
             }
             // A pocket behind an obstacle (G71 type II): from above its +z end, where
             // the tool (holder included) clears the obstacle, down to this level and
             // along it. The levels above have opened the pocket from the front.
-            let Some((rc_clear, z_clear)) = clear else {
-                continue;
-            };
-            if hi - z_end < 1e-3 || z_clear > hi + 1e-9 {
+            if hi - z_end < 1e-3 {
                 continue;
             }
             // a hair inside the interval: its end lies on the obstacle's boundary
             let z_in = hi - 1e-4;
-            let (high, down) = (Zr::new(z_in, rc_clear + RETRACT), Zr::new(z_in, rc));
-            if !cs.segment_is_free(Zr::new(z_start, high.r), high)
+            let down = Zr::new(z_in, rc);
+            let from_side = clear.and_then(|(rc_clear, z_clear)| {
+                let high = Zr::new(z_in, rc_clear + RETRACT);
+                (z_clear <= hi + 1e-9
+                    && cs.segment_is_free(Zr::new(z_start, high.r), high)
+                    && cs.segment_is_free(high, down))
+                .then_some(high)
+            });
+            if let Some(high) = from_side {
+                pocket_pass(
+                    cs,
+                    &mut p,
+                    z_start,
+                    high,
+                    None,
+                    z_end,
+                    rc,
+                    above,
+                    feed,
+                    &|_, _| true,
+                );
+                spans.push((z_end, hi));
+                continue;
+            }
+            // Behind an obstacle higher than the front passes reached (no level from
+            // the front runs over the pocket): straight down from above the bar, over a
+            // column every level above has cut, to just over the level above; out the
+            // same way.
+            let covered = |z: f64, extra: &[(f64, f64)]| {
+                cut_levels
+                    .iter()
+                    .all(|(_, sp)| sp.iter().any(|&(a, b)| a - 1e-9 <= z && z <= b + 1e-9))
+                    && extra.iter().all(|&(a, b)| a - 1e-9 <= z && z <= b + 1e-9)
+            };
+            let high = Zr::new(z_in, above.min(top - RETRACT) + RETRACT);
+            if !covered(z_in, &[])
+                || !cs.segment_is_free(Zr::new(z_in, top), high)
                 || !cs.segment_is_free(high, down)
             {
                 continue;
             }
-            // Ramp in along the obstacle's +z side from the level above, so that the
-            // stair the level above left behind its own entry (where the holder, not
-            // the insert, kept it off) goes too: a plunge would sweep the holder over it.
-            let ramp = ramp_start(cs, z_in, rc, above);
-            let top_of = Zr::new(ramp.z, high.r);
-            let (entry, via) = if cs.segment_is_free(top_of, ramp) {
-                (top_of, Some(ramp))
-            } else {
-                (high, None)
-            };
-            p.rapid(Zr::new(z_start, high.r));
-            p.rapid(entry);
-            if let Some(q) = via {
-                p.feed(q, feed);
+            let mut pass = Toolpath::new(p.end());
+            pocket_pass(
+                cs,
+                &mut pass,
+                z_start,
+                high,
+                Some(top),
+                z_end,
+                rc,
+                above,
+                feed,
+                &|ramp, _| covered(ramp.z, &[]),
+            );
+            // out: straight up where every level over the pass end has been cut, else
+            // back along the pass to the way in
+            let off = pass.end();
+            let up = Zr::new(off.z, top);
+            if !(covered(off.z, &[(z_end, hi)]) && cs.segment_is_free(off, up)) {
+                pass.rapid(Zr::new(z_in, off.r));
             }
-            p.feed(down, feed);
-            p.feed(Zr::new(z_end, rc), feed);
-            retract(cs, &mut p, z_end, rc, feed);
-            p.rapid(Zr::new(p.end().z, high.r));
-            p.rapid(Zr::new(z_start, high.r));
+            pass.rapid(Zr::new(pass.end().z, top));
+            pass.rapid(Zr::new(z_start, top));
+            // the configuration space holds the part only: the holder, trailing towards
+            // +z, must also clear the stock the passes before left at the obstacle's foot
+            if left.as_mut().is_some_and(|s| !s.clears(&p, &pass)) {
+                continue;
+            }
+            p.moves.extend(pass.moves);
+            spans.push((z_end, hi));
         }
         if intervals.first().is_none_or(|&(_, hi)| hi < z_start - 1e-9) {
             front_open = false; // blocked in front: below here only pockets remain
         }
+        cut_levels.push((rc, spans));
     }
     p.rapid(Zr::new(z_start, top));
     p
+}
+
+/// The stock longitudinal passes leave standing (no part), to check a candidate pass
+/// against as the release gate does ([`crate::simulate::verify_with`]): its holder and
+/// its rapids must clear what the moves before it left.
+struct Stock {
+    material: MultiPolygon<f64>,
+    /// moves of the path already taken off `material`
+    done: usize,
+    insert: Vec<Zr>,
+    holder: Vec<Vec<Zr>>,
+}
+
+impl Stock {
+    fn new(material: &MultiPolygon<f64>, insert: &[Zr], holder: &[Vec<Zr>]) -> Self {
+        Self {
+            material: material.clone(),
+            done: 0,
+            insert: insert.to_vec(),
+            holder: holder.to_vec(),
+        }
+    }
+
+    /// `true` when `pass`, run after `p`, keeps its holder and its rapids out of the
+    /// stock `p` leaves (within [`crate::plan::COLLISION_DEPTH`]).
+    fn clears(&mut self, p: &Toolpath, pass: &Toolpath) -> bool {
+        let segs: Vec<_> = p.segments().collect();
+        let cut: Vec<Polygon<f64>> = segs[self.done..]
+            .iter()
+            .filter(|(_, m)| m.kind.cuts())
+            .map(|&(a, m)| crate::simulate::sweep(&self.insert, a, m.to))
+            .collect();
+        if !cut.is_empty() {
+            self.material = self.material.difference(&crate::config::union_all(cut));
+        }
+        self.done = segs.len();
+        let none = MultiPolygon(vec![]);
+        let (v, _) = crate::simulate::verify_with(
+            &self.material,
+            &none,
+            &none,
+            &none,
+            &[crate::simulate::Cut {
+                outline: self.insert.clone(),
+                holder: self.holder.clone(),
+                path: pass.clone(),
+            }],
+        );
+        let tol = crate::plan::COLLISION_DEPTH;
+        (v.holder_collision_area <= 1e-6 || v.holder_collision_depth <= tol)
+            && (v.rapid_collision_area <= 1e-6 || v.rapid_collision_depth <= tol)
+    }
+}
+
+/// One pocket pass of [`rough_levels`] (G71 type II): to `high` over the pocket's +z
+/// end `high.z` (along `high.r` from the front, or, with `via_top`, along that height
+/// above the bar and straight down), ramped in along the obstacle's +z side from the
+/// level `above` where that is free, down to the level `rc` and along it to `z_end`,
+/// lifted off. Without `via_top` the tool goes back out along `high.r` to the front;
+/// with it, the caller takes it out, and the ramp is taken only where `ramp_ok` (from its
+/// start to its end) allows it.
+#[allow(clippy::too_many_arguments)]
+fn pocket_pass(
+    cs: &ConfigSpace,
+    p: &mut Toolpath,
+    z_start: f64,
+    high: Zr,
+    via_top: Option<f64>,
+    z_end: f64,
+    rc: f64,
+    above: f64,
+    feed: f64,
+    ramp_ok: &dyn Fn(Zr, Zr) -> bool,
+) {
+    let z_in = high.z;
+    let down = Zr::new(z_in, rc);
+    // Ramp in along the obstacle's +z side from the level above, so that the stair the
+    // level above left behind its own entry (where the holder, not the insert, kept it
+    // off) goes too: a plunge would sweep the holder over it. From above the bar the
+    // ramp starts no further out than the way in: the level above was cut over `z_in`
+    // only.
+    let mut ramp = ramp_start(cs, z_in, rc, above);
+    if via_top.is_some() {
+        // not from in front of the bar: the way down there is the front's, not over the
+        // pocket
+        ramp.z = ramp.z.min(z_start);
+    }
+    let top_of = Zr::new(ramp.z, high.r);
+    let (entry, via) = if ramp.z > z_in
+        && cs.segment_is_free(top_of, ramp)
+        && via_top
+            .is_none_or(|t| ramp_ok(ramp, down) && cs.segment_is_free(Zr::new(ramp.z, t), top_of))
+    {
+        (top_of, Some(ramp))
+    } else {
+        (high, None)
+    };
+    if let Some(t) = via_top {
+        p.rapid(Zr::new(z_start, t));
+        p.rapid(Zr::new(entry.z, t));
+    } else {
+        p.rapid(Zr::new(z_start, high.r));
+    }
+    p.rapid(entry);
+    if let Some(q) = via {
+        p.feed(q, feed);
+    }
+    p.feed(down, feed);
+    p.feed(Zr::new(z_end, rc), feed);
+    retract(cs, p, z_end, rc, feed);
+    if via_top.is_none() {
+        p.rapid(Zr::new(p.end().z, high.r));
+        p.rapid(Zr::new(z_start, high.r));
+    }
 }
 
 /// Where a transverse pass at `rc` (transposed space: the pass's z) ends, coming in
