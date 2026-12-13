@@ -288,24 +288,29 @@ fn short_step_without_room_finishes_what_it_reaches() {
     assert!(with.warnings.iter().all(|w| !w.is_critical()));
 }
 
-// Reference: closed form. With the jaws where stock sizing puts them (z = -58 for the
-// generic chuck) there are 2.5 mm of bar between the bar left for the chuck (-53.5) and
-// the 2 mm of full bar kept in front of the jaws, so the planner turns the bar down to
-// the part's back radius over up to 2.5 mm more (#199) and the left-hand tool finishes
-// the 15 mm step: what is left is the nose-corner fillet r²(1 − π/4) = 0.0343 mm² (rε
-// 0.4, ISO 1832:2017 code 04) plus at most one leftover below the planner's MIN_AREA
-// (0.05 mm²), which it does not report.
+// Reference: closed form. With the jaws where stock sizing puts them (4.5 mm behind the
+// bar left for the chuck, which starts 3.5 mm behind the part: parting width 3 + 0.5)
+// there are 2.5 mm of bar between that bar and the 2 mm of full bar kept in front of the
+// jaws, so the planner turns the bar down to the part's back radius over up to 2.5 mm
+// more (#199) and the left-hand tool finishes the step: what is left is the nose-corner
+// fillet r²(1 − π/4) = 0.0343 mm² (rε 0.4, ISO 1832:2017 code 04) plus at most one
+// leftover below the planner's MIN_AREA (0.05 mm²), which it does not report.
+// The step is 14 mm: at 15 mm the strip the holder leaves without the relief is within a
+// few hundredths of a mm² of MIN_AREA, so whether the planner turns more bar down there
+// hangs on nanometres of geometry (it did, at 0.065 mm², until #322 moved the Booleans to
+// a fixed grid; 0.047 mm² since); from 16 mm on the holder reaches it all without.
 #[test]
 fn short_step_is_finished_by_turning_more_bar_down() {
+    const REAR: f64 = 14.0;
     let lib = library_with_left_hand();
-    let with = plan_with(15.0, &lib);
+    let with = plan_with(REAR, &lib);
     let wp = &with.workpiece;
     assert!(
         wp.back_relief > 0.1 && wp.back_relief <= 2.5 + 1e-9,
         "relief {}",
         wp.back_relief
     );
-    assert!((wp.remnant_start() - (-53.5 - wp.back_relief)).abs() < 1e-9);
+    assert!((wp.remnant_start() - (-(35.0 + REAR) - 3.5 - wp.back_relief)).abs() < 1e-9);
     assert!(wp.remnant_start() >= wp.chuck_face + 2.0 - 1e-9);
     let corner = 0.4_f64.powi(2) * (1.0 - std::f64::consts::FRAC_PI_4);
     let left = left_behind_the_collar(&with);
