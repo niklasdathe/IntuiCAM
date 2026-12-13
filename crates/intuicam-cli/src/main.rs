@@ -596,6 +596,9 @@ fn build_job(a: &PlanArgs) -> Result<Job, String> {
     }
     s.analysis.flip ^= a.flip;
     if let Some(d) = a.stock_diameter {
+        if !(d > 0.0 && d.is_finite()) {
+            return Err(format!("--stock-diameter: {d} must be > 0"));
+        }
         s.analysis.stock.diameter = Some(d);
     }
     s.analysis.stock.form = match a.stock_form {
