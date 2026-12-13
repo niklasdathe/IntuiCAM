@@ -61,10 +61,80 @@ pub enum AnalysisError {
     /// The part does not fit the machine.
     #[error("{0}")]
     DoesNotFit(String),
+    /// The model holds bodies that do not touch, one behind the other along the axis.
+    #[error(
+        "the model has {count} separate bodies along the axis, up to {gap:.3} mm apart: \
+         plan them one at a time"
+    )]
+    Separate {
+        /// How many bodies.
+        count: usize,
+        /// The widest gap between two of them (mm).
+        gap: f64,
+    },
     /// A setting is not a usable value (NaN, infinite, zero or negative where a size
     /// must be positive).
     #[error("{0}")]
     Setting(String),
+}
+
+/// Thinnest fin (mm across its base) the analysis keeps: a thinner one breaks off at
+/// the first touch of a tool, and is what a sliver face of an export looks like (#304).
+/// Regression value, no outside reference.
+const MIN_FIN_WIDTH: f64 = 0.1;
+
+/// Removes from the outer profile every spike narrower than `min_width` across its base
+/// and taller than that: a vertex above both neighbours, which lie less than `min_width`
+/// apart along z. Returns one warning per fin.
+fn drop_fins(outer: &mut Vec<intuicam_geom::lathe::Zr>, min_width: f64) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i: usize = 1;
+    while i + 1 < outer.len() {
+        let (a, b, c) = (outer[i - 1], outer[i], outer[i + 1]);
+        let base = a.r.max(c.r);
+        let width = (c.z - a.z).abs();
+        if b.r > base + min_width && width < min_width {
+            out.push(format!(
+                "a fin {width:.3} mm thick and {:.2} mm high at z {:.2} cannot be turned (it \
+                 breaks off at the first cut): it is left out of the turning plan",
+                b.r - base,
+                b.z
+            ));
+            outer.remove(i);
+            i = (i - 1).max(1);
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Narrowest stretch of the axis (mm) with no surface that makes two bodies separate:
+/// far above a mesh's rounding, far below any real part's gap.
+const SEPARATE_GAP: f64 = 0.01;
+
+/// The stretches of `z` no triangle of `mesh` spans, wider than `min_gap`: the number of
+/// bodies they separate and the widest, if any.
+fn axial_gaps(mesh: &TriMesh, min_gap: f64) -> Option<(usize, f64)> {
+    let mut spans: Vec<(f64, f64)> = mesh
+        .triangles
+        .iter()
+        .map(|t| {
+            let z = t.map(|i| mesh.positions[i as usize].z);
+            (z[0].min(z[1]).min(z[2]), z[0].max(z[1]).max(z[2]))
+        })
+        .collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut reach = f64::NEG_INFINITY;
+    let (mut count, mut widest) = (1, 0.0_f64);
+    for (lo, hi) in spans {
+        if reach.is_finite() && lo - reach > min_gap {
+            count += 1;
+            widest = widest.max(lo - reach);
+        }
+        reach = reach.max(hi);
+    }
+    (count > 1).then_some((count, widest))
 }
 
 /// Largest part (mm) the analysis takes: 100 m, beyond the largest lathes built, and
@@ -159,7 +229,9 @@ pub fn analyze_with_faces(
         Some(d) => axis::fit_axis_with_direction(mesh, d),
         None => detect_axis(mesh)?,
     };
-    let (mut setup, basis) = setup::orient_with_basis(mesh, &axis, options.flip);
+    // the automatic choice first, all of its rules; the user's flip turns that round
+    // (#298: flipping an intermediate rule's choice was undone by the next rule)
+    let (mut setup, basis) = setup::orient_with_basis(mesh, &axis, false);
     let mut profile = extract_profile(&mesh.to_local(&setup.frame));
     if matches!(basis, setup::Basis::Shape | setup::Basis::Alike) {
         // shoulders must face the tailstock, where a tool cutting towards the chuck
@@ -190,6 +262,10 @@ pub fn analyze_with_faces(
             }
         }
     }
+    if options.flip {
+        setup = setup.reversed("flipped by the user".into());
+        profile = extract_profile(&mesh.to_local(&setup.frame));
+    }
     let mut exact_warning = None;
     let mut exact_section = None;
     if !faces.is_empty() {
@@ -201,11 +277,18 @@ pub fn analyze_with_faces(
             Err(w) => exact_warning = Some(w),
         }
     }
+    let fins = drop_fins(&mut profile.outer, MIN_FIN_WIDTH);
     let features = recognize_features(&profile);
     let stock = size_stock(&profile, chuck, &options.stock);
     let mut warnings = profile.warnings.clone();
+    warnings.extend(fins);
     warnings.extend(exact_warning);
     let local = mesh.to_local(&setup.frame);
+    // bodies one behind the other along the axis leave stretches of z no triangle spans:
+    // a profile would bridge them with surface the model does not have (#300)
+    if let Some((count, gap)) = axial_gaps(&local, SEPARATE_GAP) {
+        return Err(AnalysisError::Separate { count, gap });
+    }
     if let Some(off) = detail::off_profile(&local, &profile) {
         warnings.push(format!(
             "surface between z {:.2} and z {:.2} lies up to {:.2} mm inside the turned outline, \
