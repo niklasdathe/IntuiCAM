@@ -123,7 +123,8 @@ fn dedup(p: &mut Vec<Zr>) {
 pub(crate) fn axis_crossings(mesh: &TriMesh) -> Vec<f64> {
     let scale = mesh.bounds().diagonal().max(1e-9);
     let eps = 1e-9 * scale;
-    let mut hits = Vec::new();
+    // (z, which way the triangle faces along the axis)
+    let mut hits: Vec<(f64, bool)> = Vec::new();
     for [a, b, c] in mesh.triangle_points() {
         // barycentric coordinates of the origin in the xy projection
         let det = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
@@ -134,17 +135,33 @@ pub(crate) fn axis_crossings(mesh: &TriMesh) -> Vec<f64> {
         let l2 = ((b.x - a.x) * (0.0 - a.y) - (0.0 - a.x) * (b.y - a.y)) / det;
         let l0 = 1.0 - l1 - l2;
         let tol = 1e-9;
+        let up = det > 0.0;
         if l0 >= -tol && l1 >= -tol && l2 >= -tol {
-            hits.push(a.z * l0 + b.z * l1 + c.z * l2);
+            hits.push((a.z * l0 + b.z * l1 + c.z * l2, up));
         } else if let Some(z) = near_axis(a, b, c, eps) {
             // the axis passes within `eps` of the triangle: through a pinhole no tool
             // could enter (a pole built from sin π ≈ 1e-16 rather than 0), not a bore
-            hits.push(z);
+            hits.push((z, up));
         }
     }
-    hits.sort_by(f64::total_cmp);
-    hits.dedup_by(|x, y| (*x - *y).abs() < eps.max(1e-7));
-    hits
+    // The axis through an edge or vertex hits each triangle there: one crossing. Two
+    // faces at one z facing opposite ways are two crossings: bodies touching there (each
+    // body's own end face), so the axis leaves one and enters the next.
+    hits.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+    let tol = eps.max(1e-7);
+    let mut out: Vec<(f64, bool)> = Vec::with_capacity(hits.len());
+    for h in hits {
+        if !out
+            .iter()
+            .rev()
+            .take_while(|o| (o.0 - h.0).abs() < tol)
+            .any(|o| o.1 == h.1)
+        {
+            out.push(h);
+        }
+    }
+    out.sort_by(|x, y| x.0.total_cmp(&y.0));
+    out.into_iter().map(|h| h.0).collect()
 }
 
 /// `z` of the point of the triangle's edges nearest the axis, when that point lies
@@ -414,5 +431,39 @@ mod tests {
         let v = revolved_volume(&p.section());
         let exact = revolved_volume(&sample_section());
         assert!((v - exact).abs() / exact < 1e-6, "{v} vs {exact}");
+    }
+
+    // Reference: geometry of two solids touching at a plane (no outside reference beyond
+    // that): a Ø20 × 20 and a Ø30 × 30 cylinder stacked at z = -20, as two meshes merged
+    // into one (a STEP file of two bodies). Each body's end disc crosses the axis at z = -20,
+    // facing opposite ways: the axis leaves one body and enters the other, so the part is
+    // solid on the axis throughout (no bore), and its volume is π(10²·20 + 15²·30).
+    #[test]
+    fn touching_bodies_are_solid_where_they_meet() {
+        // revolve() wants the (z, r) polygon in the reverse of the CCW section order
+        let a = [
+            Zr::new(-20.0, 0.0),
+            Zr::new(-20.0, 10.0),
+            Zr::new(0.0, 10.0),
+            Zr::new(0.0, 0.0),
+        ];
+        let b = [
+            Zr::new(-50.0, 0.0),
+            Zr::new(-50.0, 15.0),
+            Zr::new(-20.0, 15.0),
+            Zr::new(-20.0, 0.0),
+        ];
+        let mut mesh = TriMesh::new();
+        for sec in [a, b] {
+            let mut s = sec.to_vec();
+            s.reverse();
+            mesh.append(&revolve(&s, 96, &Frame::WORLD));
+        }
+        let p = extract_profile(&mesh);
+        assert!(p.inner.is_empty(), "no bore: {:?}", p.inner);
+        assert!(!p.through_bore);
+        let want = std::f64::consts::PI * (100.0 * 20.0 + 225.0 * 30.0);
+        let v = revolved_volume(&p.section());
+        assert!((v - want).abs() / want < 1e-6, "{v} vs {want}");
     }
 }

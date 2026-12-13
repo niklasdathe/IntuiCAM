@@ -338,6 +338,18 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   input (proprietary, see `LICENSE`). No Open CASCADE code is used by IntuiCAM; offline reference only.
 
 
+## `step/write_bodies.py`, `step/collar_shaft_bodies_fits_occt.step`
+
+- **What:** `collar_shaft_fits_occt.step` cut by the planes z = −12 (through the Ø20 cylinder
+  and the drill-point cone) and z = −30 (the Ø20/Ø30 shoulder) into three touching solids,
+  written as one compound with ISO 286 classes on its faces (Ø20 h6 on each of the three
+  Ø20 cylindrical faces, Ø12 H7 on the bore): a part of several bodies.
+- **Source:** Open CASCADE 8.0 through `cadquery-ocp` 8.0.1.1 (PyPI): `python write_bodies.py`
+  (`BRepAlgoAPI_Common` with boxes, XDE GD&T, `STEPCAFControl_Writer`, AP242). The three
+  solids' Open CASCADE volume, 29071.737 mm³, equals the closed-form volume of the
+  collar-shaft drawing.
+- **Licence:** Open CASCADE *output* for our input (proprietary, see `LICENSE`).
+
 ## `step/write_revolved.py`, `step/{spline_knob,poly_spline,nurbs_ellipse}_occt.step` and their `*_section_occt.json`
 
 - **What:** three turned parts whose curved face is a `SURFACE_OF_REVOLUTION` of a B-spline:
