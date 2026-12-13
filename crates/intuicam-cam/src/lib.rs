@@ -13,6 +13,7 @@ pub mod deviation;
 pub mod dimension;
 pub mod finding;
 pub mod fit;
+pub mod grid;
 pub mod multi_setup;
 pub mod ops;
 pub mod overrides;

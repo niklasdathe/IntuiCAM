@@ -14,7 +14,8 @@
 //! left-hand holder, trailing towards the chuck, can meet), the chuck, and any material
 //! that a later operation (an outer groove) still has to cut.
 
-use geo::{Area, BooleanOps, BoundingRect, Buffer, MapCoords, MultiPolygon, Polygon};
+use crate::grid::GridOps;
+use geo::{Area, BoundingRect, Buffer, MapCoords, MultiPolygon, Polygon};
 use intuicam_analysis::features::Side;
 use intuicam_analysis::FeatureKind;
 use intuicam_geom::lathe::Zr;
