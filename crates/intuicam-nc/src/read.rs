@@ -268,7 +268,7 @@ pub fn read(text: &str, dialect: Dialect) -> Result<NcProgram, ReadError> {
         if line.trim() == "%" {
             continue;
         }
-        let code = strip_comments(line).map_err(err)?;
+        let code = strip_comments(line, dialect).map_err(err)?;
         if code.trim().is_empty() {
             continue;
         }
@@ -303,9 +303,12 @@ pub fn read(text: &str, dialect: Dialect) -> Result<NcProgram, ReadError> {
     Ok(out)
 }
 
-/// The line without its comments; an unclosed or nested comment, or a `;` comment, is
-/// an error.
-fn strip_comments(line: &str) -> Result<String, String> {
+/// The line without its comments; an unclosed or nested comment is an error.
+///
+/// In LinuxCNC a `;` outside parentheses starts a comment that runs to the end of the
+/// line (LinuxCNC documentation, G-code overview, "Comments"). In Fanuc programs `;` is
+/// the end-of-block character, which this reader does not take, so it stays an error.
+fn strip_comments(line: &str, dialect: Dialect) -> Result<String, String> {
     let mut out = String::new();
     let mut inside = false;
     for c in line.chars() {
@@ -314,7 +317,8 @@ fn strip_comments(line: &str) -> Result<String, String> {
             (true, '(') => return Err("a comment inside a comment".into()),
             (true, ')') => inside = false,
             (false, ')') => return Err("a ')' without its '('".into()),
-            (false, ';') => return Err("';' comments are not read".into()),
+            (false, ';') if dialect == Dialect::LinuxCnc => return Ok(out),
+            (false, ';') => return Err("';' comments are not read in Fanuc programs".into()),
             (true, _) => {}
             (false, c) => out.push(c),
         }
@@ -884,6 +888,32 @@ mod tests {
         assert!(lcnc("G61 P0.1\nG0 X20. Z1.\n").is_err());
         // Fanuc's G61/G64 (exact stop / cutting mode) take no P and are not read
         assert!(read("G21 G18 G40 G97 G99\nG64\nM30\n", Dialect::Fanuc).is_err());
+    }
+
+    // Reference: LinuxCNC documentation, G-code overview, "Comments": a `;` outside
+    // parentheses starts a comment to the end of the line; inside parentheses it is
+    // comment text. Fanuc programs use `;` as the end of block (ISO 6983-1 "LF/NL"
+    // character), which this reader does not take.
+    #[test]
+    fn semicolon_comments_in_linuxcnc_programs() {
+        let plain = lcnc("G0 X20. Z1.\nG1 Z-5. F0.2\n").unwrap();
+        let commented =
+            lcnc("; roughing\nG0 X20. Z1. ; approach (not closed\n(a ; b) G1 Z-5. F0.2 ;; cut\n")
+                .unwrap();
+        let shifted: Vec<_> = plain
+            .motions
+            .iter()
+            .map(|m| Motion {
+                line: m.line + 1,
+                ..*m
+            })
+            .collect();
+        assert_eq!(commented.motions, shifted);
+        assert_eq!(
+            lcnc("G0 X20. Z1. ; X30.\n").unwrap().motions[0].to,
+            Zr::new(1.0, 10.0)
+        );
+        assert!(read("G21 G18 G40 G97 G99\nG0 X20. Z1. ;\nM30\n", Dialect::Fanuc).is_err());
     }
 
     // Reference: LinuxCNC G-code reference, G7: X is a diameter; the canonical
