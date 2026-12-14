@@ -5,13 +5,20 @@
 
 use std::sync::Arc;
 
+use egui::Color32;
 use intuicam_cam::Plan;
 use intuicam_geom::lathe::Zr;
+use intuicam_geom::{DMat4, DVec3};
 use intuicam_nc::{operation_starts, MaterialRun, Timeline, ToolTableEntry, WaitKind};
 use intuicam_post::{Dialect, Program};
+use intuicam_tooling::assembly::{MachineAssembly, MachinePose};
 use intuicam_tooling::MachineProfile;
 use intuicam_view::lathe::{triangulate, PlaybackFrame};
 use intuicam_view::playback::{clock, Transport};
+use intuicam_view::view3d::{extrude_zr, revolve_region, PartMesh, Placed};
+
+/// The material of a frame: its time, the region and its triangles.
+type Drawn = (f64, geo::MultiPolygon<f64>, Arc<Vec<[Zr; 3]>>);
 
 /// Playback of one posted program.
 pub struct Playback {
@@ -28,8 +35,8 @@ pub struct Playback {
     pub transport: Transport,
     /// Wall time of the last frame (egui's `input.time`).
     last_wall: Option<f64>,
-    /// Material drawn last, and its time.
-    drawn: Option<(f64, Arc<Vec<[Zr; 3]>>)>,
+    /// Material drawn last: its time, the region and its triangles.
+    drawn: Option<Drawn>,
 }
 
 impl Playback {
@@ -105,11 +112,11 @@ impl Playback {
     pub fn frame(&mut self) -> PlaybackFrame {
         let t = self.transport.t;
         let material = match &self.drawn {
-            Some((dt, tris)) if (*dt - t).abs() < 1e-12 => tris.clone(),
+            Some((dt, _, tris)) if (*dt - t).abs() < 1e-12 => tris.clone(),
             _ => {
                 let region = self.material.at(&self.timeline, t);
                 let tris = Arc::new(triangulate(&region));
-                self.drawn = Some((t, tris.clone()));
+                self.drawn = Some((t, region, tris.clone()));
                 tris
             }
         };
@@ -146,5 +153,199 @@ impl Playback {
             tool_at: self.material.reference_point(pose.tool, pose.tool_at),
             readout,
         }
+    }
+
+    /// The material of the last [`Playback::frame`], and its time.
+    #[must_use]
+    pub fn drawn_region(&self) -> Option<(f64, &geo::MultiPolygon<f64>)> {
+        self.drawn.as_ref().map(|(t, r, _)| (*t, r))
+    }
+
+    /// The tool in the toolpost and its spindle revolutions at the clock's time.
+    #[must_use]
+    pub fn tool_and_revs(&self) -> (Option<u32>, f64) {
+        let p = self.timeline.pose_at(self.transport.t);
+        (p.tool, p.spindle_revs)
+    }
+}
+
+/// The spindle as drawn turns this many times slower than it runs, so the eye can follow
+/// it (2000 rpm at 100 % shows as half a turn a second); the readout gives the real speed.
+pub const SPINDLE_SLOWDOWN: f64 = 64.0;
+
+/// The machine in 3D: its assembly (`intuicam_io::machine_model::assembly_for`, the
+/// ModuLathe v2's B-rep envelopes for the default machine) and the tools of the program as
+/// prisms of their plan outlines, with the bar as the run leaves it turned about the axis.
+pub struct Machine3d {
+    /// What it was made for: the machine id and the bar radius.
+    pub key: (String, u64),
+    headstock: PartMesh,
+    chuck_body: PartMesh,
+    jaws: Vec<PartMesh>,
+    tailstock: Option<PartMesh>,
+    carriage: PartMesh,
+    cross_slide: PartMesh,
+    turret: PartMesh,
+    /// The assembly, for its pose transforms ([`MachineAssembly::transforms`], the
+    /// clearance check's own).
+    assembly: MachineAssembly,
+    tools: Vec<(u32, PartMesh, PartMesh)>,
+    stock: Option<(f64, PartMesh)>,
+    /// Machine-part `z` of the plan's frame origin: part `z` minus the chuck face.
+    chuck_face: f64,
+    /// Where the view looks and how far it reaches, mm.
+    pub centre: DVec3,
+    /// Radius that fills the view at zoom 1, mm.
+    pub radius: f64,
+}
+
+/// Half the thickness the holders and inserts are drawn with, mm: a 12 mm shank
+/// (Paulimot set) and a 4.76 mm insert (ISO 1832 thickness code 04), drawn only.
+const HOLDER_HALF: f64 = 6.0;
+const INSERT_HALF: f64 = 2.4;
+
+impl Machine3d {
+    /// Builds the machine of `machine` for `plan` and the tools of `program`.
+    ///
+    /// # Errors
+    ///
+    /// When the machine model cannot be built.
+    pub fn new(
+        machine: &MachineProfile,
+        plan: &Plan,
+        program: &Program,
+        theme: &intuicam_theme::Theme,
+    ) -> Result<Self, String> {
+        let w = &plan.workpiece;
+        let a = intuicam_io::machine_model::assembly_for(machine, w.stock_radius, None, 0.5)
+            .map_err(|e| e.to_string())?;
+        let v = &theme.view;
+        let frame = Color32::from_gray(150);
+        let slide = Color32::from_rgb(120, 130, 145);
+        let tools = program
+            .tools
+            .iter()
+            .filter_map(|t| {
+                let op = plan.operations.iter().find(|o| o.tool_number == t.number)?;
+                let holder: Vec<[DVec3; 3]> = op
+                    .holder
+                    .iter()
+                    .flat_map(|p| extrude_zr(p, HOLDER_HALF))
+                    .collect();
+                Some((
+                    t.number,
+                    PartMesh::from_tris(holder, v.holder.c()),
+                    PartMesh::from_tris(extrude_zr(&op.outline, INSERT_HALF), v.insert.c()),
+                ))
+            })
+            .collect();
+        let length = (w.stock_front - w.stock_back()).max(20.0);
+        let mid = 0.5 * (w.stock_front + w.stock_back()) - w.chuck_face;
+        Ok(Self {
+            key: (machine.id.clone(), w.stock_radius.to_bits()),
+            headstock: PartMesh::new(&a.headstock, frame),
+            chuck_body: PartMesh::new(&a.chuck_body, v.chuck_fill.c()),
+            jaws: a
+                .chuck_jaws
+                .iter()
+                .map(|j| PartMesh::new(j, v.jaw.c()))
+                .collect(),
+            tailstock: a.tailstock.as_ref().map(|t| PartMesh::new(t, frame)),
+            carriage: PartMesh::new(&a.carriage, slide),
+            cross_slide: PartMesh::new(&a.cross_slide, slide),
+            turret: PartMesh::new(&a.turret_body, slide.gamma_multiply(0.9)),
+            assembly: a.clone(),
+            tools,
+            stock: None,
+            chuck_face: w.chuck_face,
+            centre: DVec3::new(30.0, 0.0, mid),
+            radius: 110.0 + 0.5 * length,
+        })
+    }
+
+    /// The parts where they stand: the slides at the tool's reference point `tool_at`
+    /// (part frame), the chuck turned by `revs` (shown [`SPINDLE_SLOWDOWN`] times
+    /// slower), the bar `region` (part frame, made at time `t`).
+    pub fn placed(
+        &mut self,
+        tool: Option<u32>,
+        tool_at: Zr,
+        revs: f64,
+        t: f64,
+        region: Option<&geo::MultiPolygon<f64>>,
+        stock_color: Color32,
+    ) -> Vec<Placed<'_>> {
+        if let Some(region) = region {
+            if self
+                .stock
+                .as_ref()
+                .is_none_or(|(st, _)| (*st - t).abs() > 1e-12)
+            {
+                self.stock = Some((
+                    t,
+                    PartMesh::from_tris(revolve_region(region, 64), stock_color),
+                ));
+            }
+        }
+        let shift = DMat4::from_translation(DVec3::new(0.0, 0.0, -self.chuck_face));
+        let (x, z) = (tool_at.r, tool_at.z - self.chuck_face);
+        let tf = self.assembly.transforms(MachinePose {
+            x,
+            z,
+            turret_angle_rad: 0.0,
+            spindle_angle_rad: std::f64::consts::TAU * revs / SPINDLE_SLOWDOWN,
+        });
+        let spin = tf.spindle;
+        let mut out = vec![
+            Placed {
+                part: &self.headstock,
+                transform: DMat4::IDENTITY,
+            },
+            Placed {
+                part: &self.chuck_body,
+                transform: spin,
+            },
+            Placed {
+                part: &self.carriage,
+                transform: tf.carriage,
+            },
+            Placed {
+                part: &self.cross_slide,
+                transform: tf.cross_slide,
+            },
+            Placed {
+                part: &self.turret,
+                transform: tf.turret,
+            },
+        ];
+        out.extend(self.jaws.iter().map(|j| Placed {
+            part: j,
+            transform: spin,
+        }));
+        if let Some(t) = &self.tailstock {
+            out.push(Placed {
+                part: t,
+                transform: DMat4::IDENTITY,
+            });
+        }
+        if let Some((_, s)) = &self.stock {
+            out.push(Placed {
+                part: s,
+                transform: shift * spin,
+            });
+        }
+        if let Some((_, holder, insert)) = tool.and_then(|n| self.tools.iter().find(|t| t.0 == n)) {
+            // the tool's reference point is the pose (the cross slide's origin)
+            let at = tf.cross_slide;
+            out.push(Placed {
+                part: holder,
+                transform: at,
+            });
+            out.push(Placed {
+                part: insert,
+                transform: at,
+            });
+        }
+        out
     }
 }
