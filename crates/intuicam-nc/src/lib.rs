@@ -20,6 +20,7 @@
 pub mod check;
 pub mod closed_loop;
 pub mod limits;
+pub mod playback;
 pub mod probe;
 pub mod read;
 pub mod timing;
@@ -34,13 +35,18 @@ pub use limits::{
     arc_bounds, check_limits, check_program_3d_clearance, tool_envelopes, LimitsReport,
     MachineSetup, ToolEnvelope, ToolOffset,
 };
+pub use playback::{
+    operation_starts, Item, ItemKind, Located, LocatedKind, MaterialRun, PlaybackPose, Profile,
+    StopMark, Timeline, ToolShape,
+};
 pub use probe::{
     evaluate_repeatability, simulate_probe, ProbeError, ProbeKind, ProbePerformance, ProbeState,
     ProbeStepResult, ProbeSurface, ProbeWorld, ToolSetterProbe, WorkpieceOdProbe, WorkpieceZProbe,
 };
 pub use read::{read, Dialect, Motion, MotionKind, NcProgram, ReadError};
 pub use timing::{
-    css_linear_time, estimate_cycle_time, trapezoidal_time, CycleTimeReport, SegmentTiming,
+    css_linear_time, estimate_cycle_time, trapezoidal_time, CycleTimeReport, SegmentPath,
+    SegmentTiming, WaitKind,
 };
 pub use trace::{
     simulate_trace, trace_cuts, MachineKinematics, MachineTrace, TraceCuts, TraceError, TraceSample,
