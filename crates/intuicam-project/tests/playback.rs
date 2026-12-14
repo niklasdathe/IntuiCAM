@@ -40,11 +40,25 @@ fn run(name: &str, mesh: TriMesh) {
     let prog = read(&program.text, Dialect::LinuxCnc).unwrap();
     let tl = Timeline::from_program(&prog, &machine);
     let est = estimate_cycle_time(&prog, &machine);
+    // the ModuLathe's tool block is reloaded by hand while the program stands at `M0`:
+    // that handling is in the cycle time but not on the playback clock
     assert!(
-        (tl.total_s() - est.total_s).abs() < 1e-9 * est.total_s.max(1.0),
-        "{name}: timeline {} s vs estimate {} s",
+        (tl.total_s() + tl.operator_s - est.total_s).abs() < 1e-9 * est.total_s.max(1.0),
+        "{name}: timeline {} s + operator {} s vs estimate {} s",
         tl.total_s(),
+        tl.operator_s,
         est.total_s
+    );
+    assert!((tl.operator_s - est.tool_change_s).abs() < 1e-9, "{name}");
+    assert!(
+        tl.items.iter().all(|it| !matches!(
+            it.kind,
+            intuicam_nc::ItemKind::Wait {
+                kind: intuicam_nc::WaitKind::ToolChange,
+                ..
+            }
+        )),
+        "{name}: a hand tool change holds the clock"
     );
 
     // one (OPn) per operation, in order

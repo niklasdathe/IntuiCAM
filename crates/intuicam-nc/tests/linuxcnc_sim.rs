@@ -2535,8 +2535,9 @@ fn mesh_distances_agree_with_open_cascade() {
 // 100 % feed (output only).
 // Reference: LinuxCNC's trajectory planner, recorded with linuxcnc-lathe-sim at the commit
 // pinned in CI (tests/reference/SOURCE.md, "Playback timing"); the timeline uses the sim's
-// own axis limits and spindle ramp from its INI, and no tool-change time (the sim
-// acknowledges its manual tool change and the `M0` before it at once).
+// own axis limits and spindle ramp from its INI, and the ModuLathe's own tool changer: a
+// one-tool block reloaded by hand during the `M0` before each `M6` (the sim acknowledges
+// both at once), so the hand changes' 60 s must stay off the clock (#378).
 #[test]
 fn recorded_playback_line_times_match_linuxcnc() {
     let Some(sim) = sim_repo_dir() else {
@@ -2546,7 +2547,10 @@ fn recorded_playback_line_times_match_linuxcnc() {
     let ini = parse_ini_file(&sim_ini_path(&sim, "modulathe-v2"));
     let ramp = ini.get_f64("SPINDLE_SIM", "RAMP_RPM_PER_S").unwrap();
     let mut machine = ini.to_machine_profile("modulathe-v2", None).unwrap();
-    machine.tool_change_time = 0.0;
+    let modulathe = intuicam_tooling::MachineProfile::modulathe_v2();
+    machine.tool_changer = modulathe.tool_changer;
+    machine.tool_change_time = modulathe.tool_change_time;
+    assert!(machine.tool_change_time > 0.0);
     let mut dynamics = machine.dynamics.expect("modulathe-v2 axis dynamics");
     dynamics.spindle_accel_rpm_s = ramp;
     machine.dynamics = Some(dynamics);
