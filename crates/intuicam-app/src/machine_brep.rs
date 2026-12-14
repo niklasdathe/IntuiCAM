@@ -7,6 +7,9 @@
 //! Frames: the machine-part frame of ISO 841 / DIN 66217 (`+Z` towards the tailstock, `+X`
 //! towards the cross slide, `−Y` up, `z = 0` on the jaw face), as
 //! `intuicam_io::machine_model::full` has it.
+//!
+//! The web build has no checkout to read: it draws the clearance envelopes and the tools.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
 use intuicam_geom::lathe::Zr;
 use intuicam_geom::mesh::TriMesh;
@@ -468,7 +471,8 @@ mod sim_tests {
     /// (`tests/reference/machines/modulathe_v2/full_assembly_occt.json`, copied into the
     /// sim repo as its STEP manifest) and of the VEVOR chuck's solids
     /// (`chuck125_vevor_occt.json`: body Ø125 × 57.3). Needs a `linuxcnc-lathe-sim`
-    /// checkout with its STEP models (`LINUXCNC_LATHE_SIM_DIR`); skipped without one.
+    /// checkout with its STEP models (`LINUXCNC_LATHE_SIM_DIR`) and a release build;
+    /// skipped otherwise.
     #[test]
     fn modulathe_reads_from_the_sim_checkout() {
         let Some(sim) = std::env::var_os("LINUXCNC_LATHE_SIM_DIR").map(std::path::PathBuf::from)
@@ -476,6 +480,11 @@ mod sim_tests {
             eprintln!("LINUXCNC_LATHE_SIM_DIR not set: skipped");
             return;
         };
+        if cfg!(debug_assertions) {
+            // the B-rep kernel is built unoptimised in the dev profile (Cargo.toml): minutes
+            eprintln!("debug build: run with --release");
+            return;
+        }
         if !sim.join("models/step").exists() {
             eprintln!("{}: no STEP models: skipped", sim.display());
             return;

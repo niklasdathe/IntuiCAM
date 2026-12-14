@@ -322,10 +322,7 @@ pub struct Machine3d {
     brep: Option<BrepParts>,
     /// The B-rep read under way, and where from.
     #[cfg(not(target_arch = "wasm32"))]
-    loading: Option<(
-        String,
-        Arc<std::sync::Mutex<Option<Result<crate::machine_brep::BrepMachine, String>>>>,
-    )>,
+    loading: Option<(String, LoadSlot)>,
     /// What the 3D view draws the machine from, for the caption.
     pub source: String,
     /// Machine-part `z` of the plan's frame origin: part `z` minus the chuck face.
@@ -335,6 +332,10 @@ pub struct Machine3d {
     /// Radius that fills the view at zoom 1, mm.
     pub radius: f64,
 }
+
+/// Where the background read leaves the B-rep machine.
+#[cfg(not(target_arch = "wasm32"))]
+type LoadSlot = Arc<std::sync::Mutex<Option<Result<crate::machine_brep::BrepMachine, String>>>>;
 
 /// The machine's B-rep parts as drawn: mesh and kinematic group.
 struct BrepParts {
