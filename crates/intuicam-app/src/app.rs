@@ -1725,7 +1725,9 @@ impl IntuiCamApp {
             let made =
                 program.and_then(|p| crate::playback::Machine3d::new(&machine, plan, &p, &th(ui)));
             match made {
-                Ok(mut m) => {
+                Ok(m) => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let mut m = m;
                     #[cfg(not(target_arch = "wasm32"))]
                     if let Some(sim) = &self.sim_dir {
                         m.load_brep(sim, plan.workpiece.stock_radius);
