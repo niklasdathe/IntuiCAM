@@ -53,9 +53,9 @@ const SAMPLES: [Sample; 2] = [
         step: include_bytes!("../../../assets/models/showcase_shaft.step"),
         settings: intuicam_project::samples::showcase_shaft_settings,
         label: "Sample 1: shaft",
-        about: "Two setups, M24×1.5 cut in setup 2, stepped blind bore, Ø20 h6 from the \
-                file's PMI, roundovers, an edited finishing feed. Planned with warnings: \
-                the Ø32 bar is thicker than the parting blade reaches.",
+        about: "Two setups, M24×1.5 cut in setup 2, stepped blind bore, Ø20 k5 from the \
+                file's PMI, roundovers, an edited finishing feed. Planned with a warning: \
+                the k5 bearing seat is finer than turning holds and needs grinding.",
     },
     Sample {
         file: "showcase_sleeve.step",

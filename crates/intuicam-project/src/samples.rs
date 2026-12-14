@@ -6,8 +6,8 @@
 //!
 //! Together the two parts use every feature of the planner: facing, turning, drawn and
 //! requested chamfers, roundovers, grooves, outside and inside threads, a stepped blind
-//! bore and a through bore, a second setup (`G55`) in soft jaws, partial parting off,
-//! PMI fits, operation edits and both post styles (arcs, straight moves only).
+//! bore and a through bore, a second setup (`G55`) in soft jaws, parting off,
+//! PMI fits (one finer than turning holds), operation edits and both post styles (arcs, straight moves only).
 
 use intuicam_cam::OperationKind;
 use intuicam_geom::lathe::Zr;
@@ -38,7 +38,7 @@ fn base() -> Settings {
 }
 
 /// The shaft: `M24×1.5-6g` on its rear spigot (cut in setup 2), R1 roundovers on the
-/// Ø30 collar, and a finer finishing feed for the `h6` neck.
+/// Ø30 collar, and a finer finishing feed for the `k5` bearing seat.
 pub fn showcase_shaft_settings() -> Settings {
     let mut s = base();
     s.threads = vec![thread("M24x1.5-6g", None)];
