@@ -25,7 +25,8 @@
 //!   `tests/reference/closed_loop/`, `tests/reference/linuxcnc/traces/`).
 
 use geo::MultiPolygon;
-use intuicam_cam::simulate::remove;
+use intuicam_cam::plan::COLLISION_DEPTH;
+use intuicam_cam::simulate::{remove, Cut};
 use intuicam_cam::{Plan, Toolpath};
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::MachineProfile;
@@ -533,6 +534,165 @@ fn timeline_fraction(path: &SegmentPath, p: Zr) -> f64 {
                 (d.rem_euclid(std::f64::consts::TAU) / sweep).clamp(0.0, 1.0)
             }
         }
+    }
+}
+
+/// What a located finding is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LocatedKind {
+    /// A cutting move removes part of the finished part.
+    Gouge,
+    /// A rapid move runs through material.
+    RapidThroughMaterial,
+    /// A holder runs through material.
+    HolderThroughMaterial,
+    /// A tool or its holder runs into the chuck.
+    IntoChuck,
+}
+
+impl LocatedKind {
+    /// A short description.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            LocatedKind::Gouge => "cuts into the part",
+            LocatedKind::RapidThroughMaterial => "rapid move through material",
+            LocatedKind::HolderThroughMaterial => "tool holder through material",
+            LocatedKind::IntoChuck => "tool or holder into the chuck",
+        }
+    }
+}
+
+/// Where in the run a critical finding of the readback simulation first happens.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Located {
+    /// What.
+    pub kind: LocatedKind,
+    /// The item it happens in.
+    pub item: usize,
+    /// Its program line.
+    pub line: usize,
+    /// When the item starts, s.
+    pub t_s: f64,
+    /// How deep, mm, over the whole run.
+    pub depth_mm: f64,
+}
+
+impl Timeline {
+    /// The plan's cuts for items `0..n` (programmed points moved to the reference point
+    /// with `table`, outlines and holders from the first operation of each tool), as the
+    /// readback simulation builds them from the program.
+    fn cuts_until(&self, plan: &Plan, table: &[ToolTableEntry], n: usize) -> Vec<Cut> {
+        let mut cuts: Vec<(u32, Cut)> = Vec::new();
+        for it in &self.items[..n.min(self.items.len())] {
+            let ItemKind::Move { path, rapid, .. } = it.kind else {
+                continue;
+            };
+            let Some(tool) = it.tool else { continue };
+            let Some(op) = plan.operations.iter().find(|o| o.tool_number == tool) else {
+                continue;
+            };
+            let off = table
+                .iter()
+                .find(|e| e.number == tool)
+                .and_then(reference)
+                .map_or(Zr::new(0.0, 0.0), |f| f(Zr::new(0.0, 0.0)));
+            let from = path.from() + off;
+            if !cuts
+                .last()
+                .is_some_and(|(t, c)| *t == tool && c.path.end().distance(from) < 1e-9)
+            {
+                cuts.push((
+                    tool,
+                    Cut {
+                        outline: op.outline.clone(),
+                        holder: op.holder.clone(),
+                        path: Toolpath::new(from),
+                    },
+                ));
+            }
+            let tp = &mut cuts.last_mut().expect("pushed above").1.path;
+            let points = match path {
+                SegmentPath::Line { to, .. } => vec![to],
+                SegmentPath::Arc {
+                    from: a,
+                    to: b,
+                    centre,
+                    clockwise,
+                    ..
+                } => arc_points(a, b, centre, clockwise),
+            };
+            for q in points {
+                if rapid {
+                    tp.rapid(q + off);
+                } else {
+                    tp.feed(q + off, 0.0);
+                }
+            }
+        }
+        cuts.into_iter().map(|(_, c)| c).collect()
+    }
+
+    /// Where the critical findings of the readback simulation ([`crate::check`]: a gouge,
+    /// a rapid or a holder through material, a tool in the chuck) first happen: the same
+    /// simulation run on the program cut short after `k` items, `k` found by bisection
+    /// (each measure only grows with `k`). The thresholds are the readback's.
+    #[must_use]
+    pub fn locate(&self, plan: &Plan, table: &[ToolTableEntry]) -> Vec<Located> {
+        let n = self.items.len();
+        let run = |k: usize| plan.simulate_material(&self.cuts_until(plan, table, k)).0;
+        let whole = run(n);
+        let hit = |v: &intuicam_cam::simulate::Verification, kind: LocatedKind| -> (bool, f64) {
+            match kind {
+                LocatedKind::Gouge => (
+                    v.gouge_area > 1e-4 && v.gouge_depth > COLLISION_DEPTH,
+                    v.gouge_depth,
+                ),
+                LocatedKind::RapidThroughMaterial => (
+                    v.rapid_collision_area > 1e-6 && v.rapid_collision_depth > COLLISION_DEPTH,
+                    v.rapid_collision_depth,
+                ),
+                LocatedKind::HolderThroughMaterial => (
+                    v.holder_collision_area > 1e-6 && v.holder_collision_depth > COLLISION_DEPTH,
+                    v.holder_collision_depth,
+                ),
+                LocatedKind::IntoChuck => (
+                    v.fixture_collision_area > 1e-6 && v.fixture_collision_depth > COLLISION_DEPTH,
+                    v.fixture_collision_depth,
+                ),
+            }
+        };
+        let mut out = Vec::new();
+        for kind in [
+            LocatedKind::Gouge,
+            LocatedKind::RapidThroughMaterial,
+            LocatedKind::HolderThroughMaterial,
+            LocatedKind::IntoChuck,
+        ] {
+            let (found, depth_mm) = hit(&whole, kind);
+            if !found {
+                continue;
+            }
+            // smallest k with the finding: it happens in item k − 1
+            let (mut lo, mut hi) = (0, n);
+            while hi - lo > 1 {
+                let mid = (lo + hi) / 2;
+                if hit(&run(mid), kind).0 {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            let it = &self.items[hi - 1];
+            out.push(Located {
+                kind,
+                item: hi - 1,
+                line: it.line,
+                t_s: it.start_s,
+                depth_mm,
+            });
+        }
+        out
     }
 }
 

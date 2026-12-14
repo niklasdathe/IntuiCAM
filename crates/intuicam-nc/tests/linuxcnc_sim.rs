@@ -2623,3 +2623,66 @@ fn recorded_playback_line_times_match_linuxcnc() {
         );
     }
 }
+
+// Machining playback P4 (docs/plans/machining-playback.md): the readback's critical
+// findings located on the timeline land on the line each sabotage program breaks.
+// Reference: the closed-loop C3 corpus, whose collisions are built in by construction at
+// the line marked `(EXPECT)` (closed forms in `c3_corpus`); the clean C2 program has none.
+#[test]
+fn playback_locates_the_sabotage_on_its_line() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/closed_loop");
+    let (p, machine) = c2_part();
+    let prog = post(&p, &machine, PostDialect::LinuxCnc, &PostOptions::default());
+    let table = tool_entries(&prog);
+    for (name, expect) in [
+        (
+            "toolpost_into_jaws",
+            Some(intuicam_nc::LocatedKind::IntoChuck),
+        ),
+        (
+            "rapid_tool_into_jaw",
+            Some(intuicam_nc::LocatedKind::IntoChuck),
+        ),
+        (
+            "rapid_into_bar",
+            Some(intuicam_nc::LocatedKind::RapidThroughMaterial),
+        ),
+        (
+            "feed_with_spindle_stopped",
+            Some(intuicam_nc::LocatedKind::Gouge),
+        ),
+        // the 2D section cannot see the cross slide: that one is the 3D run check's (C3)
+        ("cross_slide_into_tailstock", None),
+        ("chamfered_shaft_twin_setup", None),
+    ] {
+        let text = std::fs::read_to_string(dir.join(format!("{name}.ngc"))).unwrap();
+        let read_back = read(&text, Dialect::LinuxCnc).unwrap();
+        let tl = intuicam_nc::Timeline::from_program(&read_back, &machine);
+        let located = tl.locate(&p, &table);
+        eprintln!("{name}: {located:?}");
+        match expect {
+            Some(kind) => {
+                let line = expect_line(&text) as usize;
+                let l = located
+                    .iter()
+                    .find(|l| l.kind == kind)
+                    .unwrap_or_else(|| panic!("{name}: no {kind:?} in {located:?}"));
+                assert_eq!(
+                    l.line, line,
+                    "{name}: {kind:?} at line {}, expected {line}",
+                    l.line
+                );
+                assert!((l.t_s - tl.line_start_s(line).unwrap()).abs() < 1e-9);
+                // nothing is located before the sabotage
+                assert!(
+                    located.iter().all(|l| l.line >= line),
+                    "{name}: {located:?}"
+                );
+            }
+            None if name == "chamfered_shaft_twin_setup" => {
+                assert!(located.is_empty(), "{name}: {located:?}");
+            }
+            None => {}
+        }
+    }
+}

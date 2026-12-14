@@ -14,7 +14,7 @@ use intuicam_post::{Dialect, Program};
 use intuicam_tooling::assembly::{MachineAssembly, MachinePose};
 use intuicam_tooling::MachineProfile;
 use intuicam_view::lathe::{triangulate, PlaybackFrame};
-use intuicam_view::playback::{clock, Transport};
+use intuicam_view::playback::{clock, Marker, Transport};
 use intuicam_view::view3d::{extrude_zr, revolve_region, PartMesh, Placed};
 
 /// The material of a frame: its time, the region and its triangles.
@@ -33,6 +33,10 @@ pub struct Playback {
     material: MaterialRun,
     /// The clock.
     pub transport: Transport,
+    /// Problems and program stops on the time bar.
+    pub markers: Vec<Marker>,
+    /// Which markers are problems (play can stop at them).
+    pub problem: Vec<bool>,
     /// Wall time of the last frame (egui's `input.time`).
     last_wall: Option<f64>,
     /// Material drawn last: its time, the region and its triangles.
@@ -50,6 +54,8 @@ impl Playback {
         plan: &Plan,
         machine: &MachineProfile,
         setup2: bool,
+        findings: &[intuicam_cam::Finding],
+        theme: &intuicam_theme::Theme,
     ) -> Result<Self, String> {
         let dialect = match program.dialect {
             Dialect::Fanuc => intuicam_nc::Dialect::Fanuc,
@@ -77,7 +83,61 @@ impl Playback {
                 orientation: t.orientation,
             })
             .collect();
+        // where the readback's critical findings happen, its findings that name a line,
+        // and the program stops
+        let mut markers = Vec::new();
+        let mut problem = Vec::new();
+        for l in timeline.locate(plan, &table) {
+            markers.push(Marker {
+                t_s: l.t_s,
+                color: theme.ui.error.c(),
+                label: format!(
+                    "CRITICAL: {} (line {}, {:.2} mm deep)",
+                    l.kind.label(),
+                    l.line,
+                    l.depth_mm
+                ),
+            });
+            problem.push(true);
+        }
+        for f in findings {
+            let Some(line) = f
+                .message
+                .split("(line ")
+                .nth(1)
+                .and_then(|r| r.split(')').next())
+                .and_then(|n| n.trim().parse::<usize>().ok())
+            else {
+                continue;
+            };
+            if let Some(t) = timeline.line_start_s(line) {
+                markers.push(Marker {
+                    t_s: t,
+                    color: if f.is_critical() {
+                        theme.ui.error.c()
+                    } else {
+                        theme.ui.warning.c()
+                    },
+                    label: format!("{}: {}", f.severity.label(), f.message),
+                });
+                problem.push(true);
+            }
+        }
+        for s in &timeline.stops {
+            markers.push(Marker {
+                t_s: s.t_s,
+                color: theme.view.feed.c(),
+                label: format!(
+                    "{} (line {}): the machine stops for the operator",
+                    if s.optional { "M1" } else { "M0" },
+                    s.line
+                ),
+            });
+            problem.push(false);
+        }
         Ok(Self {
+            markers,
+            problem,
             key: (setup2, program.text.clone()),
             material: MaterialRun::from_plan(plan, &table),
             timeline,
@@ -101,11 +161,28 @@ impl Playback {
     }
 
     /// Advances the clock by the wall time since the last frame (`now`, s). The first
-    /// frame after a pause counts from itself, so a pause never jumps.
-    pub fn tick(&mut self, now: f64) {
+    /// frame after a pause counts from itself, so a pause never jumps. With
+    /// `stop_at_problems`, play pauses on each problem marker it reaches.
+    pub fn tick(&mut self, now: f64, stop_at_problems: bool) {
         let dt = self.last_wall.map_or(0.0, |l| (now - l).clamp(0.0, 0.25));
         self.last_wall = self.transport.playing.then_some(now);
-        self.transport.advance(dt, self.timeline.total_s());
+        let stops: Vec<f64> = if stop_at_problems {
+            self.markers
+                .iter()
+                .zip(&self.problem)
+                .filter(|(_, p)| **p)
+                .map(|(m, _)| m.t_s)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if self
+            .transport
+            .advance_with_stops(dt, self.timeline.total_s(), &stops)
+            .is_some()
+        {
+            self.last_wall = None;
+        }
     }
 
     /// The frame at the clock's time for `plan`.
