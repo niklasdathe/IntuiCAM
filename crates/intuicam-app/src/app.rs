@@ -21,6 +21,7 @@ use intuicam_tooling::tolerance::GeneralTolerance;
 use intuicam_tooling::{builtin_materials, MachineProfile, ToolLibrary};
 
 use intuicam_view::lathe::{self as lathe_view, MaterialCache, Scene, View2};
+use intuicam_view::playback::{self as playback_view, Action, Marker};
 use intuicam_view::select::{self, FaceKind, Pick};
 use intuicam_view::view3d::{self, MeshView, Orbit, Overlay};
 
@@ -83,6 +84,16 @@ pub struct IntuiCamApp {
     /// key).
     plan_key: Option<(bool, usize, u64)>,
     message: Option<(String, bool)>,
+    /// Machining playback of the shown program, made when the Toolpaths tab first needs it.
+    playback: Option<crate::playback::Playback>,
+    /// Why playback is not available (the program could not be posted or read).
+    playback_error: Option<String>,
+    /// The Toolpaths tab shows the machine in 3D instead of the 2D section.
+    view_3d: bool,
+    /// The G-code line highlighted last (scrolled to when it changes).
+    gcode_line: Option<usize>,
+    /// Frames left to scroll the highlighted line into view.
+    gcode_follow: u8,
     /// Whether the operator acknowledged the safety & liability notice this session.
     safety_acknowledged: bool,
     safety_checkbox: bool,
@@ -133,6 +144,11 @@ impl IntuiCamApp {
             material: MaterialCache::default(),
             setup2: false,
             plan_key: None,
+            playback: None,
+            playback_error: None,
+            view_3d: false,
+            gcode_line: None,
+            gcode_follow: 0,
             message: None,
             safety_acknowledged: false,
             safety_checkbox: false,
@@ -765,6 +781,11 @@ impl IntuiCamApp {
                     self.selected = Some(i);
                     self.scrub = 0.5;
                     self.tab = Tab::Plan;
+                    if let Some(pb) = &mut self.playback {
+                        if let Some(&t) = pb.op_starts.get(i) {
+                            pb.transport.t = t;
+                        }
+                    }
                 }
                 r.on_hover_text(format!(
                     "{}\nvc {:.0} m/min · f {:.3} mm/rev · ap {:.2} mm\nISO 14649: {}",
@@ -1034,7 +1055,12 @@ impl IntuiCamApp {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.tab, Tab::Part, "Part");
             ui.selectable_value(&mut self.tab, Tab::Plan, "Toolpaths");
-            ui.selectable_value(&mut self.tab, Tab::GCode, "G-code");
+            if ui
+                .selectable_value(&mut self.tab, Tab::GCode, "G-code")
+                .clicked()
+            {
+                self.gcode_line = None;
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Save project").clicked() {
                     self.save_project();
@@ -1045,6 +1071,9 @@ impl IntuiCamApp {
             });
         });
         ui.separator();
+        if self.tab != Tab::Part {
+            self.playback_clock(ui);
+        }
         match self.tab {
             Tab::Part => self.part_tab(ui),
             Tab::Plan => self.plan_tab(ui),
@@ -1083,9 +1112,47 @@ impl IntuiCamApp {
                     }
                     ui.separator();
                 }
-                egui::ScrollArea::both().show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(text).monospace()).selectable(true));
-                });
+                // the line playback stands on, highlighted and scrolled to
+                let current = self
+                    .playback
+                    .as_ref()
+                    .filter(|pb| pb.key.0 == self.setup2 && pb.key.1 == text)
+                    .map(|pb| pb.timeline.pose_at(pb.transport.t).line);
+                match current {
+                    Some(line) if line > 0 => {
+                        ui.label(format!("Playback is at line {line}"));
+                        // scroll on the frame the line changes and the next (the
+                        // first frame after switching tabs lays out before it scrolls)
+                        if self.gcode_line != Some(line) {
+                            self.gcode_follow = 2;
+                            ui.ctx().request_repaint();
+                        }
+                        self.gcode_line = Some(line);
+                        let changed = self.gcode_follow > 0;
+                        self.gcode_follow = self.gcode_follow.saturating_sub(1);
+                        let hl = th(ui).view.feed.c().gamma_multiply(0.35);
+                        egui::ScrollArea::both().show(ui, |ui| {
+                            for (i, l) in text.lines().enumerate() {
+                                let mut rt =
+                                    RichText::new(format!("{:>4}  {l}", i + 1)).monospace();
+                                if i + 1 == line {
+                                    rt = rt.background_color(hl).strong();
+                                }
+                                let r = ui.add(egui::Label::new(rt).selectable(true));
+                                if i + 1 == line && changed {
+                                    r.scroll_to_me(Some(egui::Align::Center));
+                                }
+                            }
+                        });
+                    }
+                    _ => {
+                        egui::ScrollArea::both().show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new(text).monospace()).selectable(true),
+                            );
+                        });
+                    }
+                }
             }
         }
     }
@@ -1515,13 +1582,43 @@ impl IntuiCamApp {
                 self.selected = None;
             }
         }
-        if self.selected.is_some() {
-            ui.add(
-                egui::Slider::new(&mut self.scrub, 0.0..=1.0)
-                    .text("tool position")
-                    .show_value(false),
-            );
-        }
+        self.refresh_playback(&plan);
+        let frame = match &mut self.playback {
+            Some(pb) => {
+                let markers: Vec<Marker> = Vec::new();
+                if let Some(Action::ToggleView) = playback_view::transport_bar(
+                    ui,
+                    &mut pb.transport,
+                    &pb.timeline,
+                    &pb.op_starts,
+                    &markers,
+                    self.view_3d,
+                )
+                .inspect(|&a| {
+                    if a != Action::ToggleView {
+                        pb.transport.apply(a, &pb.timeline, &pb.op_starts);
+                    }
+                }) {
+                    self.view_3d = !self.view_3d;
+                }
+                let frame = pb.frame();
+                self.selected = frame.operation;
+                Some(frame)
+            }
+            None => {
+                if let Some(e) = &self.playback_error {
+                    ui.colored_label(th(ui).ui.warning.c(), format!("No playback: {e}"));
+                }
+                if self.selected.is_some() {
+                    ui.add(
+                        egui::Slider::new(&mut self.scrub, 0.0..=1.0)
+                            .text("tool position")
+                            .show_value(false),
+                    );
+                }
+                None
+            }
+        };
         lathe_view::show(
             ui,
             &mut self.view2,
@@ -1530,8 +1627,58 @@ impl IntuiCamApp {
                 plan: &plan,
                 selected: self.selected,
                 scrub: self.scrub,
+                playback: frame,
             },
         );
+    }
+
+    /// Runs the playback clock and its keyboard shortcuts (Toolpaths and G-code tabs).
+    fn playback_clock(&mut self, ui: &Ui) {
+        let Some(pb) = &mut self.playback else {
+            return;
+        };
+        for action in playback_view::keyboard(ui.ctx()) {
+            if action == Action::ToggleView {
+                self.view_3d = !self.view_3d;
+            } else {
+                pb.transport.apply(action, &pb.timeline, &pb.op_starts);
+            }
+        }
+        pb.tick(ui.input(|i| i.time));
+        if pb.transport.playing {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// Makes the playback of the shown program anew when the program changed.
+    fn refresh_playback(&mut self, plan: &intuicam_cam::Plan) {
+        let (program, _) = self.shown_program();
+        match program {
+            Ok(p) => {
+                if self
+                    .playback
+                    .as_ref()
+                    .is_some_and(|pb| pb.key.0 == self.setup2 && pb.key.1 == p.text)
+                {
+                    return;
+                }
+                let machine = self.job.settings.machine.clone();
+                match crate::playback::Playback::new(&p, plan, &machine, self.setup2) {
+                    Ok(pb) => {
+                        self.playback = Some(pb);
+                        self.playback_error = None;
+                    }
+                    Err(e) => {
+                        self.playback = None;
+                        self.playback_error = Some(e);
+                    }
+                }
+            }
+            Err(e) => {
+                self.playback = None;
+                self.playback_error = Some(e);
+            }
+        }
     }
 
     fn show_safety_modals(&mut self, ui: &Ui) {

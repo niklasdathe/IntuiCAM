@@ -1955,6 +1955,7 @@ dependencies = [
  "intuicam-cam",
  "intuicam-geom",
  "intuicam-io",
+ "intuicam-nc",
  "intuicam-post",
  "intuicam-project",
  "intuicam-theme",
@@ -2170,7 +2171,9 @@ dependencies = [
  "intuicam-analysis",
  "intuicam-cam",
  "intuicam-geom",
+ "intuicam-nc",
  "intuicam-theme",
+ "intuicam-tooling",
 ]
 
 [[package]]
