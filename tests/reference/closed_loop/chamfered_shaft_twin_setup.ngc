@@ -7,8 +7,6 @@
 (Verify in a simulator and dry-run single-block before cutting.)
 (Check tool offsets, work zero, speeds and clearances. Operator assumes)
 (all risk.)
-(INCOMPLETE: the plan uses 3 tools, the 1-position toolpost <manual)
-(change> holds 1: reload tools during the program)
 (NOTE: 1-position toolpost <manual change> stops the program 3 times for)
 (the operator to change tools)
 G7 G18 G21 G40 G80 G90 G95
