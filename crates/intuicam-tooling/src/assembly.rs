@@ -172,6 +172,22 @@ impl ClearanceReport {
     }
 }
 
+/// The placements of a [`MachineAssembly`]'s moving groups at one pose
+/// ([`MachineAssembly::transforms`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PoseTransforms {
+    /// Chuck body, jaws and the bar: turned by the spindle angle about `Z`.
+    pub spindle: DMat4,
+    /// Carriage: along `Z`.
+    pub carriage: DMat4,
+    /// Cross slide: to `(x, 0, z)`.
+    pub cross_slide: DMat4,
+    /// The turret pivot (the toolpost block without its index turn).
+    pub pivot: DMat4,
+    /// Turret or toolpost body, indexed.
+    pub turret: DMat4,
+}
+
 /// 3D solid machine model built from a [`MachineProfile`] (or custom STEP-tessellated
 /// meshes) for exact 3D pose clearance and turret-index swing checks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -424,6 +440,21 @@ impl MachineAssembly {
         }
     }
 
+    /// Where each moving group stands at `pose`: local coordinates → machine coordinates,
+    /// as the clearance checks place them (and the playback view draws them).
+    #[must_use]
+    pub fn transforms(&self, pose: MachinePose) -> PoseTransforms {
+        let cross_slide = DMat4::from_translation(DVec3::new(pose.x, 0.0, pose.z));
+        let pivot = cross_slide * DMat4::from_translation(self.turret_pivot_local);
+        PoseTransforms {
+            spindle: DMat4::from_rotation_z(pose.spindle_angle_rad),
+            carriage: DMat4::from_translation(DVec3::new(0.0, 0.0, pose.z)),
+            cross_slide,
+            pivot,
+            turret: pivot * self.turret_rotation(pose.turret_angle_rad),
+        }
+    }
+
     /// Evaluates exact 3D clearances between all moving and fixed/spindle-side components at
     /// `pose`, optionally against a `workpiece` mesh in unrotated spindle coordinates.
     #[must_use]
@@ -441,12 +472,14 @@ impl MachineAssembly {
         workpiece: Option<&TriMesh>,
         active_station: Option<u32>,
     ) -> ClearanceReport {
-        let tf_spindle = DMat4::from_rotation_z(pose.spindle_angle_rad);
+        let PoseTransforms {
+            spindle: tf_spindle,
+            carriage: tf_carriage,
+            cross_slide: tf_cross,
+            pivot: tf_pivot,
+            turret: tf_turret,
+        } = self.transforms(pose);
         let tf_ident = DMat4::IDENTITY;
-        let tf_carriage = DMat4::from_translation(DVec3::new(0.0, 0.0, pose.z));
-        let tf_cross = DMat4::from_translation(DVec3::new(pose.x, 0.0, pose.z));
-        let tf_pivot = tf_cross * DMat4::from_translation(self.turret_pivot_local);
-        let tf_turret = tf_pivot * self.turret_rotation(pose.turret_angle_rad);
 
         let mut fixed_list: Vec<(AssemblyComponentKind, &TriMesh, DMat4)> = Vec::new();
         if !self.headstock.is_empty() {
@@ -734,6 +767,39 @@ fn build_tailstock_mesh(ts: TailstockConfig) -> TriMesh {
 mod tests {
     use super::*;
     use intuicam_geom::mesh_mesh_distance;
+
+    // Reference: ISO 841:2001 / DIN 66217 slide kinematics (closed form). The tool's
+    // reference point rides on the cross slide's origin, so it stands at (x, 0, z); the
+    // carriage moves along Z only; the spindle turns a point (r, 0, z) counter-clockwise
+    // about +Z to (r·cos φ, r·sin φ, z); the turret pivot is the cross slide's origin plus
+    // `turret_pivot_local`.
+    #[test]
+    fn pose_transforms_follow_the_slides() {
+        let a = MachineAssembly::from_profile(&MachineProfile::modulathe_v2(), 10.0, None);
+        let pose = MachinePose {
+            x: 12.5,
+            z: -30.0,
+            turret_angle_rad: 0.0,
+            spindle_angle_rad: 0.4,
+        };
+        let t = a.transforms(pose);
+        let o = DVec3::ZERO;
+        assert!(
+            (t.cross_slide.transform_point3(o) - DVec3::new(12.5, 0.0, -30.0)).length() < 1e-12
+        );
+        assert!(
+            (t.carriage.transform_point3(DVec3::new(3.0, 4.0, 5.0)) - DVec3::new(3.0, 4.0, -25.0))
+                .length()
+                < 1e-12
+        );
+        let p = t.spindle.transform_point3(DVec3::new(20.0, 0.0, -7.0));
+        assert!(
+            (p - DVec3::new(20.0 * 0.4_f64.cos(), 20.0 * 0.4_f64.sin(), -7.0)).length() < 1e-12
+        );
+        let pivot = DVec3::new(12.5, 0.0, -30.0) + a.turret_pivot_local;
+        assert!((t.pivot.transform_point3(o) - pivot).length() < 1e-12);
+        assert!((t.turret.transform_point3(o) - pivot).length() < 1e-12);
+    }
 
     fn barycentric_surface_samples(mesh: &TriMesh, n: usize) -> Vec<DVec3> {
         let mut out = Vec::new();
