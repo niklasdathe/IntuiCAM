@@ -13,6 +13,7 @@
 use std::f64::consts::{PI, TAU};
 
 use intuicam_cam::ThreadCycle;
+use intuicam_geom::lathe::Zr;
 use intuicam_tooling::MachineProfile;
 use serde::{Deserialize, Serialize};
 
@@ -598,8 +599,119 @@ impl Kinematics {
 
 /// Estimates dynamic cycle time across all motions in `program` against `machine`.
 #[must_use]
-#[allow(clippy::too_many_lines)]
 pub fn estimate_cycle_time(program: &NcProgram, machine: &MachineProfile) -> CycleTimeReport {
+    walk(program, machine, None)
+}
+
+/// The path of one timed segment in the `(z, r)` half-plane.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum SegmentPath {
+    /// A straight move.
+    Line {
+        /// Start.
+        from: Zr,
+        /// End.
+        to: Zr,
+    },
+    /// A circular move.
+    Arc {
+        /// Start.
+        from: Zr,
+        /// End.
+        to: Zr,
+        /// Centre.
+        centre: Zr,
+        /// `G2` when `true`, as the program reads it.
+        clockwise: bool,
+        /// Swept angle, rad, positive.
+        sweep: f64,
+    },
+}
+
+impl SegmentPath {
+    /// Start point.
+    #[must_use]
+    pub fn from(&self) -> Zr {
+        match *self {
+            SegmentPath::Line { from, .. } | SegmentPath::Arc { from, .. } => from,
+        }
+    }
+
+    /// End point.
+    #[must_use]
+    pub fn to(&self) -> Zr {
+        match *self {
+            SegmentPath::Line { to, .. } | SegmentPath::Arc { to, .. } => to,
+        }
+    }
+
+    /// The point a fraction `u ∈ [0, 1]` of the way along the path (by length).
+    #[must_use]
+    pub fn point_at(&self, u: f64) -> Zr {
+        let u = u.clamp(0.0, 1.0);
+        match *self {
+            SegmentPath::Line { from, to } => {
+                Zr::new(from.z + (to.z - from.z) * u, from.r + (to.r - from.r) * u)
+            }
+            SegmentPath::Arc {
+                from,
+                to,
+                centre,
+                clockwise,
+                sweep,
+            } => {
+                let ra = from.distance(centre);
+                let rb = to.distance(centre);
+                let a0 = (from.r - centre.r).atan2(from.z - centre.z);
+                let a = if clockwise {
+                    a0 - sweep * u
+                } else {
+                    a0 + sweep * u
+                };
+                let rad = ra + (rb - ra) * u;
+                Zr::new(centre.z + rad * a.cos(), centre.r + rad * a.sin())
+            }
+        }
+    }
+}
+
+/// What [`walk`] reports, in program order, beside the totals.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Step {
+    /// One timed segment of motion `motion`.
+    Move {
+        motion: usize,
+        path: SegmentPath,
+        timing: SegmentTiming,
+        /// Commanded spindle speed in the middle of the segment, rpm (0 when stopped).
+        rpm: f64,
+    },
+    /// The slides stand still before motion `motion`.
+    Wait {
+        motion: usize,
+        kind: WaitKind,
+        secs: f64,
+        /// Spindle speed at the start and the end of the wait, rpm.
+        rpm: (f64, f64),
+    },
+}
+
+/// Why the slides stand still.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WaitKind {
+    /// A tool change (`MachineProfile::tool_change_time`).
+    ToolChange,
+    /// A feed move waits for the spindle to reach its speed (LinuxCNC `spindle.N.at-speed`).
+    SpindleAtSpeed,
+}
+
+/// [`estimate_cycle_time`], also recording every timed step into `rec`.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn walk(
+    program: &NcProgram,
+    machine: &MachineProfile,
+    mut rec: Option<&mut Vec<Step>>,
+) -> CycleTimeReport {
     let k = Kinematics::from_machine(machine);
     let mut segments = Vec::new();
     let mut motion_s = 0.0;
@@ -614,10 +726,18 @@ pub fn estimate_cycle_time(program: &NcProgram, machine: &MachineProfile) -> Cyc
     let mut tool_changes = 0usize;
     let mut last_tool: Option<u32> = None;
 
-    for m in &program.motions {
+    for (mi, m) in program.motions.iter().enumerate() {
         if let Some(t) = m.tool {
             if last_tool != Some(t) {
                 tool_changes += 1;
+                if let Some(r) = rec.as_deref_mut() {
+                    r.push(Step::Wait {
+                        motion: mi,
+                        kind: WaitKind::ToolChange,
+                        secs: machine.tool_change_time,
+                        rpm: (actual_rpm, actual_rpm),
+                    });
+                }
                 last_tool = Some(t);
             }
         }
@@ -638,6 +758,14 @@ pub fn estimate_cycle_time(program: &NcProgram, machine: &MachineProfile) -> Cyc
             let target = cmd_at(m.from.r);
             if let Some(a) = alpha {
                 spindle_ramp_s += (target - actual_rpm).abs() / a;
+                if let Some(r) = rec.as_deref_mut() {
+                    r.push(Step::Wait {
+                        motion: mi,
+                        kind: WaitKind::SpindleAtSpeed,
+                        secs: (target - actual_rpm).abs() / a,
+                        rpm: (actual_rpm, target),
+                    });
+                }
             }
             actual_rpm = target;
             wait_next_feed = false;
@@ -650,18 +778,28 @@ pub fn estimate_cycle_time(program: &NcProgram, machine: &MachineProfile) -> Cyc
         let mut end_rpm: Option<f64> = None;
         let mut motion_time = 0.0_f64;
 
-        let mut push_seg = |dist: f64, time_s: f64, v_peak: f64, triangular: bool| {
-            motion_s += time_s;
-            motion_time += time_s;
-            peak_vel_mm_s = peak_vel_mm_s.max(v_peak);
-            segments.push(SegmentTiming {
-                line: m.line,
-                distance_mm: dist,
-                time_s,
-                peak_vel_mm_s: v_peak,
-                triangular,
-            });
-        };
+        let mut push_seg =
+            |path: SegmentPath, dist: f64, time_s: f64, v_peak: f64, triangular: bool| {
+                motion_s += time_s;
+                motion_time += time_s;
+                peak_vel_mm_s = peak_vel_mm_s.max(v_peak);
+                let timing = SegmentTiming {
+                    line: m.line,
+                    distance_mm: dist,
+                    time_s,
+                    peak_vel_mm_s: v_peak,
+                    triangular,
+                };
+                segments.push(timing);
+                if let Some(r) = rec.as_deref_mut() {
+                    r.push(Step::Move {
+                        motion: mi,
+                        path,
+                        timing,
+                        rpm: cmd_at(0.5 * (path.from().r + path.to().r)),
+                    });
+                }
+            };
 
         let mut push_linear = |from_r: f64, from_z: f64, to_r: f64, to_z: f64, kind_vel: f64| {
             let dr = to_r - from_r;
@@ -671,7 +809,11 @@ pub fn estimate_cycle_time(program: &NcProgram, machine: &MachineProfile) -> Cyc
                 return;
             }
             let (t, vp, tri) = trapezoidal_time(dist, kind_vel.min(v_axis), a_lim);
-            push_seg(dist, t, vp, tri);
+            let path = SegmentPath::Line {
+                from: Zr::new(from_z, from_r),
+                to: Zr::new(to_z, to_r),
+            };
+            push_seg(path, dist, t, vp, tri);
         };
 
         match m.kind {
@@ -679,7 +821,16 @@ pub fn estimate_cycle_time(program: &NcProgram, machine: &MachineProfile) -> Cyc
                 let (dist, v_axis, a_lim) = k.linear_bounds(m.to.r - m.from.r, m.to.z - m.from.z);
                 if dist > 1e-12 {
                     let (t, vp, tri) = trapezoidal_time(dist, v_axis, a_lim);
-                    push_seg(dist, t, vp, tri);
+                    push_seg(
+                        SegmentPath::Line {
+                            from: m.from,
+                            to: m.to,
+                        },
+                        dist,
+                        t,
+                        vp,
+                        tri,
+                    );
                 }
             }
             MotionKind::Linear { feed } => {
@@ -691,7 +842,16 @@ pub fn estimate_cycle_time(program: &NcProgram, machine: &MachineProfile) -> Cyc
                         (FeedMode::PerMinute, _) => {
                             let v = (feed / 60.0).min(k.max_feed_mm_s).min(v_axis);
                             let (t, vp, tri) = trapezoidal_time(dist, v, a_lim);
-                            push_seg(dist, t, vp, tri);
+                            push_seg(
+                                SegmentPath::Line {
+                                    from: m.from,
+                                    to: m.to,
+                                },
+                                dist,
+                                t,
+                                vp,
+                                tri,
+                            );
                         }
                         (FeedMode::PerRevolution, Some(SpindleSpeed::Css { vc, max_rpm }))
                             if m.spindle.running =>
@@ -714,12 +874,30 @@ pub fn estimate_cycle_time(program: &NcProgram, machine: &MachineProfile) -> Cyc
                                     start_rpm,
                                 );
                                 end_rpm = Some(rm.end_rpm);
-                                push_seg(dist, rm.time_s, rm.peak_vel_mm_s, rm.triangular);
+                                push_seg(
+                                    SegmentPath::Line {
+                                        from: m.from,
+                                        to: m.to,
+                                    },
+                                    dist,
+                                    rm.time_s,
+                                    rm.peak_vel_mm_s,
+                                    rm.triangular,
+                                );
                             } else {
                                 let (t, vp, tri) = css_linear_time(
                                     dr, dz, m.from.r, m.to.r, vc, cap, feed, v_cap, a_lim,
                                 );
-                                push_seg(dist, t, vp, tri);
+                                push_seg(
+                                    SegmentPath::Line {
+                                        from: m.from,
+                                        to: m.to,
+                                    },
+                                    dist,
+                                    t,
+                                    vp,
+                                    tri,
+                                );
                             }
                         }
                         (FeedMode::PerRevolution, speed) => {
@@ -743,12 +921,30 @@ pub fn estimate_cycle_time(program: &NcProgram, machine: &MachineProfile) -> Cyc
                                         start_rpm,
                                     );
                                     end_rpm = Some(rm.end_rpm);
-                                    push_seg(dist, rm.time_s, rm.peak_vel_mm_s, rm.triangular);
+                                    push_seg(
+                                        SegmentPath::Line {
+                                            from: m.from,
+                                            to: m.to,
+                                        },
+                                        dist,
+                                        rm.time_s,
+                                        rm.peak_vel_mm_s,
+                                        rm.triangular,
+                                    );
                                 }
                                 _ => {
                                     let v = (feed * rpm / 60.0).min(v_cap);
                                     let (t, vp, tri) = trapezoidal_time(dist, v, a_lim);
-                                    push_seg(dist, t, vp, tri);
+                                    push_seg(
+                                        SegmentPath::Line {
+                                            from: m.from,
+                                            to: m.to,
+                                        },
+                                        dist,
+                                        t,
+                                        vp,
+                                        tri,
+                                    );
                                 }
                             }
                         }
@@ -763,7 +959,7 @@ pub fn estimate_cycle_time(program: &NcProgram, machine: &MachineProfile) -> Cyc
                 let ra = m.from.distance(centre);
                 let rb = m.to.distance(centre);
                 let radius = 0.5 * (ra + rb);
-                let ang = |p: intuicam_geom::lathe::Zr| (p.r - centre.r).atan2(p.z - centre.z);
+                let ang = |p: Zr| (p.r - centre.r).atan2(p.z - centre.z);
                 let a0 = ang(m.from);
                 let a1 = ang(m.to);
                 let full = m.from.distance(m.to) < 1e-12;
@@ -802,7 +998,14 @@ pub fn estimate_cycle_time(program: &NcProgram, machine: &MachineProfile) -> Cyc
                         }
                     };
                     let (t, vp, tri) = trapezoidal_time(dist, v_prog.min(v_axis), a_lim);
-                    push_seg(dist, t, vp, tri);
+                    let path = SegmentPath::Arc {
+                        from: m.from,
+                        to: m.to,
+                        centre,
+                        clockwise,
+                        sweep,
+                    };
+                    push_seg(path, dist, t, vp, tri);
                 }
             }
             MotionKind::Thread { lead } => {
