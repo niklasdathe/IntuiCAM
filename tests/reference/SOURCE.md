@@ -502,7 +502,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   --tool-table <part>.tbl --g54-z <z> --g54-x 0 --feed-override 1 --trace <part>.csv` of
   `niklasdathe/linuxcnc-lathe-sim` at f45808c on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-14 (then `gzip -9 -n`).
-  Runs of 125.7 s and 62.6 s.
+  Runs of 125.7 s and 62.5 s; re-recorded the same day when the toolpost reload comment left
+  the program header (#380).
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the planner or post changes the programs: the test reads the
