@@ -42,7 +42,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           git init lathe-sim && cd lathe-sim
-          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git f45808ca39f15168e39d4ad995f869309adf8451
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 0e8a39a4cb015467534780a8cace0faf5028576f
           git checkout FETCH_HEAD
       - name: Recorded LinuxCNC runs against the ModuLathe meshes (closed loop C2, C3)
         if: runner.os == 'Linux'
@@ -107,6 +107,8 @@ jobs:
             "$SOLIDCRAFT_CLI" snapshot --in "../../../out/$id.sc" --out "../../../out/$id.png" --width 600 --height 420 \
               --camera '{"target":[0,20,-6],"yaw":-0.8,"pitch":0.6,"distance":75}' --no-grid || true
           done
+      - name: The committed B-rep tool models (step/, drawn by the app) are SolidCraft's current output
+        run: SOLIDCRAFT_OUT=$PWD/out cargo test -p intuicam-io --test solidcraft_step --locked
       - uses: actions/upload-artifact@v4
         with:
           name: solidcraft-tool-models
@@ -183,7 +185,7 @@ jobs:
           # the virtual LinuxCNC machines and the run_sim.py / read_ini.py harness live in
           # their own repo; bump this commit to pick up sim changes
           git init lathe-sim && cd lathe-sim
-          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git f45808ca39f15168e39d4ad995f869309adf8451
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 0e8a39a4cb015467534780a8cace0faf5028576f
           git checkout FETCH_HEAD
       - name: Posted programs and machine limits match LinuxCNC
         run: |
