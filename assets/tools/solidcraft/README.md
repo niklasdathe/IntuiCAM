@@ -21,6 +21,7 @@ The defaults are today's estimates from the seller's photo (±0.5 mm,
 |---|---|
 | `<tool>.json` | the SolidCraft command script: parameters, then the features that use them. Generated, do not edit. |
 | `measurements/<tool>.json` | your measurements, `{"name": "value mm"}`. Edit these. |
+| `step/<tool>.step` | the model as SolidCraft's CLI writes it (exact B-rep, STEP AP242), drawn by the app's 3D playback. Generated: rebuild it with the command below and `--out step/<tool>.step` after changing a measurement; CI checks it is current. |
 
 ## Feeding in measurements
 
@@ -127,3 +128,14 @@ rewrites the scripts (from `intuicam_tooling::solidcraft`) and keeps measurement
 that already exist. Tests: `cargo test -p intuicam-tooling --test solidcraft_models`
 (with `SOLIDCRAFT_CLI` set it builds every model and checks the inserts against
 ISO 1832 and closed-form volumes).
+
+## Owner-made models (`owner/`)
+
+`owner/ln12r-04.sc` is the owner's own SolidCraft assembly of the LN12R-04 threading
+bar (holder, JCL15-120E insert, clamp, M4 screw), modelled from caliper measurements
+(2026-12-13). It replaces the generated `ln-12.json` for this tool, which cannot draw
+the bar's round neck. It was moved into the frame of the generated models (insert
+tip at x 0, insert front at y 0, insert top at z 0, shank towards −y) by translating its
+STEP export, then renamed and coloured like them with `owner/ln12r-04.harmonise.json`
+(`solidcraft-cli run ln12r-04.harmonise.json --in moved.step --save ln12r-04.sc`). The
+library's `ln-12` holder body is the plan traced from this model.

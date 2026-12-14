@@ -125,6 +125,13 @@ Each phase ends with its gate green, a render or a short screen recording, and a
 | P5 Recorded runs | play a LinuxCNC trace (`verify --trace`, sim repo) as the source; planned vs run side by side or overlaid | C2 trace material = readback within 0.3 µm as today |
 | P6 Other hosts | the same timeline and views in the web build and IntuiGUI (shared `intuicam-view`); touch controls with backlog 11 | identical frames for the same `t` on native and wasm |
 
+Status (2026-12-14, branch `feature/machining-playback`): P0–P5 built. P5 plays a trace
+picked with "Play a LinuxCNC run…" (or given after the part on the command line), with
+the work offset from a `<run>.g54` next to it or the twin's work zero; the recorded
+collar shaft run ends at the readback material within 1.43 µm (the `G64 P0.001` corner
+bound √2·P plus the 1 µm join tolerance; the 0.3 µm of C2 used no joining). Planned vs
+run side by side or overlaid is still open.
+
 Estimate: about 5–7 sessions to P4. P3 is the largest step (drawing a 107-part assembly
 at 60 fps through egui's painter may need a GPU mesh path; measure first). Overlaps
 backlog 8 (playback is a frame-time case), backlog 9 (C5 app action "Verify on

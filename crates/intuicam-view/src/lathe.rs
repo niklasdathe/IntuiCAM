@@ -63,16 +63,34 @@ impl MaterialCache {
         } else {
             remove(&stock, &cuts)
         };
-        let tris: Vec<[Zr; 3]> = left
-            .0
-            .iter()
-            .flat_map(|p| p.earcut_triangles())
-            .map(|t| [t.v1(), t.v2(), t.v3()].map(|c| Zr::new(c.x, c.y)))
-            .collect();
-        let tris = Arc::new(tris);
+        let tris = Arc::new(triangulate(&left));
         self.states[slot] = Some(tris.clone());
         tris
     }
+}
+
+/// Triangles of a region, for drawing.
+#[must_use]
+pub fn triangulate(region: &MultiPolygon<f64>) -> Vec<[Zr; 3]> {
+    region
+        .0
+        .iter()
+        .flat_map(|p| p.earcut_triangles())
+        .map(|t| [t.v1(), t.v2(), t.v3()].map(|c| Zr::new(c.x, c.y)))
+        .collect()
+}
+
+/// One frame of machining playback: the bar as the run leaves it at that moment and the
+/// tool where it is.
+pub struct PlaybackFrame {
+    /// The material, triangulated ([`triangulate`]).
+    pub material: Arc<Vec<[Zr; 3]>>,
+    /// The operation running.
+    pub operation: Option<usize>,
+    /// The tool's reference point (the plan's, not the programmed point).
+    pub tool_at: Zr,
+    /// Lines of text shown in the view's corner (time, line, speed).
+    pub readout: Vec<String>,
 }
 
 /// What to show.
@@ -83,6 +101,8 @@ pub struct Scene<'a> {
     pub selected: Option<usize>,
     /// Where along the chosen operation's path the tool is (0..1).
     pub scrub: f64,
+    /// Playback, which then decides the material, the operation and the tool.
+    pub playback: Option<PlaybackFrame>,
 }
 
 fn fit(view: &mut View2, plan: &Plan, rect: Rect) {
@@ -158,9 +178,15 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
     };
 
     // material: the raw bar faintly (including clamped grip inside jaws), then remaining stock
-    let shown = scene.selected;
+    let shown = scene
+        .playback
+        .as_ref()
+        .map_or(scene.selected, |f| f.operation);
     let raw = cache.after(plan, None);
-    let left = cache.after(plan, shown);
+    let left = match &scene.playback {
+        Some(f) => f.material.clone(),
+        None => cache.after(plan, shown),
+    };
     painter.add(fill(&raw, tv.raw_stock.c()));
     painter.add(fill(&left, tv.stock.c()));
 
@@ -230,7 +256,11 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
             };
             painter.line_segment([to(from), to(m.to)], Stroke::new(width, col));
         }
-        if let Some(p) = point_along(&op.path, scene.scrub) {
+        let tool = match &scene.playback {
+            Some(f) => Some(f.tool_at),
+            None => point_along(&op.path, scene.scrub),
+        };
+        if let Some(p) = tool {
             for part in &op.holder {
                 if op.kind == OperationKind::Drilling {
                     for [a, b] in holder_display_edges(part, true) {
@@ -258,6 +288,19 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
             FontId::proportional(15.0),
             tv.caption.c(),
         );
+    }
+    if let Some(f) = &scene.playback {
+        let mut y = 8.0;
+        for line in &f.readout {
+            painter.text(
+                rect.right_top() + Vec2::new(-10.0, y),
+                Align2::RIGHT_TOP,
+                line,
+                FontId::monospace(13.0),
+                tv.caption.c(),
+            );
+            y += 17.0;
+        }
     }
     painter.text(
         rect.left_bottom() + Vec2::new(10.0, -8.0),
