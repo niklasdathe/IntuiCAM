@@ -2,8 +2,10 @@
 //!
 //! `cargo run -p intuicam-cam --example partial_parting -- <out-dir>`
 //!
-//! Writes `partial_parting_section.svg`, `full_parting_section.svg` and a `.txt` caption
-//! beside each (the plan's own finding text). `scripts/svg_to_png.js` makes the PNGs.
+//! Writes `partial_parting_section.svg` (Ø28 part from a Ø30 bar: the blade's reach
+//! ends in the part's own diameter), `turned_parting_section.svg` (Ø14 part from a Ø30
+//! bar: the bar beside the slot is turned down first, so the holder's head clears it,
+//! #394), `full_parting_section.svg` and a `.txt` caption beside each (the plan's own finding text). `scripts/svg_to_png.js` makes the PNGs.
 
 use std::path::PathBuf;
 
@@ -13,9 +15,9 @@ use intuicam_cam::{plan_setup, OperationKind, PlanRequest, SetupPlanOptions};
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary};
 
-/// A plain Ø14 × 40 cylinder turned from a bar of `bar_d`, parted with the Paulimot blade.
-fn render(out: &std::path::Path, name: &str, bar_d: f64) {
-    let (r, len) = (7.0, 40.0);
+/// A plain Ø`2r` × 40 cylinder turned from a bar of `bar_d`, parted with the Paulimot blade.
+fn render(out: &std::path::Path, name: &str, bar_d: f64, r: f64) {
+    let len = 40.0;
     let prof = TurnProfile {
         outer: vec![
             Zr::new(0.0, 0.0),
@@ -72,7 +74,8 @@ fn render(out: &std::path::Path, name: &str, bar_d: f64) {
         - 0.1;
     let rs = wp.stock_radius;
     let mut s = Scene::new(&format!(
-        "Ø{bar_d:.0} bar, Ø14 × 40 part, {}: blade tip stops at r = {lowest_r:.2} mm",
+        "Ø{bar_d:.0} bar, Ø{:.0} × 40 part, {}: blade tip stops at r = {lowest_r:.2} mm",
+        2.0 * r,
         parting.tool_name
     ))
     .view(-len - 22.0, 6.0, -rs - 4.0, rs + 6.0);
@@ -81,6 +84,23 @@ fn render(out: &std::path::Path, name: &str, bar_d: f64) {
     s.region(&wp.fixture(), "#525b66", "#333", 0.75, true);
     s.region(&wp.part(), "#4a6fa5", "#1d3557", 0.9, true);
     s.toolpath(&parting.path, "#1b7f3b", "#c0392b");
+    // the blade and its holder at the deepest point of the cut, about the blade's corner
+    // centre (the path point), as the planner checks it
+    let deepest = parting
+        .path
+        .segments()
+        .map(|(_, m)| m.to)
+        .min_by(|a, b| a.r.total_cmp(&b.r))
+        .expect("a feed");
+    let tool = lib.get(&parting.tool_id).expect("library tool");
+    for part in tool.holder_parts().iter().chain([&parting.outline]) {
+        let mut pts: Vec<Zr> = part
+            .iter()
+            .map(|q| Zr::new(q.z + deepest.z, q.r + deepest.r))
+            .collect();
+        pts.push(pts[0]);
+        s.line(&pts, "#e67e22", 1.2, false);
+    }
     // the cut's z: where the feed reaches its lowest radius
     let cz = parting
         .path
@@ -124,6 +144,7 @@ fn render(out: &std::path::Path, name: &str, bar_d: f64) {
             "#1b7f3b",
         );
     }
+    s.legend("#e67e22", "blade and holder at the deepest point");
     s.legend("#1b7f3b", "parting feed")
         .legend("#4a6fa5", "part");
     std::fs::write(out.join(format!("{name}.svg")), s.to_svg(1100.0)).expect("svg");
@@ -134,8 +155,9 @@ fn render(out: &std::path::Path, name: &str, bar_d: f64) {
         .map_or_else(
             || {
                 format!(
-                    "Parted off completely: the blade reaches {:.1} mm, the bar needs {rs:.1} mm.",
-                    9.5
+                    "Parted off completely: the blade and its holder reach the axis beside \
+                     the Ø{:.0} part turned from the Ø{bar_d:.0} bar.",
+                    2.0 * r
                 )
             },
             ToString::to_string,
@@ -146,6 +168,7 @@ fn render(out: &std::path::Path, name: &str, bar_d: f64) {
 fn main() {
     let out = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "renders".into()));
     std::fs::create_dir_all(&out).expect("output directory");
-    render(&out, "partial_parting_section", 30.0);
-    render(&out, "full_parting_section", 18.0);
+    render(&out, "partial_parting_section", 30.0, 14.0);
+    render(&out, "turned_parting_section", 30.0, 7.0);
+    render(&out, "full_parting_section", 18.0, 7.0);
 }
