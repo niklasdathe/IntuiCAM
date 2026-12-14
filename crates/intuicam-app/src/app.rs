@@ -90,6 +90,10 @@ pub struct IntuiCamApp {
     playback_error: Option<String>,
     /// The Toolpaths tab shows the machine in 3D instead of the 2D section.
     view_3d: bool,
+    /// The machine drawn in 3D, made when first shown.
+    machine3d: Option<crate::playback::Machine3d>,
+    /// Camera of the 3D machine view.
+    machine_orbit: Orbit,
     /// The G-code line highlighted last (scrolled to when it changes).
     gcode_line: Option<usize>,
     /// Frames left to scroll the highlighted line into view.
@@ -147,6 +151,8 @@ impl IntuiCamApp {
             playback: None,
             playback_error: None,
             view_3d: false,
+            machine3d: None,
+            machine_orbit: Orbit::MACHINE,
             gcode_line: None,
             gcode_follow: 0,
             message: None,
@@ -1619,6 +1625,10 @@ impl IntuiCamApp {
                 None
             }
         };
+        if let (true, Some(f)) = (self.view_3d, &frame) {
+            self.machine_view(ui, &plan, f);
+            return;
+        }
         lathe_view::show(
             ui,
             &mut self.view2,
@@ -1629,6 +1639,60 @@ impl IntuiCamApp {
                 scrub: self.scrub,
                 playback: frame,
             },
+        );
+    }
+
+    /// The machine in 3D at the playback's time.
+    fn machine_view(
+        &mut self,
+        ui: &mut Ui,
+        plan: &intuicam_cam::Plan,
+        frame: &intuicam_view::lathe::PlaybackFrame,
+    ) {
+        let machine = self.job.settings.machine.clone();
+        let key = (machine.id.clone(), plan.workpiece.stock_radius.to_bits());
+        if self.machine3d.as_ref().is_none_or(|m| m.key != key) {
+            let (program, _) = self.shown_program();
+            let made =
+                program.and_then(|p| crate::playback::Machine3d::new(&machine, plan, &p, &th(ui)));
+            match made {
+                Ok(m) => self.machine3d = Some(m),
+                Err(e) => {
+                    ui.colored_label(th(ui).ui.error.c(), format!("No machine model: {e}"));
+                    return;
+                }
+            }
+        }
+        let (Some(pb), Some(m)) = (&self.playback, &mut self.machine3d) else {
+            return;
+        };
+        let caption = plan
+            .operations
+            .get(frame.operation.unwrap_or(usize::MAX))
+            .map(|op| format!("{}: {}", op.kind.label(), op.tool_name))
+            .unwrap_or_default();
+        ui.label(RichText::new(caption).strong());
+        ui.label(RichText::new(frame.readout.join("   ")).monospace());
+        let (tool, revs) = pb.tool_and_revs();
+        let region = pb.drawn_region();
+        let stock_colour = th(ui).view.stock.c();
+        let (centre, radius) = (m.centre, m.radius);
+        let parts = m.placed(
+            tool,
+            frame.tool_at,
+            revs,
+            region.map_or(-1.0, |r| r.0),
+            region.map(|r| r.1),
+            stock_colour,
+        );
+        view3d::show_scene(
+            ui,
+            &mut self.machine_orbit,
+            view3d::Upright::MACHINE,
+            centre,
+            radius,
+            &parts,
+            &[],
         );
     }
 

@@ -20,6 +20,7 @@ intuicam-tooling.workspace = true
 intuicam-cam.workspace = true
 intuicam-post.workspace = true
 intuicam-nc.workspace = true
+geo.workspace = true
 intuicam-project.workspace = true
 eframe.workspace = true
 egui.workspace = true
