@@ -317,12 +317,30 @@ pub struct Machine3d {
     assembly: MachineAssembly,
     tools: Vec<(u32, PartMesh, PartMesh)>,
     stock: Option<(f64, PartMesh)>,
+    /// The ModuLathe from exact B-rep, once read (it takes a few seconds, in the
+    /// background).
+    brep: Option<BrepParts>,
+    /// The B-rep read under way, and where from.
+    #[cfg(not(target_arch = "wasm32"))]
+    loading: Option<(String, LoadSlot)>,
+    /// What the 3D view draws the machine from, for the caption.
+    pub source: String,
     /// Machine-part `z` of the plan's frame origin: part `z` minus the chuck face.
     chuck_face: f64,
     /// Where the view looks and how far it reaches, mm.
     pub centre: DVec3,
     /// Radius that fills the view at zoom 1, mm.
     pub radius: f64,
+}
+
+/// Where the background read leaves the B-rep machine.
+#[cfg(not(target_arch = "wasm32"))]
+type LoadSlot = Arc<std::sync::Mutex<Option<Result<crate::machine_brep::BrepMachine, String>>>>;
+
+/// The machine's B-rep parts as drawn: mesh and kinematic group.
+struct BrepParts {
+    parts: Vec<(PartMesh, intuicam_io::machine_model::full::Group)>,
+    model_pose: MachinePose,
 }
 
 /// Half the thickness the holders and inserts are drawn with, mm: a 12 mm shank
@@ -353,6 +371,26 @@ impl Machine3d {
             .iter()
             .filter_map(|t| {
                 let op = plan.operations.iter().find(|o| o.tool_number == t.number)?;
+                // the tool's SolidCraft model (exact B-rep) where the library has one
+                if let Some(solids) = crate::machine_brep::tool_step(&op.tool_id)
+                    .and_then(|step| {
+                        crate::machine_brep::tool_solids(step, &op.outline, &op.holder).ok()
+                    })
+                    .filter(|s| s.fit_mm < 0.05)
+                {
+                    log::info!(
+                        "T{} {}: SolidCraft model on its insert to {:.3} mm, plan holder {:.3} mm out",
+                        t.number,
+                        op.tool_id,
+                        solids.fit_mm,
+                        solids.holder_mm
+                    );
+                    return Some((
+                        t.number,
+                        PartMesh::new(&solids.holder, v.holder.c()),
+                        PartMesh::new(&solids.insert, v.insert.c()),
+                    ));
+                }
                 let holder: Vec<[DVec3; 3]> = op
                     .holder
                     .iter()
@@ -383,10 +421,93 @@ impl Machine3d {
             assembly: a.clone(),
             tools,
             stock: None,
+            brep: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            loading: None,
+            source: "simplified machine model (clearance envelopes)".into(),
             chuck_face: w.chuck_face,
             centre: DVec3::new(30.0, 0.0, mid),
             radius: 110.0 + 0.5 * length,
         })
+    }
+
+    /// Starts reading the ModuLathe and its chuck from exact B-rep in a checkout of
+    /// `linuxcnc-lathe-sim` at `sim`, in the background; the clearance envelopes stand in
+    /// until it is read. Only for the ModuLathe v2.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn load_brep(&mut self, sim: &std::path::Path, grip_radius: f64) {
+        if self.key.0 != "modulathe-v2" {
+            return;
+        }
+        let slot = Arc::new(std::sync::Mutex::new(None));
+        let (out, sim_dir) = (slot.clone(), sim.to_path_buf());
+        std::thread::spawn(move || {
+            let r = std::panic::catch_unwind(|| {
+                crate::machine_brep::load_modulathe(&sim_dir, grip_radius)
+            })
+            .unwrap_or_else(|_| Err("the reader stopped on a part (panic)".into()));
+            *out.lock().expect("load slot") = Some(r);
+        });
+        self.source = format!("reading the ModuLathe B-rep from {} …", sim.display());
+        self.loading = Some((sim.display().to_string(), slot));
+    }
+
+    /// Takes the B-rep over once read. `true` while it is still being read.
+    pub fn poll(&mut self, theme: &intuicam_theme::Theme) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some((from, slot)) = &self.loading else {
+                return false;
+            };
+            let Some(done) = slot.lock().expect("load slot").take() else {
+                return true;
+            };
+            let from = from.clone();
+            self.loading = None;
+            match done {
+                Ok(m) => {
+                    use intuicam_io::machine_model::full::Group;
+                    let v = &theme.view;
+                    let frame = Color32::from_gray(150);
+                    let slide = Color32::from_rgb(120, 130, 145);
+                    let mut parts: Vec<(PartMesh, Group)> = m
+                        .parts
+                        .iter()
+                        .map(|(_, g, mesh)| {
+                            let c = match g {
+                                Group::Static | Group::Tailstock => frame,
+                                Group::Spindle => v.chuck_fill.c(),
+                                Group::CarriageZ | Group::CrossSlideX => slide,
+                            };
+                            (PartMesh::new(mesh, c), *g)
+                        })
+                        .collect();
+                    for (kind, mesh) in &m.chuck {
+                        let c = match kind {
+                            crate::machine_brep::ChuckPart::Jaw => v.jaw.c(),
+                            _ => v.chuck_fill.c(),
+                        };
+                        parts.push((PartMesh::new(mesh, c), Group::Spindle));
+                    }
+                    let tris: usize = parts.iter().map(|p| p.0.len()).sum();
+                    self.source = format!(
+                        "ModuLathe v2 and VEVOR 125 chuck from exact B-rep ({from}, {} parts, {tris} triangles)",
+                        parts.len()
+                    );
+                    self.brep = Some(BrepParts {
+                        parts,
+                        model_pose: m.model_pose,
+                    });
+                }
+                Err(e) => {
+                    self.source =
+                        format!("simplified machine model: the B-rep could not be read ({e})");
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = theme;
+        false
     }
 
     /// The parts where they stand: the slides at the tool's reference point `tool_at`
@@ -422,6 +543,43 @@ impl Machine3d {
             spindle_angle_rad: std::f64::consts::TAU * revs / SPINDLE_SLOWDOWN,
         });
         let spin = tf.spindle;
+        let tool_at3 = DMat4::from_translation(DVec3::new(x, 0.0, z));
+        if let Some(b) = &self.brep {
+            use intuicam_io::machine_model::full::group_motion;
+            let pose = MachinePose {
+                x,
+                z,
+                turret_angle_rad: 0.0,
+                spindle_angle_rad: std::f64::consts::TAU * revs / SPINDLE_SLOWDOWN,
+            };
+            let mut out: Vec<Placed<'_>> = b
+                .parts
+                .iter()
+                .map(|(part, g)| Placed {
+                    part,
+                    transform: DMat4::from_cols_array_2d(&group_motion(*g, &b.model_pose, &pose)),
+                })
+                .collect();
+            if let Some((_, s)) = &self.stock {
+                out.push(Placed {
+                    part: s,
+                    transform: shift * spin,
+                });
+            }
+            if let Some((_, holder, insert)) =
+                tool.and_then(|n| self.tools.iter().find(|t| t.0 == n))
+            {
+                out.push(Placed {
+                    part: holder,
+                    transform: tool_at3,
+                });
+                out.push(Placed {
+                    part: insert,
+                    transform: tool_at3,
+                });
+            }
+            return out;
+        }
         let mut out = vec![
             Placed {
                 part: &self.headstock,

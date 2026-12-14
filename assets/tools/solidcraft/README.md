@@ -21,6 +21,7 @@ The defaults are today's estimates from the seller's photo (±0.5 mm,
 |---|---|
 | `<tool>.json` | the SolidCraft command script: parameters, then the features that use them. Generated, do not edit. |
 | `measurements/<tool>.json` | your measurements, `{"name": "value mm"}`. Edit these. |
+| `step/<tool>.step` | the model as SolidCraft's CLI writes it (exact B-rep, STEP AP242), drawn by the app's 3D playback. Generated: rebuild it with the command below and `--out step/<tool>.step` after changing a measurement; CI checks it is current. |
 
 ## Feeding in measurements
 
