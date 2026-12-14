@@ -78,3 +78,74 @@ pub fn threaded_sleeve_mesh() -> TriMesh {
     );
     revolve(&threaded_sleeve_section(), 160, &frame)
 }
+
+/// Section of the "showcase shaft", the first sample part (`assets/models/`), drawn to
+/// use every outside feature the planner has, in two setups. Front to back (setup 1):
+/// a Ø30 × 14 collar with a 1 × 45° chamfer, which setup 2 grips; a Ø12 × 6 counterbore
+/// opening a Ø8.5 hole 16 mm deep with a 118° drill-point bottom (a stepped blind bore);
+/// a Ø20 bearing seat (`Ø20 k5` in the STEP file's PMI); a Ø30 × 12 collar; a 4.5 mm wide thread
+/// undercut to Ø21.7 (`d − 2.3`, DIN 76-1 form A for P = 1.5); and a Ø24 spigot for
+/// `M24×1.5-6g` with a 1.5 × 45° chamfer. 74 mm long. Counter-clockwise, front face at
+/// `z = 0`.
+///
+/// Its bearing seat is `k5` (IT5), finer than finish turning holds, so the plan asks for
+/// a fine finishing or grinding step: the sample with a warning.
+#[must_use]
+pub fn showcase_shaft_section() -> Vec<Zr> {
+    let apex = -16.0 - 4.25 / 59f64.to_radians().tan();
+    let pts = [
+        (apex, 0.0),
+        (-74.0, 0.0),
+        (-74.0, 10.5),
+        (-72.5, 12.0),
+        (-58.5, 12.0),
+        (-58.5, 10.85),
+        (-54.0, 10.85),
+        (-54.0, 15.0),
+        (-42.0, 15.0),
+        (-42.0, 10.0),
+        (-14.0, 10.0),
+        (-14.0, 15.0),
+        (-1.0, 15.0),
+        (0.0, 14.0),
+        (0.0, 6.0),
+        (-6.0, 6.0),
+        (-6.0, 4.25),
+        (-16.0, 4.25),
+    ];
+    let mut v: Vec<Zr> = pts.iter().map(|(z, r)| Zr::new(*z, *r)).collect();
+    v.reverse();
+    v
+}
+
+/// Section of the "showcase sleeve", the second sample part, drawn to be made with no
+/// finding at all, in two setups. Front to back (setup 1): a Ø28 × 14 spigot, which
+/// setup 2 grips; Ø30 (`Ø30 g6` in the STEP file's PMI) with a 4 mm wide groove to Ø26;
+/// and a Ø29 × 12 rear end, which setup 2 turns. A stepped through bore: 20 deep at the
+/// minor diameter `D1 = D − 1.0825·P = 22.917` of `M24×1-6H` (ISO 724), wide enough for
+/// the LN12R-04 inside threading tool (Ø22.6 minimum bore), then Ø20, which keeps the
+/// wall the chuck grips thick enough. 40 mm long.
+/// Counter-clockwise, front face at `z = 0`.
+#[must_use]
+pub fn showcase_sleeve_section() -> Vec<Zr> {
+    let d1 = 24.0 - 1.25 * 3f64.sqrt() / 2.0 * 1.0;
+    let pts = [
+        (-40.0, 10.0),
+        (-40.0, 14.5),
+        (-28.0, 14.5),
+        (-28.0, 15.0),
+        (-23.0, 15.0),
+        (-23.0, 13.0),
+        (-19.0, 13.0),
+        (-19.0, 15.0),
+        (-14.0, 15.0),
+        (-14.0, 14.0),
+        (0.0, 14.0),
+        (0.0, d1 / 2.0),
+        (-20.0, d1 / 2.0),
+        (-20.0, 10.0),
+    ];
+    let mut v: Vec<Zr> = pts.iter().map(|(z, r)| Zr::new(*z, *r)).collect();
+    v.reverse();
+    v
+}

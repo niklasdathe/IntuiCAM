@@ -702,6 +702,17 @@ pub fn verify(
                 && at.r < g[3] + corner
         })
     };
+    // a thread is drawn as its cylinder (ISO 6410-1), so the flanks the run cuts lie inside
+    // the nominal section by up to the thread depth: the plan's thread zones are not held
+    // to the face tolerance, as the plan's own simulation leaves them out
+    let in_thread = |at: Zr| {
+        plan.thread_zones.iter().any(|t| {
+            at.z > t[0].min(t[1]) - corner
+                && at.z < t[0].max(t[1]) + corner
+                && at.r > t[2].min(t[3]) - corner
+                && at.r < t[2].max(t[3]) + corner
+        })
+    };
     for f in &faces.faces {
         let tol = quality.tolerance_at(2.0 * f.from.r.max(f.to.r));
         let mut worst: Option<&Station> = None;
@@ -715,7 +726,7 @@ pub fn verify(
             let in_web = web.is_some_and(|(z, rw)| {
                 (s.at.z - z).abs() < 1e-6 && s.at.r < rw + opts.deviation.corner_zone_mm
             });
-            if near_end || in_web || uncut(s.at) {
+            if near_end || in_web || uncut(s.at) || in_thread(s.at) {
                 continue;
             }
             let Some(d) = s.deviation_mm else { continue };
