@@ -499,9 +499,10 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **Source:** `cargo run -p intuicam-project --example playback_programs -- <dir>`, then
   `runner/run_sim.py --ini configs/modulathe_v2/modulathe_v2_headless.ini --ngc <part>.ngc
   --tool-table <part>.tbl --g54-z <z> --g54-x 0 --feed-override 1 --trace <part>.csv` of
-  `niklasdathe/linuxcnc-lathe-sim` at f45808c on LinuxCNC
-  `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-14 (then `gzip -9 -n`).
-  Runs of 125.7 s and 62.6 s.
+  `niklasdathe/linuxcnc-lathe-sim` at 0e8a39a on LinuxCNC
+  `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-14, recorded again after the
+  parting fix (#394) (then `gzip -9 -n`).
+  Runs of 128.0 s and 64.8 s.
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the planner or post changes the programs: the test reads the

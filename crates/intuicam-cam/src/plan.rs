@@ -2613,11 +2613,12 @@ fn plan_setup_with_relief(
                 let material = crate::config::union_all(material);
                 let k = blade_outline(w, RC, wp.stock_radius + 5.0);
                 let cs = ConfigSpace::with_axial_holder(&material, &k, &parts);
-                // the bar's surface beside the slot, where the reach counts from
+                // the bar's surface in the slot, as turning left it: the reach counts
+                // from there
                 let surface = after
                     .intersection(&MultiPolygon(vec![crate::config::rect(
-                        z_cut - RC - 2.0,
-                        wp.parting_cut_z() + 2.0,
+                        z_cut - RC + 0.05,
+                        wp.parting_cut_z() - 0.05,
                         -1.0,
                         r_top + 1.0,
                     )]))
