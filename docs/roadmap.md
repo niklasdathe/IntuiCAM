@@ -46,7 +46,7 @@ Changed:
   deflection model that has never met a measured value is an opinion. Amended
   2026-12-14 (owner): the cutting physics is built now, checked against published
   references, and shown as a prediction that never blocks a program until it has met
-  measurements on the owner's machine (backlog 13).
+  measurements on the owner's machine (backlog 14).
 - **Four-repository ecosystem split**:
   - **IntuiCAM** (proprietary, pure Rust): host-independent CAM core, 2D/3D
     simulation, G-code post and readback; kept free of heavy non-Rust simulator
@@ -103,7 +103,7 @@ stock, direct STEP B-rep analytic face extraction (`AnalyticFace`), verified ISO
 
 ### Phase 4: physics, after the first measurements
 
-Planned in detail as backlog 13, [`docs/plans/cutting-physics.md`](plans/cutting-physics.md).
+Planned in detail as backlog 14, [`docs/plans/cutting-physics.md`](plans/cutting-physics.md).
 Local engagement and three-component forces (Kienzle `kc1.1`/`mc`, published tables
 with edition and page), spindle and feed-axis load, workpiece and boring-bar
 deflection (Euler–Bernoulli closed forms: `δ = F·L³/(3·E·I)` cantilever,
@@ -278,18 +278,6 @@ In order; each item names its reference, as in the phase tables above.
    drawings and the phases T0–T7 in [`docs/plans/setting-tips.md`](plans/setting-tips.md);
    each drawing is tested against its reference (planner output, closed form, ISO table,
    LinuxCNC readback), the wording by a small ISO 9241-11 usability test.
-13. **Cutting physics at slider speed** (proposed): predict what happens at the tool
-   tip along the real toolpath: chip section per move from the in-process stock,
-   Kienzle forces on the nose and edge, spindle power and axis thrust against the
-   machine, workpiece and holder deflection as a diameter error against the ISO 286
-   zone, surface finish, chatter (stability lobes with the cut as a dot), tool life and
-   chip control. Survey of VERICUT Force, Third Wave, CutPro, MetalMax and the
-   calculators, the models, the latency tiers (Tier 0 ≤ 5 ms inside the edit, physics-only
-   sliders at 60 fps) and phases P0–P7 in
-   [`docs/plans/cutting-physics.md`](plans/cutting-physics.md). New host-independent crate
-   `intuicam-physics`; FEM chip formation stays out. Predictions are labelled as such and
-   physics findings stay `quality` until calibrated on the owner's lathe.
-
 13. **Machining playback on the machine, in 2D and 3D** (proposed): run the whole job
    in the app, not only scrub one operation's path: play, pause, speed up and slow down
    (×0.1 to ×100, 100 % real time by default), step by block or operation, seek on a
@@ -305,6 +293,18 @@ In order; each item names its reference, as in the phase tables above.
    for 3D, WCAG 2.2 SC 2.1.1 / 2.2.2 and ISO 9241-110 for the controls, ISO/IEC 18035
    symbols (unverified). Plan in [`docs/plans/machining-playback.md`](plans/machining-playback.md),
    phases P0–P6; about 5–7 sessions to P4.
+
+14. **Cutting physics at slider speed** (proposed): predict what happens at the tool
+   tip along the real toolpath: chip section per move from the in-process stock,
+   Kienzle forces on the nose and edge, spindle power and axis thrust against the
+   machine, workpiece and holder deflection as a diameter error against the ISO 286
+   zone, surface finish, chatter (stability lobes with the cut as a dot), tool life and
+   chip control. Survey of VERICUT Force, Third Wave, CutPro, MetalMax and the
+   calculators, the models, the latency tiers (Tier 0 ≤ 5 ms inside the edit, physics-only
+   sliders at 60 fps) and phases P0–P7 in
+   [`docs/plans/cutting-physics.md`](plans/cutting-physics.md). New host-independent crate
+   `intuicam-physics`; FEM chip formation stays out. Predictions are labelled as such and
+   physics findings stay `quality` until calibrated on the owner's lathe.
 
 ### Backlog 3a — Stepped bores and internal rest machining
 
