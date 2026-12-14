@@ -68,6 +68,8 @@ impl ToolLibrary {
     /// so their width, reach and pitch range are typical values for tools of this size,
     /// **unverified**.
     #[must_use]
+    // The LN12R-04 neck half-width 6.28 mm is a measurement, not 2π.
+    #[allow(clippy::approx_constant)]
     pub fn paulimot_12mm() -> Self {
         // The holders as measured on the seller's photo of the set (plan view, tips up),
         // by tests/reference/tooling/paulimot_photo.py: across, 6.75 px/mm from the 12 mm
