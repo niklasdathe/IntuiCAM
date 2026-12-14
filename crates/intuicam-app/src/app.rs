@@ -21,7 +21,7 @@ use intuicam_tooling::tolerance::GeneralTolerance;
 use intuicam_tooling::{builtin_materials, MachineProfile, ToolLibrary};
 
 use intuicam_view::lathe::{self as lathe_view, MaterialCache, Scene, View2};
-use intuicam_view::playback::{self as playback_view, Action, Marker};
+use intuicam_view::playback::{self as playback_view, Action};
 use intuicam_view::select::{self, FaceKind, Pick};
 use intuicam_view::view3d::{self, MeshView, Orbit, Overlay};
 
@@ -90,6 +90,8 @@ pub struct IntuiCamApp {
     playback_error: Option<String>,
     /// The Toolpaths tab shows the machine in 3D instead of the 2D section.
     view_3d: bool,
+    /// Playback pauses at problems on the time bar.
+    stop_at_problems: bool,
     /// The machine drawn in 3D, made when first shown.
     machine3d: Option<crate::playback::Machine3d>,
     /// Camera of the 3D machine view.
@@ -152,6 +154,7 @@ impl IntuiCamApp {
             playback_error: None,
             view_3d: false,
             machine3d: None,
+            stop_at_problems: true,
             machine_orbit: Orbit::MACHINE,
             gcode_line: None,
             gcode_follow: 0,
@@ -1588,16 +1591,28 @@ impl IntuiCamApp {
                 self.selected = None;
             }
         }
-        self.refresh_playback(&plan);
+        self.refresh_playback(&plan, &th(ui));
         let frame = match &mut self.playback {
             Some(pb) => {
-                let markers: Vec<Marker> = Vec::new();
+                ui.horizontal(|ui| {
+                    let problems = pb.problem.iter().filter(|p| **p).count();
+                    ui.checkbox(&mut self.stop_at_problems, "Stop at problems")
+                        .on_hover_text(
+                            "Pause where the checks found a problem (red marks on the time bar)",
+                        );
+                    if problems > 0 {
+                        ui.colored_label(
+                            th(ui).ui.error.c(),
+                            format!("{problems} problem(s) marked on the time bar"),
+                        );
+                    }
+                });
                 if let Some(Action::ToggleView) = playback_view::transport_bar(
                     ui,
                     &mut pb.transport,
                     &pb.timeline,
                     &pb.op_starts,
-                    &markers,
+                    &pb.markers,
                     self.view_3d,
                 )
                 .inspect(|&a| {
@@ -1708,15 +1723,15 @@ impl IntuiCamApp {
                 pb.transport.apply(action, &pb.timeline, &pb.op_starts);
             }
         }
-        pb.tick(ui.input(|i| i.time));
+        pb.tick(ui.input(|i| i.time), self.stop_at_problems);
         if pb.transport.playing {
             ui.ctx().request_repaint();
         }
     }
 
     /// Makes the playback of the shown program anew when the program changed.
-    fn refresh_playback(&mut self, plan: &intuicam_cam::Plan) {
-        let (program, _) = self.shown_program();
+    fn refresh_playback(&mut self, plan: &intuicam_cam::Plan, theme: &intuicam_theme::Theme) {
+        let (program, readback) = self.shown_program();
         match program {
             Ok(p) => {
                 if self
@@ -1727,7 +1742,15 @@ impl IntuiCamApp {
                     return;
                 }
                 let machine = self.job.settings.machine.clone();
-                match crate::playback::Playback::new(&p, plan, &machine, self.setup2) {
+                let findings = readback.map(|r| r.findings).unwrap_or_default();
+                match crate::playback::Playback::new(
+                    &p,
+                    plan,
+                    &machine,
+                    self.setup2,
+                    &findings,
+                    theme,
+                ) {
                     Ok(pb) => {
                         self.playback = Some(pb);
                         self.playback_error = None;

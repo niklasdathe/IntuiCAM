@@ -36,8 +36,8 @@ pub use limits::{
     MachineSetup, ToolEnvelope, ToolOffset,
 };
 pub use playback::{
-    operation_starts, Item, ItemKind, MaterialRun, PlaybackPose, Profile, StopMark, Timeline,
-    ToolShape,
+    operation_starts, Item, ItemKind, Located, LocatedKind, MaterialRun, PlaybackPose, Profile,
+    StopMark, Timeline, ToolShape,
 };
 pub use probe::{
     evaluate_repeatability, simulate_probe, ProbeError, ProbeKind, ProbePerformance, ProbeState,

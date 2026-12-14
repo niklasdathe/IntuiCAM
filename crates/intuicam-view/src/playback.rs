@@ -105,6 +105,26 @@ impl Transport {
         }
     }
 
+    /// [`Transport::advance`], stopping at the first of `stops` (s) it would pass: the
+    /// clock pauses exactly there and the stop's index is returned. A stop the clock
+    /// stands on does not stop it again, so play continues from there.
+    pub fn advance_with_stops(&mut self, dt: f64, total: f64, stops: &[f64]) -> Option<usize> {
+        let before = self.t;
+        self.advance(dt, total);
+        let hit = stops
+            .iter()
+            .enumerate()
+            .filter(|(_, &s)| s > before && s <= self.t)
+            .min_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(k, &s)| (k, s));
+        if let Some((k, s)) = hit {
+            self.t = s;
+            self.playing = false;
+            return Some(k);
+        }
+        None
+    }
+
     /// Does `action` on `timeline`, whose operations start at `operations` (s, sorted).
     /// [`Action::ToggleView`] is the host's; it changes nothing here.
     pub fn apply(&mut self, action: Action, timeline: &Timeline, operations: &[f64]) {
@@ -566,6 +586,27 @@ mod tests {
         assert_eq!(tr.t, 0.0);
         tr.apply(Action::End, &tl, &ops);
         assert!((tr.t - 4.2).abs() < 1e-9);
+    }
+
+    // Reference: WCAG 2.2 SC 2.2.2 (the user controls moving content) and the plan's P4:
+    // with stops at 1.0 s and 3.0 s, playing at 100 % pauses exactly at 1.0 s, play
+    // continues from there and pauses at 3.0 s, not before.
+    #[test]
+    fn stops_pause_exactly_on_them() {
+        let tl = timeline();
+        let mut tr = Transport::default();
+        tr.apply(Action::PlayPause, &tl, &[]);
+        let stops = [3.0, 1.0];
+        let mut hits = Vec::new();
+        for _ in 0..300 {
+            if let Some(k) = tr.advance_with_stops(1.0 / 60.0, tl.total_s(), &stops) {
+                hits.push((k, tr.t));
+                tr.apply(Action::PlayPause, &tl, &[]);
+            }
+        }
+        assert_eq!(hits.len(), 2, "{hits:?}");
+        assert_eq!(hits[0], (1, 1.0));
+        assert_eq!(hits[1], (0, 3.0));
     }
 
     #[test]
