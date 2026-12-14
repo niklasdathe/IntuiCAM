@@ -29,7 +29,7 @@ use intuicam_cam::plan::COLLISION_DEPTH;
 use intuicam_cam::simulate::{remove, Cut};
 use intuicam_cam::{Plan, Toolpath};
 use intuicam_geom::lathe::Zr;
-use intuicam_tooling::MachineProfile;
+use intuicam_tooling::{MachineProfile, ToolChanger};
 use serde::{Deserialize, Serialize};
 
 use crate::check::{arc_points, reference, ToolTableEntry};
@@ -150,16 +150,41 @@ pub struct Timeline {
     pub stops: Vec<StopMark>,
     /// Where the tool is before the first motion.
     pub start_at: Zr,
+    /// Operator time left out of the run: the hand tool changes of a manual toolpost,
+    /// done while the program stands at its `M0` (s; in the cycle time, not on the
+    /// clock).
+    pub operator_s: f64,
     total_s: f64,
 }
 
 impl Timeline {
     /// Builds the timeline of `program` on `machine` with the cycle-time model of
     /// [`crate::estimate_cycle_time`].
+    ///
+    /// On a toolpost the operator reloads by hand ([`ToolChanger::Toolpost`]) the program
+    /// stops (`M0`) before each `M6`, and the controller waits there until the operator
+    /// restarts it: the change takes no machine time (LinuxCNC runs `M6` at once with a
+    /// manual tool changer). Its handling time stays in the cycle time but is left off the
+    /// clock ([`Timeline::operator_s`]), so playback shows the machine's own time.
     #[must_use]
     pub fn from_program(program: &NcProgram, machine: &MachineProfile) -> Timeline {
         let mut steps = Vec::new();
         let report = walk(program, machine, Some(&mut steps));
+        let by_hand = matches!(machine.tool_changer, ToolChanger::Toolpost { .. });
+        let mut operator_s = 0.0;
+        if by_hand {
+            steps.retain(|s| match s {
+                Step::Wait {
+                    kind: WaitKind::ToolChange,
+                    secs,
+                    ..
+                } => {
+                    operator_s += secs.max(0.0);
+                    false
+                }
+                _ => true,
+            });
+        }
         let mut items = Vec::with_capacity(steps.len());
         let mut t = 0.0;
         let mut revs = 0.0;
@@ -217,7 +242,7 @@ impl Timeline {
         }
         // `walk` adds its totals in another order; keep its sum as the timeline's end
         // (they agree to rounding).
-        let total_s = report.total_s.max(t);
+        let total_s = (report.total_s - operator_s).max(t);
         let start_of_motion = |k: usize| -> f64 {
             items
                 .iter()
@@ -240,11 +265,13 @@ impl Timeline {
                 .motions
                 .first()
                 .map_or(Zr::new(0.0, 0.0), |m| m.from),
+            operator_s,
             total_s,
         }
     }
 
-    /// Length of the run, s (equal to [`crate::CycleTimeReport::total_s`]).
+    /// Length of the run, s: [`crate::CycleTimeReport::total_s`] less the operator time
+    /// ([`Timeline::operator_s`]).
     #[must_use]
     pub fn total_s(&self) -> f64 {
         self.total_s
@@ -636,6 +663,7 @@ impl Timeline {
             items,
             stops: Vec::new(),
             start_at: at(first),
+            operator_s: 0.0,
             total_s,
         }
     }

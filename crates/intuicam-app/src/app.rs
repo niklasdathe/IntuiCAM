@@ -1643,6 +1643,17 @@ impl IntuiCamApp {
                             format!("{problems} problem(s) marked on the time bar"),
                         );
                     }
+                    if pb.timeline.operator_s > 0.0 {
+                        ui.label(format!(
+                            "+ {} hand tool changes",
+                            playback_view::clock(pb.timeline.operator_s)
+                        ))
+                        .on_hover_text(
+                            "The operator reloads the tool block while the program stands at \
+                             its M0 (blue marks). That time is in the cycle time, not on the \
+                             playback clock.",
+                        );
+                    }
                 });
                 if let Some(Action::ToggleView) = playback_view::transport_bar(
                     ui,
