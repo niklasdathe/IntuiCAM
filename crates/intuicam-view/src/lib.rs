@@ -4,6 +4,8 @@
 //! - [`lathe`]: the lathe half-plane (ISO 841 / DIN 66217: `z` along the spindle, `r`
 //!   radial): the bar as the operations leave it, the finished section, a toolpath and
 //!   the tool along it.
+//! - [`playback`]: the clock, transport bar and keyboard shortcuts of machining
+//!   playback.
 //! - [`view3d`]: the part in 3D, flat-shaded with egui's painter, with picking.
 //! - [`select`]: what a 3D pick means in the part's own terms (a face or an edge of the
 //!   turned profile).
@@ -12,5 +14,6 @@
 //! and in the browser (`wasm32-unknown-unknown`); colours come from [`intuicam_theme`].
 
 pub mod lathe;
+pub mod playback;
 pub mod select;
 pub mod view3d;
