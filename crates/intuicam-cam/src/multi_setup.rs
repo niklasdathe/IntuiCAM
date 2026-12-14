@@ -27,6 +27,7 @@ use crate::config::rect;
 use crate::finding::Finding;
 use crate::path::Spindle;
 use crate::plan::{plan_setup, Plan, PlanError, PlanRequest, SetupPlanOptions};
+use crate::thread::{run_in_blocked, ThreadRequest};
 
 /// User/automatic setup strategy selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -913,8 +914,17 @@ pub fn plan_multi_setup_finished(
     op1_stock.parting_z -= allow;
     op1_stock.length += allow;
 
+    // A thread whose run-in Op1's part blocks (a thread on the rear end, behind a wider
+    // collar) is cut in Op2, where that end is the front; the rest stay with Op1, which
+    // reports any it still cannot reach.
+    let (op2_threads, op1_threads): (Vec<ThreadRequest>, Vec<ThreadRequest>) =
+        req.threads.iter().partition(|t| {
+            run_in_blocked(t, req.profile, req.features)
+                && !run_in_blocked(t, &op2_profile, &op2_features)
+        });
     let op1_req = PlanRequest {
         stock: &op1_stock,
+        threads: &op1_threads,
         ..*req
     };
     let op1_plan = plan_setup(
@@ -970,6 +980,9 @@ pub fn plan_multi_setup_finished(
         .or(datum.op2_chuck.workholding)
         .unwrap_or_else(|| datum.op2_chuck.workholding_or_default());
 
+    // fits linked to faces name them by their place in setup 1's frame
+    let op2_fits: Vec<crate::fit::FitRequest> =
+        req.fits.iter().map(|f| f.flipped(part_l)).collect();
     let op2_req = PlanRequest {
         profile: &op2_profile,
         features: &op2_features,
@@ -978,8 +991,8 @@ pub fn plan_multi_setup_finished(
         machine: req.machine,
         tools: req.tools,
         quality: req.quality,
-        threads: &[],
-        fits: req.fits,
+        threads: &op2_threads,
+        fits: &op2_fits,
     };
     let op2_plan = plan_setup(
         &op2_req,

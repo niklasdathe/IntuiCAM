@@ -235,6 +235,21 @@ impl FitRequest {
         r
     }
 
+    /// The same request for the part turned end for end (a second setup's frame,
+    /// `z₂ = −L − z₁`): the linked faces' axial ranges move with the part.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn flipped(&self, length: f64) -> Self {
+        let l = (length * 1000.0).round() as i64;
+        let mut r = self.clone();
+        r.on_um = self
+            .on_um
+            .iter()
+            .map(|[lo, hi]| [-l - hi, -l - lo])
+            .collect();
+        r
+    }
+
     /// Whether the class applies to `f`: a cylinder of its diameter and side and, for a
     /// resolved link, inside one of the linked faces' axial ranges.
     #[must_use]
