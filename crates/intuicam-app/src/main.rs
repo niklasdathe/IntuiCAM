@@ -1,7 +1,8 @@
-//! IntuiCAM: the desktop app (`cargo run -p intuicam-app [part.step]`) and the web app (`trunk serve`
+//! IntuiCAM: the desktop app (`cargo run -p intuicam-app [part.step] [run.csv.gz]`) and the web app (`trunk serve`
 //! in `crates/intuicam-app`).
 
 mod app;
+mod playback;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -19,8 +20,9 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             let mut app = app::IntuiCamApp::new(cc);
-            // `intuicam-app part.step` (or .stl, .intuicam) opens that file
-            if let Some(path) = std::env::args_os().nth(1) {
+            // `intuicam-app part.step` (or .stl, .intuicam) opens that file; a LinuxCNC run
+            // after it (`run.csv.gz`) plays instead of the planned run
+            for path in std::env::args_os().skip(1) {
                 app.open_path(std::path::Path::new(&path));
             }
             Ok(Box::new(app))

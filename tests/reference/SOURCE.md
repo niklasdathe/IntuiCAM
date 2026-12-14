@@ -409,7 +409,7 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   (`recorded_trace_cuts_the_part_within_the_closed_forms_and_the_readback` in
   `crates/intuicam-nc/tests/linuxcnc_sim.rs`), replayed on every push.
 - **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at 592c1de on
-  LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 100 % feed, 2026-12-12,
+  LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), feed override 100 (`--feed-override 100`) (feed moves capped at the axes' 50 mm/s, so not valid for timing; issue #376), 2026-12-12,
   saved by the live test `part_cut_from_the_trace_matches_closed_forms_and_the_readback`
   with `INTUICAM_KEEP_C2_TRACE=<path>.csv` (then `gzip -9 -n`).
 - **Licence:** LinuxCNC is GPL-2.0; the trace is program *output* for our input. The
@@ -429,7 +429,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   in `crates/intuicam-nc/tests/linuxcnc_sim.rs`, which also checks that the programs equal
   the ones the corpus builds.
 - **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` (sim PR 17 merged as 674cb8c; the TopPlate markers re-recorded 40 mm towards −X after issue #260 moved the toolpost, every other value bit-identical; issue #234) on
-  LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-12, saved by the live
+  LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), the runner's default feed
+  override 25 (feed moves capped at the axes' 50 mm/s, so not valid for timing; issue #376), 2026-12-12, saved by the live
   test `sabotage_runs_are_refused_at_the_right_line_live` with
   `INTUICAM_KEEP_C3_TRACES=<dir>` (then `gzip -9 -n`). `chamfered_shaft_twin_setup`
   re-recorded the same way at sim dfb1a81 on 2026-12-13, after the planner's Boolean
@@ -465,7 +466,7 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   `crates/intuicam-project/tests/closed_loop_part.rs`, which also checks that the
   programs equal the ones posted today.
 - **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at dfb1a81 on
-  LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 100 % feed, 2026-12-13
+  LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), feed override 100 (`--feed-override 100`) (feed moves capped at the axes' 50 mm/s, so not valid for timing; issue #376), 2026-12-13
   (re-recorded after the planner's Boolean operations moved to a fixed grid, issue #322),
   saved by the live tests `collar_shaft_runs_live` and `fillet_head_runs_live` with
   `INTUICAM_KEEP_C4_TRACES=<dir>` (gzip level 9).
@@ -485,3 +486,23 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   `INTUICAM_C4_DUMP=<dir>` output of the recorded C4 tests, OCP (cadquery-ocp) 8.0.1.1,
   2026-12-13.
 - **Licence:** IntuiCAM's (proprietary, see `LICENSE`).
+
+## `playback/<part>.{ngc,tbl,g54,csv.gz}` (playback timing)
+
+- **What:** the programs IntuiCAM posts today for the collar shaft and the threaded sleeve
+  on the default machine (ModuLathe v2), their tool tables, the G54 they ran with (`z r`,
+  mm; the plan's chuck face on the sim's jaw face, as the C3 corpus does) and LinuxCNC's
+  1 kHz trace of each run at a real 100 % feed (`--feed-override 1`). The reference of
+  `recorded_playback_line_times_match_linuxcnc` in
+  `crates/intuicam-nc/tests/linuxcnc_sim.rs` (machining playback P0): when each line
+  starts on the timeline against `motion.program-line`.
+- **Source:** `cargo run -p intuicam-project --example playback_programs -- <dir>`, then
+  `runner/run_sim.py --ini configs/modulathe_v2/modulathe_v2_headless.ini --ngc <part>.ngc
+  --tool-table <part>.tbl --g54-z <z> --g54-x 0 --feed-override 1 --trace <part>.csv` of
+  `niklasdathe/linuxcnc-lathe-sim` at f45808c on LinuxCNC
+  `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-14 (then `gzip -9 -n`).
+  Runs of 125.7 s and 62.6 s.
+- **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
+  programs are IntuiCAM output (proprietary, see `LICENSE`).
+- **Regenerate** when the planner or post changes the programs: the test reads the
+  recorded program, so it stays valid, but it no longer describes what IntuiCAM posts.
