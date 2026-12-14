@@ -433,7 +433,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   test `sabotage_runs_are_refused_at_the_right_line_live` with
   `INTUICAM_KEEP_C3_TRACES=<dir>` (then `gzip -9 -n`). `chamfered_shaft_twin_setup`
   re-recorded the same way at sim dfb1a81 on 2026-12-13, after the planner's Boolean
-  operations moved to a fixed grid (issue #322) changed its program by a few µm.
+  operations moved to a fixed grid (issue #322) changed its program by a few µm, and again at sim f45808c on 2026-12-14, after its
+  header lost the manual toolpost's reload finding (issue #380).
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM test input and output (proprietary, see `LICENSE`).
 - **Regenerate** when the corpus or the planner changes a program (the replay test says
