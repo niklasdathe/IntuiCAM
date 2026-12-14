@@ -290,6 +290,22 @@ In order; each item names its reference, as in the phase tables above.
    `intuicam-physics`; FEM chip formation stays out. Predictions are labelled as such and
    physics findings stay `quality` until calibrated on the owner's lathe.
 
+13. **Machining playback on the machine, in 2D and 3D** (proposed): run the whole job
+   in the app, not only scrub one operation's path: play, pause, speed up and slow down
+   (×0.1 to ×100, 100 % real time by default), step by block or operation, seek on a
+   time bar, with on-screen controls and keyboard shortcuts (`Space`, `+`/`-`, arrows,
+   `V` for the 2D/3D switch). 2D is the lathe view with the material removed as the tool
+   cuts; 3D is the ModuLathe v2 assembly with slides, spindle and in-process stock moving
+   to the same pose, on one clock. Time comes from a timeline built in the core from the
+   read-back program and `intuicam-nc::timing`; a recorded LinuxCNC run can be played
+   instead. Reuses the closed-loop parts (backlog 9: twin poses C1, trace removal C2,
+   collisions C3, verify findings C5). **Reference:** closed-form kinematics and
+   `estimate_cycle_time` for the timeline, recorded LinuxCNC traces for line timing
+   (output only), the readback simulation and Pappus for the material, C1 twin poses
+   for 3D, WCAG 2.2 SC 2.1.1 / 2.2.2 and ISO 9241-110 for the controls, ISO/IEC 18035
+   symbols (unverified). Plan in [`docs/plans/machining-playback.md`](plans/machining-playback.md),
+   phases P0–P6; about 5–7 sessions to P4.
+
 ### Backlog 3a — Stepped bores and internal rest machining
 
 **Observed failure and root cause.** In the web app with the extended Paulimot

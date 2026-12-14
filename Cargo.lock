@@ -1951,10 +1951,13 @@ dependencies = [
  "eframe",
  "egui",
  "env_logger",
+ "flate2",
+ "geo",
  "intuicam-analysis",
  "intuicam-cam",
  "intuicam-geom",
  "intuicam-io",
+ "intuicam-nc",
  "intuicam-post",
  "intuicam-project",
  "intuicam-theme",
@@ -2170,7 +2173,9 @@ dependencies = [
  "intuicam-analysis",
  "intuicam-cam",
  "intuicam-geom",
+ "intuicam-nc",
  "intuicam-theme",
+ "intuicam-tooling",
 ]
 
 [[package]]

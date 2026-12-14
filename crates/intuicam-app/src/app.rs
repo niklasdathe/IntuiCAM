@@ -21,6 +21,7 @@ use intuicam_tooling::tolerance::GeneralTolerance;
 use intuicam_tooling::{builtin_materials, MachineProfile, ToolLibrary};
 
 use intuicam_view::lathe::{self as lathe_view, MaterialCache, Scene, View2};
+use intuicam_view::playback::{self as playback_view, Action};
 use intuicam_view::select::{self, FaceKind, Pick};
 use intuicam_view::view3d::{self, MeshView, Orbit, Overlay};
 
@@ -83,6 +84,26 @@ pub struct IntuiCamApp {
     /// key).
     plan_key: Option<(bool, usize, u64)>,
     message: Option<(String, bool)>,
+    /// Machining playback of the shown program, made when the Toolpaths tab first needs it.
+    playback: Option<crate::playback::Playback>,
+    /// Why playback is not available (the program could not be posted or read).
+    playback_error: Option<String>,
+    /// A LinuxCNC run played instead of the planned one.
+    recorded: Option<crate::playback::Recorded>,
+    /// A run file picked by the user, handed over from the dialog (async on the web).
+    picked_run: Picked,
+    /// The Toolpaths tab shows the machine in 3D instead of the 2D section.
+    view_3d: bool,
+    /// Playback pauses at problems on the time bar.
+    stop_at_problems: bool,
+    /// The machine drawn in 3D, made when first shown.
+    machine3d: Option<crate::playback::Machine3d>,
+    /// Camera of the 3D machine view.
+    machine_orbit: Orbit,
+    /// The G-code line highlighted last (scrolled to when it changes).
+    gcode_line: Option<usize>,
+    /// Frames left to scroll the highlighted line into view.
+    gcode_follow: u8,
     /// Whether the operator acknowledged the safety & liability notice this session.
     safety_acknowledged: bool,
     safety_checkbox: bool,
@@ -133,6 +154,16 @@ impl IntuiCamApp {
             material: MaterialCache::default(),
             setup2: false,
             plan_key: None,
+            playback: None,
+            playback_error: None,
+            recorded: None,
+            picked_run: Arc::default(),
+            view_3d: false,
+            machine3d: None,
+            stop_at_problems: true,
+            machine_orbit: Orbit::MACHINE,
+            gcode_line: None,
+            gcode_follow: 0,
             message: None,
             safety_acknowledged: false,
             safety_checkbox: false,
@@ -144,13 +175,19 @@ impl IntuiCamApp {
         app
     }
 
-    /// Opens a part or project file given on the command line.
+    /// Opens a part or project file, or a recorded LinuxCNC run (`.csv`, `.csv.gz`), given
+    /// on the command line.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open_path(&mut self, path: &std::path::Path) {
         let name = path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         match std::fs::read(path) {
+            // a recorded LinuxCNC run, played once the Toolpaths tab shows
+            Ok(bytes) if name.ends_with(".csv") || name.ends_with(".csv.gz") => {
+                *self.picked_run.lock().unwrap() =
+                    Some((path.to_string_lossy().into_owned(), bytes));
+            }
             Ok(bytes) => self.load(&name, &bytes),
             Err(e) => self.message = Some((format!("{}: {e}", path.display()), true)),
         }
@@ -765,6 +802,11 @@ impl IntuiCamApp {
                     self.selected = Some(i);
                     self.scrub = 0.5;
                     self.tab = Tab::Plan;
+                    if let Some(pb) = &mut self.playback {
+                        if let Some(&t) = pb.op_starts.get(i) {
+                            pb.transport.t = t;
+                        }
+                    }
                 }
                 r.on_hover_text(format!(
                     "{}\nvc {:.0} m/min · f {:.3} mm/rev · ap {:.2} mm\nISO 14649: {}",
@@ -1034,7 +1076,12 @@ impl IntuiCamApp {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.tab, Tab::Part, "Part");
             ui.selectable_value(&mut self.tab, Tab::Plan, "Toolpaths");
-            ui.selectable_value(&mut self.tab, Tab::GCode, "G-code");
+            if ui
+                .selectable_value(&mut self.tab, Tab::GCode, "G-code")
+                .clicked()
+            {
+                self.gcode_line = None;
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Save project").clicked() {
                     self.save_project();
@@ -1045,6 +1092,9 @@ impl IntuiCamApp {
             });
         });
         ui.separator();
+        if self.tab != Tab::Part {
+            self.playback_clock(ui);
+        }
         match self.tab {
             Tab::Part => self.part_tab(ui),
             Tab::Plan => self.plan_tab(ui),
@@ -1083,9 +1133,47 @@ impl IntuiCamApp {
                     }
                     ui.separator();
                 }
-                egui::ScrollArea::both().show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(text).monospace()).selectable(true));
-                });
+                // the line playback stands on, highlighted and scrolled to
+                let current = self
+                    .playback
+                    .as_ref()
+                    .filter(|pb| pb.key.0 == self.setup2 && pb.key.1 == text)
+                    .map(|pb| pb.timeline.pose_at(pb.transport.t).line);
+                match current {
+                    Some(line) if line > 0 => {
+                        ui.label(format!("Playback is at line {line}"));
+                        // scroll on the frame the line changes and the next (the
+                        // first frame after switching tabs lays out before it scrolls)
+                        if self.gcode_line != Some(line) {
+                            self.gcode_follow = 2;
+                            ui.ctx().request_repaint();
+                        }
+                        self.gcode_line = Some(line);
+                        let changed = self.gcode_follow > 0;
+                        self.gcode_follow = self.gcode_follow.saturating_sub(1);
+                        let hl = th(ui).view.feed.c().gamma_multiply(0.35);
+                        egui::ScrollArea::both().show(ui, |ui| {
+                            for (i, l) in text.lines().enumerate() {
+                                let mut rt =
+                                    RichText::new(format!("{:>4}  {l}", i + 1)).monospace();
+                                if i + 1 == line {
+                                    rt = rt.background_color(hl).strong();
+                                }
+                                let r = ui.add(egui::Label::new(rt).selectable(true));
+                                if i + 1 == line && changed {
+                                    r.scroll_to_me(Some(egui::Align::Center));
+                                }
+                            }
+                        });
+                    }
+                    _ => {
+                        egui::ScrollArea::both().show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new(text).monospace()).selectable(true),
+                            );
+                        });
+                    }
+                }
             }
         }
     }
@@ -1515,12 +1603,94 @@ impl IntuiCamApp {
                 self.selected = None;
             }
         }
-        if self.selected.is_some() {
-            ui.add(
-                egui::Slider::new(&mut self.scrub, 0.0..=1.0)
-                    .text("tool position")
-                    .show_value(false),
-            );
+        self.take_picked_run(&plan);
+        self.refresh_playback(&plan, &th(ui));
+        ui.horizontal(|ui| match &self.recorded {
+            Some(r) => {
+                ui.label(format!("Playing the LinuxCNC run {}", r.name))
+                    .on_hover_text(format!(
+                        "Recorded servo samples, work offset G54 Z{:.3} X{:.3} (radius)",
+                        r.g54.z, r.g54.r
+                    ));
+                if ui.button("Back to plan").clicked() {
+                    self.recorded = None;
+                }
+            }
+            None => {
+                if ui
+                    .button("Play a LinuxCNC run…")
+                    .on_hover_text(
+                        "Play a trace recorded by run_sim.py --trace (.csv or .csv.gz) \
+                             instead of the planned run",
+                    )
+                    .clicked()
+                {
+                    self.open_run_dialog();
+                }
+            }
+        });
+        let frame = match &mut self.playback {
+            Some(pb) => {
+                ui.horizontal(|ui| {
+                    let problems = pb.problem.iter().filter(|p| **p).count();
+                    ui.checkbox(&mut self.stop_at_problems, "Stop at problems")
+                        .on_hover_text(
+                            "Pause where the checks found a problem (red marks on the time bar)",
+                        );
+                    if problems > 0 {
+                        ui.colored_label(
+                            th(ui).ui.error.c(),
+                            format!("{problems} problem(s) marked on the time bar"),
+                        );
+                    }
+                    if pb.timeline.operator_s > 0.0 {
+                        ui.label(format!(
+                            "+ {} hand tool changes",
+                            playback_view::clock(pb.timeline.operator_s)
+                        ))
+                        .on_hover_text(
+                            "The operator reloads the tool block while the program stands at \
+                             its M0 (blue marks). That time is in the cycle time, not on the \
+                             playback clock.",
+                        );
+                    }
+                });
+                if let Some(Action::ToggleView) = playback_view::transport_bar(
+                    ui,
+                    &mut pb.transport,
+                    &pb.timeline,
+                    &pb.op_starts,
+                    &pb.markers,
+                    self.view_3d,
+                )
+                .inspect(|&a| {
+                    if a != Action::ToggleView {
+                        pb.transport.apply(a, &pb.timeline, &pb.op_starts);
+                    }
+                }) {
+                    self.view_3d = !self.view_3d;
+                }
+                let frame = pb.frame();
+                self.selected = frame.operation;
+                Some(frame)
+            }
+            None => {
+                if let Some(e) = &self.playback_error {
+                    ui.colored_label(th(ui).ui.warning.c(), format!("No playback: {e}"));
+                }
+                if self.selected.is_some() {
+                    ui.add(
+                        egui::Slider::new(&mut self.scrub, 0.0..=1.0)
+                            .text("tool position")
+                            .show_value(false),
+                    );
+                }
+                None
+            }
+        };
+        if let (true, Some(f)) = (self.view_3d, &frame) {
+            self.machine_view(ui, &plan, f);
+            return;
         }
         lathe_view::show(
             ui,
@@ -1530,8 +1700,175 @@ impl IntuiCamApp {
                 plan: &plan,
                 selected: self.selected,
                 scrub: self.scrub,
+                playback: frame,
             },
         );
+    }
+
+    /// The machine in 3D at the playback's time.
+    fn machine_view(
+        &mut self,
+        ui: &mut Ui,
+        plan: &intuicam_cam::Plan,
+        frame: &intuicam_view::lathe::PlaybackFrame,
+    ) {
+        let machine = self.job.settings.machine.clone();
+        let key = (machine.id.clone(), plan.workpiece.stock_radius.to_bits());
+        if self.machine3d.as_ref().is_none_or(|m| m.key != key) {
+            let (program, _) = self.shown_program();
+            let made =
+                program.and_then(|p| crate::playback::Machine3d::new(&machine, plan, &p, &th(ui)));
+            match made {
+                Ok(m) => self.machine3d = Some(m),
+                Err(e) => {
+                    ui.colored_label(th(ui).ui.error.c(), format!("No machine model: {e}"));
+                    return;
+                }
+            }
+        }
+        let (Some(pb), Some(m)) = (&self.playback, &mut self.machine3d) else {
+            return;
+        };
+        let caption = plan
+            .operations
+            .get(frame.operation.unwrap_or(usize::MAX))
+            .map(|op| format!("{}: {}", op.kind.label(), op.tool_name))
+            .unwrap_or_default();
+        ui.label(RichText::new(caption).strong());
+        ui.label(RichText::new(frame.readout.join("   ")).monospace());
+        let (tool, revs) = pb.tool_and_revs();
+        let region = pb.drawn_region();
+        let stock_colour = th(ui).view.stock.c();
+        let (centre, radius) = (m.centre, m.radius);
+        let parts = m.placed(
+            tool,
+            frame.tool_at,
+            revs,
+            region.map_or(-1.0, |r| r.0),
+            region.map(|r| r.1),
+            stock_colour,
+        );
+        view3d::show_scene(
+            ui,
+            &mut self.machine_orbit,
+            view3d::Upright::MACHINE,
+            centre,
+            radius,
+            &parts,
+            &[],
+        );
+    }
+
+    /// Runs the playback clock and its keyboard shortcuts (Toolpaths and G-code tabs).
+    fn playback_clock(&mut self, ui: &Ui) {
+        let Some(pb) = &mut self.playback else {
+            return;
+        };
+        for action in playback_view::keyboard(ui.ctx()) {
+            if action == Action::ToggleView {
+                self.view_3d = !self.view_3d;
+            } else {
+                pb.transport.apply(action, &pb.timeline, &pb.op_starts);
+            }
+        }
+        pb.tick(ui.input(|i| i.time), self.stop_at_problems);
+        if pb.transport.playing {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// Asks for a recorded LinuxCNC run (`run_sim.py --trace`).
+    fn open_run_dialog(&self) {
+        let picked = self.picked_run.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("LinuxCNC runs", &["csv", "gz"])
+                .pick_file()
+            {
+                match std::fs::read(&path) {
+                    Ok(b) => {
+                        *picked.lock().unwrap() = Some((path.to_string_lossy().to_string(), b))
+                    }
+                    Err(e) => log::error!("{}: {e}", path.display()),
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Some(f) = rfd::AsyncFileDialog::new()
+                .add_filter("LinuxCNC runs", &["csv", "gz"])
+                .pick_file()
+                .await
+            {
+                let bytes = f.read().await;
+                *picked.lock().unwrap() = Some((f.file_name(), bytes));
+            }
+        });
+    }
+
+    /// Takes a picked run file over: its work offset comes from a `<run>.g54` file next to
+    /// it (`Z X`, X as a radius) where there is one, else the twin's work zero (the chuck
+    /// face on the jaw face, as `intuicam verify` uses).
+    fn take_picked_run(&mut self, plan: &intuicam_cam::Plan) {
+        let Some((name, bytes)) = self.picked_run.lock().unwrap().take() else {
+            return;
+        };
+        let g54 = run_offset(&name).unwrap_or_else(|| {
+            intuicam_project::verify::twin_work_zero(
+                &intuicam_nc::MachineKinematics::MODULATHE_V2_SIM,
+                plan.workpiece.chuck_face,
+            )
+        });
+        match crate::playback::Recorded::parse(&name, &bytes, g54) {
+            Ok(r) => {
+                self.recorded = Some(r);
+                if let Some(pb) = &mut self.playback {
+                    pb.key.2 = None;
+                }
+            }
+            Err(e) => self.message = Some((format!("Could not read the run: {e}"), true)),
+        }
+    }
+
+    /// Makes the playback of the shown program anew when the program changed.
+    fn refresh_playback(&mut self, plan: &intuicam_cam::Plan, theme: &intuicam_theme::Theme) {
+        let (program, readback) = self.shown_program();
+        match program {
+            Ok(p) => {
+                if self.playback.as_ref().is_some_and(|pb| {
+                    pb.key.0 == self.setup2
+                        && pb.key.1 == p.text
+                        && pb.key.2 == self.recorded.as_ref().map(|r| r.name.clone())
+                }) {
+                    return;
+                }
+                let machine = self.job.settings.machine.clone();
+                let findings = readback.map(|r| r.findings).unwrap_or_default();
+                match crate::playback::Playback::new(
+                    &p,
+                    plan,
+                    &machine,
+                    self.setup2,
+                    &findings,
+                    theme,
+                    self.recorded.as_ref(),
+                ) {
+                    Ok(pb) => {
+                        self.playback = Some(pb);
+                        self.playback_error = None;
+                    }
+                    Err(e) => {
+                        self.playback = None;
+                        self.playback_error = Some(e);
+                    }
+                }
+            }
+            Err(e) => {
+                self.playback = None;
+                self.playback_error = Some(e);
+            }
+        }
     }
 
     fn show_safety_modals(&mut self, ui: &Ui) {
@@ -1942,6 +2279,26 @@ fn opt_drag(
     {
         *value = None;
     }
+}
+
+/// The work offset saved next to a recorded run: `<stem>.g54` beside `<stem>.csv[.gz]`,
+/// holding machine `Z` of the work zero and `X` as a radius.
+#[cfg(not(target_arch = "wasm32"))]
+fn run_offset(path: &str) -> Option<intuicam_geom::lathe::Zr> {
+    let stem = path.strip_suffix(".gz").unwrap_or(path);
+    let stem = stem.strip_suffix(".csv").unwrap_or(stem);
+    let text = std::fs::read_to_string(format!("{stem}.g54")).ok()?;
+    let mut v = text.split_whitespace().map(str::parse::<f64>);
+    Some(intuicam_geom::lathe::Zr::new(
+        v.next()?.ok()?,
+        v.next()?.ok()?,
+    ))
+}
+
+/// No neighbouring files on the web: the run plays with the twin's work zero.
+#[cfg(target_arch = "wasm32")]
+fn run_offset(_path: &str) -> Option<intuicam_geom::lathe::Zr> {
+    None
 }
 
 #[cfg(test)]
