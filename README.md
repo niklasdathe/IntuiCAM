@@ -54,8 +54,8 @@ The **shaft** is made in two setups: a stepped blind bore (Ø12 then Ø8.5 drill
 from the PMI, R1 roundovers, a DIN 76 undercut and M24×1.5 cut in setup 2 after the flip
 into bored soft jaws, and an edited finishing feed. It is planned **with a warning**: its
 Ø32 bar is thicker than the Paulimot blade reaches, so it is parted off partway and a
-Ø10.4 web is left to saw. The **sleeve** is planned **with no finding**: a through bore
-with M22×1.5 inside, a groove, chamfers on the front edges and on the back edge (made in
+Ø10.4 web is left to saw. The **sleeve** is planned **with no finding**: a stepped through bore
+with M24×1 inside, a groove, chamfers on the front edges and on the back edge (made in
 setup 2), Ø30 g6 from the PMI, an edited roughing depth, and a program of straight moves.
 (`cargo run --release -p intuicam-cli -- plan assets/models/showcase_shaft.intuicam --multi-setup auto`;
 the CLI's default single setup shows the shaft's back turning instead.)

@@ -60,16 +60,16 @@ pub fn showcase_shaft_settings() -> Settings {
     s
 }
 
-/// The sleeve: `M22×1.5-6H` 16 mm long in the through bore, 1 × 45° chamfers on the
-/// front edges and the back edge (finished in setup 2), an R1 roundover on the Ø30
+/// The sleeve: `M24×1-6H` 16 mm long in the through bore, 1 × 45° chamfers on the
+/// front edges and the back edge (finished in setup 2), an R0.5 roundover on the Ø30
 /// shoulder, deeper roughing cuts, and a program of straight moves only.
 pub fn showcase_sleeve_settings() -> Settings {
     let mut s = base();
-    let d1 = 22.0 - 1.25 * 3f64.sqrt() / 2.0 * 1.5;
-    s.threads = vec![thread("M22x1.5-6H", Some(16.0))];
+    let d1 = 24.0 - 1.25 * 3f64.sqrt() / 2.0 * 1.0;
+    s.threads = vec![thread("M24x1-6H", Some(16.0))];
     s.edges.chamfers = vec![
         ChamferRequest {
-            corner: edge(0.0, 26.0),
+            corner: edge(0.0, 28.0),
             size: 1.0,
         },
         ChamferRequest {
@@ -77,13 +77,13 @@ pub fn showcase_sleeve_settings() -> Settings {
             size: 1.0,
         },
         ChamferRequest {
-            corner: edge(-40.0, 27.0),
+            corner: edge(-40.0, 29.0),
             size: 1.0,
         },
     ];
     s.edges.rounds = vec![RoundRequest {
         corner: edge(-14.0, 30.0),
-        radius: 1.0,
+        radius: 0.5,
     }];
     s.overrides.operations = vec![OperationOverride {
         kind: OperationKind::RoughTurning,

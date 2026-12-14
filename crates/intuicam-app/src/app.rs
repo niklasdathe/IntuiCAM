@@ -62,7 +62,7 @@ const SAMPLES: [Sample; 2] = [
         step: include_bytes!("../../../assets/models/showcase_sleeve.step"),
         settings: intuicam_project::samples::showcase_sleeve_settings,
         label: "Sample 2: sleeve",
-        about: "Two setups, M22×1.5 inside, through bore, groove, chamfers front and back, \
+        about: "Two setups, M24×1 inside, stepped through bore, groove, chamfers front and back, \
                 Ø30 g6 from the file's PMI, an edited roughing depth, straight moves only. \
                 Planned with no finding to act on.",
     },

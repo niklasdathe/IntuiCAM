@@ -119,27 +119,31 @@ pub fn showcase_shaft_section() -> Vec<Zr> {
 }
 
 /// Section of the "showcase sleeve", the second sample part, drawn to be made with no
-/// finding at all, in two setups. Front to back (setup 1): a Ø26 × 14 spigot, which
+/// finding at all, in two setups. Front to back (setup 1): a Ø28 × 14 spigot, which
 /// setup 2 grips; Ø30 (`Ø30 g6` in the STEP file's PMI) with a 4 mm wide groove to Ø26;
-/// and a Ø27 × 12 rear end, which setup 2 turns. A through bore at the minor diameter
-/// `D1 = D − 1.0825·P = 20.376` of `M22×1.5-6H` (ISO 724). 40 mm long.
+/// and a Ø29 × 12 rear end, which setup 2 turns. A stepped through bore: 20 deep at the
+/// minor diameter `D1 = D − 1.0825·P = 22.917` of `M24×1-6H` (ISO 724), wide enough for
+/// the LN12R-04 inside threading tool (Ø22.6 minimum bore), then Ø20, which keeps the
+/// wall the chuck grips thick enough. 40 mm long.
 /// Counter-clockwise, front face at `z = 0`.
 #[must_use]
 pub fn showcase_sleeve_section() -> Vec<Zr> {
-    let d1 = 22.0 - 1.25 * 3f64.sqrt() / 2.0 * 1.5;
+    let d1 = 24.0 - 1.25 * 3f64.sqrt() / 2.0 * 1.0;
     let pts = [
-        (-40.0, d1 / 2.0),
-        (-40.0, 13.5),
-        (-28.0, 13.5),
+        (-40.0, 10.0),
+        (-40.0, 14.5),
+        (-28.0, 14.5),
         (-28.0, 15.0),
         (-23.0, 15.0),
         (-23.0, 13.0),
         (-19.0, 13.0),
         (-19.0, 15.0),
         (-14.0, 15.0),
-        (-14.0, 13.0),
-        (0.0, 13.0),
+        (-14.0, 14.0),
+        (0.0, 14.0),
         (0.0, d1 / 2.0),
+        (-20.0, d1 / 2.0),
+        (-20.0, 10.0),
     ];
     let mut v: Vec<Zr> = pts.iter().map(|(z, r)| Zr::new(*z, *r)).collect();
     v.reverse();
