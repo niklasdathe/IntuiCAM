@@ -100,6 +100,10 @@ pub struct IntuiCamApp {
     machine3d: Option<crate::playback::Machine3d>,
     /// Camera of the 3D machine view.
     machine_orbit: Orbit,
+    /// A checkout of `linuxcnc-lathe-sim` with the machines' STEP models
+    /// (`LINUXCNC_LATHE_SIM_DIR`, or picked in the 3D view).
+    #[cfg(not(target_arch = "wasm32"))]
+    sim_dir: Option<std::path::PathBuf>,
     /// The G-code line highlighted last (scrolled to when it changes).
     gcode_line: Option<usize>,
     /// Frames left to scroll the highlighted line into view.
@@ -162,6 +166,8 @@ impl IntuiCamApp {
             machine3d: None,
             stop_at_problems: true,
             machine_orbit: Orbit::MACHINE,
+            #[cfg(not(target_arch = "wasm32"))]
+            sim_dir: std::env::var_os("LINUXCNC_LATHE_SIM_DIR").map(std::path::PathBuf::from),
             gcode_line: None,
             gcode_follow: 0,
             message: None,
@@ -1719,7 +1725,15 @@ impl IntuiCamApp {
             let made =
                 program.and_then(|p| crate::playback::Machine3d::new(&machine, plan, &p, &th(ui)));
             match made {
-                Ok(m) => self.machine3d = Some(m),
+                Ok(m) => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let mut m = m;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if let Some(sim) = &self.sim_dir {
+                        m.load_brep(sim, plan.workpiece.stock_radius);
+                    }
+                    self.machine3d = Some(m);
+                }
                 Err(e) => {
                     ui.colored_label(th(ui).ui.error.c(), format!("No machine model: {e}"));
                     return;
@@ -1729,6 +1743,35 @@ impl IntuiCamApp {
         let (Some(pb), Some(m)) = (&self.playback, &mut self.machine3d) else {
             return;
         };
+        if m.poll(&th(ui)) {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut pick = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&m.source).small());
+            #[cfg(not(target_arch = "wasm32"))]
+            if machine.id == "modulathe-v2"
+                && !m.source.starts_with("ModuLathe")
+                && !m.source.starts_with("reading")
+            {
+                pick = ui
+                    .small_button("Real machine from a sim checkout…")
+                    .on_hover_text(
+                        "Pick a linuxcnc-lathe-sim checkout: the ModuLathe v2 and its chuck \
+                         are read from its STEP models (exact B-rep)",
+                    )
+                    .clicked();
+            }
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        if pick {
+            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                m.load_brep(&dir, plan.workpiece.stock_radius);
+                self.sim_dir = Some(dir);
+            }
+        }
         let caption = plan
             .operations
             .get(frame.operation.unwrap_or(usize::MAX))
