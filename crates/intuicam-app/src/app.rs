@@ -88,6 +88,10 @@ pub struct IntuiCamApp {
     playback: Option<crate::playback::Playback>,
     /// Why playback is not available (the program could not be posted or read).
     playback_error: Option<String>,
+    /// A LinuxCNC run played instead of the planned one.
+    recorded: Option<crate::playback::Recorded>,
+    /// A run file picked by the user, handed over from the dialog (async on the web).
+    picked_run: Picked,
     /// The Toolpaths tab shows the machine in 3D instead of the 2D section.
     view_3d: bool,
     /// Playback pauses at problems on the time bar.
@@ -152,6 +156,8 @@ impl IntuiCamApp {
             plan_key: None,
             playback: None,
             playback_error: None,
+            recorded: None,
+            picked_run: Arc::default(),
             view_3d: false,
             machine3d: None,
             stop_at_problems: true,
@@ -169,13 +175,19 @@ impl IntuiCamApp {
         app
     }
 
-    /// Opens a part or project file given on the command line.
+    /// Opens a part or project file, or a recorded LinuxCNC run (`.csv`, `.csv.gz`), given
+    /// on the command line.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open_path(&mut self, path: &std::path::Path) {
         let name = path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         match std::fs::read(path) {
+            // a recorded LinuxCNC run, played once the Toolpaths tab shows
+            Ok(bytes) if name.ends_with(".csv") || name.ends_with(".csv.gz") => {
+                *self.picked_run.lock().unwrap() =
+                    Some((path.to_string_lossy().into_owned(), bytes));
+            }
             Ok(bytes) => self.load(&name, &bytes),
             Err(e) => self.message = Some((format!("{}: {e}", path.display()), true)),
         }
@@ -1591,7 +1603,32 @@ impl IntuiCamApp {
                 self.selected = None;
             }
         }
+        self.take_picked_run(&plan);
         self.refresh_playback(&plan, &th(ui));
+        ui.horizontal(|ui| match &self.recorded {
+            Some(r) => {
+                ui.label(format!("Playing the LinuxCNC run {}", r.name))
+                    .on_hover_text(format!(
+                        "Recorded servo samples, work offset G54 Z{:.3} X{:.3} (radius)",
+                        r.g54.z, r.g54.r
+                    ));
+                if ui.button("Back to plan").clicked() {
+                    self.recorded = None;
+                }
+            }
+            None => {
+                if ui
+                    .button("Play a LinuxCNC run…")
+                    .on_hover_text(
+                        "Play a trace recorded by run_sim.py --trace (.csv or .csv.gz) \
+                             instead of the planned run",
+                    )
+                    .clicked()
+                {
+                    self.open_run_dialog();
+                }
+            }
+        });
         let frame = match &mut self.playback {
             Some(pb) => {
                 ui.horizontal(|ui| {
@@ -1729,16 +1766,70 @@ impl IntuiCamApp {
         }
     }
 
+    /// Asks for a recorded LinuxCNC run (`run_sim.py --trace`).
+    fn open_run_dialog(&self) {
+        let picked = self.picked_run.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("LinuxCNC runs", &["csv", "gz"])
+                .pick_file()
+            {
+                match std::fs::read(&path) {
+                    Ok(b) => {
+                        *picked.lock().unwrap() = Some((path.to_string_lossy().to_string(), b))
+                    }
+                    Err(e) => log::error!("{}: {e}", path.display()),
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Some(f) = rfd::AsyncFileDialog::new()
+                .add_filter("LinuxCNC runs", &["csv", "gz"])
+                .pick_file()
+                .await
+            {
+                let bytes = f.read().await;
+                *picked.lock().unwrap() = Some((f.file_name(), bytes));
+            }
+        });
+    }
+
+    /// Takes a picked run file over: its work offset comes from a `<run>.g54` file next to
+    /// it (`Z X`, X as a radius) where there is one, else the twin's work zero (the chuck
+    /// face on the jaw face, as `intuicam verify` uses).
+    fn take_picked_run(&mut self, plan: &intuicam_cam::Plan) {
+        let Some((name, bytes)) = self.picked_run.lock().unwrap().take() else {
+            return;
+        };
+        let g54 = run_offset(&name).unwrap_or_else(|| {
+            intuicam_project::verify::twin_work_zero(
+                &intuicam_nc::MachineKinematics::MODULATHE_V2_SIM,
+                plan.workpiece.chuck_face,
+            )
+        });
+        match crate::playback::Recorded::parse(&name, &bytes, g54) {
+            Ok(r) => {
+                self.recorded = Some(r);
+                if let Some(pb) = &mut self.playback {
+                    pb.key.2 = None;
+                }
+            }
+            Err(e) => self.message = Some((format!("Could not read the run: {e}"), true)),
+        }
+    }
+
     /// Makes the playback of the shown program anew when the program changed.
     fn refresh_playback(&mut self, plan: &intuicam_cam::Plan, theme: &intuicam_theme::Theme) {
         let (program, readback) = self.shown_program();
         match program {
             Ok(p) => {
-                if self
-                    .playback
-                    .as_ref()
-                    .is_some_and(|pb| pb.key.0 == self.setup2 && pb.key.1 == p.text)
-                {
+                if self.playback.as_ref().is_some_and(|pb| {
+                    pb.key.0 == self.setup2
+                        && pb.key.1 == p.text
+                        && pb.key.2 == self.recorded.as_ref().map(|r| r.name.clone())
+                }) {
                     return;
                 }
                 let machine = self.job.settings.machine.clone();
@@ -1750,6 +1841,7 @@ impl IntuiCamApp {
                     self.setup2,
                     &findings,
                     theme,
+                    self.recorded.as_ref(),
                 ) {
                     Ok(pb) => {
                         self.playback = Some(pb);
@@ -2176,6 +2268,26 @@ fn opt_drag(
     {
         *value = None;
     }
+}
+
+/// The work offset saved next to a recorded run: `<stem>.g54` beside `<stem>.csv[.gz]`,
+/// holding machine `Z` of the work zero and `X` as a radius.
+#[cfg(not(target_arch = "wasm32"))]
+fn run_offset(path: &str) -> Option<intuicam_geom::lathe::Zr> {
+    let stem = path.strip_suffix(".gz").unwrap_or(path);
+    let stem = stem.strip_suffix(".csv").unwrap_or(stem);
+    let text = std::fs::read_to_string(format!("{stem}.g54")).ok()?;
+    let mut v = text.split_whitespace().map(str::parse::<f64>);
+    Some(intuicam_geom::lathe::Zr::new(
+        v.next()?.ok()?,
+        v.next()?.ok()?,
+    ))
+}
+
+/// No neighbouring files on the web: the run plays with the twin's work zero.
+#[cfg(target_arch = "wasm32")]
+fn run_offset(_path: &str) -> Option<intuicam_geom::lathe::Zr> {
+    None
 }
 
 #[cfg(test)]

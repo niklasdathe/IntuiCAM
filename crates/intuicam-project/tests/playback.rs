@@ -105,3 +105,77 @@ fn collar_shaft_plays_back_to_the_readback_material() {
 fn threaded_sleeve_plays_back_to_the_readback_material() {
     run("threaded sleeve", threaded_sleeve_mesh());
 }
+
+// Machining playback P5: a LinuxCNC run recorded at 100 % feed (tests/reference/playback,
+// see SOURCE.md) played as a timeline cuts the same part as the readback simulation of
+// the program it ran.
+// Reference: LinuxCNC's own servo-rate positions (output only), its path tolerance
+// `G64 P` (LinuxCNC G-code reference, "G64 Path Blending"; √2·P at a corner, measured in
+// closed-loop C0) and the readback simulation; the C2 gate (`intuicam-nc/tests/linuxcnc_sim.rs`) holds the trace's cut
+// part to the readback within 0.3 µm the same way.
+#[test]
+fn recorded_run_plays_back_to_the_readback_material() {
+    use std::io::Read;
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/playback");
+    let mut job = Job::new(Settings::default());
+    job.set_part("collar_shaft", collar_shaft_mesh());
+    let plan = job.plan().unwrap().clone();
+    let program = job.program().unwrap().clone();
+    let readback = job.readback().unwrap().clone();
+    let recorded = std::fs::read_to_string(dir.join("collar_shaft.ngc")).unwrap();
+    assert_eq!(
+        recorded, program.text,
+        "the posted program changed: record tests/reference/playback again (SOURCE.md)"
+    );
+    let g54: Vec<f64> = std::fs::read_to_string(dir.join("collar_shaft.g54"))
+        .unwrap()
+        .split_whitespace()
+        .map(|w| w.parse().unwrap())
+        .collect();
+    let mut csv = String::new();
+    flate2::read::GzDecoder::new(std::fs::File::open(dir.join("collar_shaft.csv.gz")).unwrap())
+        .read_to_string(&mut csv)
+        .unwrap();
+    let trace = intuicam_nc::MachineTrace::parse(&csv).unwrap();
+    let tl = Timeline::from_trace(&trace, intuicam_geom::Zr::new(g54[0], g54[1]));
+    // the run starts at the first programmed line (the trace's labels lead by
+    // `label_lead` samples, closed-loop C5)
+    let aligned = trace.with_labels_aligned(trace.label_lead());
+    let first = aligned.samples.iter().find(|q| q.line > 0).unwrap();
+    let run_s = aligned.samples.last().unwrap().t_s - first.t_s;
+    assert!((tl.total_s() - run_s).abs() < 1e-9);
+    let table: Vec<ToolTableEntry> = program
+        .tools
+        .iter()
+        .map(|t| ToolTableEntry {
+            number: t.number,
+            nose_radius: t.nose_radius,
+            orientation: t.orientation,
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let end = MaterialRun::from_plan(&plan, &table).at(&tl, tl.total_s());
+    let reference = readback.material.expect("readback material");
+    let (v_end, v_ref) = (pappus(&end), pappus(&reference));
+    let xor = end.xor(&reference);
+    let depth = intuicam_cam::simulate::depth_into(&xor, &reference);
+    eprintln!(
+        "recorded run: {} samples -> {} items; V {v_end:.4} vs readback {v_ref:.4} mm³; \
+         differ by {:.6} mm², up to {:.6} mm; material in {:.2?}",
+        trace.samples.len(),
+        tl.items.len(),
+        xor.unsigned_area(),
+        depth,
+        started.elapsed()
+    );
+    assert!((v_end - v_ref).abs() <= 1e-5 * v_ref, "{v_end} vs {v_ref}");
+    // the program runs under `G64 P0.001`: LinuxCNC may leave the path by up to √2·P at a
+    // corner (measured in closed-loop C0), and the timeline joins samples within 1 µm of
+    // a chord
+    let bound = 2.0_f64.sqrt() * 0.001 + 0.001;
+    assert!(
+        depth <= bound,
+        "the run's part differs by {depth} mm (bound {bound})"
+    );
+}

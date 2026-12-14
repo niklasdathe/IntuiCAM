@@ -21,6 +21,7 @@ intuicam-cam.workspace = true
 intuicam-post.workspace = true
 intuicam-nc.workspace = true
 geo.workspace = true
+flate2 = "1"
 intuicam-project.workspace = true
 eframe.workspace = true
 egui.workspace = true
