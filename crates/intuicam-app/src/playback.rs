@@ -20,10 +20,47 @@ use intuicam_view::view3d::{extrude_zr, revolve_region, PartMesh, Placed};
 /// The material of a frame: its time, the region and its triangles.
 type Drawn = (f64, geo::MultiPolygon<f64>, Arc<Vec<[Zr; 3]>>);
 
+/// A LinuxCNC run to play instead of the planned one (`run_sim.py --trace`, plan P5).
+pub struct Recorded {
+    /// The file it came from.
+    pub name: String,
+    /// The servo-rate samples.
+    pub trace: intuicam_nc::MachineTrace,
+    /// The work offset it ran with: machine `Z` of the work zero, `X` as a radius.
+    pub g54: Zr,
+}
+
+impl Recorded {
+    /// Reads a trace (`.csv`, or `.csv.gz` by its name). `g54` is the work offset it ran
+    /// with.
+    ///
+    /// # Errors
+    ///
+    /// When the bytes are no trace.
+    pub fn parse(name: &str, bytes: &[u8], g54: Zr) -> Result<Self, String> {
+        let text = if name.ends_with(".gz") {
+            use std::io::Read;
+            let mut s = String::new();
+            flate2::read::GzDecoder::new(bytes)
+                .read_to_string(&mut s)
+                .map_err(|e| format!("{name}: {e}"))?;
+            s
+        } else {
+            String::from_utf8(bytes.to_vec()).map_err(|e| format!("{name}: {e}"))?
+        };
+        let trace = intuicam_nc::MachineTrace::parse(&text).map_err(|e| format!("{name}: {e}"))?;
+        Ok(Self {
+            name: name.to_string(),
+            trace,
+            g54,
+        })
+    }
+}
+
 /// Playback of one posted program.
 pub struct Playback {
-    /// What it was made from: the program text and the setup.
-    pub key: (bool, String),
+    /// What it was made from: the setup, the program text and the recorded run's name.
+    pub key: (bool, String, Option<String>),
     /// The run in time.
     pub timeline: Timeline,
     /// When each operation starts, s (index = operation).
@@ -56,13 +93,20 @@ impl Playback {
         setup2: bool,
         findings: &[intuicam_cam::Finding],
         theme: &intuicam_theme::Theme,
+        recorded: Option<&Recorded>,
     ) -> Result<Self, String> {
         let dialect = match program.dialect {
             Dialect::Fanuc => intuicam_nc::Dialect::Fanuc,
             Dialect::LinuxCnc => intuicam_nc::Dialect::LinuxCnc,
         };
         let read = intuicam_nc::read(&program.text, dialect).map_err(|e| e.to_string())?;
-        let timeline = Timeline::from_program(&read, machine);
+        let timeline = match recorded {
+            Some(r) => Timeline::from_trace(&r.trace, r.g54),
+            None => Timeline::from_program(&read, machine),
+        };
+        if timeline.items.is_empty() {
+            return Err("the run has no motion".into());
+        }
         let op_lines = operation_starts(&program.text);
         let mut op_starts = vec![timeline.total_s(); plan.operations.len()];
         for &(line, op) in &op_lines {
@@ -138,7 +182,11 @@ impl Playback {
         Ok(Self {
             markers,
             problem,
-            key: (setup2, program.text.clone()),
+            key: (
+                setup2,
+                program.text.clone(),
+                recorded.map(|r| r.name.clone()),
+            ),
             material: MaterialRun::from_plan(plan, &table),
             timeline,
             op_starts,
@@ -202,6 +250,7 @@ impl Playback {
         let state = match pose.waiting {
             Some(WaitKind::ToolChange) => "tool change".to_string(),
             Some(WaitKind::SpindleAtSpeed) => "spindle to speed".to_string(),
+            Some(WaitKind::Standstill) => "standstill".to_string(),
             None if pose.cutting => format!("feed {:.1} mm/s", pose.speed_mm_s),
             None => format!("rapid {:.0} mm/s", pose.speed_mm_s),
         };

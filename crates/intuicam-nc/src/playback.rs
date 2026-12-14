@@ -35,6 +35,7 @@ use serde::{Deserialize, Serialize};
 use crate::check::{arc_points, reference, ToolTableEntry};
 use crate::read::{MotionKind, NcProgram};
 use crate::timing::{walk, SegmentPath, Step, WaitKind};
+use crate::trace::{MachineTrace, TraceSample};
 
 /// How the tool moves along one segment.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -533,6 +534,109 @@ fn timeline_fraction(path: &SegmentPath, p: Zr) -> f64 {
             } else {
                 (d.rem_euclid(std::f64::consts::TAU) / sweep).clamp(0.0, 1.0)
             }
+        }
+    }
+}
+
+impl Timeline {
+    /// A recorded LinuxCNC run as a timeline, in the part frame of work zero `g54`
+    /// (machine `Z`, `X` as a radius; tool offsets zero, as IntuiCAM's tool tables have
+    /// them): the trace's samples joined into straight items while they stay within
+    /// 1 µm of the chord, on one line, tool and motion type, at a steady speed (±5 %),
+    /// for at most 0.25 s. The labels are aligned first ([`MachineTrace::label_lead`]); the
+    /// samples before the first programmed line are left out.
+    /// The spindle's revolutions and speed are the run's own.
+    #[must_use]
+    pub fn from_trace(trace: &MachineTrace, g54: Zr) -> Timeline {
+        let trace = trace.with_labels_aligned(trace.label_lead());
+        // the run starts at its first programmed line: before it the machine stands at
+        // its home, which a real work offset puts inside the bar (C2, SOURCE.md)
+        let begin = trace
+            .samples
+            .iter()
+            .position(|q| q.line > 0)
+            .unwrap_or(trace.samples.len());
+        let s = &trace.samples[begin..];
+        let mut items: Vec<Item> = Vec::new();
+        let Some(first) = s.first() else {
+            return Timeline::default();
+        };
+        let t0 = first.t_s;
+        let rev0 = first.spindle_revs;
+        let at = |q: &TraceSample| Zr::new(q.z_mm - g54.z, q.x_mm - g54.r);
+        let mut start = 0usize;
+        while start + 1 < s.len() {
+            let a = &s[start];
+            let pa = at(a);
+            let mut end = start + 1;
+            // extend while the samples stay on the chord and the labels hold
+            while end + 1 < s.len() {
+                let b = &s[end + 1];
+                if b.line != a.line
+                    || b.tool != a.tool
+                    || b.motion_type != a.motion_type
+                    || b.t_s - a.t_s > 0.25
+                {
+                    break;
+                }
+                let v0 = s[start + 1].vel_mm_s.abs();
+                if (b.vel_mm_s.abs() - v0).abs() > 0.05 * v0.max(0.5) {
+                    break;
+                }
+                let pb = at(b);
+                let ok = s[start + 1..=end + 1].iter().all(|q| {
+                    let p = at(q);
+                    let d = pb - pa;
+                    let len = d.length();
+                    if len < 1e-12 {
+                        p.distance(pa) < 1e-3
+                    } else {
+                        ((p.z - pa.z) * d.r - (p.r - pa.r) * d.z).abs() / len < 1e-3
+                    }
+                });
+                if !ok {
+                    break;
+                }
+                end += 1;
+            }
+            let b = &s[end];
+            let (pa, pb) = (at(a), at(b));
+            let duration = b.t_s - a.t_s;
+            let still = pa.distance(pb) < 1e-6;
+            let kind = if still {
+                ItemKind::Wait {
+                    kind: WaitKind::Standstill,
+                    at: pa,
+                }
+            } else {
+                ItemKind::Move {
+                    path: SegmentPath::Line { from: pa, to: pb },
+                    distance_mm: pa.distance(pb),
+                    // only feeds (2) and arcs (3) cut; traverses, tool changes and the
+                    // move to the first line (motion type 0) do not
+                    rapid: !matches!(a.motion_type, 2 | 3),
+                    profile: Profile::Uniform,
+                }
+            };
+            let line = usize::try_from(b.line.max(a.line)).unwrap_or(0);
+            items.push(Item {
+                motion: items.len(),
+                line,
+                tool: u32::try_from(a.tool).ok().filter(|n| *n > 0),
+                start_s: a.t_s - t0,
+                duration_s: duration,
+                rpm: (a.spindle_rpm.abs(), b.spindle_rpm.abs()),
+                revs_before: a.spindle_revs - rev0,
+                kind,
+            });
+            start = end;
+        }
+        let total_s = s.last().map_or(0.0, |q| q.t_s - t0);
+        Timeline {
+            items,
+            stops: Vec::new(),
+            start_at: at(first),
+            total_s,
         }
     }
 }

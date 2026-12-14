@@ -703,6 +703,8 @@ pub enum WaitKind {
     ToolChange,
     /// A feed move waits for the spindle to reach its speed (LinuxCNC `spindle.N.at-speed`).
     SpindleAtSpeed,
+    /// The slides stand still in a recorded run (a stop, a tool change, a wait).
+    Standstill,
 }
 
 /// [`estimate_cycle_time`], also recording every timed step into `rec`.
