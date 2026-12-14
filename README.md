@@ -50,17 +50,17 @@ linuxcnc-lathe-sim, with the slides in the start pose
 **Two sample parts that use every feature.** The app opens with them (Sample 1, Sample 2):
 each a STEP file whose ISO 286 class comes in as semantic PMI, set up as a user would set
 it up (`intuicam_project::samples`; saved as `.intuicam` projects next to the STEP files).
-The **shaft** is made in two setups: a stepped blind bore (Ø12 then Ø8.5 drill), Ø20 h6
+The **shaft** is made in two setups: a stepped blind bore (Ø12 then Ø8.5 drill), Ø20 k5
 from the PMI, R1 roundovers, a DIN 76 undercut and M24×1.5 cut in setup 2 after the flip
 into bored soft jaws, and an edited finishing feed. It is planned **with a warning**: its
-Ø32 bar is thicker than the Paulimot blade reaches, so it is parted off partway and a
-Ø10.4 web is left to saw. The **sleeve** is planned **with no finding**: a stepped through bore
+k5 bearing seat is IT5, finer than finish turning holds, so the plan asks for a fine
+finishing or grinding step. The **sleeve** is planned **with no finding**: a stepped through bore
 with M24×1 inside, a groove, chamfers on the front edges and on the back edge (made in
 setup 2), Ø30 g6 from the PMI, an edited roughing depth, and a program of straight moves.
 (`cargo run --release -p intuicam-cli -- plan assets/models/showcase_shaft.intuicam --multi-setup auto`;
 the CLI's default single setup shows the shaft's back turning instead.)
 
-![Sample 1, the shaft: setup 1 with its partial-parting warning, and setup 2](docs/images/sample-shaft.png)
+![Sample 1, the shaft: setup 1 with its IT5 warning, and setup 2](docs/images/sample-shaft.png)
 
 ![Sample 2, the sleeve: both setups, no finding](docs/images/sample-sleeve.png)
 

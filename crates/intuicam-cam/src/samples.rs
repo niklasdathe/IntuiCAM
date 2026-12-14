@@ -83,13 +83,13 @@ pub fn threaded_sleeve_mesh() -> TriMesh {
 /// use every outside feature the planner has, in two setups. Front to back (setup 1):
 /// a Ø30 × 14 collar with a 1 × 45° chamfer, which setup 2 grips; a Ø12 × 6 counterbore
 /// opening a Ø8.5 hole 16 mm deep with a 118° drill-point bottom (a stepped blind bore);
-/// a Ø20 neck (`Ø20 h6` in the STEP file's PMI); a Ø30 × 12 collar; a 4.5 mm wide thread
+/// a Ø20 bearing seat (`Ø20 k5` in the STEP file's PMI); a Ø30 × 12 collar; a 4.5 mm wide thread
 /// undercut to Ø21.7 (`d − 2.3`, DIN 76-1 form A for P = 1.5); and a Ø24 spigot for
 /// `M24×1.5-6g` with a 1.5 × 45° chamfer. 74 mm long. Counter-clockwise, front face at
 /// `z = 0`.
 ///
-/// Its bar (Ø32, EN 10060) is thicker than the Paulimot set's parting blade reaches, so
-/// the plan parts off partway and says so: the sample with a warning.
+/// Its bearing seat is `k5` (IT5), finer than finish turning holds, so the plan asks for
+/// a fine finishing or grinding step: the sample with a warning.
 #[must_use]
 pub fn showcase_shaft_section() -> Vec<Zr> {
     let apex = -16.0 - 4.25 / 59f64.to_radians().tan();

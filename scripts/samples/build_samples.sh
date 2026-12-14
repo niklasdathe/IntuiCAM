@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../.."
 tmp=$(mktemp -d)
 cargo run -q -p intuicam-project --example write_showcase -- step "$tmp"
 python3 tests/reference/step/write_fits.py "$tmp/showcase_shaft.step" \
-  assets/models/showcase_shaft.step 20:h6
+  assets/models/showcase_shaft.step 20:k5
 python3 tests/reference/step/write_fits.py "$tmp/showcase_sleeve.step" \
   assets/models/showcase_sleeve.step 30:g6
 cargo run -q -p intuicam-project --example write_showcase -- project

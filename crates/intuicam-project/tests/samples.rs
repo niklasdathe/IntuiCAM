@@ -6,10 +6,10 @@
 //! References:
 //! - PMI: the ISO 286 classes were written into the STEP files by Open CASCADE's XDE
 //!   GD&T writer (`tests/reference/step/write_fits.py`, an independent implementation of
-//!   ISO 10303-242), and must be read back as `Ø20 h6` and `Ø30 g6`.
-//! - Partial parting: closed form. The web left is the bar's diameter less twice the
-//!   blade's reach: `Ø32 − 2 × 10.8 = Ø10.4` (bar Ø32, the next EN 10060 size above the
-//!   Ø30 part; the QA1212R-03's reach as the tool library gives it).
+//!   ISO 10303-242), and must be read back as `Ø20 k5` and `Ø30 g6`.
+//! - The shaft's warning: `k5` is tolerance grade IT5 (ISO 286-1:2010 §3.2.6), finer than
+//!   the IT6 finish turning holds (`intuicam_cam::fit::FINISH_TURNING_IT`, shop practice,
+//!   unverified), so the plan asks for a fine finishing or grinding step.
 //! - Everything else (which operations appear, that the sleeve has no finding above
 //!   `Info`) has no outside reference: a regression test of the samples (CLAUDE.md
 //!   rule 1).
@@ -59,7 +59,7 @@ fn kinds(plan: &intuicam_cam::Plan) -> Vec<OperationKind> {
 fn the_shaft_shows_its_features_and_its_warning() {
     let mut job = open("showcase_shaft.step", showcase_shaft_settings);
     let fits: Vec<String> = job.settings.fits.iter().map(ToString::to_string).collect();
-    assert_eq!(fits, ["Ø20 h6"], "PMI");
+    assert_eq!(fits, ["Ø20 k5"], "PMI");
     assert!(job.has_second_setup());
     let m = job.setups().unwrap().clone();
     let op1 = kinds(&m.op1.plan);
@@ -93,23 +93,11 @@ fn the_shaft_shows_its_features_and_its_warning() {
         .find(|o| o.kind == OperationKind::FinishTurning)
         .unwrap();
     assert!((finish.cutting.feed_per_rev - 0.08).abs() < 1e-9);
-    // the warning: parted off partway, the web as the closed form gives it
-    let pp = m
-        .op1
-        .plan
-        .partial_parting
-        .as_ref()
-        .expect("partial parting");
-    let stock_d = 2.0 * m.op1.plan.workpiece.stock_radius;
-    assert!((stock_d - 32.0).abs() < 1e-9, "bar Ø{stock_d}");
-    assert!(
-        (pp.web_diameter - (stock_d - 2.0 * pp.reach)).abs() < 0.05,
-        "{pp:?}"
-    );
+    // the warning: the k5 bearing seat is finer than turning holds
     let f = findings(&mut job);
     assert!(
-        f.iter()
-            .any(|(s, m)| *s == Severity::Incomplete && m.contains("PARTIAL PARTING")),
+        f.iter().any(|(s, m)| *s == Severity::Quality
+            && m.starts_with("Ø20 k5: IT5 is finer than finish turning holds")),
         "{f:?}"
     );
     assert!(f.iter().all(|(s, _)| *s != Severity::Critical), "{f:?}");
