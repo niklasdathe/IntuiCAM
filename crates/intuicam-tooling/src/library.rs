@@ -351,30 +351,35 @@ impl ToolLibrary {
                         min_pitch: 0.5,
                         max_pitch: 1.5,
                         internal: true,
-                        min_bore_diameter: 14.0,
-                        // the plan along the bar: s is z, c is −r; an 11 mm neck steps
-                        // out to the 12 mm bar at 46 mm
+                        // Reference: the owner's own SolidCraft model of the bar
+                        // (assets/tools/solidcraft/owner/ln12r-04.sc, 2026-12-14): the
+                        // smallest circle through the thread tip that holds the head's
+                        // section with its clamp and screw has a 22.52 mm diameter.
+                        min_bore_diameter: 22.6,
+                        // the plan along the bar from the owner's model, about the thread
+                        // tip (2.03 mm behind the head's front face): the insert seat
+                        // bulges to 1.93 mm from the tip, the 14.9 mm head, the Ø13.8 neck
+                        // from 10.18 to 47.73 mm, then the 14.9 mm shank
                         body: Some(HolderBody {
-                            h: 12.0,
-                            b: 12.0,
-                            f: 21.8,
-                            l1: 107.0,
-                            l2: 46.0,
-                            source: "measured on the seller's photo of set 2133 (±0.5 mm; \
-                                     h unverified)"
+                            h: 11.9,
+                            b: 14.9,
+                            f: 20.63,
+                            l1: 107.98,
+                            l2: 48.23,
+                            source: "the owner's SolidCraft model of the bar, from caliper \
+                                     measurements (2026-12-14)"
                                 .into(),
                             plan: vec![
-                                [0.0, 6.17, 21.58],
-                                [0.0, 6.17, 21.73],
-                                [2.0, 6.17, 21.73],
-                                [2.0, 4.69, 21.73],
-                                [2.25, 4.69, 21.73],
-                                [5.75, 4.69, 21.73],
-                                [6.75, 5.88, 16.84],
-                                [40.5, 5.88, 16.84],
-                                [46.0, 4.99, 16.84],
-                                [46.0, 4.69, 16.69],
-                                [105.08, 4.69, 16.69],
+                                [-2.03, 4.97, 20.63],
+                                [-0.23, 1.93, 20.63],
+                                [0.18, 1.93, 20.63],
+                                [1.98, 4.98, 20.63],
+                                [2.68, 5.73, 20.63],
+                                [9.68, 5.73, 20.63],
+                                [10.18, 6.28, 20.08],
+                                [47.73, 6.28, 20.08],
+                                [48.23, 5.73, 20.63],
+                                [107.98, 5.73, 20.63],
                             ],
                         }),
                     },
