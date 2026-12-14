@@ -458,6 +458,12 @@ fn the_tool_changer_limits_the_plan() {
             .any(|f| f.severity == Severity::Info && f.contains(&format!("{changes} times"))),
         "{f:?}"
     );
+    // a toolpost changed by hand gets every tool at those stops: more tools than its
+    // positions is no shortfall (it was reported incomplete on every ModuLathe plan)
+    assert!(
+        f.iter().all(|f| f.severity == Severity::Info),
+        "manual toolpost: {f:?}"
+    );
 }
 
 /// The Haas chuck placed on a bar: its jaws grip the bar's radius and reach 10.06 mm

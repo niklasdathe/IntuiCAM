@@ -78,3 +78,70 @@ pub fn threaded_sleeve_mesh() -> TriMesh {
     );
     revolve(&threaded_sleeve_section(), 160, &frame)
 }
+
+/// Section of the "showcase shaft", the first sample part (`assets/models/`), drawn to
+/// use every outside feature the planner has, in two setups. Front to back (setup 1):
+/// a Ø30 × 14 collar with a 1 × 45° chamfer, which setup 2 grips; a Ø12 × 6 counterbore
+/// opening a Ø8.5 hole 16 mm deep with a 118° drill-point bottom (a stepped blind bore);
+/// a Ø20 neck (`Ø20 h6` in the STEP file's PMI); a Ø30 × 12 collar; a 4.5 mm wide thread
+/// undercut to Ø21.7 (`d − 2.3`, DIN 76-1 form A for P = 1.5); and a Ø24 spigot for
+/// `M24×1.5-6g` with a 1.5 × 45° chamfer. 74 mm long. Counter-clockwise, front face at
+/// `z = 0`.
+///
+/// Its bar (Ø32, EN 10060) is thicker than the Paulimot set's parting blade reaches, so
+/// the plan parts off partway and says so: the sample with a warning.
+#[must_use]
+pub fn showcase_shaft_section() -> Vec<Zr> {
+    let apex = -16.0 - 4.25 / 59f64.to_radians().tan();
+    let pts = [
+        (apex, 0.0),
+        (-74.0, 0.0),
+        (-74.0, 10.5),
+        (-72.5, 12.0),
+        (-58.5, 12.0),
+        (-58.5, 10.85),
+        (-54.0, 10.85),
+        (-54.0, 15.0),
+        (-42.0, 15.0),
+        (-42.0, 10.0),
+        (-14.0, 10.0),
+        (-14.0, 15.0),
+        (-1.0, 15.0),
+        (0.0, 14.0),
+        (0.0, 6.0),
+        (-6.0, 6.0),
+        (-6.0, 4.25),
+        (-16.0, 4.25),
+    ];
+    let mut v: Vec<Zr> = pts.iter().map(|(z, r)| Zr::new(*z, *r)).collect();
+    v.reverse();
+    v
+}
+
+/// Section of the "showcase sleeve", the second sample part, drawn to be made with no
+/// finding at all, in two setups. Front to back (setup 1): a Ø26 × 14 spigot, which
+/// setup 2 grips; Ø30 (`Ø30 g6` in the STEP file's PMI) with a 4 mm wide groove to Ø26;
+/// and a Ø27 × 12 rear end, which setup 2 turns. A through bore at the minor diameter
+/// `D1 = D − 1.0825·P = 20.376` of `M22×1.5-6H` (ISO 724). 40 mm long.
+/// Counter-clockwise, front face at `z = 0`.
+#[must_use]
+pub fn showcase_sleeve_section() -> Vec<Zr> {
+    let d1 = 22.0 - 1.25 * 3f64.sqrt() / 2.0 * 1.5;
+    let pts = [
+        (-40.0, d1 / 2.0),
+        (-40.0, 13.5),
+        (-28.0, 13.5),
+        (-28.0, 15.0),
+        (-23.0, 15.0),
+        (-23.0, 13.0),
+        (-19.0, 13.0),
+        (-19.0, 15.0),
+        (-14.0, 15.0),
+        (-14.0, 13.0),
+        (0.0, 13.0),
+        (0.0, d1 / 2.0),
+    ];
+    let mut v: Vec<Zr> = pts.iter().map(|(z, r)| Zr::new(*z, *r)).collect();
+    v.reverse();
+    v
+}
