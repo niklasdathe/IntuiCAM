@@ -107,6 +107,13 @@ jobs:
             "$SOLIDCRAFT_CLI" snapshot --in "../../../out/$id.sc" --out "../../../out/$id.png" --width 600 --height 420 \
               --camera '{"target":[0,20,-6],"yaw":-0.8,"pitch":0.6,"distance":75}' --no-grid || true
           done
+      - name: The committed B-rep tool models (step/, drawn by the app) are SolidCraft's current output
+        run: |
+          for f in assets/tools/solidcraft/*.json; do
+            id=$(basename "$f" .json)
+            diff -q "out/$id.step" "assets/tools/solidcraft/step/$id.step" \
+              || { echo "assets/tools/solidcraft/step/$id.step is stale: copy out/$id.step over it"; exit 1; }
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: solidcraft-tool-models
