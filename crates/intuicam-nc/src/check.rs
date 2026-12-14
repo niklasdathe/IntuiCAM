@@ -421,7 +421,7 @@ pub(crate) fn reference(t: &ToolTableEntry) -> Option<impl Fn(Zr) -> Zr> {
 
 /// Points along an arc from `a` to `b` about `c` (the end included), close enough for
 /// chords of at most [`ARC_SAG`]. An arc that ends where it starts is a full circle.
-fn arc_points(a: Zr, b: Zr, c: Zr, clockwise: bool) -> Vec<Zr> {
+pub(crate) fn arc_points(a: Zr, b: Zr, c: Zr, clockwise: bool) -> Vec<Zr> {
     use std::f64::consts::TAU;
     let (ra, rb) = (a.distance(c), b.distance(c));
     let ang = |p: Zr| (p.r - c.r).atan2(p.z - c.z);

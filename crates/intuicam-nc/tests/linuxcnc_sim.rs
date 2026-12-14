@@ -2529,3 +2529,160 @@ fn mesh_distances_agree_with_open_cascade() {
         bound * 1e3
     );
 }
+
+// Machining playback P0 (docs/plans/machining-playback.md): when each program line
+// starts on the timeline against LinuxCNC's `motion.program-line` on runs recorded at
+// 100 % feed (output only).
+// Reference: LinuxCNC's trajectory planner, recorded with linuxcnc-lathe-sim at the commit
+// pinned in CI (tests/reference/SOURCE.md, "Playback timing"); the timeline uses the sim's
+// own axis limits and spindle ramp from its INI, and no tool-change time (the sim
+// acknowledges its manual tool change and the `M0` before it at once).
+#[test]
+fn recorded_playback_line_times_match_linuxcnc() {
+    let Some(sim) = sim_repo_dir() else {
+        eprintln!("skipping: LINUXCNC_LATHE_SIM_DIR not set");
+        return;
+    };
+    let ini = parse_ini_file(&sim_ini_path(&sim, "modulathe-v2"));
+    let ramp = ini.get_f64("SPINDLE_SIM", "RAMP_RPM_PER_S").unwrap();
+    let mut machine = ini.to_machine_profile("modulathe-v2", None).unwrap();
+    machine.tool_change_time = 0.0;
+    let mut dynamics = machine.dynamics.expect("modulathe-v2 axis dynamics");
+    dynamics.spindle_accel_rpm_s = ramp;
+    machine.dynamics = Some(dynamics);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/playback");
+    for stem in ["collar_shaft", "threaded_sleeve"] {
+        let program = std::fs::read_to_string(root.join(format!("{stem}.ngc"))).unwrap();
+        let trace = intuicam_nc::MachineTrace::parse(&gunzip(&root.join(format!("{stem}.csv.gz"))))
+            .unwrap();
+        let trace = trace.with_labels_aligned(trace.label_lead());
+        let prog = read(&program, Dialect::LinuxCnc).unwrap();
+        let tl = intuicam_nc::Timeline::from_program(&prog, &machine);
+        let t0 = trace.samples.first().unwrap().t_s;
+        let run_s = trace.samples.last().unwrap().t_s - t0;
+        // (line, LinuxCNC start, timeline start), in the order LinuxCNC ran them
+        let mut seen = std::collections::BTreeSet::new();
+        let mut lines: Vec<(usize, f64, f64)> = Vec::new();
+        for s in &trace.samples {
+            if s.line <= 0 || !seen.insert(s.line) {
+                continue;
+            }
+            if let Some(t_tl) = tl.line_start_s(s.line as usize) {
+                lines.push((s.line as usize, s.t_s - t0, t_tl));
+            }
+        }
+        // LinuxCNC's planner joins a short or collinear line to the one before it
+        // (G64 P blending), and `motion.program-line` then names the later line for
+        // both: it starts long before the earlier line could end. Such a line is not
+        // compared; the line after it is.
+        let mut joined = Vec::new();
+        let mut worst = (0.0_f64, 0usize);
+        for w in lines.windows(2) {
+            let ((_, l0, t0_), (line, l1, t1)) = (w[0], w[1]);
+            if t1 - t0_ > 0.2 && l1 - l0 < 0.5 * (t1 - t0_) {
+                joined.push(line);
+                continue;
+            }
+            let d = l1 - t1;
+            if std::env::var_os("INTUICAM_PLAYBACK_LINES").is_some() {
+                eprintln!("{stem} line {line} lcnc {l1:.3} timeline {t1:.3} d {d:+.3}");
+            }
+            if d.abs() > worst.0.abs() {
+                worst = (d, line);
+            }
+        }
+        eprintln!(
+            "{stem}: {} lines, joined by LinuxCNC {joined:?}; run {run_s:.3} s, timeline {:.3} s; \
+             worst line {} {:+.3} s",
+            lines.len(),
+            tl.total_s(),
+            worst.1,
+            worst.0
+        );
+        assert!(
+            lines.len() > 50,
+            "{stem}: only {} lines matched",
+            lines.len()
+        );
+        assert!(joined.len() <= 3, "{stem}: LinuxCNC joined {joined:?}");
+        // The run's length within 0.5 %.
+        assert!(
+            (run_s - tl.total_s()).abs() <= 0.005 * run_s,
+            "{stem}: run {run_s} s, timeline {} s",
+            tl.total_s()
+        );
+        // Every line within 1.1 s: LinuxCNC starts from where the sim's machine stands
+        // and ramps the spindle during that first rapid, which the program does not say
+        // (about 1 s on the collar shaft); after the first feed the lines agree within
+        // 0.4 s.
+        assert!(
+            worst.0.abs() <= 1.1,
+            "{stem}: line {} off by {} s",
+            worst.1,
+            worst.0
+        );
+    }
+}
+
+// Machining playback P4 (docs/plans/machining-playback.md): the readback's critical
+// findings located on the timeline land on the line each sabotage program breaks.
+// Reference: the closed-loop C3 corpus, whose collisions are built in by construction at
+// the line marked `(EXPECT)` (closed forms in `c3_corpus`); the clean C2 program has none.
+#[test]
+fn playback_locates_the_sabotage_on_its_line() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/closed_loop");
+    let (p, machine) = c2_part();
+    let prog = post(&p, &machine, PostDialect::LinuxCnc, &PostOptions::default());
+    let table = tool_entries(&prog);
+    for (name, expect) in [
+        (
+            "toolpost_into_jaws",
+            Some(intuicam_nc::LocatedKind::IntoChuck),
+        ),
+        (
+            "rapid_tool_into_jaw",
+            Some(intuicam_nc::LocatedKind::IntoChuck),
+        ),
+        (
+            "rapid_into_bar",
+            Some(intuicam_nc::LocatedKind::RapidThroughMaterial),
+        ),
+        (
+            "feed_with_spindle_stopped",
+            Some(intuicam_nc::LocatedKind::Gouge),
+        ),
+        // the 2D section cannot see the cross slide: that one is the 3D run check's (C3)
+        ("cross_slide_into_tailstock", None),
+        ("chamfered_shaft_twin_setup", None),
+    ] {
+        let text = std::fs::read_to_string(dir.join(format!("{name}.ngc"))).unwrap();
+        let read_back = read(&text, Dialect::LinuxCnc).unwrap();
+        let tl = intuicam_nc::Timeline::from_program(&read_back, &machine);
+        let located = tl.locate(&p, &table);
+        eprintln!("{name}: {located:?}");
+        match expect {
+            Some(kind) => {
+                let line = expect_line(&text) as usize;
+                let l = located
+                    .iter()
+                    .find(|l| l.kind == kind)
+                    .unwrap_or_else(|| panic!("{name}: no {kind:?} in {located:?}"));
+                assert_eq!(
+                    l.line, line,
+                    "{name}: {kind:?} at line {}, expected {line}",
+                    l.line
+                );
+                assert!((l.t_s - tl.line_start_s(line).unwrap()).abs() < 1e-9);
+                // nothing is located before the sabotage
+                assert!(
+                    located.iter().all(|l| l.line >= line),
+                    "{name}: {located:?}"
+                );
+            }
+            None if name == "chamfered_shaft_twin_setup" => {
+                assert!(located.is_empty(), "{name}: {located:?}");
+            }
+            None => {}
+        }
+    }
+}
