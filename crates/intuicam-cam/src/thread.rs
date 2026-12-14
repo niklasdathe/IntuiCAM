@@ -15,6 +15,7 @@
 //! `tests/threading.rs` compares the passes with LinuxCNC's own expansion of `G76`.
 
 use intuicam_analysis::features::Side;
+use intuicam_analysis::profile::TurnProfile;
 use intuicam_analysis::{Feature, FeatureKind};
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::MetricThread;
@@ -87,6 +88,30 @@ const NEAR: f64 = 1e-3;
 /// A message when the part has no such cylinder.
 pub fn place(req: &ThreadRequest, features: &[Feature]) -> Result<Placement, String> {
     place_on(req, features).map(|(p, _)| p)
+}
+
+/// Whether the part stands in a thread's way from the front, so that the threading tool,
+/// which runs in from the front (ISO 841: towards −Z), cannot reach it in this setup:
+/// outside, any point in front of the thread above its root; inside, any point in front
+/// of it below its crest (the minor diameter). `false` when the thread has no cylinder
+/// on the part ([`place`] reports that).
+#[must_use]
+pub fn run_in_blocked(req: &ThreadRequest, profile: &TurnProfile, features: &[Feature]) -> bool {
+    let Ok(p) = place(req, features) else {
+        return false;
+    };
+    let (crest_d, root_d) = req.thread.cut_diameters();
+    if req.thread.internal {
+        profile
+            .inner
+            .iter()
+            .any(|q| q.z > p.front + NEAR && q.r < crest_d / 2.0 - NEAR)
+    } else {
+        profile
+            .outer
+            .iter()
+            .any(|q| q.z > p.front + NEAR && q.r > root_d / 2.0 + NEAR)
+    }
 }
 
 /// [`place`], and the cylinder the thread goes on.

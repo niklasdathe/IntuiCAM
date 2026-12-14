@@ -47,7 +47,24 @@ linuxcnc-lathe-sim, with the slides in the start pose
 
 ![The ModuLathe v2 assembly as a native B-rep in the start pose](docs/images/modulathe-v2-assembly.png)
 
-**Pick a feature in 3D.** Click the Ø30 collar of Sample 1 and choose an ISO 261
+**Two sample parts that use every feature.** The app opens with them (Sample 1, Sample 2):
+each a STEP file whose ISO 286 class comes in as semantic PMI, set up as a user would set
+it up (`intuicam_project::samples`; saved as `.intuicam` projects next to the STEP files).
+The **shaft** is made in two setups: a stepped blind bore (Ø12 then Ø8.5 drill), Ø20 h6
+from the PMI, R1 roundovers, a DIN 76 undercut and M24×1.5 cut in setup 2 after the flip
+into bored soft jaws, and an edited finishing feed. It is planned **with a warning**: its
+Ø32 bar is thicker than the Paulimot blade reaches, so it is parted off partway and a
+Ø10.4 web is left to saw. The **sleeve** is planned **with no finding**: a through bore
+with M22×1.5 inside, a groove, chamfers on the front edges and on the back edge (made in
+setup 2), Ø30 g6 from the PMI, an edited roughing depth, and a program of straight moves.
+(`cargo run --release -p intuicam-cli -- plan assets/models/showcase_shaft.intuicam --multi-setup auto`;
+the CLI's default single setup shows the shaft's back turning instead.)
+
+![Sample 1, the shaft: setup 1 with its partial-parting warning, and setup 2](docs/images/sample-shaft.png)
+
+![Sample 2, the sleeve: both setups, no finding](docs/images/sample-sleeve.png)
+
+**Pick a feature in 3D.** Open the collar shaft (`assets/models/collar_shaft.step`), click its Ø30 collar and choose an ISO 261
 thread (M30×1.5-6g); the plan gains a threading pass with the LW1212R-04 60° holder and a DIN 76-1
 run-out note, and every sharp edge is broken to ISO 13715.
 
@@ -61,7 +78,7 @@ material left.
 
 ![Toolpaths: rough turning with the Edit panel](docs/images/toolpath-edit.png)
 
-**Bores from the drill up.** Sample 2, a sleeve: Ø18 and Ø16 stub drills open the bore,
+**Bores from the drill up.** The threaded sleeve (`assets/models/threaded_sleeve.step`): Ø18 and Ø16 stub drills open the bore,
 the SWUCR1012J06 boring bar roughs and finishes it. The set has no internal grooving
 blade, so the 3 mm undercut is reported as not machined.
 

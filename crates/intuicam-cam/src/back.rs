@@ -682,13 +682,13 @@ fn leftover_finding(r: &Residual, has_tool: bool) -> Finding {
         Finding::incomplete(format!(
             "back turning leaves material behind a shoulder: {}; the left-hand tool's holder \
              meets the bar behind the part or its insert does not reach it. A second setup \
-             would",
+             would turn it from the other end",
             r.describe()
         ))
     } else {
         Finding::incomplete(format!(
             "material stays behind a shoulder: {}; right-hand tools cannot reach it. A \
-             left-hand tool (back turning) or a second setup would",
+             left-hand tool (back turning) or a second setup would reach it",
             r.describe()
         ))
     }
