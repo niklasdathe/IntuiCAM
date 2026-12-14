@@ -301,10 +301,17 @@ pub fn check(
     let area = extra.unsigned_area();
     if area > 1e-3 {
         let thick = depth_into(&extra, &planned_left);
-        if thick > COLLISION_DEPTH {
+        // the same tolerance as for a cut into the part: the program stands up to
+        // `deviation` off the plan by design, on either side of it
+        if thick > COLLISION_DEPTH + deviation {
             findings.push(Finding::incomplete(format!(
                 "the posted program leaves {area:.3} mm² that the plan removes, up to \
                  {thick:.3} mm thick"
+            )));
+        } else if thick > COLLISION_DEPTH {
+            findings.push(Finding::quality(format!(
+                "posted program: {area:.4} mm² left that the plan removes, up to \
+                 {thick:.4} mm thick, within the post's {deviation:.4} mm tolerance"
             )));
         }
     }

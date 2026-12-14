@@ -33,17 +33,39 @@ fn th(ui: &Ui) -> intuicam_theme::Theme {
 /// How close (screen points) the pointer must come to an edge to pick it.
 const EDGE_PICK_PX: f64 = 7.0;
 
-/// The sample parts bundled with the app (`assets/models/`): a shaft with a groove and
-/// a blind bore, and a sleeve with an internal thread's bore and undercut.
-const SAMPLES: [(&str, &[u8]); 2] = [
-    (
-        "collar_shaft.step",
-        include_bytes!("../../../assets/models/collar_shaft.step"),
-    ),
-    (
-        "threaded_sleeve.step",
-        include_bytes!("../../../assets/models/threaded_sleeve.step"),
-    ),
+/// A sample part bundled with the app (`assets/models/`): its STEP file (with its ISO 286
+/// classes as semantic PMI) and the setup a user would make on it
+/// ([`intuicam_project::samples`]).
+struct Sample {
+    file: &'static str,
+    step: &'static [u8],
+    settings: fn() -> Settings,
+    label: &'static str,
+    about: &'static str,
+}
+
+/// The two sample parts: together they use every feature of the planner. The shaft is
+/// planned with warnings (its bar is thicker than the parting blade reaches), the sleeve
+/// with none.
+const SAMPLES: [Sample; 2] = [
+    Sample {
+        file: "showcase_shaft.step",
+        step: include_bytes!("../../../assets/models/showcase_shaft.step"),
+        settings: intuicam_project::samples::showcase_shaft_settings,
+        label: "Sample 1: shaft",
+        about: "Two setups, M24×1.5 cut in setup 2, stepped blind bore, Ø20 k5 from the \
+                file's PMI, roundovers, an edited finishing feed. Planned with a warning: \
+                the k5 bearing seat is finer than turning holds and needs grinding.",
+    },
+    Sample {
+        file: "showcase_sleeve.step",
+        step: include_bytes!("../../../assets/models/showcase_sleeve.step"),
+        settings: intuicam_project::samples::showcase_sleeve_settings,
+        label: "Sample 2: sleeve",
+        about: "Two setups, M24×1 inside, stepped through bore, groove, chamfers front and back, \
+                Ø30 g6 from the file's PMI, an edited roughing depth, straight moves only. \
+                Planned with no finding to act on.",
+    },
 ];
 
 /// A file picked by the user, handed over from the dialog (async on the web).
@@ -177,7 +199,7 @@ impl IntuiCamApp {
             pending_export: false,
             export_checkbox: false,
         };
-        app.load(SAMPLES[0].0, SAMPLES[0].1);
+        app.load_sample(&SAMPLES[0]);
         app
     }
 
@@ -214,6 +236,13 @@ impl IntuiCamApp {
             }
             Err(e) => self.message = Some((format!("{name}: {e}"), true)),
         }
+    }
+
+    /// Opens a sample's STEP file and applies its setup, keeping the classes its PMI
+    /// gave.
+    fn load_sample(&mut self, sample: &Sample) {
+        self.load(sample.file, sample.step);
+        apply_sample(&mut self.job, sample);
     }
 
     fn open_dialog(&self) {
@@ -256,9 +285,13 @@ impl IntuiCamApp {
             if ui.button("Open…").clicked() {
                 self.open_dialog();
             }
-            for (i, (name, bytes)) in SAMPLES.into_iter().enumerate() {
-                if ui.button(format!("Sample {}", i + 1)).clicked() {
-                    self.load(name, bytes);
+            for sample in &SAMPLES {
+                if ui
+                    .button(sample.label)
+                    .on_hover_text(sample.about)
+                    .clicked()
+                {
+                    self.load_sample(sample);
                 }
             }
         });
@@ -2292,6 +2325,16 @@ fn load_bytes(job: &mut Job, name: &str, bytes: &[u8]) -> Result<Vec<String>, St
     Ok(warnings)
 }
 
+/// Applies a sample's setup to the job its STEP file was just loaded into: everything
+/// but the ISO 286 classes, which the file's PMI gave.
+fn apply_sample(job: &mut Job, sample: &Sample) {
+    let fits = std::mem::take(&mut job.settings.fits);
+    job.settings = Settings {
+        fits,
+        ..(sample.settings)()
+    };
+}
+
 /// A drag value for an optional override: shows `default` (the planner's value) while
 /// unset, sets `Some` when changed, and "reset" clears it back to `None`.
 fn opt_drag(
@@ -2354,8 +2397,10 @@ mod tests {
     // loading an .intuicam project restores the project's saved threads.
     #[test]
     fn loading_new_part_clears_previous_threads_and_project_restores_them() {
+        let shaft = include_bytes!("../../../assets/models/collar_shaft.step");
+        let sleeve = include_bytes!("../../../assets/models/threaded_sleeve.step");
         let mut job = Job::new(Settings::default());
-        load_bytes(&mut job, SAMPLES[0].0, SAMPLES[0].1).unwrap();
+        load_bytes(&mut job, "collar_shaft.step", shaft).unwrap();
         job.settings.threads.push(ThreadRequest {
             thread: MetricThread::parse("M30x1.5-6g", false).unwrap(),
             length: None,
@@ -2365,7 +2410,7 @@ mod tests {
             size: 0.5,
         });
 
-        load_bytes(&mut job, SAMPLES[1].0, SAMPLES[1].1).unwrap();
+        load_bytes(&mut job, "threaded_sleeve.step", sleeve).unwrap();
         assert!(job.settings.threads.is_empty());
         assert!(job.settings.edges.chamfers.is_empty());
         assert!(job.settings.edges.rounds.is_empty());

@@ -434,7 +434,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   test `sabotage_runs_are_refused_at_the_right_line_live` with
   `INTUICAM_KEEP_C3_TRACES=<dir>` (then `gzip -9 -n`). `chamfered_shaft_twin_setup`
   re-recorded the same way at sim dfb1a81 on 2026-12-13, after the planner's Boolean
-  operations moved to a fixed grid (issue #322) changed its program by a few µm.
+  operations moved to a fixed grid (issue #322) changed its program by a few µm, and again at sim f45808c on 2026-12-14, after its
+  header lost the manual toolpost's reload finding (issue #380).
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM test input and output (proprietary, see `LICENSE`).
 - **Regenerate** when the corpus or the planner changes a program (the replay test says
@@ -475,6 +476,20 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **Regenerate** when the planner or post changes either program (the replay test says
   so): run the live tests with `INTUICAM_KEEP_C4_TRACES` set, then the OCCT script below.
 
+## `closed_loop/showcase_sleeve_thread.{ngc,tbl,csv.gz}` (verify on a cut thread, #396)
+
+- **What:** the one-setup program `intuicam verify` posts for
+  `assets/models/showcase_sleeve.intuicam` (M24×1-6H inside), its tool table and
+  LinuxCNC's 1 kHz trace of the run on the ModuLathe v2 twin setup (the plan's chuck face
+  on the jaw face). The reference of `crates/intuicam-project/tests/verify_threads.rs`.
+- **Source:** `intuicam verify assets/models/showcase_sleeve.intuicam --linuxcnc <lcnc>
+  --lathe-sim <sim> --out <dir>` (its `program.ngc`, `tool.tbl`, `trace.csv`, then
+  `gzip -9 -n`), `niklasdathe/linuxcnc-lathe-sim` at f45808c on LinuxCNC
+  `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-14. A run of 58.4 s.
+- **Licence:** LinuxCNC is GPL-2.0; the trace is program *output* for our input. The
+  program is IntuiCAM output (proprietary, see `LICENSE`).
+- **Regenerate** when the sleeve or the post changes its program (the test says so).
+
 ## `closed_loop/c4_occt_volumes.{py,json}`
 
 - **What:** Open CASCADE's volume (`BRepPrimAPI_MakeRevol` + `BRepGProp::VolumeProperties`)
@@ -501,7 +516,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   --tool-table <part>.tbl --g54-z <z> --g54-x 0 --feed-override 1 --trace <part>.csv` of
   `niklasdathe/linuxcnc-lathe-sim` at f45808c on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-14 (then `gzip -9 -n`).
-  Runs of 125.7 s and 62.6 s.
+  Runs of 125.7 s and 62.5 s; re-recorded the same day when the toolpost reload comment left
+  the program header (#380).
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the planner or post changes the programs: the test reads the

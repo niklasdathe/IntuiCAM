@@ -274,7 +274,19 @@ fn collar_shaft_setup_errors_are_refused_through_the_cli() {
         ("c4_collar_shaft_xm50", true),
     ] {
         let trace = corpus().join(format!("{name}.csv.gz"));
-        let (code, r) = verify(name, &part, &["--trace", trace.to_str().unwrap()]);
+        // the program that was run: its header names the plan's findings of the day, so
+        // a program posted now can differ from it in line count alone
+        let program = corpus().join(format!("{name}.ngc"));
+        let (code, r) = verify(
+            name,
+            &part,
+            &[
+                "--trace",
+                trace.to_str().unwrap(),
+                "--program",
+                program.to_str().unwrap(),
+            ],
+        );
         let crit = critical(&r);
         if refused {
             assert_eq!(r["verdict"], "refused", "{name}");

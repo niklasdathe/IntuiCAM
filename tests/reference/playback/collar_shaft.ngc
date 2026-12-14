@@ -15,8 +15,6 @@
 (it off by hand <saw> after the program.)
 (INCOMPLETE: bore D12.000 z -0.00...-10.00: 60.0 mm2 left <not machined:)
 (no matching drill: none of D12.000 +/- 0.200, and no bar can open it>)
-(INCOMPLETE: the plan uses 3 tools, the 1-position toolpost <manual)
-(change> holds 1: reload tools during the program)
 (NOTE: 1-position toolpost <manual change> stops the program 3 times for)
 (the operator to change tools)
 (NOTE: edges: 3 sharp edge<s> broken 0.2 x 45deg <ISO 13715 -0.1 / -0.3>)
