@@ -17,6 +17,7 @@
 //! here; front ends read and write the bytes.
 
 pub mod handoff;
+pub mod samples;
 pub mod verify;
 
 pub use intuicam_analysis::edges::{ChamferRequest, EdgeFinish, FinishedProfile, RoundRequest};
@@ -691,7 +692,10 @@ impl Job {
                 finished
                     .notes
                     .iter()
-                    .filter(|n| !(two && n.contains("parted off")))
+                    // the back face's edges, broken or asked for, are setup 2's
+                    .filter(|n| {
+                        !(two && (n.contains("parted off") || n.contains("parting off makes")))
+                    })
                     .map(|n| Finding::quality(n.clone())),
             );
             m

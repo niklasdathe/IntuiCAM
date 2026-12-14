@@ -939,6 +939,20 @@ fn plan_setup_with_relief(
     wp.stock_inner_radius = effective_inner_r;
     if let Some(init) = &setup_opts.initial_stock {
         wp.initial_stock = Some(init.clone());
+        // a blank whose through bore an earlier setup made starts as a tube of that
+        // bore: no drill is run again through the open hole
+        if profile.through_bore && effective_inner_r <= 0.0 {
+            let open = init
+                .iter()
+                .flatten()
+                .map(|p| p.r)
+                .fold(f64::INFINITY, f64::min);
+            if let Some(r_bore) = min_bore_radius(&profile) {
+                if open.is_finite() && open > 0.5 {
+                    wp.stock_inner_radius = open.min(r_bore);
+                }
+            }
+        }
     }
     let effective_chuck = setup_opts
         .custom_chuck
@@ -2366,8 +2380,14 @@ fn plan_setup_with_relief(
             continue;
         };
         let rn = g.nose_radius;
-        let (mut z_end, note) = threading::end_z(p, th.depth(), rn);
+        let (mut z_end, mut note) = threading::end_z(p, th.depth(), rn);
         if let Some(l) = t.length {
+            // a thread drawn shorter than its cylinder runs out in the cylinder's own
+            // material (DIN 76-1 run-out x behind the usable length): its drawn length
+            // is held, so the missing undercut is no finding
+            if p.front - l >= z_end - 1e-9 {
+                note = None;
+            }
             z_end = z_end.max(p.front - l);
         }
         if z_end > p.front - th.pitch {
@@ -3699,9 +3719,10 @@ pub fn machine_findings(wp: &Workpiece, machine: &MachineProfile) -> Vec<Finding
     out
 }
 
-/// What the tool changer means for the plan: more tools than it holds is incomplete
-/// (the operator must reload during the program); a toolpost changed by hand stops the
-/// program at every change. Tool numbers are the library's (the crib's), not stations:
+/// What the tool changer means for the plan: more tools than an automatic changer holds
+/// is incomplete (the operator must reload during the program); a toolpost changed by
+/// hand stops the program at every change, which is how it gets every tool, however many
+/// positions it has. Tool numbers are the library's (the crib's), not stations:
 /// which station holds which tool is set up on the machine.
 #[must_use]
 pub fn tool_changer_findings(
@@ -3715,7 +3736,9 @@ pub fn tool_changer_findings(
     let held = changer.stations();
     #[allow(clippy::cast_possible_truncation)]
     let used = tools.len() as u32;
-    if used > held {
+    // a toolpost changed by hand is reloaded at every change anyway (the stops below):
+    // more tools than positions is only a shortfall for an automatic changer
+    if used > held && changer.automatic() {
         out.push(Finding::incomplete(format!(
             "the plan uses {used} tools, the {} holds {held}: reload tools during the program",
             changer.label()
