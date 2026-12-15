@@ -17,8 +17,106 @@ use intuicam_view::lathe::{triangulate, PlaybackFrame};
 use intuicam_view::playback::{clock, Marker, Transport};
 use intuicam_view::view3d::{extrude_zr, revolve_region, PartMesh, Placed};
 
-/// The material of a frame: its time, the region and its triangles.
-type Drawn = (f64, geo::MultiPolygon<f64>, Arc<Vec<[Zr; 3]>>);
+#[derive(Clone, Copy, PartialEq)]
+struct Request {
+    time: f64,
+    // None selects the 2D section.
+    color: Option<Color32>,
+}
+
+struct Drawn {
+    request: Request,
+    section: Arc<Vec<[Zr; 3]>>,
+    solid: Option<PartMesh>,
+}
+
+impl Request {
+    fn build(self, material: &mut MaterialRun, timeline: &Timeline) -> Drawn {
+        let region = material.at(timeline, self.time);
+        Drawn {
+            request: self,
+            section: Arc::new(if self.color.is_none() {
+                triangulate(&region)
+            } else {
+                Vec::new()
+            }),
+            solid: self
+                .color
+                .map(|c| PartMesh::from_tris(revolve_region(&region, 64), c)),
+        }
+    }
+}
+
+// One outstanding request. On completion the next UI pass submits only the current
+// position. A replacement program owns fresh channels so results cannot cross jobs.
+#[cfg(not(target_arch = "wasm32"))]
+struct Worker {
+    tx: std::sync::mpsc::SyncSender<(Request, egui::Context)>,
+    rx: std::sync::mpsc::Receiver<Drawn>,
+    busy: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Worker {
+    fn start(mut material: MaterialRun, timeline: Arc<Timeline>) -> Option<Self> {
+        let (tx, requests) = std::sync::mpsc::sync_channel::<(Request, egui::Context)>(1);
+        let (results, rx) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("stock preview".into())
+            .spawn(move || {
+                while let Ok((request, ctx)) = requests.recv() {
+                    if results
+                        .send(request.build(&mut material, &timeline))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    ctx.request_repaint();
+                }
+            })
+            .ok()?;
+        Some(Self {
+            tx,
+            rx,
+            busy: false,
+        })
+    }
+
+    fn poll(
+        &mut self,
+        ctx: &egui::Context,
+        request: Request,
+        drawn: &mut Option<Drawn>,
+        playing: bool,
+    ) -> bool {
+        use std::sync::mpsc::TryRecvError;
+        match self.rx.try_recv() {
+            Ok(result) => {
+                self.busy = false;
+                if result.request == request
+                    || (playing
+                        && result.request.color == request.color
+                        && result.request.time <= request.time)
+                {
+                    *drawn = Some(result);
+                }
+            }
+            Err(TryRecvError::Disconnected) => return false,
+            Err(TryRecvError::Empty) => {}
+        }
+        if !self.busy && drawn.as_ref().is_none_or(|d| d.request != request) {
+            self.busy = self.tx.try_send((request, ctx.clone())).is_ok();
+            if !self.busy {
+                return false;
+            }
+        }
+        if self.busy {
+            // Also recover if the worker exits before sending its repaint.
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        true
+    }
+}
 
 /// A LinuxCNC run to play instead of the planned one (`run_sim.py --trace`, plan P5).
 pub struct Recorded {
@@ -62,7 +160,7 @@ pub struct Playback {
     /// What it was made from: the setup, the program text and the recorded run's name.
     pub key: (bool, String, Option<String>),
     /// The run in time.
-    pub timeline: Timeline,
+    pub timeline: Arc<Timeline>,
     /// When each operation starts, s (index = operation).
     pub op_starts: Vec<f64>,
     /// `(line, operation)` of each `(OPn)` comment.
@@ -74,9 +172,12 @@ pub struct Playback {
     pub markers: Vec<Marker>,
     /// Which markers are problems (play can stop at them).
     pub problem: Vec<bool>,
+    problem_times: Vec<f64>,
     /// Wall time of the last frame (egui's `input.time`).
     last_wall: Option<f64>,
-    /// Material drawn last: its time, the region and its triangles.
+    #[cfg(not(target_arch = "wasm32"))]
+    worker: Option<Worker>,
+    /// Material drawn last, tagged with its exact timestamp and view.
     drawn: Option<Drawn>,
 }
 
@@ -179,15 +280,26 @@ impl Playback {
             });
             problem.push(false);
         }
+        let mut problem_times: Vec<_> = markers
+            .iter()
+            .zip(&problem)
+            .filter_map(|(m, p)| p.then_some(m.t_s))
+            .collect();
+        problem_times.sort_by(f64::total_cmp);
+        let material = MaterialRun::from_plan(plan, &table);
+        let timeline = Arc::new(timeline);
         Ok(Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            worker: Worker::start(material.clone(), timeline.clone()),
             markers,
             problem,
+            problem_times,
             key: (
                 setup2,
                 program.text.clone(),
                 recorded.map(|r| r.name.clone()),
             ),
-            material: MaterialRun::from_plan(plan, &table),
+            material,
             timeline,
             op_starts,
             op_lines,
@@ -201,11 +313,8 @@ impl Playback {
     #[must_use]
     pub fn operation_at(&self, t: f64) -> Option<usize> {
         let line = self.timeline.pose_at(t).line;
-        self.op_lines
-            .iter()
-            .rev()
-            .find(|(l, _)| *l <= line)
-            .map(|&(_, op)| op)
+        let end = self.op_lines.partition_point(|(l, _)| *l <= line);
+        self.op_lines[..end].last().map(|&(_, op)| op)
     }
 
     /// Advances the clock by the wall time since the last frame (`now`, s). The first
@@ -214,19 +323,17 @@ impl Playback {
     pub fn tick(&mut self, now: f64, stop_at_problems: bool) {
         let dt = self.last_wall.map_or(0.0, |l| (now - l).clamp(0.0, 0.25));
         self.last_wall = self.transport.playing.then_some(now);
-        let stops: Vec<f64> = if stop_at_problems {
-            self.markers
-                .iter()
-                .zip(&self.problem)
-                .filter(|(_, p)| **p)
-                .map(|(m, _)| m.t_s)
-                .collect()
+        let stops = if stop_at_problems {
+            let i = self
+                .problem_times
+                .partition_point(|&s| s <= self.transport.t);
+            &self.problem_times[i..(i + 1).min(self.problem_times.len())]
         } else {
-            Vec::new()
+            &[]
         };
         if self
             .transport
-            .advance_with_stops(dt, self.timeline.total_s(), &stops)
+            .advance_with_stops(dt, self.timeline.total_s(), stops)
             .is_some()
         {
             self.last_wall = None;
@@ -234,17 +341,45 @@ impl Playback {
     }
 
     /// The frame at the clock's time for `plan`.
-    pub fn frame(&mut self) -> PlaybackFrame {
+    pub fn frame(&mut self, _ctx: &egui::Context, color: Option<Color32>) -> PlaybackFrame {
         let t = self.transport.t;
-        let material = match &self.drawn {
-            Some((dt, _, tris)) if (*dt - t).abs() < 1e-12 => tris.clone(),
-            _ => {
-                let region = self.material.at(&self.timeline, t);
-                let tris = Arc::new(triangulate(&region));
-                self.drawn = Some((t, region, tris.clone()));
-                tris
+        // A dwell or tool change has no swept volume. Reuse its first section.
+        let time = self.timeline.item_at(t).map_or(t, |k| {
+            let item = &self.timeline.items[k];
+            if matches!(item.kind, intuicam_nc::playback::ItemKind::Wait { .. }) {
+                item.start_s
+            } else {
+                t
             }
+        });
+        let request = Request { time, color };
+        #[cfg(not(target_arch = "wasm32"))]
+        let asynchronous = {
+            if self.worker.as_mut().is_some_and(|worker| {
+                !worker.poll(_ctx, request, &mut self.drawn, self.transport.playing)
+            }) {
+                self.worker = None;
+            }
+            self.worker.is_some()
         };
+        #[cfg(target_arch = "wasm32")]
+        let asynchronous = false;
+        if !asynchronous && self.drawn.as_ref().is_none_or(|d| d.request != request) {
+            self.drawn = Some(request.build(&mut self.material, &self.timeline));
+        }
+        // Never show a later cut after a rewind, or a stale result on a paused seek.
+        if self.drawn.as_ref().is_some_and(|d| {
+            d.request.color != color
+                || d.request.time > time
+                || (!self.transport.playing && d.request != request)
+        }) {
+            self.drawn = None;
+        }
+        let material = self
+            .drawn
+            .as_ref()
+            .map(|d| d.section.clone())
+            .unwrap_or_default();
         let pose = self.timeline.pose_at(t);
         let operation = self.operation_at(t);
         let state = match pose.waiting {
@@ -270,6 +405,13 @@ impl Playback {
             format!("X {:.3}  Z {:.3}", 2.0 * pose.tool_at.r, pose.tool_at.z),
         ];
         let mut readout = readout;
+        match &self.drawn {
+            None => readout.push("Stock updating".into()),
+            Some(d) if d.request != request => {
+                readout.push(format!("Stock at {:.3} s", d.request.time))
+            }
+            _ => {}
+        }
         if self.timeline.stops.iter().any(|s| (s.t_s - t).abs() < 0.05) {
             readout.push("M0: the machine stops here for the operator".to_string());
         }
@@ -281,14 +423,12 @@ impl Playback {
         }
     }
 
-    /// The material of the last [`Playback::frame`], and its time.
-    #[must_use]
-    pub fn drawn_region(&self) -> Option<(f64, &geo::MultiPolygon<f64>)> {
-        self.drawn.as_ref().map(|(t, r, _)| (*t, r))
+    /// Stock for the current 3D frame, if ready.
+    pub fn solid(&self) -> Option<&PartMesh> {
+        self.drawn.as_ref()?.solid.as_ref()
     }
 
-    /// The tool in the toolpost and its spindle revolutions at the clock's time.
-    #[must_use]
+    /// Current tool and spindle turns.
     pub fn tool_and_revs(&self) -> (Option<u32>, f64) {
         let p = self.timeline.pose_at(self.transport.t);
         (p.tool, p.spindle_revs)
@@ -316,7 +456,8 @@ pub struct Machine3d {
     /// clearance check's own).
     assembly: MachineAssembly,
     tools: Vec<(u32, PartMesh, PartMesh)>,
-    stock: Option<(f64, PartMesh)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    replacements: std::sync::mpsc::Receiver<(u32, PartMesh, PartMesh)>,
     /// The ModuLathe from exact B-rep, once read (it takes a few seconds, in the
     /// background).
     brep: Option<BrepParts>,
@@ -366,12 +507,19 @@ impl Machine3d {
         let v = &theme.view;
         let frame = Color32::from_gray(150);
         let slide = Color32::from_rgb(120, 130, 145);
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut exact = Vec::new();
         let tools = program
             .tools
             .iter()
             .filter_map(|t| {
                 let op = plan.operations.iter().find(|o| o.tool_number == t.number)?;
-                // the tool's SolidCraft model (exact B-rep) where the library has one
+                // On desktop show the same plan outline immediately and refine off-thread.
+                #[cfg(not(target_arch="wasm32"))]
+                if let Some(step)=crate::machine_brep::tool_step(&op.tool_id) {
+                    exact.push((t.number,step,op.outline.clone(),op.holder.clone()));
+                }
+                #[cfg(target_arch="wasm32")]
                 if let Some(solids) = crate::machine_brep::tool_step(&op.tool_id)
                     .and_then(|step| {
                         crate::machine_brep::tool_solids(step, &op.outline, &op.holder).ok()
@@ -403,6 +551,43 @@ impl Machine3d {
                 ))
             })
             .collect();
+        #[cfg(not(target_arch = "wasm32"))]
+        let replacements = {
+            let (send, recv) = std::sync::mpsc::sync_channel(1);
+            let colors = (v.holder.c(), v.insert.c());
+            if !exact.is_empty() {
+                let _ = std::thread::Builder::new()
+                    .stack_size(8 * 1024 * 1024)
+                    .name("tool meshes".into())
+                    .spawn(move || {
+                        for (number, step, outline, holder) in exact {
+                            let Ok(solids) =
+                                crate::machine_brep::tool_solids(step, &outline, &holder)
+                            else {
+                                continue;
+                            };
+                            if solids.fit_mm < 0.05 {
+                                log::info!(
+                                    "T{number}: insert fit {:.3} mm, holder {:.3} mm",
+                                    solids.fit_mm,
+                                    solids.holder_mm
+                                );
+                                if send
+                                    .send((
+                                        number,
+                                        PartMesh::new(&solids.holder, colors.0),
+                                        PartMesh::new(&solids.insert, colors.1),
+                                    ))
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                            }
+                        }
+                    });
+            }
+            recv
+        };
         let length = (w.stock_front - w.stock_back()).max(20.0);
         let mid = 0.5 * (w.stock_front + w.stock_back()) - w.chuck_face;
         Ok(Self {
@@ -418,9 +603,10 @@ impl Machine3d {
             carriage: PartMesh::new(&a.carriage, slide),
             cross_slide: PartMesh::new(&a.cross_slide, slide),
             turret: PartMesh::new(&a.turret_body, slide.gamma_multiply(0.9)),
-            assembly: a.clone(),
+            assembly: a,
+            #[cfg(not(target_arch = "wasm32"))]
+            replacements,
             tools,
-            stock: None,
             brep: None,
             #[cfg(not(target_arch = "wasm32"))]
             loading: None,
@@ -456,8 +642,19 @@ impl Machine3d {
     pub fn poll(&mut self, theme: &intuicam_theme::Theme) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let refining = loop {
+                match self.replacements.try_recv() {
+                    Ok(tool) => {
+                        if let Some(old) = self.tools.iter_mut().find(|t| t.0 == tool.0) {
+                            *old = tool;
+                        }
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break true,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break false,
+                }
+            };
             let Some((from, slot)) = &self.loading else {
-                return false;
+                return refining;
             };
             let Some(done) = slot.lock().expect("load slot").take() else {
                 return true;
@@ -504,36 +701,25 @@ impl Machine3d {
                         format!("simplified machine model: the B-rep could not be read ({e})");
                 }
             }
+            refining
         }
         #[cfg(target_arch = "wasm32")]
-        let _ = theme;
-        false
+        {
+            let _ = theme;
+            false
+        }
     }
 
     /// The parts where they stand: the slides at the tool's reference point `tool_at`
     /// (part frame), the chuck turned by `revs` (shown [`SPINDLE_SLOWDOWN`] times
-    /// slower), the bar `region` (part frame, made at time `t`).
-    pub fn placed(
-        &mut self,
+    /// slower), and the optional background-built stock.
+    pub fn placed<'a>(
+        &'a self,
         tool: Option<u32>,
         tool_at: Zr,
         revs: f64,
-        t: f64,
-        region: Option<&geo::MultiPolygon<f64>>,
-        stock_color: Color32,
-    ) -> Vec<Placed<'_>> {
-        if let Some(region) = region {
-            if self
-                .stock
-                .as_ref()
-                .is_none_or(|(st, _)| (*st - t).abs() > 1e-12)
-            {
-                self.stock = Some((
-                    t,
-                    PartMesh::from_tris(revolve_region(region, 64), stock_color),
-                ));
-            }
-        }
+        stock: Option<&'a PartMesh>,
+    ) -> Vec<Placed<'a>> {
         let shift = DMat4::from_translation(DVec3::new(0.0, 0.0, -self.chuck_face));
         let (x, z) = (tool_at.r, tool_at.z - self.chuck_face);
         let tf = self.assembly.transforms(MachinePose {
@@ -560,7 +746,7 @@ impl Machine3d {
                     transform: DMat4::from_cols_array_2d(&group_motion(*g, &b.model_pose, &pose)),
                 })
                 .collect();
-            if let Some((_, s)) = &self.stock {
+            if let Some(s) = stock {
                 out.push(Placed {
                     part: s,
                     transform: shift * spin,
@@ -612,7 +798,7 @@ impl Machine3d {
                 transform: DMat4::IDENTITY,
             });
         }
-        if let Some((_, s)) = &self.stock {
+        if let Some(s) = stock {
             out.push(Placed {
                 part: s,
                 transform: shift * spin,
@@ -631,5 +817,60 @@ impl Machine3d {
             });
         }
         out
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod stock_tests {
+    use super::*;
+    use std::sync::mpsc::sync_channel;
+
+    #[test]
+    fn paused_seek_discards_superseded_work_and_requests_only_latest_position() {
+        let (tx, requests) = sync_channel(1);
+        let (results, rx) = sync_channel(1);
+        let mut worker = Worker {
+            tx,
+            rx,
+            busy: false,
+        };
+        let ctx = egui::Context::default();
+        let mut drawn = None;
+        let old = Request {
+            time: 9.,
+            color: None,
+        };
+        let latest = Request {
+            time: 2.,
+            color: Some(Color32::GRAY),
+        };
+        for request in [
+            old,
+            Request {
+                time: 5.,
+                color: None,
+            },
+            latest,
+        ] {
+            assert!(worker.poll(&ctx, request, &mut drawn, false));
+        }
+        assert_eq!(requests.try_recv().unwrap().0.time, 9.);
+        assert!(requests.try_recv().is_err());
+        let mut run = MaterialRun::new(geo::MultiPolygon(vec![]), vec![]);
+        results
+            .send(old.build(&mut run, &Timeline::default()))
+            .unwrap();
+        assert!(worker.poll(&ctx, latest, &mut drawn, false));
+        assert!(drawn.is_none());
+        let sent = requests.try_recv().unwrap().0;
+        assert!(sent == latest);
+        results
+            .send(sent.build(&mut run, &Timeline::default()))
+            .unwrap();
+        assert!(worker.poll(&ctx, latest, &mut drawn, false));
+        assert!(drawn.unwrap().solid.is_some());
+        assert!(requests.try_recv().is_err());
+        drop(results);
+        assert!(!worker.poll(&ctx, old, &mut None, true));
     }
 }

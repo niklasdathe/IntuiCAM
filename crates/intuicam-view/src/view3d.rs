@@ -302,6 +302,8 @@ pub fn show(
 /// and a colour. Placed in the scene by a transform each frame ([`Placed`]).
 #[derive(Debug, Clone)]
 pub struct PartMesh {
+    // Shared by clones. Geometry is immutable. A retained token prevents address reuse.
+    identity: Arc<()>,
     tris: Vec<[DVec3; 3]>,
     normals: Vec<DVec3>,
     /// Base colour (shaded by the light).
@@ -323,6 +325,7 @@ impl PartMesh {
             .map(|[a, b, c]| (*b - *a).cross(*c - *a).normalize_or_zero())
             .collect();
         Self {
+            identity: Arc::new(()),
             tris,
             normals,
             color,
@@ -375,6 +378,29 @@ impl Upright {
     };
 }
 
+#[derive(Clone)]
+struct SceneFrame {
+    camera: (Orbit, Upright, DVec3, f64, Rect),
+    parts: Vec<(Arc<()>, DMat4, Color32)>,
+    mesh: Arc<Mesh>,
+}
+
+impl SceneFrame {
+    fn matches(&self, camera: (Orbit, Upright, DVec3, f64, Rect), parts: &[Placed<'_>]) -> bool {
+        self.camera == camera
+            && self.parts.len() == parts.len()
+            && self
+                .parts
+                .iter()
+                .zip(parts)
+                .all(|((id, transform, color), p)| {
+                    Arc::ptr_eq(id, &p.part.identity)
+                        && *transform == p.transform
+                        && *color == p.part.color
+                })
+    }
+}
+
 /// Draws `parts` (depth-sorted together, back faces culled, flat-shaded) seen from
 /// `orbit` about `centre`, `radius` mm filling the view at zoom 1, the scene standing as
 /// `upright` says at rest; drag to orbit, scroll to zoom, double-click to reset.
@@ -420,43 +446,72 @@ pub fn show_scene(
             c.y - (d.dot(up) * scale) as f32,
         )
     };
+    // Cache one frame per viewport. Keep overlays independent of the solid geometry.
+    let key = resp.id.with("solid frame");
+    let camera = (*orbit, upright, centre, radius, rect);
+    let cached = ui.ctx().data(|d| d.get_temp::<Arc<SceneFrame>>(key));
+    let frame = if let Some(frame) = cached.filter(|f| f.matches(camera, parts)) {
+        frame
+    } else {
+        let mesh = scene_mesh(parts, toward, up, right, project);
+        let frame = Arc::new(SceneFrame {
+            camera,
+            parts: parts
+                .iter()
+                .map(|p| (p.part.identity.clone(), p.transform, p.part.color))
+                .collect(),
+            mesh: Arc::new(mesh),
+        });
+        ui.ctx().data_mut(|d| d.insert_temp(key, frame.clone()));
+        frame
+    };
+    painter.add(Shape::Mesh(frame.mesh.clone()));
+    for o in overlays {
+        let pts: Vec<Pos2> = o.points.iter().map(|p| project(*p)).collect();
+        painter.add(Shape::line(pts, Stroke::new(o.width, o.color)));
+    }
+}
+
+fn scene_mesh(
+    parts: &[Placed<'_>],
+    toward: DVec3,
+    up: DVec3,
+    right: DVec3,
+    project: impl Fn(DVec3) -> Pos2,
+) -> Mesh {
     let light = (toward * 0.6 + up * 0.5 + right * 0.3).normalize();
-    // (depth, part, triangle, world points, world normal)
-    let mut order: Vec<(f64, usize, [DVec3; 3], DVec3)> = Vec::new();
-    for (k, placed) in parts.iter().enumerate() {
+    // Append vertices in traversal order. Only sort depth and the first vertex index,
+    // keeping the original tie order even for coplanar faces.
+    let mut order = Vec::new();
+    let mut mesh = Mesh::default();
+    let estimate = parts.iter().map(|p| p.part.len()).sum::<usize>() / 2;
+    mesh.reserve_vertices(estimate * 3);
+    order.reserve(estimate);
+    for placed in parts {
         let m = placed.transform;
+        let [r, g, b, _] = placed.part.color.to_array();
         for (t, n) in placed.part.tris.iter().zip(&placed.part.normals) {
             let n = m.transform_vector3(*n);
             if n.dot(toward) <= 0.0 {
                 continue;
             }
             let w = t.map(|p| m.transform_point3(p));
-            order.push(((w[0] + w[1] + w[2]).dot(toward), k, w, n));
+            let base = mesh.vertices.len() as u32;
+            order.push(((w[0] + w[1] + w[2]).dot(toward), base));
+            let shade = 0.35 + 0.65 * n.normalize_or_zero().dot(light).max(0.0);
+            let tint = |v| (f64::from(v) * shade) as u8;
+            let col = Color32::from_rgb(tint(r), tint(g), tint(b));
+            for p in w {
+                mesh.colored_vertex(project(p), col);
+            }
         }
     }
-    order.sort_by(|x, y| x.0.total_cmp(&y.0));
-    let mut mesh = Mesh::default();
-    mesh.reserve_vertices(order.len() * 3);
+    order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     mesh.reserve_triangles(order.len());
-    for (_, k, w, n) in order {
-        let [r0, g0, b0, _] = parts[k].part.color.to_array();
-        let shade = 0.35 + 0.65 * n.normalize_or_zero().dot(light).max(0.0);
-        let col = Color32::from_rgb(
-            (f64::from(r0) * shade) as u8,
-            (f64::from(g0) * shade) as u8,
-            (f64::from(b0) * shade) as u8,
-        );
-        let base = mesh.vertices.len() as u32;
-        for p in w {
-            mesh.colored_vertex(project(p), col);
-        }
+    for (_, base) in order {
         mesh.add_triangle(base, base + 1, base + 2);
     }
-    painter.add(Shape::Mesh(Arc::new(mesh)));
-    for o in overlays {
-        let pts: Vec<Pos2> = o.points.iter().map(|p| project(*p)).collect();
-        painter.add(Shape::line(pts, Stroke::new(o.width, o.color)));
-    }
+    mesh
 }
 
 /// The surface of a region of the `(z, r)` half-plane turned about the `z` axis in
@@ -718,5 +773,83 @@ mod tests {
             assert!(r.dot(u).abs() < 1e-12 && r.dot(t).abs() < 1e-12 && u.dot(t).abs() < 1e-12);
             assert!((r.cross(u) - t).length() < 1e-12);
         }
+    }
+}
+
+#[cfg(test)]
+mod scene_tests {
+    use super::*;
+
+    #[test]
+    fn depth_order_is_stable_and_back_faces_are_culled() {
+        let tri = |z| {
+            [
+                DVec3::Z * z,
+                DVec3::X + DVec3::Z * z,
+                DVec3::Y + DVec3::Z * z,
+            ]
+        };
+        let mut back = tri(4.);
+        back.swap(0, 1);
+        let part = PartMesh::from_tris(vec![tri(2.), tri(1.), back, tri(1.)], Color32::GRAY);
+        let mut placed = [Placed {
+            part: &part,
+            transform: DMat4::IDENTITY,
+        }];
+        let mesh = scene_mesh(&placed, DVec3::Z, DVec3::Y, DVec3::X, |_| Pos2::ZERO);
+        assert_eq!(mesh.indices, [3, 4, 5, 6, 7, 8, 0, 1, 2]);
+        let camera = (
+            Orbit::MACHINE,
+            Upright::MACHINE,
+            DVec3::ZERO,
+            10.,
+            Rect::ZERO,
+        );
+        let frame = SceneFrame {
+            camera,
+            parts: vec![(part.identity.clone(), DMat4::IDENTITY, part.color)],
+            mesh: Arc::new(mesh),
+        };
+        assert!(frame.matches(camera, &placed));
+        placed[0].transform = DMat4::from_translation(DVec3::X);
+        assert!(!frame.matches(camera, &placed));
+        placed[0].transform = DMat4::IDENTITY;
+        let other = PartMesh::from_tris(vec![tri(2.)], part.color);
+        placed[0].part = &other;
+        assert!(!frame.matches(camera, &placed));
+    }
+
+    #[test]
+    #[ignore = "manual CPU benchmark: cargo test -p intuicam-view --release scene_cost -- --ignored --nocapture"]
+    fn scene_cost() {
+        let part = PartMesh::from_tris(
+            (0..20000)
+                .map(|i| {
+                    let p = DVec3::Z * ((i * 7919 % 20000) as f64);
+                    [p, p + DVec3::X, p + DVec3::Y]
+                })
+                .collect(),
+            Color32::GRAY,
+        );
+        let mut samples = Vec::new();
+        for i in 0..110 {
+            let parts = [Placed {
+                part: &part,
+                transform: DMat4::from_rotation_z(i as f64 * 0.02),
+            }];
+            let start = std::time::Instant::now();
+            let mesh = scene_mesh(&parts, DVec3::Z, DVec3::Y, DVec3::X, |p| {
+                Pos2::new(p.x as f32, p.y as f32)
+            });
+            std::hint::black_box(&mesh);
+            if i >= 10 {
+                samples.push(start.elapsed());
+            }
+        }
+        samples.sort_unstable();
+        eprintln!(
+            "20k visible faces, mesh build only: median {:?}, p95 {:?}",
+            samples[49], samples[94]
+        );
     }
 }
