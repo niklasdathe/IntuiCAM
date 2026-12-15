@@ -15,7 +15,15 @@ the spindle axis, chooses the bar stock, plans every operation (facing, drilling
 roughing, finishing, grooving, threads, parting off), checks every move in a
 simulation and posts G-code, without a single manual step.
 
-Three principles guide it:
+The ambition is process-reliability-aware CAM: predict not only where the tool
+moves but what happens at its edge. IntuiCAM should anticipate chip shape and
+breakability, reduce the risk of long stringy chips and bird's nests, and choose
+cutting conditions that balance chip evacuation, accuracy, stability, tool life
+and cycle time. The digital twin should respond as settings change, without
+perceptible waiting; uncertain or unvalidated predictions must be explicit.
+See the [chip-control vision and research plan](docs/plans/chip-control.md).
+
+Four principles guide it:
 
 - **Correct by reference.** Every result is checked against an outside authority: an
   ISO standard, a closed-form result, a known working implementation such as
@@ -25,6 +33,10 @@ Three principles guide it:
 - **Machine-aware.** The plan models the real machine — travel, chuck, turret, tool
   holders, spindle power — aiming to catch machine-limit issues before a program
   reaches the lathe.
+- **Process-aware and instant.** Use stock-aware cutting physics and actual insert
+  and material data to predict chip formation and optimise reliable machining,
+  with lightweight cached models and interactive visualization. Never mistake
+  a prediction for a safety guarantee.
 - **Closed loop.** In the long run IntuiCAM connects to the machine: it probes, measures,
   compares prediction with reality, and learns from every part, while the controller
   stays in charge of safety.
@@ -168,7 +180,9 @@ Full plan, with the reference each step is verified against: [`docs/roadmap.md`]
 
 **Next**
 - [ ] Phase 3 — process planning: multiple setups, workholding, tubes and hexagon stock
-- [ ] Phase 4 — physics after measurements: cutting forces, deflection, stability, tool life
+- [ ] Phase 4 — cutting physics: cutting forces, deflection, stability, tool life,
+  [chip formation, chip-aware optimisation and evacuation risk](docs/plans/chip-control.md)
+  (predictions before machine calibration; advisory until validated)
 - [ ] Phase 5 — connected manufacturing: LinuxCNC telemetry, inspection reports (QIF)
 - [ ] Phase 6 — advanced machines: C/Y axes, live tooling, sub-spindle
 - [x] Native downloads for Windows, macOS and Linux; CI on every push
