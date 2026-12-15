@@ -5,7 +5,10 @@
 //! web radius is the bar radius minus the blade's catalogue reach, `r_web = R - reach`,
 //! reach 10.8 mm caliper-measured by the owner on the Paulimot QA1212R-03 blade: its
 //! 2.5 mm neck keeps its width to 10.8 mm behind the tip, see
-//! `assets/tools/solidcraft/measurements/qa-1212.json`). The "not cut off" refusal with the option off is a
+//! `assets/tools/solidcraft/measurements/qa-1212.json`). That closed form holds for a
+//! blade whose holder body is unknown: its reach counts from the raw bar. With the
+//! measured body, the reach counts from the bar as turning left it (#394), checked at
+//! the end of this file. The "not cut off" refusal with the option off is a
 //! regression test (no outside reference).
 
 use intuicam_analysis::{StockForm, StockSpec, TurnProfile};
@@ -17,6 +20,17 @@ use intuicam_geom::lathe::Zr;
 use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolKind, ToolLibrary};
 
 const REACH: f64 = 10.8;
+
+/// The built-in Paulimot set with the parting blades' holder bodies removed: a blade
+/// without a known holder counts its reach from the raw bar, `r_web = R - reach`.
+fn bodiless(mut lib: ToolLibrary) -> ToolLibrary {
+    for t in &mut lib.tools {
+        if let ToolKind::Parting { body, .. } = &mut t.kind {
+            *body = None;
+        }
+    }
+    lib
+}
 
 fn profile(r: f64, bore_r: Option<f64>) -> TurnProfile {
     let inner = bore_r.map_or(vec![], |b| vec![Zr::new(-40.0, b), Zr::new(0.0, b)]);
@@ -36,13 +50,23 @@ fn profile(r: f64, bore_r: Option<f64>) -> TurnProfile {
 }
 
 fn plan_for(bar_d: f64, bore_r: Option<f64>, opts: &SetupPlanOptions) -> Plan {
-    let lib = if bore_r.is_some() {
+    let lib = bodiless(if bore_r.is_some() {
         ToolLibrary::paulimot_12mm_with_drills()
     } else {
         ToolLibrary::builtin().remove(0)
-    };
+    });
+    plan_part(10.0, bar_d, bore_r, &lib, opts)
+}
+
+fn plan_part(
+    part_r: f64,
+    bar_d: f64,
+    bore_r: Option<f64>,
+    lib: &ToolLibrary,
+    opts: &SetupPlanOptions,
+) -> Plan {
     let machine = MachineProfile::generic_fanuc();
-    let prof = profile(10.0, bore_r);
+    let prof = profile(part_r, bore_r);
     let stock = StockSpec {
         form: StockForm::RoundBar,
         diameter: bar_d,
@@ -60,7 +84,7 @@ fn plan_for(bar_d: f64, bore_r: Option<f64>, opts: &SetupPlanOptions) -> Plan {
             stock: &stock,
             material: &builtin_material("c45").unwrap(),
             machine: &machine,
-            tools: &lib,
+            tools: lib,
             quality: Quality::default(),
             fits: &[],
             threads: &[],
@@ -183,7 +207,7 @@ fn bore_wall_beyond_reach_leaves_a_ring() {
 
 /// The Paulimot set plus a second, shorter parting blade (reach 6 mm), for overrides.
 fn lib_with_short_blade() -> ToolLibrary {
-    let mut lib = ToolLibrary::builtin().remove(0);
+    let mut lib = bodiless(ToolLibrary::builtin().remove(0));
     let mut short = lib.get("qa-1212").unwrap().clone();
     short.id = "short-blade".into();
     short.number = 10;
@@ -297,7 +321,7 @@ fn short_parting_override_is_refused_when_partial_is_off() {
 #[test]
 fn op1_partial_then_op2_flip() {
     use intuicam_cam::{plan_multi_setup, MultiSetupOptions, SetupStrategy};
-    let lib = ToolLibrary::builtin().remove(0);
+    let lib = bodiless(ToolLibrary::builtin().remove(0));
     let machine = MachineProfile::generic_fanuc();
     let prof = profile(10.0, None);
     let stock = StockSpec {
@@ -357,5 +381,47 @@ fn op1_partial_then_op2_flip() {
     assert!(
         behind.iter().all(|q| q.r <= 4.2 + RC + 1e-6 && q.z < 1.5),
         "{behind:?}"
+    );
+}
+
+// Reference: the owner's caliper values of the Paulimot QA1212R-03
+// (assets/tools/solidcraft/measurements/qa-1212.json): the blade keeps its width for
+// 10.8 mm behind the tip and its head widens towards the part, away from the bar left
+// for the chuck. Turning leaves the bar beside the slot at the part's radius (10 mm), so
+// the head stays clear above it while the tip reaches the axis: a Ø20 part from a Ø30
+// bar is parted off fully, where the raw bar (R 15 > 10.8) would leave a web (#394).
+#[test]
+fn turned_down_bar_is_parted_fully_with_the_measured_holder() {
+    let lib = ToolLibrary::builtin().remove(0);
+    let p = plan_part(10.0, 30.0, None, &lib, &SetupPlanOptions::default());
+    assert!(p.partial_parting.is_none(), "{:?}", p.partial_parting);
+    assert!(!has(&p, Severity::Incomplete, "PARTIAL PARTING"));
+    assert!(lowest_r(&p) <= 0.0 + 1e-9, "{}", lowest_r(&p));
+    assert!(!p.warnings.iter().any(|f| f.severity == Severity::Critical));
+    assert!(
+        p.verification.gouge_area < 1e-3 && p.verification.holder_collision_area < 1e-6,
+        "{:?}",
+        p.verification
+    );
+}
+
+// Reference: the same caliper values. A Ø28 part from a Ø30 bar is wider than the reach
+// (14 > 10.8): the cut stays partial, at least as deep as the raw-bar closed form
+// R - reach = 4.2 mm allows (the head is only checked against the material really
+// there), with the holder clear of the part. The exact depth follows the measured
+// head's outline (regression, no closed form).
+#[test]
+fn wide_part_is_parted_partway_no_shallower_than_from_the_raw_bar() {
+    let lib = ToolLibrary::builtin().remove(0);
+    let p = plan_part(14.0, 30.0, None, &lib, &SetupPlanOptions::default());
+    let pp = p.partial_parting.as_ref().expect("partial");
+    assert!(pp.web_diameter / 2.0 <= 15.0 - REACH + 1e-6, "{pp:?}");
+    assert!(pp.web_diameter > 0.0, "{pp:?}");
+    assert!((lowest_r(&p) - pp.web_diameter / 2.0).abs() < 1e-6);
+    assert!(!p.warnings.iter().any(|f| f.severity == Severity::Critical));
+    assert!(
+        p.verification.gouge_area < 1e-3 && p.verification.holder_collision_area < 1e-6,
+        "{:?}",
+        p.verification
     );
 }
