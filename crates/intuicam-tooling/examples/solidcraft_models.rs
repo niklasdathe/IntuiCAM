@@ -5,7 +5,7 @@
 //! `solidcraft-cli run --params-file`). Existing measurement files are read, not
 //! overwritten.
 
-use intuicam_tooling::solidcraft::{parse_measurements, tool_model_measured};
+use intuicam_tooling::solidcraft::{owner_model, parse_measurements, tool_model_measured};
 use intuicam_tooling::ToolLibrary;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -18,6 +18,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     std::fs::create_dir_all(dir.join("measurements"))?;
     for tool in ToolLibrary::paulimot_12mm().tools {
+        if let Some(rel) = owner_model(&tool.id) {
+            eprintln!("skipping {} (owner model: {rel})", tool.id);
+            continue;
+        }
         let sheet = dir.join("measurements").join(format!("{}.json", tool.id));
         let measured = match std::fs::read_to_string(&sheet) {
             Ok(t) => parse_measurements(&t).map_err(|e| format!("{}: {e}", sheet.display()))?,

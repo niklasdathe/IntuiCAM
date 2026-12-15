@@ -15,7 +15,8 @@
 
 use intuicam_tooling::iso::{InsertShape, InsertSpec};
 use intuicam_tooling::solidcraft::{
-    library_models, parse_measurements, tool_model_measured, ToolModel, SOLIDCRAFT_VERSION,
+    library_models, parse_measurements, tool_model_measured, ToolModel, OWNER_MODELS,
+    SOLIDCRAFT_VERSION,
 };
 use intuicam_tooling::{Tool, ToolKind, ToolLibrary};
 use serde_json::Value;
@@ -126,10 +127,12 @@ fn every_model_builds_inserts_match_iso_and_the_frame_holds() {
         eprintln!("SOLIDCRAFT_CLI not set: skipped");
         return;
     };
-    let mut models = library_models(&ToolLibrary::paulimot_12mm());
-    assert_eq!(models.len(), 9);
+    let lib = ToolLibrary::paulimot_12mm();
+    let generated = lib.tools.len() - OWNER_MODELS.len();
+    let mut models = library_models(&lib);
+    assert_eq!(models.len(), generated);
     models.extend(measured_models());
-    assert_eq!(models.len(), 18);
+    assert_eq!(models.len(), 2 * generated);
     for m in &models {
         let v = eval(&cli, m, &[]);
         let (imin, imax) = bbox(body(&v, "Insert"));
@@ -270,12 +273,31 @@ fn a_measured_length_moves_only_the_shank_end() {
 }
 
 // The committed scripts are the generator's output (regression: rerun
-// `cargo run -p intuicam-tooling --example solidcraft_models` after a change), and each
-// measurement file names exactly its script's parameters, whatever values it holds.
+// `cargo run -p intuicam-tooling --example solidcraft_models` after a change), each
+// measurement file names exactly its script's parameters, and owner-modelled tools
+// (`OWNER_MODELS`, e.g. `owner/ln12r-04.sc` for `ln-12`, #373) carry their `.sc` model
+// with no stale generated script or measurement sheet.
 #[test]
 fn committed_scripts_and_measurement_files_are_current() {
     let models = measured_models();
-    assert_eq!(models.len(), 9);
+    assert_eq!(
+        models.len() + OWNER_MODELS.len(),
+        ToolLibrary::paulimot_12mm().tools.len()
+    );
+    for &(id, rel) in OWNER_MODELS {
+        assert!(assets().join(rel).is_file(), "missing owner model {rel}");
+        assert!(
+            !assets().join(format!("{id}.json")).exists(),
+            "stale generated script {id}.json superseded by {rel}"
+        );
+        assert!(
+            !assets()
+                .join("measurements")
+                .join(format!("{id}.json"))
+                .exists(),
+            "stale measurement file measurements/{id}.json superseded by {rel}"
+        );
+    }
     for m in models {
         let script = std::fs::read_to_string(assets().join(format!("{}.json", m.id))).unwrap();
         assert_eq!(script, m.script(), "{}.json is stale", m.id);
@@ -292,7 +314,9 @@ fn committed_scripts_and_measurement_files_are_current() {
     }
 }
 
-/// The measurement files build too (with the owner's values once filled in).
+/// The measurement files and owner `.sc` assemblies build too (with the owner's values).
+/// Reference: owner's caliper-measured SolidCraft assemblies (`OWNER_MODELS`, #373) and
+/// the tool corner frame (`y_tip = 0`, `z_top = 0`, holder body matching `library.rs`).
 #[test]
 fn measurement_files_build() {
     let Some(cli) = cli() else {
@@ -313,6 +337,39 @@ fn measurement_files_build() {
             "{}: {}",
             m.id,
             String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    for &(id, rel) in OWNER_MODELS {
+        let out = Command::new(&cli)
+            .arg("eval")
+            .arg("--in")
+            .arg(assets().join(rel))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{id} ({rel}): {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let (imin, imax) = bbox(body(&v, "Insert"));
+        let (hmin, hmax) = bbox(body(&v, "Holder"));
+        assert!(imax[1].abs() < 0.05, "{id}: insert tip y {}", imax[1]);
+        assert!(imax[2].abs() < 0.05, "{id}: insert top z {}", imax[2]);
+        assert!(imin[1] < 0.0, "{id}: insert length {}", imin[1]);
+        let owner_tool = tool(id);
+        let want = owner_tool.body().expect("library body");
+        assert!(
+            (hmax[2] - hmin[2] - want.h).abs() < 0.1,
+            "{id}: holder height {} vs {}",
+            hmax[2] - hmin[2],
+            want.h
+        );
+        assert!(
+            hmax[1] - hmin[1] >= want.l1 - 0.5,
+            "{id}: holder length {} vs l1 {}",
+            hmax[1] - hmin[1],
+            want.l1
         );
     }
 }
