@@ -1,6 +1,6 @@
 # Plan: cutting physics that keeps up with the slider
 
-Status: plan, 2026-12-14. Nothing here is implemented yet beyond what already exists
+Status: plan, 2026-12-14; chip-control extension 2026-12-15. Nothing here is implemented yet beyond what already exists
 (Kienzle `kc1.1`/`mc` per material, the peak force used by the workholding, wall and
 slenderness guards, the spindle torque–speed envelope). Tracks Niklas's ask: predict
 what happens at the tool tip, not only where the tool goes, find out what other programs
@@ -30,12 +30,13 @@ user drags a slider:
 | Will the part come out to size? | Diameter error along the part from deflection, against the ISO 286 zone the dimension check already uses; "add the tailstock" or "lighter last pass" | Beam on the in-process stock + holder + chuck compliance |
 | Will it chatter? | Chatter map (depth against speed) with the cut as a dot; a stable speed suggested | Regenerative stability lobes |
 | What finish will I get? | The surface profile the nose leaves, Ra/Rz, with deflection and minimum chip | Kinematic profile + corrections |
-| How long does the insert last, does the chip break? | Edge use per insert, chip-breaker window | Taylor tool life, chip-breaker charts |
+| How long does the insert last? | Edge use per insert | Taylor tool life |
+| Will chips break and evacuate, or wrap around the part? | Per-move chip-control map, predicted chip form/length range, evacuation-risk findings, suggested alternatives and a live digital-twin preview | Insert-specific maps, calibrated curl/fracture models and optional motion modulation; [chip-control plan](chip-control.md) |
 
 It also lets the planner choose better values itself: `cutting::recommend` picks depth
 and feed inside the power, deflection and stability limits of the user's machine instead
 of a generic table, and the posted feed can be scheduled so the load stays even where the
-depth of cut changes.
+depth of cut changes. Chip control is an additional constrained planning objective, not simply a warning after planning; see the [chip-control plan](chip-control.md).
 
 ## What other programs do, and how
 
@@ -75,11 +76,11 @@ What this tells us:
 | M5 | **Surface finish**: kinematic profile from the real insert outline (nose, wiper flats), minimum chip thickness (Brammertz), deflection and forced vibration amplitude added; Ra/Rz evaluated per ISO 21920-2 with the ISO 16610-21 Gaussian filter | `Ra = f²/(32·rε)`, `Rt = f²/(8·rε)` closed forms; Brammertz (1961) correction; published measured Ra for given f/rε (handbooks, papers) | ~10 µs per finishing pass |
 | M6 | **Chatter**: regenerative model with the oriented frequency response of three modal sources (workpiece from its current section, holder from its overhang, machine/toolpost from parameters or a tap test); Tier 0 answers "is this cut stable" at its speed, Tier 1 draws the full lobes | Tlusty / Altintas closed form `a_lim = −1/(2·Ks·Re G)` with lobe phase; Özlü & Budak's turning/boring stability model and experiments; an independent semi-discretisation (Insperger & Stépán) implementation as oracle in tests | Tier 0 ~µs per op (bisection per lobe); Tier 1 ~1 ms per op for 1000 speeds |
 | M7 | **Tool life**: extended Taylor `T = C/(vc^p·f^q·ap^r)`, edge use summed per insert along the program | ISO 3685 (test method); published Taylor constants with source and page | trivial |
-| M8 | **Chip control**: the cut's (f, ap) against the insert's chip-breaker window; long-chip warning (safety on a hobby lathe without a guard) | Manufacturer chip-breaker charts (cited per insert); ISO 3685 Annex G chip forms | trivial |
+| M8 | **Chip control**: actual engagement against insert-specific chip-breaker maps; calibrated curl/fracture and length ranges, entanglement/evacuation risk, constrained cutting-parameter optimisation and optional controlled interruption. See [chip-control plan](chip-control.md). | Manufacturer charts, ISO 3685 chip-form classification (edition/clause to verify), Nakayama, Jawahir, modulated-turning experiments and machine-specific tests | map lookup in Tier 0; calibrated morphology in Tier 0 within budget, optimisation in Tier 1, detailed research offline |
 | M9 | **Time-domain regeneration**: the cut integrated revolution by revolution with the modal structure, giving the real vibration marks and finish | Oracle: M6 at the stability boundary; published time-domain results | 0.1–10 s, background only |
 
 Left out on purpose: **FEM chip formation** (hours per cut; at most an offline reference,
-never shipped), **thermal distortion of the part** (small parts, short cuts; revisit after
+never shipped; offline particle/FEM studies may inform reduced models without runtime or incompatible-licence dependencies), **thermal distortion of the part** (small parts, short cuts; revisit after
 measurements), **built-up edge and wear progression physics** (no model good enough to be
 worth the cost).
 
@@ -95,7 +96,7 @@ ch. 5). Physics gets a slice of what is left and never delays the toolpath:
   stability verdict of M6. Findings and the coloured path appear in the same frame as the
   new toolpath.
 - **Tier 1, right after the frame (target ≤ 300 ms):** full lobe charts for the visible
-  operation, the feed schedule proposal. Shown when ready; the previous chart stays until
+  operation, the feed schedule proposal and bounded chip-control optimisation. Shown when ready; the previous chart stays until
   then.
 - **Tier 2, on demand (seconds):** time-domain simulation of one finishing pass, fitting
   model parameters to measurements. Started by the user, cancellable, never automatic.
@@ -153,11 +154,15 @@ cuts measured with a micrometer for the taper.
 | **P3** Surface finish | M5; finish view per finishing pass; the existing Ra tip uses it | Closed forms; Brammertz; published measured Ra |
 | **P4** Chatter | M6; stability verdict per operation (Tier 0), lobe chart with the cut as a dot and a suggested speed (Tier 1); machine modal parameters in the machine profile | Tlusty/Altintas closed form; semi-discretisation oracle; Özlü & Budak experiments |
 | **P5** Feed scheduling | Constant chip thickness / load per move (Vericut-style) as an option; the scheduled program still goes through readback and the LinuxCNC check | Readback of the scheduled feeds; Kienzle load constant within tolerance; recorded LinuxCNC runs |
-| **P6** Tool life and chips | M7, M8; insert edge use, chip-breaker window per insert in the tool library | ISO 3685; cited Taylor constants and chip-breaker charts |
+| **P6** Tool life and advanced chip prediction | M7; advanced M8 curl/fracture, digital-twin visualization and controlled chip interruption, staged as C3–C5 in [chip-control plan](chip-control.md) | ISO 3685, cited Taylor constants, analytical/experimental chip data, controller and machine validation |
 | **P7** Time domain and calibration | M9 in the background; parameter fitting from IntuiGUI spindle load, tap tests and measured test cuts | M6 at the boundary; the owner's measurements |
 
 P0–P2 come first: they answer the questions a beginner hits first (stall, taper) and
-everything after builds on their chip sections.
+everything after builds on their chip sections. Start chip-control C0–C1 after P0/P1 (in parallel with P2), and C2 as soon as the relevant power, finish, deflection and stability constraints are available; do not wait until P6 to add the chip-breaker maps and risk overlay. C6 calibration begins with first cutting trials and continues through P7 and connected manufacturing.
+
+## Chip control: implementation detail
+
+The [chip-control roadmap](chip-control.md) defines data provenance, models, candidate search, digital-twin presentation, real-time budgets, controller compatibility and empirical acceptance tests. It includes a concept mockup, not an implemented screenshot.
 
 ## Sources
 
