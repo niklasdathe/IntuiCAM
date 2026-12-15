@@ -1068,6 +1068,9 @@ fn plan_setup_with_relief(
             roughing: None,
         })
     };
+    // what each operation cuts so far (blade or insert outline and path), for a later
+    // operation to plan against the material actually left (parting, #394)
+    let cut_log: std::cell::RefCell<Vec<(Vec<Zr>, Toolpath)>> = std::cell::RefCell::new(Vec::new());
     let mut push = |kind: OperationKind,
                     tool: &Tool,
                     internal: bool,
@@ -1088,6 +1091,9 @@ fn plan_setup_with_relief(
             nose_radius,
             reason,
         ) {
+            cut_log
+                .borrow_mut()
+                .push((op.outline.clone(), op.path.clone()));
             operations.push(op);
         }
     };
@@ -2603,15 +2609,63 @@ fn plan_setup_with_relief(
             // holder widens beyond the slot (the Paulimot QA1212 head from 9.5 mm) and
             // would run into the bar beside the cut. The path is the centre of the blade's
             // corner, so the tip (the corner's lowest point) is `RC` below it.
-            let r_end = r_end.max(wp.stock_radius - depth + RC);
+            //
+            // With the holder's body known, the reach counts from the bar as the earlier
+            // operations left it, not from the raw bar (#394): the bar beside the slot is
+            // turned down to the part's back radius, so a head that widens over the part
+            // can go deeper. The blade and holder are checked, at the cut's z, against
+            // that material without the slot itself (what the blade removes).
+            let parts = tool.holder_parts();
+            let z_cut = wp.parting_cut_z() - w + RC - ops::CONTACT_CLEARANCE;
+            let r_top = wp.stock_radius + RC + CLEARANCE;
+            let left = if parts.is_empty() {
+                None
+            } else {
+                let after = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
+                let slot = MultiPolygon(vec![crate::config::rect(
+                    z_cut - RC - 0.01,
+                    wp.parting_cut_z() - 1e-6,
+                    -1.0,
+                    r_top + 1.0,
+                )]);
+                let mut material = after.difference(&slot).0;
+                material.extend(wp.fixture().0);
+                let material = crate::config::union_all(material);
+                let k = blade_outline(w, RC, wp.stock_radius + 5.0);
+                let cs = ConfigSpace::with_axial_holder(&material, &k, &parts);
+                // the bar's surface in the slot, as turning left it: the reach counts
+                // from there
+                let surface = after
+                    .intersection(&MultiPolygon(vec![crate::config::rect(
+                        z_cut - RC + 0.05,
+                        wp.parting_cut_z() - 0.05,
+                        -1.0,
+                        r_top + 1.0,
+                    )]))
+                    .0
+                    .iter()
+                    .flat_map(|p| p.exterior().coords())
+                    .map(|c| c.y)
+                    .fold(0.0, f64::max);
+                cs.free_intervals_at_z(z_cut, r_end, r_top)
+                    .first()
+                    .filter(|&&(_, hi)| hi >= r_top - 1e-9)
+                    .map(|&(lo, _)| (lo, surface))
+            };
+            let (r_end, surface) = match left {
+                Some((lo, surface)) => (r_end.max(lo), surface),
+                None => (r_end.max(wp.stock_radius - depth + RC), wp.stock_radius),
+            };
             // what the bar needs: down to the bore wall (through bore) or the inner radius
             let inner_edge =
                 through_open_r.map_or(effective_inner_r, |r| (r - 0.5).max(effective_inner_r));
-            let needed = (wp.stock_radius - inner_edge).max(0.0);
-            let is_partial = depth + 1e-9 < needed;
+            let needed = (surface - inner_edge).max(0.0);
+            let is_partial = r_end - RC > inner_edge + 1e-6;
             if is_partial {
-                // the web ends where the tip stops
+                // the web ends where the tip stops; the reach, as the holder allows it,
+                // counts from the bar's surface beside the slot
                 let r_web = r_end - RC;
+                let depth = surface - r_web;
                 let cut_z = wp.parting_cut_z();
                 let web_d = 2.0 * r_web;
                 let z_txt = format!("{cut_z:.2}").replace('-', "\u{2212}");
