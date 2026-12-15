@@ -67,5 +67,10 @@ fn committed_tool_models_are_solidcrafts_output() {
         }
         checked += 1;
     }
-    assert!(checked >= 9, "{checked} models");
+    let expected = intuicam_tooling::ToolLibrary::paulimot_12mm().tools.len()
+        - intuicam_tooling::solidcraft::OWNER_MODELS.len();
+    assert!(
+        checked >= expected,
+        "{checked} models (expected {expected})"
+    );
 }
