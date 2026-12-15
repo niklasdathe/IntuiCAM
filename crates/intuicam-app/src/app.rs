@@ -1709,7 +1709,7 @@ impl IntuiCamApp {
                 }) {
                     self.view_3d = !self.view_3d;
                 }
-                let frame = pb.frame();
+                let frame = pb.frame(ui.ctx(), self.view_3d.then(|| th(ui).view.stock.c()));
                 self.selected = frame.operation;
                 Some(frame)
             }
@@ -1813,17 +1813,8 @@ impl IntuiCamApp {
         ui.label(RichText::new(caption).strong());
         ui.label(RichText::new(frame.readout.join("   ")).monospace());
         let (tool, revs) = pb.tool_and_revs();
-        let region = pb.drawn_region();
-        let stock_colour = th(ui).view.stock.c();
         let (centre, radius) = (m.centre, m.radius);
-        let parts = m.placed(
-            tool,
-            frame.tool_at,
-            revs,
-            region.map_or(-1.0, |r| r.0),
-            region.map(|r| r.1),
-            stock_colour,
-        );
+        let parts = m.placed(tool, frame.tool_at, revs, pb.solid());
         view3d::show_scene(
             ui,
             &mut self.machine_orbit,
@@ -1909,16 +1900,23 @@ impl IntuiCamApp {
 
     /// Makes the playback of the shown program anew when the program changed.
     fn refresh_playback(&mut self, plan: &intuicam_cam::Plan, theme: &intuicam_theme::Theme) {
+        // A running frame needs neither an owned program nor a copy of every finding.
+        if let Some(pb) = &self.playback {
+            let current = if self.job.has_second_setup() {
+                self.job.setup_program(if self.setup2 { 2 } else { 1 })
+            } else {
+                self.job.program()
+            };
+            if pb.key.0 == self.setup2
+                && pb.key.2.as_deref() == self.recorded.as_ref().map(|r| r.name.as_str())
+                && current.is_ok_and(|p| p.text == pb.key.1)
+            {
+                return;
+            }
+        }
         let (program, readback) = self.shown_program();
         match program {
             Ok(p) => {
-                if self.playback.as_ref().is_some_and(|pb| {
-                    pb.key.0 == self.setup2
-                        && pb.key.1 == p.text
-                        && pb.key.2 == self.recorded.as_ref().map(|r| r.name.clone())
-                }) {
-                    return;
-                }
                 let machine = self.job.settings.machine.clone();
                 let findings = readback.map(|r| r.findings).unwrap_or_default();
                 match crate::playback::Playback::new(
@@ -1931,6 +1929,7 @@ impl IntuiCamApp {
                     self.recorded.as_ref(),
                 ) {
                     Ok(pb) => {
+                        self.machine3d = None;
                         self.playback = Some(pb);
                         self.playback_error = None;
                     }
