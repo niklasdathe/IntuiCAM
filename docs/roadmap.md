@@ -108,7 +108,9 @@ Local engagement and three-component forces (Kienzle `kc1.1`/`mc`, published tab
 with edition and page), spindle and feed-axis load, workpiece and boring-bar
 deflection (Euler–Bernoulli closed forms: `δ = F·L³/(3·E·I)` cantilever,
 `F·L³/(48·E·I)` simply supported), single-degree-of-freedom stability lobes (Tlusty,
-Altintas closed form), tool life (Taylor, published constants). Each model is
+Altintas closed form), tool life (Taylor, published constants), and chip morphology,
+chip-breaking and evacuation risk with automatic chip-aware planning (see
+[chip control](plans/chip-control.md)). Each model is
 accepted only once it is compared with a measured value on the user's machine.
 
 ### Phase 5: connected manufacturing
@@ -299,11 +301,19 @@ In order; each item names its reference, as in the phase tables above.
    Kienzle forces on the nose and edge, spindle power and axis thrust against the
    machine, workpiece and holder deflection as a diameter error against the ISO 286
    zone, surface finish, chatter (stability lobes with the cut as a dot), tool life and
-   chip control. Survey of VERICUT Force, Third Wave, CutPro, MetalMax and the
+   chip control (insert-specific operating maps, calibrated chip form and length,
+   bird's-nest/evacuation risk, automated constrained optimisation, digital-twin
+   chip visualization and optional spindle-synchronised chip interruption).
+   The [chip-control plan](plans/chip-control.md) records the owner's requirements,
+   commercial/academic survey, published experiments, feasibility boundaries and
+   milestones C0–C6. Start C0–C1 after P0/P1 rather than waiting until P6; C2 follows
+   relevant constraints, C3–C5 extend P6, C6 starts with first cuts and continues
+   into P7/Phase 5. Survey of VERICUT Force, Third Wave, CutPro, MetalMax and the
    calculators, the models, the latency tiers (Tier 0 ≤ 5 ms inside the edit, physics-only
    sliders at 60 fps) and phases P0–P7 in
    [`docs/plans/cutting-physics.md`](plans/cutting-physics.md). New host-independent crate
-   `intuicam-physics`; FEM chip formation stays out. Predictions are labelled as such and
+   `intuicam-physics`; detailed FEM/meshfree chip formation stays out of the shipped
+   interactive path, but may be used offline as an independent calibration reference. Predictions are labelled as such and
    physics findings stay `quality` until calibrated on the owner's lathe.
 
 ### Backlog 3a — Stepped bores and internal rest machining
