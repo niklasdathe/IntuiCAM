@@ -171,6 +171,7 @@ mod planned {
     use intuicam_analysis::{analyze, AnalysisOptions};
     use intuicam_cam::samples::collar_shaft_mesh;
     use intuicam_cam::{plan, MoveKind, OperationKind, Plan, PlanRequest, ThreadRequest};
+    use intuicam_geom::lathe::Zr;
     use intuicam_tooling::{builtin_material, MachineProfile, MetricThread, Quality, ToolLibrary};
 
     fn planned(threads: &[ThreadRequest]) -> Plan {
@@ -441,5 +442,262 @@ mod planned {
                 .expect("a threading cycle")
         };
         assert!(((c(&g6).root_r() - c(&h6).root_r()) - 0.016).abs() < 1e-9);
+    }
+
+    // Reference: ISO 68-1 / ISO 965-1 (M24x1.5-6H minor diameter D1 = D - (5/4)H = 22.376 mm).
+    // When no drill opens the bore (either no suitable drill exists in the crib, drilling is
+    // disabled, or a short drill stops before the thread's full depth), internal threading must
+    // be skipped cleanly with Finding::incomplete("...not cut: its bore is not machined") and
+    // zero rapid-into-material collisions (#388). On pre-bored EN 10305 tube stock matching the
+    // Ø16 through bore, the boring bar and threading tool enter without drills and thread cleanly.
+    #[test]
+    fn internal_thread_in_unmachined_bore_is_skipped_without_rapid_collision() {
+        let d1 = 24.0 - 1.25 * 3f64.sqrt() / 2.0 * 1.5;
+        let bore_r = d1 / 2.0;
+        let plain_sleeve_pts = [
+            (0.0, bore_r),
+            (0.0, 20.0),
+            (-30.0, 20.0),
+            (-30.0, 0.0),
+            (-20.0, 0.0),
+            (-20.0, bore_r),
+        ];
+        let mut s: Vec<Zr> = plain_sleeve_pts
+            .iter()
+            .map(|&(z, r)| Zr::new(z, r))
+            .collect();
+        let area: f64 = s
+            .iter()
+            .zip(s.iter().cycle().skip(1))
+            .map(|(a, b)| a.z * b.r - b.z * a.r)
+            .sum();
+        if area < 0.0 {
+            s.reverse();
+        }
+        let plain_mesh = intuicam_geom::mesh::revolve(
+            &s,
+            128,
+            &intuicam_geom::Frame::from_z(
+                intuicam_geom::DVec3::ZERO,
+                intuicam_geom::DVec3::Z,
+                intuicam_geom::DVec3::X,
+            ),
+        );
+        let reqs = [ThreadRequest {
+            thread: MetricThread::parse("M24x1.5-6H", true).unwrap(),
+            length: None,
+        }];
+        let machine = MachineProfile::generic_fanuc();
+        let a = intuicam_analysis::analyze(
+            &plain_mesh,
+            &machine.chuck,
+            &intuicam_analysis::AnalysisOptions::default(),
+        )
+        .unwrap();
+        let mat = builtin_material("c45").unwrap();
+
+        // 1. No drills in the crib -> bore_unmade = true -> skip internal threading.
+        let mut no_drills = ToolLibrary::default_lathe();
+        no_drills
+            .tools
+            .retain(|t| !matches!(t.kind, intuicam_tooling::ToolKind::Drill { .. }));
+        let p_no_drill = plan(&PlanRequest {
+            profile: &a.profile,
+            features: &a.features,
+            stock: &a.stock,
+            material: &mat,
+            machine: &machine,
+            tools: &no_drills,
+            quality: Quality::default(),
+            threads: &reqs,
+            fits: &[],
+        })
+        .unwrap();
+        assert!(
+            p_no_drill
+                .operations
+                .iter()
+                .all(|o| o.kind != OperationKind::Threading),
+            "unexpected threading op when bore unmade: {:?}",
+            p_no_drill
+                .operations
+                .iter()
+                .map(|o| o.kind)
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            p_no_drill.warnings.iter().any(|f| {
+                f.severity == intuicam_cam::Severity::Incomplete
+                    && f.message.contains("not cut: its bore is not machined")
+            }),
+            "{:?}",
+            p_no_drill.warnings
+        );
+        assert!(
+            p_no_drill.warnings.iter().all(|f| !f.is_critical()),
+            "{:?}",
+            p_no_drill.warnings
+        );
+        assert!(
+            p_no_drill.verification.rapid_collision_area < 1e-6,
+            "{:?}",
+            p_no_drill.verification
+        );
+
+        // 2. Drilling disabled via override -> remaining stock blocks internal thread corridor.
+        let mut overrides = intuicam_cam::PlanOverrides::default();
+        overrides.operations.push(intuicam_cam::OperationOverride {
+            kind: OperationKind::Drilling,
+            enabled: false,
+            ..intuicam_cam::OperationOverride::default()
+        });
+        let p_disabled = intuicam_cam::plan_setup(
+            &PlanRequest {
+                profile: &a.profile,
+                features: &a.features,
+                stock: &a.stock,
+                material: &mat,
+                machine: &machine,
+                tools: &ToolLibrary::default_lathe(),
+                quality: Quality::default(),
+                threads: &reqs,
+                fits: &[],
+            },
+            &intuicam_cam::SetupPlanOptions {
+                overrides,
+                ..intuicam_cam::SetupPlanOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            p_disabled
+                .operations
+                .iter()
+                .all(|o| o.kind != OperationKind::Threading),
+            "{:?}",
+            p_disabled
+                .operations
+                .iter()
+                .map(|o| o.kind)
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            p_disabled.warnings.iter().any(|f| {
+                f.severity == intuicam_cam::Severity::Incomplete
+                    && f.message.contains("not cut: its bore is not machined")
+            }),
+            "{:?}",
+            p_disabled.warnings
+        );
+        assert!(
+            p_disabled.warnings.iter().all(|f| !f.is_critical()),
+            "{:?}",
+            p_disabled.warnings
+        );
+        assert!(
+            p_disabled.verification.rapid_collision_area < 1e-6,
+            "{:?}",
+            p_disabled.verification
+        );
+
+        // 3. Only a short Ø18 drill in an ER20 collet holder that stops short -> bore_unmade
+        //    is false, but remaining stock behind the drill limit blocks the thread corridor
+        //    -> skipped safely by the geometric material check.
+        let mut short_drill = no_drills.clone();
+        short_drill.tools.push(intuicam_tooling::Tool {
+            id: "stub-short-18".into(),
+            name: "Short Ø18 stub drill (ER20)".into(),
+            number: 9,
+            kind: intuicam_tooling::ToolKind::Drill {
+                material: intuicam_tooling::DrillMaterial::Hss,
+                diameter: 18.0,
+                point_angle_deg: 118.0,
+                flute_length: 8.0,
+                holder: Some(intuicam_tooling::DrillHolder::er_collet_turret(
+                    intuicam_tooling::ErColletSize::Er20,
+                )),
+            },
+        });
+        let p_short = plan(&PlanRequest {
+            profile: &a.profile,
+            features: &a.features,
+            stock: &a.stock,
+            material: &mat,
+            machine: &machine,
+            tools: &short_drill,
+            quality: Quality::default(),
+            threads: &reqs,
+            fits: &[],
+        })
+        .unwrap();
+        assert!(
+            p_short
+                .operations
+                .iter()
+                .all(|o| o.kind != OperationKind::Threading),
+            "{:?}",
+            p_short
+                .operations
+                .iter()
+                .map(|o| o.kind)
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            p_short.warnings.iter().any(|f| {
+                f.severity == intuicam_cam::Severity::Incomplete
+                    && f.message.contains("not cut: its bore is not machined")
+            }),
+            "{:?}",
+            p_short.warnings
+        );
+        assert!(
+            p_short.verification.rapid_collision_area < 1e-6,
+            "{:?}",
+            p_short.verification
+        );
+
+        // 4. Tube stock already opened to Ø16 (no drills needed) -> still threads cleanly.
+        let sleeve_mesh = intuicam_cam::samples::threaded_sleeve_mesh();
+        let a_sleeve = intuicam_analysis::analyze(
+            &sleeve_mesh,
+            &machine.chuck,
+            &intuicam_analysis::AnalysisOptions::default(),
+        )
+        .unwrap();
+        let mut tube_stock = a_sleeve.stock.clone();
+        tube_stock.form = intuicam_tooling::workholding::StockForm::Tube {
+            inner_diameter: 16.0,
+        };
+        let p_tube = intuicam_cam::plan_setup(
+            &PlanRequest {
+                profile: &a_sleeve.profile,
+                features: &a_sleeve.features,
+                stock: &tube_stock,
+                material: &mat,
+                machine: &machine,
+                tools: &no_drills,
+                quality: Quality::default(),
+                threads: &reqs,
+                fits: &[],
+            },
+            &intuicam_cam::SetupPlanOptions {
+                stock_form: tube_stock.form,
+                ..intuicam_cam::SetupPlanOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            p_tube
+                .operations
+                .iter()
+                .any(|o| o.kind == OperationKind::Threading),
+            "expected threading on pre-bored tube stock; warnings: {:?}",
+            p_tube.warnings
+        );
+        assert!(
+            p_tube.verification.rapid_collision_area < 1e-6,
+            "{:?}",
+            p_tube.verification
+        );
     }
 }
