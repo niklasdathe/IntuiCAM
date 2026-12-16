@@ -13,7 +13,7 @@ use intuicam_cam::{FitRequest, OperationKind, OperationOverride, RoughingStrateg
 use intuicam_geom::lathe::Zr;
 use intuicam_post::{Dialect, PostOptions, Program};
 use intuicam_project::{ChamferRequest, RoundRequest};
-use intuicam_project::{Job, Project, Settings};
+use intuicam_project::{Job, Project, Settings, SetupStrategy};
 use intuicam_tips::TipId;
 use intuicam_tooling::fits::{
     ToleranceClass, FIRST_CHOICE_HOLES, FIRST_CHOICE_SHAFTS, GENERAL_HOLES, GENERAL_SHAFTS,
@@ -361,6 +361,32 @@ impl IntuiCamApp {
             });
         ui.separator();
         ui.label("Setup");
+        let strategy_label = |st: SetupStrategy| match st {
+            SetupStrategy::Auto => "Auto (two setups if needed)",
+            SetupStrategy::SingleSetup => "One setup (back turning)",
+            SetupStrategy::TwoSetup => "Two setups (G54 + G55)",
+        };
+        let prev_strategy = s.setup_strategy;
+        ui.label("Setup strategy");
+        egui::ComboBox::from_id_salt("setup_strategy")
+            .selected_text(strategy_label(s.setup_strategy))
+            .width(220.0)
+            .show_ui(ui, |ui| {
+                for st in [
+                    SetupStrategy::Auto,
+                    SetupStrategy::SingleSetup,
+                    SetupStrategy::TwoSetup,
+                ] {
+                    ui.selectable_value(&mut s.setup_strategy, st, strategy_label(st));
+                }
+            })
+            .response
+            .on_hover_text(
+                "Auto: two setups when a rear shoulder blocks right-hand turning. \
+                 One setup: keeps one setup and uses a left-hand tool (back turning). \
+                 Two setups: always plans G54 + flipped G55.",
+            );
+        let strategy_changed = s.setup_strategy != prev_strategy;
         if ui
             .checkbox(&mut s.analysis.flip, "Turn the part end for end")
             .changed()
@@ -389,6 +415,14 @@ impl IntuiCamApp {
                 ui.label("next EN 10060 size");
             }
         });
+        if strategy_changed {
+            self.selected = None;
+            self.view2.fitted = false;
+            self.machine3d = None;
+            if !self.job.has_second_setup() {
+                self.setup2 = false;
+            }
+        }
         ui.separator();
         self.threads_section(ui);
         ui.separator();
@@ -693,24 +727,31 @@ impl IntuiCamApp {
         intuicam_cam::multi_setup::needs_second_setup(&a.profile, &a.features)
     }
 
-    /// Setup 1 / Setup 2 switch, shown when the part needs a second setup.
+    /// Setup 1 / Setup 2 switch, shown when the job has a second setup.
     fn setup_switch(&mut self, ui: &mut Ui) {
-        let Some(reason) = self.second_setup_reason() else {
+        if !self.job.has_second_setup() {
             self.setup2 = false;
             return;
+        }
+        let reason = self.second_setup_reason();
+        let hover_op2 = match reason {
+            Some(reason) => {
+                format!("The parted part turned end for end in bored soft jaws: {reason}")
+            }
+            None => "The parted part turned end for end in bored soft jaws (two setups selected)"
+                .to_string(),
         };
         let before = self.setup2;
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.setup2, false, "Setup 1 (G54)")
                 .on_hover_text("The part as it stands in the bar, parted off at the end");
             ui.selectable_value(&mut self.setup2, true, "Setup 2 (G55, flipped)")
-                .on_hover_text(format!(
-                    "The parted part turned end for end in bored soft jaws: {reason}"
-                ));
+                .on_hover_text(hover_op2);
         });
         if self.setup2 != before {
             self.selected = None;
             self.view2.fitted = false;
+            self.machine3d = None;
         }
         if self.setup2 {
             if let Ok(Some(note)) = self
@@ -914,6 +955,20 @@ impl IntuiCamApp {
                 };
                 let kind = op.kind;
                 ui.label(RichText::new(kind.label()).strong());
+                if kind == OperationKind::BackTurning {
+                    ui.weak(format!(
+                        "T{} {} (left-hand automatic tool · vc {:.0} m/min · fn {:.3} mm/rev)",
+                        op.tool_number,
+                        op.tool_name,
+                        op.cutting.cutting_speed,
+                        op.cutting.feed_per_rev,
+                    ));
+                    ui.weak(
+                        "Back turning is planned automatically; tool and cutting-data overrides \
+                         are not yet supported.",
+                    );
+                    return;
+                }
                 let tools = &self.job.settings.tools;
                 let fits_kind = |t: &intuicam_tooling::Tool| match kind {
                     OperationKind::Facing
