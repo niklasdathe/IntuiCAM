@@ -1,8 +1,8 @@
 # SolidCraft models of the Paulimot tools
 
-Parametric [SolidCraft](https://github.com/tangency-labs/solidcraft) models of the nine
+Parametric [SolidCraft](https://github.com/tangency-labs/solidcraft) models of eight
 tools of the Paulimot 12 mm set (library `paulimot-12mm`): holder, insert pocket and
-insert. Every parameter is a length you can take off the tool's **outside** with a
+insert (the ninth tool, `ln-12`, is maintained directly as an owner model under `owner/`). Every parameter is a length you can take off the tool's **outside** with a
 caliper or its depth rod. What a standard fixes (the insert's shape, size, thickness,
 corner radius and clearance from its ISO 1832 code, its angle in the holder from the
 ISO 5608 style letter, the 60° thread form of ISO 68-1) is written into the model as
@@ -21,6 +21,7 @@ The defaults are today's estimates from the seller's photo (±0.5 mm,
 |---|---|
 | `<tool>.json` | the SolidCraft command script: parameters, then the features that use them. Generated, do not edit. |
 | `measurements/<tool>.json` | your measurements, `{"name": "value mm"}`. Edit these. |
+| `owner/<model>.sc` | owner-built SolidCraft assemblies that replace generated scripts (e.g. `owner/ln12r-04.sc` for `ln-12`). |
 | `step/<tool>.step` | the model as SolidCraft's CLI writes it (exact B-rep, STEP AP242), drawn by the app's 3D playback. Generated: rebuild it with the command below and `--out step/<tool>.step` after changing a measurement; CI checks it is current. |
 
 ## Feeding in measurements
@@ -35,7 +36,7 @@ solidcraft-cli run assets/tools/solidcraft/sclcl-1212.json \
 
 or open a built `.sc` in the SolidCraft app and type the values into the parameter table
 (the measured parameters are listed as favourites, each with a note on how to measure
-it). CI builds all nine from the measurement files and keeps the `.sc`, `.step` and a
+it). CI builds the eight generated scripts from the measurement files and keeps the `.sc`, `.step` and a
 render as the `solidcraft-tool-models` artifact. `solidcraft-cli` 0.62 is the release the
 scripts are checked against.
 
@@ -110,7 +111,7 @@ slope from `left_front` to `left_max`.
 | T6 | `swucr-1012` | SWUCR1012J06 + WCMT06T304 (boring bar) | `h`, `b`, `h1`, `l1`, `l2`, `f`, `head_s`, `left_front`, `left_max`, `left_full_at`, `right_front`, `right_max`, `right_full_at` |
 | T7 | `qa-1212` | QA1212R-03 parting blade | `h`, `b`, `h1`, `l1`, `l2`, `f`, `head_s`, `left_front`, `left_straight_to`, `left_max`, `left_full_at`, `right_front`, `right_straight_to`, `right_max`, `right_full_at`, `w`, `ins_l`, `s` |
 | T8 | `lw-1212` | LW1212R-04 external threading | `h`, `b`, `h1`, `l1`, `l2`, `f`, `head_s`, `left_front`, `left_straight_to`, `left_max`, `left_full_at`, `right_front`, `right_max`, `right_full_at`, `ins_l`, `s` |
-| T9 | `ln-12` | LN12R-04 internal threading | `h`, `b`, `h1`, `l1`, `l2`, `f`, `head_s`, `left_front`, `left_max`, `left_full_at`, `right_front`, `right_max`, `right_full_at`, `ins_l`, `s` |
+| T9 | `ln-12` | LN12R-04 internal threading | Owner model: `owner/ln12r-04.sc` (not generated) |
 
 ## Not yet modelled
 
@@ -124,16 +125,18 @@ slope from `left_front` to `left_max`.
 ## Regenerating
 
 `cargo run -p intuicam-tooling --example solidcraft_models -- assets/tools/solidcraft`
-rewrites the scripts (from `intuicam_tooling::solidcraft`) and keeps measurement files
-that already exist. Tests: `cargo test -p intuicam-tooling --test solidcraft_models`
-(with `SOLIDCRAFT_CLI` set it builds every model and checks the inserts against
+rewrites the generated scripts (from `intuicam_tooling::solidcraft`, skipping tools in
+`OWNER_MODELS`) and keeps measurement files that already exist. Tests:
+`cargo test -p intuicam-tooling --test solidcraft_models`
+(with `SOLIDCRAFT_CLI` set it builds every generated and owner model and checks the inserts against
 ISO 1832 and closed-form volumes).
 
 ## Owner-made models (`owner/`)
 
 `owner/ln12r-04.sc` is the owner's own SolidCraft assembly of the LN12R-04 threading
 bar (holder, JCL15-120E insert, clamp, M4 screw), modelled from caliper measurements
-(2026-12-13). It replaces the generated `ln-12.json` for this tool, which cannot draw
+(2026-12-13). It supersedes the old generated `ln-12.json` and `measurements/ln-12.json`
+(removed; the generator skips tools listed in `OWNER_MODELS`), which could not draw
 the bar's round neck. It was moved into the frame of the generated models (insert
 tip at x 0, insert front at y 0, insert top at z 0, shank towards −y) by translating its
 STEP export, then renamed and coloured like them with `owner/ln12r-04.harmonise.json`
