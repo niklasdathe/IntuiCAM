@@ -34,7 +34,7 @@ use crate::shape::{blade_outline, tool_outline, turning_outline};
 use crate::simulate::{verify_with, Cut, Verification};
 use crate::thread::{self as threading, ThreadCycle, ThreadRequest};
 use crate::workpiece::{mirror_path, Workpiece};
-use geo::{Area, MultiPolygon};
+use geo::{Area, BoundingRect, MultiPolygon};
 
 /// Everything the planner needs.
 #[derive(Debug, Clone, Copy)]
@@ -393,6 +393,230 @@ fn pick_finish<'a, 'b>(c: &'b [Turning<'a>]) -> Option<&'b Turning<'a>> {
 /// Mirrors an outline about the axis, keeping it counter-clockwise.
 fn mirror_outline(k: &[Zr]) -> Vec<Zr> {
     k.iter().rev().map(|q| Zr::new(q.z, -q.r)).collect()
+}
+
+/// Splits a mirrored roughing `Toolpath` into individual cutting passes (each returning to
+/// `z_start`) and keeps only those satisfying `keep`.
+fn filter_rough_passes(
+    path: &Toolpath,
+    z_start: f64,
+    mut keep: impl FnMut(&Toolpath) -> bool,
+) -> Toolpath {
+    let mut out = Toolpath::new(path.start);
+    let mut pass_start = path.start;
+    let mut pass_moves = Vec::new();
+    let mut has_feed = false;
+    let mut cur = path.start;
+    for &m in &path.moves {
+        pass_moves.push(m);
+        if m.kind.cuts() {
+            has_feed = true;
+        } else if has_feed && m.to.z >= z_start - 1e-6 {
+            let pass = Toolpath {
+                start: pass_start,
+                moves: std::mem::take(&mut pass_moves),
+            };
+            if keep(&pass) {
+                if pass
+                    .moves
+                    .first()
+                    .is_none_or(|first| first.kind.cuts() || first.to.z < z_start - 1e-6)
+                {
+                    out.rapid(pass.start);
+                }
+                out.moves.extend(pass.moves);
+            }
+            pass_start = m.to;
+            has_feed = false;
+        }
+        cur = m.to;
+    }
+    if has_feed {
+        let pass = Toolpath {
+            start: pass_start,
+            moves: pass_moves,
+        };
+        if keep(&pass) {
+            if pass
+                .moves
+                .first()
+                .is_none_or(|first| first.kind.cuts() || first.to.z < z_start - 1e-6)
+            {
+                out.rapid(pass.start);
+            }
+            out.moves.extend(pass.moves);
+        }
+    }
+    if !out.moves.is_empty() {
+        out.rapid(cur);
+    }
+    out
+}
+
+/// Trims a mirrored bore contour `chain` to only the contiguous cutting sub-chains whose
+/// swept regions intersect `excess` (each segment checked at `> 1e-4` mm², padded by 1–2
+/// adjacent points for lead-in/lead-out), keeping sub-chains whose total cut overlap
+/// exceeds `min_subchain_area`. Returns `None` if no air-cutting-free moves remain.
+#[allow(clippy::too_many_arguments)]
+fn trim_bore_contour(
+    cs: &ConfigSpace,
+    chain: &[Zr],
+    k_mirrored: &[Zr],
+    part: &MultiPolygon<f64>,
+    feed: f64,
+    home: Zr,
+    excess: &MultiPolygon<f64>,
+    min_subchain_area: f64,
+) -> Option<Toolpath> {
+    if chain.len() < 2 {
+        return None;
+    }
+    // Split long straight contour segments (<= 0.5 mm) so trimming stops right after an
+    // edge break or step instead of running the full length of an already-finished cylinder.
+    let mut dense = Vec::with_capacity(chain.len());
+    for (idx, &q) in chain.iter().enumerate() {
+        if let Some(&prev) = idx.checked_sub(1).and_then(|i| chain.get(i)) {
+            let len = prev.distance(q);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let m = (len / 0.5).ceil().max(1.0) as usize;
+            #[allow(clippy::cast_precision_loss)]
+            dense.extend((1..m).map(|i| prev.lerp(q, i as f64 / m as f64)));
+        }
+        dense.push(q);
+    }
+    let k_real = mirror_outline(k_mirrored);
+    let excess_box = excess.bounding_rect();
+    let seg_cuts: Vec<bool> = dense
+        .windows(2)
+        .map(|w| {
+            let (a, b) = (w[0], w[1]);
+            let s = crate::simulate::sweep(&k_real, Zr::new(a.z, -a.r), Zr::new(b.z, -b.r));
+            if let (Some(sb), Some(eb)) = (s.bounding_rect(), excess_box) {
+                if sb.max().x < eb.min().x
+                    || eb.max().x < sb.min().x
+                    || sb.max().y < eb.min().y
+                    || eb.max().y < sb.min().y
+                {
+                    return false;
+                }
+            }
+            s.intersection(excess).unsigned_area() > 1e-4
+        })
+        .collect();
+    if !seg_cuts.iter().any(|&c| c) {
+        return None;
+    }
+    const PAD: usize = 2;
+    let n = dense.len();
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < seg_cuts.len() {
+        if !seg_cuts[i] {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j + 1 < seg_cuts.len() && seg_cuts[j + 1] {
+            j += 1;
+        }
+        let s = i.saturating_sub(PAD);
+        let e = (j + 1 + PAD).min(n - 1);
+        match ranges.last_mut() {
+            Some(prev) if s <= prev.1 => prev.1 = prev.1.max(e),
+            _ => ranges.push((s, e)),
+        }
+        i = j + 1;
+    }
+    let can_rise = |q: Zr| {
+        let safe_r = (q.r + CLEARANCE).min(home.r);
+        cs.segment_is_free(q, Zr::new(q.z, safe_r))
+            && cs.segment_is_free(Zr::new(q.z, safe_r), Zr::new(q.z, home.r))
+    };
+    let mut out = Toolpath::new(home);
+    let mut any = false;
+    for (s, e) in ranges {
+        let mut s = s;
+        if s > 0 && dense[s].z + CLEARANCE < 0.0 {
+            let first = dense[s];
+            let approach = Zr::new(first.z + CLEARANCE, first.r);
+            let rapid1 = crate::simulate::sweep(
+                &k_real,
+                Zr::new(approach.z, -home.r),
+                Zr::new(approach.z, -approach.r),
+            );
+            let rapid2 = crate::simulate::sweep(
+                &k_real,
+                Zr::new(approach.z, -approach.r),
+                Zr::new(first.z, -first.r),
+            );
+            let axial_unsafe = !cs.segment_is_free(Zr::new(approach.z, home.r), approach)
+                || !cs.segment_is_free(approach, first)
+                || rapid1.intersection(excess).unsigned_area() > 1e-6
+                || rapid1.intersection(part).unsigned_area() > 1e-6
+                || rapid2.intersection(excess).unsigned_area() > 1e-6;
+            if axial_unsafe {
+                while s > 0 && !can_rise(dense[s]) {
+                    s -= 1;
+                }
+            }
+        }
+        let sub = &dense[s..=e];
+        let mut tp = ops::contour_pass(cs, sub, feed, home);
+        let first = sub[0];
+        if s > 0 && first.z + CLEARANCE < 0.0 && can_rise(first) {
+            let approach = Zr::new(first.z + CLEARANCE, first.r);
+            let rapid1 = crate::simulate::sweep(
+                &k_real,
+                Zr::new(approach.z, -home.r),
+                Zr::new(approach.z, -approach.r),
+            );
+            let rapid2 = crate::simulate::sweep(
+                &k_real,
+                Zr::new(approach.z, -approach.r),
+                Zr::new(first.z, -first.r),
+            );
+            let axial_unsafe = !cs.segment_is_free(Zr::new(approach.z, home.r), approach)
+                || !cs.segment_is_free(approach, first)
+                || rapid1.intersection(excess).unsigned_area() > 1e-6
+                || rapid1.intersection(part).unsigned_area() > 1e-6
+                || rapid2.intersection(excess).unsigned_area() > 1e-6;
+            if axial_unsafe {
+                let safe_r = (first.r + CLEARANCE).min(home.r);
+                if let Some(pos) = tp
+                    .moves
+                    .iter()
+                    .position(|m| m.kind.cuts() && m.to.distance(first) < 1e-9)
+                {
+                    let mut radial = Toolpath::new(home);
+                    radial.rapid(Zr::new(first.z, home.r));
+                    let entry = crate::simulate::sweep(
+                        &k_real,
+                        Zr::new(first.z, -home.r),
+                        Zr::new(first.z, -safe_r),
+                    );
+                    if entry.intersection(excess).unsigned_area() > 1e-6 {
+                        radial.feed(Zr::new(first.z, safe_r), feed);
+                    } else {
+                        radial.rapid(Zr::new(first.z, safe_r));
+                    }
+                    radial.feed(first, feed);
+                    radial.moves.extend_from_slice(&tp.moves[pos + 1..]);
+                    tp = radial;
+                }
+            }
+        }
+        let sub_swept = crate::simulate::swept(&k_real, &mirror_path(&tp)).0;
+        if excess.intersection(&sub_swept).unsigned_area() <= min_subchain_area {
+            continue;
+        }
+        if !any {
+            out = tp;
+            any = true;
+        } else {
+            out.append(&tp);
+        }
+    }
+    any.then_some(out)
 }
 
 /// Smallest bore radius along the bore, without the point where it closes on the axis.
@@ -1885,6 +2109,10 @@ fn plan_setup_with_relief(
         ))
     });
     warnings.append(&mut warnings_late.borrow_mut());
+    let remaining_excess = || {
+        let cuts = cut_log.borrow();
+        crate::simulate::remove(&wp.stock(), &cuts).difference(&wp.part())
+    };
     let boring_obstacle = |allow: f64| {
         let mut obs = wp.protected_for_boring(allow);
         if let Some(z_lim) = bore_z_limit {
@@ -1900,13 +2128,13 @@ fn plan_setup_with_relief(
     let mut bore_finish = None;
     if let Some((r0, (br_tool, gbr), (bf_tool, gbf))) = bar_pair {
         let d_bore = 2.0 * min_bore_radius(req.profile).unwrap_or(r0);
-        let br_data = data_for(OperationKind::RoughBoring, br_tool, d_bore);
-        let bf_data = data_for(OperationKind::FinishBoring, bf_tool, d_bore);
+        let br_data = data_over(OperationKind::RoughBoring, br_tool, d_bore, false);
+        let bf_data = data_over(OperationKind::FinishBoring, bf_tool, d_bore, false);
         let b_allow = bf_data.depth_of_cut.min(br_data.depth_of_cut / 2.0);
         let kbr = turning_outline(&gbr);
         let cs = ConfigSpace::new(&boring_obstacle(b_allow), &kbr);
         let z_bore_back = bore_z_limit.map_or(wp.remnant_start(), |z| wp.remnant_start().max(z));
-        let mut path = ops::rough_turn(
+        let rough_path = ops::rough_turn(
             &cs,
             -r0,
             0.0,
@@ -1936,25 +2164,71 @@ fn plan_setup_with_relief(
         } else {
             r_stop.min(-0.3)
         };
-        if let Some(chain) = ops::contour_chain_until(&cs, r_start, z_end, r_stop) {
-            path.append(&ops::contour_pass(&cs, &chain, br_data.feed_per_rev, bhome));
+        let chain = ops::contour_chain_until(&cs, r_start, z_end, r_stop);
+        let rough_bore_path = if wp.initial_stock.is_some() {
+            let mut full = rough_path.clone();
+            if let Some(ref ch) = chain {
+                full.append(&ops::contour_pass(&cs, ch, br_data.feed_per_rev, bhome));
+            }
+            let excess = remaining_excess();
+            let kbr_real = mirror_outline(&kbr);
+            let swept = crate::simulate::swept(&kbr_real, &mirror_path(&full)).0;
+            if excess.intersection(&swept).unsigned_area() <= 0.01 {
+                None
+            } else {
+                let z_start = gbr.nose_radius + CLEARANCE;
+                let mut filtered = filter_rough_passes(&rough_path, z_start, |pass| {
+                    let pass_swept = crate::simulate::swept(&kbr_real, &mirror_path(pass)).0;
+                    excess.intersection(&pass_swept).unsigned_area() > 0.01
+                });
+                if let Some(ref ch) = chain {
+                    if let Some(contour) = trim_bore_contour(
+                        &cs,
+                        ch,
+                        &kbr,
+                        &wp.part(),
+                        br_data.feed_per_rev,
+                        bhome,
+                        &excess,
+                        0.01,
+                    ) {
+                        if filtered.moves.is_empty() {
+                            filtered = contour;
+                        } else {
+                            filtered.append(&contour);
+                        }
+                    }
+                }
+                (!filtered.moves.is_empty()).then_some(filtered)
+            }
+        } else {
+            let mut full = rough_path;
+            if let Some(ch) = chain {
+                full.append(&ops::contour_pass(&cs, &ch, br_data.feed_per_rev, bhome));
+            }
+            Some(full)
+        };
+        if let Some(path) = rough_bore_path.filter(|p| !p.moves.is_empty()) {
+            let br_data = data_for(OperationKind::RoughBoring, br_tool, d_bore);
+            push(
+                OperationKind::RoughBoring,
+                br_tool,
+                true,
+                br_data,
+                constant_speed(&br_data),
+                mirror_path(&path),
+                mirror_outline(&kbr),
+                gbr.nose_radius,
+                format!(
+                    "boring bar for ≥ Ø{:.0}; passes of ≤ {:.2} mm from the Ø{:.1} drilled hole",
+                    d_bore.min(2.0 * r0),
+                    br_data.depth_of_cut,
+                    2.0 * r0
+                ),
+            );
+        } else if wp.initial_stock.is_none() {
+            let _ = data_for(OperationKind::RoughBoring, br_tool, d_bore);
         }
-        push(
-            OperationKind::RoughBoring,
-            br_tool,
-            true,
-            br_data,
-            constant_speed(&br_data),
-            mirror_path(&path),
-            mirror_outline(&kbr),
-            gbr.nose_radius,
-            format!(
-                "boring bar for ≥ Ø{:.0}; passes of ≤ {:.2} mm from the Ø{:.1} drilled hole",
-                d_bore.min(2.0 * r0),
-                br_data.depth_of_cut,
-                2.0 * r0
-            ),
-        );
         bore_finish = Some((bf_tool, gbf, bf_data, r_start, z_end, r_stop, r0));
     }
 
@@ -2018,25 +2292,46 @@ fn plan_setup_with_relief(
         let cs = ConfigSpace::new(&boring_obstacle(0.0), &k);
         if let Some(chain) = ops::contour_chain_until(&cs, r_start, z_end, r_stop) {
             let bhome = Zr::new(home.z, -r0 + g.nose_radius + CLEARANCE);
-            let path = ops::contour_pass(&cs, &chain, c.feed_per_rev, bhome);
-            push(
-                OperationKind::FinishBoring,
-                tool,
-                true,
-                c,
-                constant_speed(&c),
-                mirror_path(&path),
-                mirror_outline(&k),
-                g.nose_radius,
-                with_fits(
-                    format!(
-                        "bore contour; feed {:.3} mm/rev for Ra {:.1} µm",
-                        c.feed_per_rev,
-                        c.expected_ra_um.unwrap_or(f64::NAN)
+            let finish_bore_path = if wp.initial_stock.is_some() {
+                let excess = remaining_excess();
+                trim_bore_contour(
+                    &cs,
+                    &chain,
+                    &k,
+                    &wp.part(),
+                    c.feed_per_rev,
+                    bhome,
+                    &excess,
+                    1e-4,
+                )
+            } else {
+                Some(ops::contour_pass(&cs, &chain, c.feed_per_rev, bhome))
+            };
+            if let Some(path) = finish_bore_path.filter(|p| !p.moves.is_empty()) {
+                let d_bore = 2.0 * min_bore_radius(req.profile).unwrap_or(r0);
+                let c = data_for(OperationKind::FinishBoring, tool, d_bore);
+                push(
+                    OperationKind::FinishBoring,
+                    tool,
+                    true,
+                    c,
+                    constant_speed(&c),
+                    mirror_path(&path),
+                    mirror_outline(&k),
+                    g.nose_radius,
+                    with_fits(
+                        format!(
+                            "bore contour; feed {:.3} mm/rev for Ra {:.1} µm",
+                            c.feed_per_rev,
+                            c.expected_ra_um.unwrap_or(f64::NAN)
+                        ),
+                        &inner_fits,
                     ),
-                    &inner_fits,
-                ),
-            );
+                );
+            } else if wp.initial_stock.is_none() {
+                let d_bore = 2.0 * min_bore_radius(req.profile).unwrap_or(r0);
+                let _ = data_for(OperationKind::FinishBoring, tool, d_bore);
+            }
         } else {
             warnings.push(Finding::incomplete("could not trace the bore contour"));
         }
@@ -2079,6 +2374,9 @@ fn plan_setup_with_relief(
     let mut grooving: Vec<GrooveJob<'_>> = Vec::new();
     let mut uncut_grooves: Vec<[f64; 4]> = Vec::new();
     let mut groove_allowances: Vec<[f64; 4]> = Vec::new();
+    let groove_excess = (wp.initial_stock.is_some()
+        && req.features.iter().any(|f| f.kind == FeatureKind::Groove))
+    .then(remaining_excess);
     for f in req
         .features
         .iter()
@@ -2105,6 +2403,20 @@ fn plan_setup_with_relief(
                 )));
             }
             continue;
+        }
+        if let Some(ref excess) = groove_excess {
+            let slot = if inside {
+                let min_rim = f.d_front.min(f.d_back) / 2.0;
+                let max_floor = f.d_front.max(f.d_back) / 2.0 + f.depth;
+                crate::config::rect(f.z_back - 0.1, f.z_front + 0.1, min_rim, max_floor + 0.1)
+            } else {
+                let floor = f.d_front.min(f.d_back) / 2.0 - f.depth;
+                let max_rim = f.d_front.max(f.d_back) / 2.0;
+                crate::config::rect(f.z_back - 0.1, f.z_front + 0.1, floor - 0.1, max_rim)
+            };
+            if excess.intersection(&slot).unsigned_area() <= 0.01 {
+                continue;
+            }
         }
         // a blade as wide as the groove within the width tolerance makes it in one
         // plunge; it is planned at the measured width so it fits between the walls
@@ -2228,24 +2540,18 @@ fn plan_setup_with_relief(
         // the program and the simulation use the real blade.
         let w_plan = w.min(width - 2.0 * MODEL_TOL);
         let shift = (w - w_plan) / 2.0;
-        // a blade wider than the groove, within its width tolerance, takes the excess
-        // from both walls on purpose: the simulation does not count that as a gouge
-        if !inside && w > width {
-            let over = (w - width) / 2.0 + MODEL_TOL;
-            push_groove_allowance(&mut groove_allowances, f, over);
-        }
         let k = blade_outline(w, rc, f.depth + 5.0);
         let k_plan: Vec<Zr> = blade_outline(w_plan, rc, f.depth + 5.0)
             .into_iter()
             .map(|q| Zr::new(q.z + shift, q.r))
             .collect();
-        let c = data_for(OperationKind::Grooving, tool, 2.0 * rim);
-        let pos: Vec<f64> =
+        let c_probe = data_over(OperationKind::Grooving, tool, 2.0 * rim, false);
+        let mut pos: Vec<f64> =
             ops::groove_positions(f.z_back + MODEL_TOL, f.z_front - MODEL_TOL, w_plan, rc)
                 .into_iter()
                 .map(|z| z - shift)
                 .collect();
-        let path = if inside {
+        let (cs, r_top) = if inside {
             // mirrored: the bore wall below the axis, the blade entering from the front
             let cs = ConfigSpace::new(&wp.protected_for_boring(0.0), &k_plan);
             // The blade waits, and runs in along z, inside the narrowest bore it meets:
@@ -2260,8 +2566,53 @@ fn plan_setup_with_relief(
                 .map(|q| q.r)
                 .fold(rim, f64::min);
             let top = -((rim - CLEARANCE).min(r_back - 0.1) - rc);
-            let mut path = Toolpath::new(Zr::new(home.z, top));
-            let plunges = ops::plunges(&cs, &pos, top, c.feed_per_rev);
+            (cs, top)
+        } else {
+            (
+                ConfigSpace::new(&wp.protected(0.0), &k_plan),
+                rim + rc + CLEARANCE,
+            )
+        };
+        if let Some(ref excess) = groove_excess {
+            if inside
+                && ops::plunges(&cs, &pos, r_top, c_probe.feed_per_rev)
+                    .moves
+                    .is_empty()
+            {
+                warnings.push(Finding::incomplete(format!(
+                    "the internal grooving blade does not reach the groove at z {:.2}",
+                    f.z_front
+                )));
+                continue;
+            }
+            let k_real = if inside {
+                mirror_outline(&k)
+            } else {
+                k.clone()
+            };
+            pos.retain(|&z| {
+                let single = ops::plunges(&cs, &[z], r_top, c_probe.feed_per_rev);
+                if single.moves.is_empty() {
+                    return false;
+                }
+                let sp = if inside { mirror_path(&single) } else { single };
+                let swept = crate::simulate::swept(&k_real, &sp).0;
+                excess.intersection(&swept).unsigned_area() > 0.01
+            });
+            if pos.is_empty() {
+                continue;
+            }
+        }
+        // a blade wider than the groove, within its width tolerance, takes the excess
+        // from both walls on purpose: the simulation does not count that as a gouge
+        if !inside && w > width {
+            let over = (w - width) / 2.0 + MODEL_TOL;
+            push_groove_allowance(&mut groove_allowances, f, over);
+        }
+        let c = data_for(OperationKind::Grooving, tool, 2.0 * rim);
+        let path = if inside {
+            let mut path = Toolpath::new(Zr::new(home.z, r_top));
+            let plunges = ops::plunges(&cs, &pos, r_top, c.feed_per_rev);
             if plunges.moves.is_empty() {
                 warnings.push(Finding::incomplete(format!(
                     "the internal grooving blade does not reach the groove at z {:.2}",
@@ -2273,8 +2624,7 @@ fn plan_setup_with_relief(
             path.append(&plunges);
             path
         } else {
-            let cs = ConfigSpace::new(&wp.protected(0.0), &k_plan);
-            ops::plunges(&cs, &pos, rim + rc + CLEARANCE, c.feed_per_rev)
+            ops::plunges(&cs, &pos, r_top, c.feed_per_rev)
         };
         let note = format!(
             "{width:.2} × {:.2} mm groove at z {:.2}: {} plunge(s)",
