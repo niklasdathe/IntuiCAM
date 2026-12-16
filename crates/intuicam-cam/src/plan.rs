@@ -2339,6 +2339,10 @@ fn plan_setup_with_relief(
     }
 
     // 8. threads, after the undercuts they run into
+    let before_threads = placed
+        .iter()
+        .any(|(t, _)| t.thread.internal)
+        .then(|| crate::simulate::remove(&wp.stock(), &cut_log.borrow()));
     let mut cycles = Vec::new();
     let mut thread_zones = Vec::new();
     for (t, p) in &placed {
@@ -2379,6 +2383,16 @@ fn plan_setup_with_relief(
             }));
             continue;
         };
+        if th.internal
+            && bore_unmade
+            && wp.initial_stock.is_none()
+            && wp.stock_inner_radius < th.cut_diameters().0 / 2.0 - 0.25
+        {
+            warnings.push(Finding::incomplete(format!(
+                "{th}: not cut: its bore is not machined"
+            )));
+            continue;
+        }
         let rn = g.nose_radius;
         let (mut z_end, mut note) = threading::end_z(p, th.depth(), rn);
         if let Some(l) = t.length {
@@ -2500,6 +2514,23 @@ fn plan_setup_with_relief(
                 "{th}: the insert does not fit the thread's length"
             )));
             continue;
+        }
+        if th.internal {
+            let corridor = MultiPolygon(vec![crate::config::rect(
+                z_end + 1e-3,
+                0.0,
+                0.0,
+                (crest_r - 0.25).max(0.0),
+            )]);
+            if before_threads
+                .as_ref()
+                .is_some_and(|m| m.intersection(&corridor).unsigned_area() > 0.05)
+            {
+                warnings.push(Finding::incomplete(format!(
+                    "{th}: not cut: its bore is not machined"
+                )));
+                continue;
+            }
         }
         // a shorter run-out is worth a warning only once the full thread no longer
         // reaches the end of its cylinder; otherwise it is said in the reason
