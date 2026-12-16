@@ -125,7 +125,55 @@ fn the_sleeve_shows_its_features_with_no_finding() {
         assert!(op1.contains(&k), "setup 1 lacks {k:?}: {op1:?}");
     }
     assert!(m.op1.plan.partial_parting.is_none());
+    // Reference: ISO 13715:2019 edge break (0.2 × 45° at the parted-off front bore mouth)
+    // and closed-form carried blank from Setup 1: Setup 1 already finished the Ø20/Ø22.917
+    // stepped through bore and the Ø30→Ø26 OD groove, so Setup 2 drops Drilling,
+    // RoughBoring, and Grooving completely and trims FinishBoring to the front mouth edge
+    // break (cutting length far below the 40 mm bore length) with zero gouge and only the
+    // three 0.4 mm insert nose-radius corner fillets (~0.104 mm² < 0.15 mm²) remaining.
+    let op1_fb = m
+        .op1
+        .plan
+        .operations
+        .iter()
+        .find(|o| o.kind == OperationKind::FinishBoring)
+        .expect("setup 1 finish boring");
+    let op2_plan = &m.op2.as_ref().expect("setup 2").plan;
+    let op2 = kinds(op2_plan);
+    assert!(!op2.contains(&OperationKind::Drilling), "{op2:?}");
+    assert!(!op2.contains(&OperationKind::RoughBoring), "{op2:?}");
+    assert!(!op2.contains(&OperationKind::Grooving), "{op2:?}");
+    let op2_fb = op2_plan
+        .operations
+        .iter()
+        .find(|o| o.kind == OperationKind::FinishBoring)
+        .expect("setup 2 finish boring for front bore-mouth edge break");
+    assert!(
+        op2_fb.path.cutting_length() < 8.0
+            && op2_fb.path.cutting_length() < 0.25 * op1_fb.path.cutting_length(),
+        "expected trimmed edge-break FinishBoring, got {:.2} mm (Op1 {:.2} mm)",
+        op2_fb.path.cutting_length(),
+        op1_fb.path.cutting_length()
+    );
+    let deepest_cut_z = op2_fb
+        .path
+        .segments()
+        .filter(|(_, mv)| mv.kind.cuts())
+        .map(|(a, mv)| a.z.min(mv.to.z))
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        deepest_cut_z > -3.0,
+        "FinishBoring should stay near front bore mouth, reached z={deepest_cut_z:.2}"
+    );
+    let v2 = &op2_plan.verification;
+    assert!(
+        v2.gouge_area < 1e-4 && v2.gouge_depth <= intuicam_cam::plan::COLLISION_DEPTH,
+        "{v2:?}"
+    );
+    assert!(v2.leftover_area < 0.15 && v2.leftover_depth < 0.2, "{v2:?}");
+    assert!(m.final_gouge_area < 1e-4 && m.final_leftover_area < 0.15);
     let f = findings(&mut job);
+    assert!(f.iter().all(|(s, _)| *s != Severity::Critical), "{f:?}");
     let issues: Vec<_> = f.iter().filter(|(s, _)| *s != Severity::Info).collect();
     assert!(issues.is_empty(), "{issues:?}");
 }
