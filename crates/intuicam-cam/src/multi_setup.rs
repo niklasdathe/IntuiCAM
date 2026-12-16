@@ -1090,6 +1090,7 @@ pub fn pappus_volume_mm3(mp: &MultiPolygon<f64>) -> f64 {
 mod tests {
     use super::*;
     use crate::config::{polygon, union_all};
+    use crate::OperationKind;
     use geo::Area;
     use intuicam_analysis::{analyze, AnalysisOptions};
     use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary};
@@ -1909,6 +1910,294 @@ mod tests {
         assert!(
             why.contains("no cylinder of setup 2 can be gripped"),
             "{why}"
+        );
+    }
+
+    // Reference: closed-form carried blank from Op1 after parting off a Ø36/Ø28/Ø24 × 46 mm
+    // bushing with a Ø22 through bore and an Op1-accessible Ø36→Ø30 × 3 mm groove at
+    // z₁ ∈ [-27, -24]: Op1 finishes both the Ø22 bore and the collar groove, so Setup 2
+    // must drop Drilling, RoughBoring, and Grooving completely and skip/trim FinishBoring
+    // without triggering any fit or missing-operation warning.
+    #[test]
+    fn op2_drops_finished_bore_and_groove_air_cuts() {
+        let p = Zr::new;
+        let prof = TurnProfile {
+            outer: vec![
+                p(0.0, 14.0),
+                p(-14.0, 14.0),
+                p(-14.0, 18.0),
+                p(-24.0, 18.0),
+                p(-24.0, 15.0),
+                p(-27.0, 15.0),
+                p(-27.0, 18.0),
+                p(-32.0, 18.0),
+                p(-32.0, 12.0),
+                p(-46.0, 12.0),
+            ],
+            inner: vec![p(0.0, 11.0), p(-46.0, 11.0)],
+            length: 46.0,
+            max_radius: 18.0,
+            through_bore: true,
+            warnings: Vec::new(),
+        };
+        let feats = recognize_features(&prof);
+        assert!(needs_second_setup(&prof, &feats).is_some());
+
+        let machine = MachineProfile::generic_fanuc();
+        let stock = intuicam_analysis::size_stock(&prof, &machine.chuck, &Default::default());
+        let mat = builtin_material("c45").unwrap();
+        let lib = ToolLibrary::default_lathe();
+        let req = PlanRequest {
+            profile: &prof,
+            features: &feats,
+            stock: &stock,
+            material: &mat,
+            machine: &machine,
+            tools: &lib,
+            quality: Quality::default(),
+            threads: &[],
+            fits: &[],
+        };
+        let multi = plan_multi_setup(&req, &MultiSetupOptions::default()).unwrap();
+
+        let op1_kinds: Vec<_> = multi.op1.plan.operations.iter().map(|o| o.kind).collect();
+        assert!(
+            op1_kinds.contains(&OperationKind::FinishBoring),
+            "{op1_kinds:?}"
+        );
+        assert!(
+            op1_kinds.contains(&OperationKind::Grooving),
+            "{op1_kinds:?}"
+        );
+
+        let op2_plan = &multi.op2.as_ref().expect("Op2 generated").plan;
+        let op2_kinds: Vec<_> = op2_plan.operations.iter().map(|o| o.kind).collect();
+        assert!(
+            !op2_kinds.contains(&OperationKind::Drilling),
+            "{op2_kinds:?}"
+        );
+        assert!(
+            !op2_kinds.contains(&OperationKind::RoughBoring),
+            "{op2_kinds:?}"
+        );
+        assert!(
+            !op2_kinds.contains(&OperationKind::FinishBoring),
+            "{op2_kinds:?}"
+        );
+        assert!(
+            !op2_kinds.contains(&OperationKind::Grooving),
+            "{op2_kinds:?}"
+        );
+        assert!(
+            !op2_plan
+                .warnings
+                .iter()
+                .any(|w| w.contains("finish-bored") || w.contains("groove")),
+            "unexpected dropped-air-cut warnings: {:?}",
+            op2_plan.warnings
+        );
+        assert!(
+            multi.final_gouge_area < 1e-4,
+            "gouge={}",
+            multi.final_gouge_area
+        );
+        assert!(
+            multi.final_leftover_area < 0.2,
+            "leftover={}",
+            multi.final_leftover_area
+        );
+    }
+
+    // Reference: closed-form stepped bore (Ø18 front z₁ ∈ [-24, 0], Ø26 rear counterbore
+    // z₁ ∈ [-48, -24]) with an Op1-finished Ø44→Ø38 × 3 mm collar groove at z₁ ∈ [-25, -22].
+    // Op1 finishes the Ø18 bore and collar groove, leaving the Ø26 counterbore at Ø18. Setup 2
+    // must drop Grooving on the finished collar groove and skip re-boring the Ø18 bore past
+    // z₂ ≈ -24, while STILL rough/finish boring the Ø26 step cleanly.
+    #[test]
+    fn op2_still_machines_rear_bore_step_left_by_op1() {
+        let p = Zr::new;
+        let prof = TurnProfile {
+            outer: vec![
+                p(0.0, 17.0),
+                p(-14.0, 17.0),
+                p(-14.0, 22.0),
+                p(-22.0, 22.0),
+                p(-22.0, 19.0),
+                p(-25.0, 19.0),
+                p(-25.0, 22.0),
+                p(-32.0, 22.0),
+                p(-32.0, 15.0),
+                p(-48.0, 15.0),
+            ],
+            inner: vec![p(0.0, 9.0), p(-24.0, 9.0), p(-24.0, 13.0), p(-48.0, 13.0)],
+            length: 48.0,
+            max_radius: 22.0,
+            through_bore: true,
+            warnings: Vec::new(),
+        };
+        let feats = recognize_features(&prof);
+        assert!(needs_second_setup(&prof, &feats).is_some());
+
+        let machine = MachineProfile::generic_fanuc();
+        let stock = intuicam_analysis::size_stock(&prof, &machine.chuck, &Default::default());
+        let mat = builtin_material("c45").unwrap();
+        let lib = ToolLibrary::default_lathe();
+        let req = PlanRequest {
+            profile: &prof,
+            features: &feats,
+            stock: &stock,
+            material: &mat,
+            machine: &machine,
+            tools: &lib,
+            quality: Quality::default(),
+            threads: &[],
+            fits: &[],
+        };
+        let multi = plan_multi_setup(&req, &MultiSetupOptions::default()).unwrap();
+        let op2_plan = &multi.op2.as_ref().expect("Op2 generated").plan;
+        let op2_kinds: Vec<_> = op2_plan.operations.iter().map(|o| o.kind).collect();
+
+        // Rear Ø26 counterbore still requires boring in Setup 2, trimmed to the z₂ ∈ [-24, 0] step.
+        assert!(
+            op2_kinds.contains(&OperationKind::RoughBoring),
+            "{op2_kinds:?}"
+        );
+        let op2_fb = op2_plan
+            .operations
+            .iter()
+            .find(|o| o.kind == OperationKind::FinishBoring)
+            .expect("Op2 FinishBoring still runs on rear Ø26 counterbore");
+        let deepest_bore_z = op2_fb
+            .path
+            .segments()
+            .filter(|(_, mv)| mv.kind.cuts())
+            .map(|(a, mv)| a.z.min(mv.to.z))
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            deepest_bore_z > -25.5 && deepest_bore_z < -20.0,
+            "FinishBoring should finish Ø26 step (z₂≈-24) without re-cutting Ø18 bore: {deepest_bore_z:.2}"
+        );
+
+        // Collar groove was already finished in Op1, so Op2 drops Grooving completely.
+        assert!(
+            !op2_kinds.contains(&OperationKind::Grooving),
+            "expected Op2 to drop Op1-finished collar groove, got {op2_kinds:?}"
+        );
+        assert!(
+            multi.final_gouge_area < 1e-4,
+            "gouge={}",
+            multi.final_gouge_area
+        );
+        assert!(
+            multi.final_leftover_area < 1.0,
+            "leftover={}",
+            multi.final_leftover_area
+        );
+    }
+
+    // Reference: closed-form carried blank (`initial_stock`) on a Ø40 × 48 mm solid cylinder with
+    // two Ø40→Ø34 × 3 mm grooves (`z ∈ [-10, -7]` still filled with stock; `z ∈ [-25, -22]` already
+    // machined out in Op1): Stage 7 must plunge only the uncut groove at z ∈ [-10, -7] and drop the
+    // already-finished groove without gouge or leftover material.
+    #[test]
+    fn op2_keeps_uncut_groove_and_drops_already_cut_groove_with_initial_stock() {
+        let p = Zr::new;
+        let prof = TurnProfile {
+            outer: vec![
+                p(0.0, 20.0),
+                p(-7.0, 20.0),
+                p(-7.0, 17.0),
+                p(-10.0, 17.0),
+                p(-10.0, 20.0),
+                p(-22.0, 20.0),
+                p(-22.0, 17.0),
+                p(-25.0, 17.0),
+                p(-25.0, 20.0),
+                p(-48.0, 20.0),
+            ],
+            inner: Vec::new(),
+            length: 48.0,
+            max_radius: 20.0,
+            through_bore: false,
+            warnings: Vec::new(),
+        };
+        let feats = recognize_features(&prof);
+        // Carried blank equals finished section plus uncut material in the front groove z ∈ [-10, -7].
+        let carried_mp = union_all(vec![
+            polygon(&prof.section()),
+            rect(-10.0, -7.0, 17.0, 20.0),
+        ]);
+        let carried_rings = multipolygon_to_rings(&carried_mp);
+
+        let stock = StockSpec {
+            form: StockForm::RoundBar,
+            diameter: 40.0,
+            length: 48.0,
+            front_allowance: 0.0,
+            chuck_face_z: -33.0,
+            parting_z: -48.0,
+            fits_chuck: true,
+            reason: "closed-form carried blank with one uncut groove and one finished groove"
+                .into(),
+        };
+        let machine = MachineProfile::generic_fanuc();
+        let mat = builtin_material("c45").unwrap();
+        let lib = ToolLibrary::default_lathe();
+        let req = PlanRequest {
+            profile: &prof,
+            features: &feats,
+            stock: &stock,
+            material: &mat,
+            machine: &machine,
+            tools: &lib,
+            quality: Quality::default(),
+            threads: &[],
+            fits: &[],
+        };
+        let plan = plan_setup(
+            &req,
+            &SetupPlanOptions {
+                skip_parting: true,
+                back_face_allowance: 0.0,
+                initial_stock: Some(carried_rings),
+                partial_parting: false,
+                ..SetupPlanOptions::default()
+            },
+        )
+        .unwrap();
+
+        let groove_ops: Vec<_> = plan
+            .operations
+            .iter()
+            .filter(|o| o.kind == OperationKind::Grooving)
+            .collect();
+        assert_eq!(
+            groove_ops.len(),
+            1,
+            "expected exactly 1 Grooving op on uncut front groove, got {} ({:?})",
+            groove_ops.len(),
+            plan.operations.iter().map(|o| o.kind).collect::<Vec<_>>()
+        );
+        let cut_zs: Vec<f64> = groove_ops[0]
+            .path
+            .segments()
+            .filter(|(_, mv)| mv.kind.cuts())
+            .map(|(_, mv)| mv.to.z)
+            .collect();
+        assert!(!cut_zs.is_empty());
+        assert!(
+            cut_zs.iter().all(|&z| z > -11.0 && z < -6.0),
+            "expected cuts strictly inside z ∈ [-10, -7], got {cut_zs:?}"
+        );
+        assert!(
+            plan.verification.gouge_area < 1e-4,
+            "gouge={}",
+            plan.verification.gouge_area
+        );
+        assert!(
+            plan.verification.leftover_area < 0.1,
+            "leftover={}",
+            plan.verification.leftover_area
         );
     }
 }
