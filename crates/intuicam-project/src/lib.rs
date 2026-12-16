@@ -87,6 +87,11 @@ pub struct Settings {
     /// off by hand (the plan carries an incomplete finding). On by default; old project
     /// files without the field load with it on.
     pub partial_parting: bool,
+    /// Whether the job plans one setup (using back turning behind shoulders) or two
+    /// setups (`G54` + flipped `G55`). [`SetupStrategy::Auto`] (the default) uses two
+    /// setups when a rear shoulder blocks right-hand turning; old project files without
+    /// the field load with [`SetupStrategy::Auto`].
+    pub setup_strategy: SetupStrategy,
 }
 
 impl Default for Settings {
@@ -108,6 +113,7 @@ impl Default for Settings {
             op2_overrides: PlanOverrides::default(),
             release_unverified: false,
             partial_parting: true,
+            setup_strategy: SetupStrategy::Auto,
         }
     }
 }
@@ -379,9 +385,10 @@ type PlanKey = (
     PlanOverrides,
     bool,
 );
-/// The plan's inputs, the second setup's edits and the stock form.
+/// The plan's inputs, the setup strategy, the second setup's edits and the stock form.
 type SetupsKey = (
     PlanKey,
+    SetupStrategy,
     PlanOverrides,
     intuicam_tooling::workholding::StockForm,
 );
@@ -703,10 +710,9 @@ impl Job {
         .map_err(JobError::from)
     }
 
-    /// [`Job::multi_setup_plan`] with the default options (a second setup when the
-    /// part needs one, [`SetupStrategy::Auto`]), kept until the plan's inputs, the
-    /// second setup's edits ([`Settings::op2_overrides`]) or the stock form change, so
-    /// that a front end can ask for it on every frame.
+    /// [`Job::multi_setup_plan`] with [`Settings::setup_strategy`], kept until the plan's
+    /// inputs, the setup strategy, the second setup's edits ([`Settings::op2_overrides`])
+    /// or the stock form change, so that a front end can ask for it on every frame.
     ///
     /// # Errors
     ///
@@ -715,7 +721,10 @@ impl Job {
         self.analysis()?;
         let key = self.setups_key();
         if self.setups.as_ref().is_none_or(|c| c.key != key) {
-            let value = self.multi_setup_plan(MultiSetupOptions::default());
+            let value = self.multi_setup_plan(MultiSetupOptions {
+                strategy: self.settings.setup_strategy,
+                ..MultiSetupOptions::default()
+            });
             self.setups = Some(Cached { key, value });
             self.setup_programs = None;
         }
@@ -741,6 +750,7 @@ impl Job {
                 s.overrides.clone(),
                 s.partial_parting,
             ),
+            s.setup_strategy,
             s.op2_overrides.clone(),
             s.analysis.stock.form,
         )

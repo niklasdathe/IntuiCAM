@@ -11,7 +11,11 @@ use intuicam_cam::{OperationKind, OperationOverride, Plan, RoughingStrategy};
 use intuicam_geom::lathe::Zr;
 use intuicam_geom::mesh::revolve;
 use intuicam_geom::Frame;
-use intuicam_project::{Job, MultiSetupOptions, Settings};
+use intuicam_project::samples::showcase_shaft_settings;
+use intuicam_project::{
+    FitRequest, Job, MultiSetupOptions, Project, Settings, SetupStrategy, WorkOffset,
+    FORMAT_VERSION,
+};
 
 /// Ø20 × 15, Ø36 collar over z ∈ [-35, -15], Ø24 × 15 behind it: the collar's back
 /// face looks towards the chuck whichever end is first, so the part needs two setups.
@@ -236,4 +240,126 @@ fn setup_2s_header_names_its_blank_not_the_bar() {
     );
     // the one-setup program is unchanged
     assert!(header(&job.program().unwrap().text).contains("Bar D38."));
+}
+
+// Reference: ISO 5608:2012 §2.2.2 hand L (left-hand holder SCLCL1212-06 feeds towards +z /
+// tailstock) and ISO 6983-1:2009 (G54 / G55 work offsets). Otherwise a regression test for
+// issue #390: showcase_shaft defaults to SetupStrategy::Auto (two setups, no back turning)
+// and switching to SetupStrategy::SingleSetup plans one setup with BackTurning.
+#[test]
+fn showcase_shaft_switches_between_auto_two_setups_and_single_setup_back_turning() {
+    let path = format!(
+        "{}/../../assets/models/showcase_shaft.step",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let bytes = std::fs::read(path).unwrap();
+    let model = intuicam_io::read_model("showcase_shaft.step", &bytes).unwrap();
+    let (fits, left_out, notes) = FitRequest::from_linked_callouts(&model.callouts, &model.faces);
+    assert!(
+        left_out.is_empty() && notes.is_empty(),
+        "{left_out:?} {notes:?}"
+    );
+    let mut job = Job::new(Settings {
+        fits,
+        ..showcase_shaft_settings()
+    });
+    job.set_part_with_faces("showcase_shaft.step", model.merged(), model.faces.clone());
+    job.set_callouts(model.callouts.clone());
+
+    assert_eq!(job.settings.setup_strategy, SetupStrategy::Auto);
+    assert!(job.has_second_setup());
+    let auto_setups = job.setups().unwrap().clone();
+    assert!(auto_setups.op2.is_some());
+    assert!(auto_setups
+        .op1
+        .plan
+        .operations
+        .iter()
+        .all(|o| o.kind != OperationKind::BackTurning));
+
+    job.settings.setup_strategy = SetupStrategy::SingleSetup;
+    assert!(!job.has_second_setup());
+    assert!(job.setups().unwrap().op2.is_none());
+    let plan = job.plan().unwrap().clone();
+    let back = op(&plan, OperationKind::BackTurning);
+    assert_eq!(back.tool_id, "sclcl-1212");
+    assert!(
+        back.tool_name.contains("SCLCL1212-06"),
+        "expected SCLCL1212-06, got {}",
+        back.tool_name
+    );
+}
+
+// Reference: ISO 6983-1:2009 (G54 for setup 1, G55 for setup 2) and ISO 13715:2019
+// (back-face edge breaks finished in setup 2); regression test for issue #390
+// (SetupStrategy::TwoSetup forces a second setup even on a part with no rear step).
+#[test]
+fn two_setup_strategy_forces_second_setup_without_rear_step() {
+    let p = Zr::new;
+    let mut plain = Job::new(Settings::default());
+    plain.set_part(
+        "plain shaft",
+        revolve(
+            &[p(0.0, 0.0), p(0.0, 10.0), p(-30.0, 10.0), p(-30.0, 0.0)],
+            96,
+            &Frame::WORLD,
+        ),
+    );
+    assert_eq!(plain.settings.setup_strategy, SetupStrategy::Auto);
+    assert!(!plain.has_second_setup());
+
+    plain.settings.setup_strategy = SetupStrategy::TwoSetup;
+    assert!(plain.has_second_setup());
+    let setups = plain.setups().unwrap().clone();
+    let op2 = setups.op2.as_ref().expect("forced second setup");
+    assert_eq!(op2.work_offset, WorkOffset::G55);
+    let g55 = plain.setup_program(2).unwrap().text.clone();
+    assert!(g55.lines().any(|l| l.trim() == "G55"), "{g55}");
+    assert!(!g55.lines().any(|l| l.trim() == "G54"), "{g55}");
+
+    plain.settings.setup_strategy = SetupStrategy::SingleSetup;
+    assert!(!plain.has_second_setup());
+}
+
+// Reference: serde default deserialization and FORMAT_VERSION backward compatibility
+// (no outside standard; regression test for issue #390).
+#[test]
+fn setup_strategy_round_trips_and_legacy_projects_default_to_auto() {
+    assert_eq!(FORMAT_VERSION, 2);
+
+    for strategy in [
+        SetupStrategy::Auto,
+        SetupStrategy::SingleSetup,
+        SetupStrategy::TwoSetup,
+    ] {
+        let mut job = double_ended_shaft();
+        job.settings.setup_strategy = strategy;
+        let json = job.to_project().to_json();
+        let loaded = Project::from_json(&json).unwrap();
+        assert_eq!(loaded.settings.setup_strategy, strategy);
+    }
+
+    // Legacy project JSON without `setup_strategy` loads as `SetupStrategy::Auto`.
+    let bare = Project::from_json(r#"{"format":1}"#).unwrap();
+    assert_eq!(bare.settings.setup_strategy, SetupStrategy::Auto);
+
+    let mut job = double_ended_shaft();
+    job.settings.setup_strategy = SetupStrategy::SingleSetup;
+    let json = job.to_project().to_json();
+    let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert!(v["settings"]
+        .as_object_mut()
+        .unwrap()
+        .remove("setup_strategy")
+        .is_some());
+    let legacy = Project::from_json(&v.to_string()).unwrap();
+    assert_eq!(legacy.settings.setup_strategy, SetupStrategy::Auto);
+
+    let showcase_path = format!(
+        "{}/../../assets/models/showcase_shaft.intuicam",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let showcase_json = std::fs::read_to_string(showcase_path).unwrap();
+    let showcase = Project::from_json(&showcase_json).unwrap();
+    assert_eq!(showcase.settings.setup_strategy, SetupStrategy::Auto);
 }
