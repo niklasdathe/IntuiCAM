@@ -231,10 +231,13 @@ pub fn fit_pcurve(
 ) -> Result<Curve2, String> {
     let c = ExactCurve::new(curve).map_err(|e| e.to_string())?;
     let [t0, t1] = interval;
-    let tolerance = tolerance.max(1.5 * edge_gap(eval, &c, interval)?);
+    let raw_range = knot_range(eval);
+    let max_gap = MAX_EDGE_GAP.max(tolerance);
     let periods = periods(eval, tolerance);
+    let gap = edge_gap(eval, &c, interval, tolerance, max_gap, raw_range, &periods)?;
+    let mut fit_tol = tolerance.max(1.5 * gap);
     // Gauss-Newton stays inside a spline's range only along a direction that does not close
-    let range = knot_range(eval).map(|mut r| {
+    let range = raw_range.map(|mut r| {
         for d in 0..2 {
             if periods[d].is_some() {
                 r[d] = [f64::NEG_INFINITY, f64::INFINITY];
@@ -242,15 +245,42 @@ pub fn fit_pcurve(
         }
         r
     });
-    let lift = |uv: [f64; 2]| eval.derivs(uv[0], uv[1]).map(|(p, _, _)| p);
+    let lift = |uv: [f64; 2]| eval_wrapped(eval, uv, raw_range, &periods).map(|(p, _, _)| p);
     let mut ts = seeds(curve, interval);
-    let mut uvs = follow(eval, &c, &ts, tolerance)?;
+    let mut uvs = follow(eval, &c, &ts, fit_tol, max_gap, raw_range, &periods)?;
+    for (&t, uv) in ts.iter().zip(&uvs) {
+        if let (Some(p), Some(q)) = (c.point(t).map(<[f64; 3]>::from), lift(*uv)) {
+            fit_tol = fit_tol.max(1.5 * dist3(p, q));
+        }
+    }
     unwrap(&mut uvs, &periods, domain);
     // the edge's point at `t`, projected from `from`: its parameters, if within the gap
     let on = |t: f64, from: [f64; 2]| -> Option<[f64; 2]> {
         let p: [f64; 3] = c.point(t)?.into();
-        let uv = newton(eval, p, from, range)?;
-        (dist3(p, lift(uv)?) <= MAX_EDGE_GAP).then_some(uv)
+        let best = |cand: [f64; 2]| lift(cand).map(|q| (cand, dist3(p, q)));
+        let newton_cand = newton(eval, p, from, range, raw_range, &periods).and_then(best);
+        if let Some((uv, d)) = newton_cand {
+            if d <= fit_tol {
+                return Some(uv);
+            }
+        }
+        let proj_cand = eval
+            .project(p, fit_tol)
+            .or_else(|| eval.project(p, max_gap))
+            .and_then(|rough| {
+                let rough = unwrap_near(rough, from, &periods);
+                newton(eval, p, rough, range, raw_range, &periods)
+                    .and_then(best)
+                    .or_else(|| best(rough))
+            });
+        match (newton_cand, proj_cand) {
+            (Some((u1, d1)), Some((u2, d2))) => {
+                let (uv, d) = if d2 < d1 { (u2, d2) } else { (u1, d1) };
+                (d <= max_gap).then_some(uv)
+            }
+            (Some((uv, d)), None) | (None, Some((uv, d))) => (d <= max_gap).then_some(uv),
+            (None, None) => None,
+        }
     };
     // a span fits when the pcurve lies within the tolerance of the edge's projection at its
     // quarter points and middle (a middle alone passes an S-shaped miss)
@@ -262,10 +292,10 @@ pub fn fit_pcurve(
                 uvs[i][1] + a * (uvs[i + 1][1] - uvs[i][1]),
             ];
             let uv = on(t, lin).ok_or_else(|| {
-                format!("the edge at {t} lies more than {MAX_EDGE_GAP} mm off the face")
+                format!("the edge at {t} lies more than {max_gap} mm off the face")
             })?;
             let fits =
-                matches!((lift(lin), lift(uv)), (Some(m), Some(q)) if dist3(m, q) <= tolerance);
+                matches!((lift(lin), lift(uv)), (Some(m), Some(q)) if dist3(m, q) <= fit_tol);
             Ok((t, uv, fits))
         };
     let mut i = 0;
@@ -291,74 +321,105 @@ pub fn fit_pcurve(
 
 /// The parameters a fit starts from: 16 spans, and for a spline edge four in each of its
 /// knot spans, so that a curve that winds (a helix of a thread) is not sampled below its
-/// own turns.
+/// own turns. Exact `[t0, t1]` endpoints are always preserved regardless of IEEE 754 rounding.
 fn seeds(curve: &solidcore_record::brep::Curve, [t0, t1]: [f64; 2]) -> Vec<f64> {
     use solidcore_record::brep::Curve;
-    let mut ts: Vec<f64> = (0..=16)
+    if !t0.is_finite() || !t1.is_finite() || t1 <= t0 {
+        return vec![t0, t1];
+    }
+    let eps = 1e-12 * (t1 - t0);
+    let mut interior: Vec<f64> = (1..16)
         .map(|i| t0 + (t1 - t0) * f64::from(i) / 16.0)
         .collect();
     if let Curve::Spline { knots, .. } | Curve::RationalSpline { knots, .. } = curve {
         for w in knots.windows(2) {
             let (a, b) = (w[0].max(t0), w[1].min(t1));
             if b > a {
-                ts.extend((0..4).map(|k| a + (b - a) * f64::from(k) / 4.0));
+                interior.extend((0..4).map(|k| a + (b - a) * f64::from(k) / 4.0));
             }
         }
     }
-    ts.retain(|t| *t >= t0 && *t <= t1);
-    ts.sort_by(f64::total_cmp);
-    ts.dedup_by(|a, b| (*a - *b).abs() <= 1e-12 * (t1 - t0));
+    interior.retain(|&t| t > t0 + eps && t < t1 - eps);
+    interior.sort_by(f64::total_cmp);
+    interior.dedup_by(|a, b| (*a - *b).abs() <= eps);
+    let mut ts = Vec::with_capacity(interior.len() + 2);
+    ts.push(t0);
+    ts.extend(interior);
+    ts.push(t1);
     ts
 }
 
 /// Most spans of a fitted pcurve.
 pub const MAX_SPANS: usize = 1 << 16;
 
-/// Largest gap an edge use may leave to its face (mm), measured as Open CASCADE's
-/// `ShapeFix_Edge` measures it, by projection, before the edge's tolerance is raised to it.
-/// Writers approximate a B-spline edge on a spline face separately from the face, so the
-/// two drift apart by more than the tolerance the file states; 10 µm is a tenth of the
-/// finest tolerance grade a turned machine part is drawn to (ISO 2768-1 f, ±0.05 mm).
-pub const MAX_EDGE_GAP: f64 = 0.01;
+/// Largest gap an edge use may leave to its face (mm) before `solidcore-step`'s own
+/// `raise_edges` check measures the lifted pcurve and covers the edge's tolerance (up to
+/// `MAX_TOLERANCE` = 1.0 mm with `SURFACE_GAP_MARGIN` = 3.0, i.e. 1/3 mm). Writers
+/// approximate a B-spline edge separately from its spline face so the two can drift past
+/// 0.01 mm; `fit_pcurve` still fits tight edges to `tolerance.max(1.5 * gap)`.
+pub const MAX_EDGE_GAP: f64 = 1.0 / solidcore_ops::pcurve::SURFACE_GAP_MARGIN;
 
 /// Largest distance (mm) of 65 points of the edge from the face, by projection.
 ///
 /// # Errors
 ///
-/// A point that does not project within [`MAX_EDGE_GAP`].
-fn edge_gap(eval: &SurfaceEvaluator, c: &ExactCurve, [t0, t1]: [f64; 2]) -> Result<f64, String> {
+/// A point that does not project within `max_accept`.
+fn edge_gap(
+    eval: &SurfaceEvaluator,
+    c: &ExactCurve,
+    [t0, t1]: [f64; 2],
+    tight_accept: f64,
+    max_accept: f64,
+    raw_range: Option<[[f64; 2]; 2]>,
+    periods: &[Option<f64>; 2],
+) -> Result<f64, String> {
     let ts: Vec<f64> = (0..=64)
-        .map(|i| t0 + (t1 - t0) * f64::from(i) / 64.0)
+        .map(|i| match i {
+            0 => t0,
+            64 => t1,
+            _ => t0 + (t1 - t0) * f64::from(i) / 64.0,
+        })
         .collect();
-    let uvs = follow(eval, c, &ts, MAX_EDGE_GAP)?;
+    let uvs = follow(eval, c, &ts, tight_accept, max_accept, raw_range, periods)?;
     let mut gap: f64 = 0.0;
     for (&t, uv) in ts.iter().zip(uvs) {
-        if let (Some(p), Some((q, _, _))) =
-            (c.point(t).map(<[f64; 3]>::from), eval.derivs(uv[0], uv[1]))
-        {
+        if let (Some(p), Some((q, _, _))) = (
+            c.point(t).map(<[f64; 3]>::from),
+            eval_wrapped(eval, uv, raw_range, periods),
+        ) {
             gap = gap.max(dist3(p, q));
         }
     }
     Ok(gap)
 }
 
-/// The face parameters of the edge's points at `ts`, each within `accept` (mm) of its
+/// The face parameters of the edge's points at `ts`, each within `max_accept` (mm) of its
 /// point. The edge is followed: each point is projected from the parameters of the one
 /// before it (Gauss–Newton on the squared distance), and only where that does not reach the
-/// face from the kernel's search over the whole surface. A surface that winds back on itself
-/// (a helical scroll, a thread) has a nearer-looking start on the wrong turn; following the
-/// edge stays on its own.
+/// face from the kernel's search over the whole surface (preferring `tight_accept` first). A
+/// surface that winds back on itself (a helical scroll, a thread) has a nearer-looking start
+/// on the wrong turn; following the edge stays on its own.
 ///
 /// # Errors
 ///
-/// A point that does not project within `accept`.
+/// A point that does not project within `max_accept`.
 fn follow(
     eval: &SurfaceEvaluator,
     c: &ExactCurve,
     ts: &[f64],
-    accept: f64,
+    tight_accept: f64,
+    max_accept: f64,
+    raw_range: Option<[[f64; 2]; 2]>,
+    periods: &[Option<f64>; 2],
 ) -> Result<Vec<[f64; 2]>, String> {
-    let range = knot_range(eval);
+    let range = raw_range.map(|mut r| {
+        for d in 0..2 {
+            if periods[d].is_some() {
+                r[d] = [f64::NEG_INFINITY, f64::INFINITY];
+            }
+        }
+        r
+    });
     let mut out: Vec<[f64; 2]> = Vec::with_capacity(ts.len());
     for &t in ts {
         let p = c
@@ -367,29 +428,82 @@ fn follow(
             .ok_or("no point on the edge")?;
         let near = out
             .last()
-            .and_then(|&h| newton(eval, p, h, range))
-            .filter(|uv| {
-                eval.derivs(uv[0], uv[1])
-                    .is_some_and(|(q, _, _)| dist3(p, q) <= accept)
+            .and_then(|&h| newton(eval, p, h, range, raw_range, periods))
+            .and_then(|uv| {
+                eval_wrapped(eval, uv, raw_range, periods).map(|(q, _, _)| (uv, dist3(p, q)))
             });
         let uv = match near {
-            Some(uv) => uv,
-            None => {
-                let rough = eval
-                    .project(p, accept)
-                    .ok_or_else(|| format!("{p:?} does not lie within {accept} mm of the face"))?;
-                // the kernel accepts the first parameters within `accept`; take the nearest
-                newton(eval, p, rough, range)
-                    .filter(|uv| {
-                        eval.derivs(uv[0], uv[1])
-                            .is_some_and(|(q, _, _)| dist3(p, q) <= accept)
-                    })
-                    .unwrap_or(rough)
+            Some((uv, d)) if d <= tight_accept => uv,
+            other => {
+                let proj = eval
+                    .project(p, tight_accept)
+                    .or_else(|| eval.project(p, max_accept))
+                    .and_then(|rough| {
+                        let rough = match out.last() {
+                            Some(&prev) => unwrap_near(rough, prev, periods),
+                            None => rough,
+                        };
+                        newton(eval, p, rough, range, raw_range, periods)
+                            .and_then(|uv| {
+                                eval_wrapped(eval, uv, raw_range, periods)
+                                    .map(|(q, _, _)| (uv, dist3(p, q)))
+                            })
+                            .or_else(|| {
+                                eval_wrapped(eval, rough, raw_range, periods)
+                                    .map(|(q, _, _)| (rough, dist3(p, q)))
+                            })
+                    });
+                match (other, proj) {
+                    (Some((u1, d1)), Some((u2, d2))) if d1 <= max_accept || d2 <= max_accept => {
+                        if d2 < d1 {
+                            u2
+                        } else {
+                            u1
+                        }
+                    }
+                    (Some((uv, d)), None) | (None, Some((uv, d))) if d <= max_accept => uv,
+                    _ => {
+                        return Err(format!(
+                            "{p:?} does not lie within {max_accept} mm of the face"
+                        ));
+                    }
+                }
             }
         };
         out.push(uv);
     }
     Ok(out)
+}
+
+/// Evaluates `eval.derivs` after wrapping any periodic direction back into `raw_range`.
+fn eval_wrapped(
+    eval: &SurfaceEvaluator,
+    mut uv: [f64; 2],
+    raw_range: Option<[[f64; 2]; 2]>,
+    periods: &[Option<f64>; 2],
+) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
+    if let Some(rr) = raw_range {
+        for d in 0..2 {
+            if let Some(p) = periods[d] {
+                let [lo, hi] = rr[d];
+                if p > 0.0 && (uv[d] < lo || uv[d] > hi) {
+                    uv[d] -= ((uv[d] - lo) / p).floor() * p;
+                    uv[d] = uv[d].clamp(lo, hi);
+                }
+            }
+        }
+    }
+    eval.derivs(uv[0], uv[1])
+}
+
+/// Shifts periodic coordinates of `uv` by whole periods to lie nearest `near`.
+fn unwrap_near(mut uv: [f64; 2], near: [f64; 2], periods: &[Option<f64>; 2]) -> [f64; 2] {
+    for d in 0..2 {
+        if let Some(p) = periods[d] {
+            uv[d] -= ((uv[d] - near[d]) / p).round() * p;
+        }
+    }
+    uv
 }
 
 /// A spline surface's parameter range along u and v (inside its end knots), else `None`.
@@ -405,38 +519,71 @@ fn knot_range(eval: &SurfaceEvaluator) -> Option<[[f64; 2]; 2]> {
     Some([r(0)?, r(1)?])
 }
 
-/// The parameters of the surface point nearest `p`, by Gauss–Newton from `start`, kept in
-/// the spline's knot `range` when it has one.
+/// The parameters of the surface point nearest `p`, by Gauss–Newton with backtracking from
+/// `start`, kept in `range` when bounded. Handles singular derivatives (such as sphere
+/// poles) without discarding the current iterate.
 fn newton(
     eval: &SurfaceEvaluator,
     p: [f64; 3],
     start: [f64; 2],
     range: Option<[[f64; 2]; 2]>,
+    raw_range: Option<[[f64; 2]; 2]>,
+    periods: &[Option<f64>; 2],
 ) -> Option<[f64; 2]> {
     let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let mut uv = start;
-    for _ in 0..24 {
-        let (q, su, sv) = eval.derivs(uv[0], uv[1])?;
-        let r = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
-        let (a, b, d) = (dot(su, su), dot(su, sv), dot(sv, sv));
-        let det = a * d - b * b;
-        if det.is_nan() || det.abs() <= 1e-300 {
-            return None;
-        }
-        let (gu, gv) = (dot(r, su), dot(r, sv));
-        let du = -(d * gu - b * gv) / det;
-        let dv = -(a * gv - b * gu) / det;
-        uv = [uv[0] + du, uv[1] + dv];
+    let dist2 = |a: [f64; 3], b: [f64; 3]| {
+        (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
+    };
+    let clamp_uv = |mut uv: [f64; 2]| {
         if let Some(rg) = range {
             for k in 0..2 {
                 uv[k] = uv[k].clamp(rg[k][0], rg[k][1]);
             }
         }
-        if !(uv[0].is_finite() && uv[1].is_finite()) {
-            return None;
+        uv
+    };
+    let mut uv = clamp_uv(start);
+    for _ in 0..24 {
+        let (q, su, sv) = eval_wrapped(eval, uv, raw_range, periods)?;
+        let cur_d2 = dist2(q, p);
+        let r = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+        let (a, b, d) = (dot(su, su), dot(su, sv), dot(sv, sv));
+        let det = a * d - b * b;
+        let (gu, gv) = (dot(r, su), dot(r, sv));
+        let (du, dv) = if det.is_finite() && det > 1e-14 * (a * d) && det > 1e-300 {
+            (-(d * gu - b * gv) / det, -(a * gv - b * gu) / det)
+        } else if a > 1e-300 && a >= d {
+            (-gu / a, 0.0)
+        } else if d > 1e-300 {
+            (0.0, -gv / d)
+        } else {
+            break;
+        };
+        if !(du.is_finite() && dv.is_finite()) {
+            break;
         }
+        let mut scale = 1.0;
+        let mut accepted = None;
+        for _ in 0..8 {
+            let cand = clamp_uv([uv[0] + scale * du, uv[1] + scale * dv]);
+            if cand[0].is_finite() && cand[1].is_finite() {
+                if let Some((cq, _, _)) = eval_wrapped(eval, cand, raw_range, periods) {
+                    if dist2(cq, p) < cur_d2 {
+                        accepted = Some(cand);
+                        break;
+                    }
+                }
+            }
+            scale *= 0.5;
+        }
+        let Some(next) = accepted else {
+            break;
+        };
+        let step_u = next[0] - uv[0];
+        let step_v = next[1] - uv[1];
+        uv = next;
         // a step below a nanometre along the surface
-        if (du * du * a + dv * dv * d + 2.0 * du * dv * b).abs() < 1e-18 {
+        if (step_u * step_u * a + step_v * step_v * d + 2.0 * step_u * step_v * b).abs() < 1e-18 {
             break;
         }
     }
@@ -1520,5 +1667,159 @@ fn body_size(b: &solidcore_record::brep::Brep) -> f64 {
         d
     } else {
         100.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use solidcore_record::brep::{Curve, Frame, Surface};
+
+    // Reference: IEEE 754-2019 binary64 rounding and ISO 10303-42 `pcurve` same-parameter
+    // range matching (solidcore_kernel::eval::pcurve::own_pcurve requires exact [t0, t1]).
+    #[test]
+    fn seeds_always_keep_exact_interval_endpoints() {
+        let cases = [
+            // Exact parameter intervals from NIST ctc_04, ftc_07, stc_07, stc_08 (#359).
+            (
+                Curve::Line {
+                    start: [0.0; 3],
+                    end: [1.0, 0.0, 0.0],
+                },
+                [4.0055306333, 12.0165919],
+            ),
+            (
+                Curve::Line {
+                    start: [0.0; 3],
+                    end: [1.0, 0.0, 0.0],
+                },
+                [-1.5533430343, 0.121570967],
+            ),
+            (
+                Curve::Line {
+                    start: [0.0; 3],
+                    end: [1.0, 0.0, 0.0],
+                },
+                [-0.4999986035695879, 0.0000016360193256237388],
+            ),
+            (
+                Curve::Spline {
+                    knots: vec![0.0, 0.0, 1e-13, 0.5, 1.0 - 1e-13, 1.0, 1.0],
+                    points: vec![[0.0; 3]; 5],
+                },
+                [0.0, 1.0],
+            ),
+        ];
+        for (curve, interval @ [t0, t1]) in cases {
+            let ts = seeds(&curve, interval);
+            assert!(ts.len() >= 2, "{interval:?}: {ts:?}");
+            assert_eq!(ts.first(), Some(&t0), "{interval:?}: {ts:?}");
+            assert_eq!(ts.last(), Some(&t1), "{interval:?}: {ts:?}");
+            assert!(
+                ts.windows(2).all(|w| w[0] < w[1]),
+                "non-increasing seeds for {interval:?}: {ts:?}"
+            );
+        }
+    }
+
+    // Reference: closed-form sphere |p - c| = R (R = 25 mm); great circles passing through
+    // the pole (singular ∂S/∂u = 0) and tilted across meridians must fit within tolerance.
+    #[test]
+    fn fit_pcurve_handles_sphere_pole_and_tilted_great_circle() {
+        let sphere = Surface::Sphere {
+            frame: Frame {
+                origin: [0.0; 3],
+                x_axis: [1.0, 0.0, 0.0],
+                y_axis: [0.0, 1.0, 0.0],
+            },
+            radius: 25.0,
+        };
+        let eval = SurfaceEvaluator::new(&sphere).expect("sphere evaluator");
+        let domain = [
+            [0.0, std::f64::consts::TAU],
+            [-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2],
+        ];
+        let pole_meridian = Curve::Circle {
+            frame: Frame {
+                origin: [0.0; 3],
+                x_axis: [0.0, 0.0, 1.0],
+                y_axis: [1.0, 0.0, 0.0],
+            },
+            radius: 25.0,
+        };
+        let tilted_circle = Curve::Circle {
+            frame: Frame {
+                origin: [0.0; 3],
+                x_axis: [1.0, 0.0, 0.0],
+                y_axis: [
+                    0.0,
+                    std::f64::consts::FRAC_1_SQRT_2,
+                    std::f64::consts::FRAC_1_SQRT_2,
+                ],
+            },
+            radius: 25.0,
+        };
+        let interval = [0.0, std::f64::consts::FRAC_PI_2];
+        for curve in [pole_meridian, tilted_circle] {
+            let pc = fit_pcurve(&eval, &curve, interval, 0.001, domain).expect("fit sphere arc");
+            assert_eq!(pc.interval(), Some(interval));
+            let c = ExactCurve::new(&curve).expect("curve");
+            for k in 0..=64 {
+                let t = if k == 64 {
+                    interval[1]
+                } else {
+                    interval[0] + (interval[1] - interval[0]) * f64::from(k) / 64.0
+                };
+                let p: [f64; 3] = c.point(t).expect("point").into();
+                let uv = solidcore_ops::pcurve::eval(&pc, t).expect("pcurve eval");
+                let (q, _, _) = eval.derivs(uv[0], uv[1]).expect("surface eval");
+                assert!(
+                    dist3(p, q) <= 0.005,
+                    "t={t}: pcurve {uv:?} lifted {q:?} is {} mm off {p:?}",
+                    dist3(p, q)
+                );
+            }
+        }
+    }
+
+    // Reference: analytic cylinder x² + y² = R² (R = 10 mm) and solidcore-step's
+    // MAX_TOLERANCE / SURFACE_GAP_MARGIN (1/3 mm) edge-gap cap (#356).
+    #[test]
+    fn fit_pcurve_accepts_slightly_drifted_spline_and_refuses_detached_edge() {
+        let cyl = Surface::Cylinder {
+            frame: Frame {
+                origin: [0.0; 3],
+                x_axis: [1.0, 0.0, 0.0],
+                y_axis: [0.0, 1.0, 0.0],
+            },
+            radius: 10.0,
+        };
+        let eval = SurfaceEvaluator::new(&cyl).expect("cylinder evaluator");
+        let domain = [[0.0, std::f64::consts::TAU], [0.0, 10.0]];
+        let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+        let drifted = Curve::Spline {
+            knots: knots.clone(),
+            points: vec![
+                [10.0, 0.0, 0.0],
+                [10.02, 0.0, 3.0],
+                [10.02, 0.0, 7.0],
+                [10.0, 0.0, 10.0],
+            ],
+        };
+        let pc = fit_pcurve(&eval, &drifted, [0.0, 1.0], 0.005, domain)
+            .expect("slightly drifted spline within MAX_EDGE_GAP");
+        assert_eq!(pc.interval(), Some([0.0, 1.0]));
+
+        let detached = Curve::Spline {
+            knots,
+            points: vec![
+                [11.0, 0.0, 0.0],
+                [11.0, 0.0, 3.0],
+                [11.0, 0.0, 7.0],
+                [11.0, 0.0, 10.0],
+            ],
+        };
+        fit_pcurve(&eval, &detached, [0.0, 1.0], 0.005, domain)
+            .expect_err("detached edge 1.0 mm off cylinder must be refused");
     }
 }
