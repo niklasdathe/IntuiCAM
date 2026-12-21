@@ -458,10 +458,7 @@ pub fn verify_dimensions(
                 if overlaps_thread_zone(feat, thread_zones) {
                     continue;
                 }
-                let d_bottom = match feat.side {
-                    Side::Outer => (feat.d_front.min(feat.d_back) - 2.0 * feat.depth).max(0.0),
-                    Side::Inner => feat.d_front.max(feat.d_back) + 2.0 * feat.depth,
-                };
+                let d_bottom = groove_bottom(feat);
                 let Some(zone) = general_zone(d_bottom, quality) else {
                     continue;
                 };
@@ -707,11 +704,112 @@ pub fn outside_diameter_zone(
     }
     match feat.kind {
         FeatureKind::Diameter => diameter_zone(feat, fits, quality),
-        FeatureKind::Groove => general_zone(
-            (feat.d_front.min(feat.d_back) - 2.0 * feat.depth).max(0.0),
-            quality,
-        ),
+        FeatureKind::Groove => general_zone(groove_bottom(feat), quality),
         _ => None,
+    }
+}
+
+/// One size of the part to inspect, with its tolerance ([`dimension_characteristics`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Characteristic {
+    /// What it is.
+    pub kind: DimensionKind,
+    /// Outside, or in the bore.
+    pub side: Side,
+    /// Its nominal size and limits.
+    pub zone: ToleranceZone,
+    /// Front end on the axis (mm, 0 on the front face); for a length, where it starts.
+    pub z_front: f64,
+    /// Back end on the axis (mm); for a length, where it ends.
+    pub z_back: f64,
+}
+
+/// The sizes of the part, whether or not anything measured them: every
+/// smooth diameter and groove inside and out, the distance of every shoulder, groove wall and
+/// blind bore's end from the front face, and the overall length. Diameters come first, front to back, then the lengths,
+/// shortest first. Threaded cylinders are left out: their size is not a plain diameter.
+#[must_use]
+pub fn dimension_characteristics(
+    features: &[Feature],
+    length: f64,
+    fits: &[FitRequest],
+    thread_zones: &[[f64; 4]],
+    quality: Quality,
+) -> Vec<Characteristic> {
+    let mut diameters = Vec::new();
+    // distances from the front face: shoulders, groove walls, the depth of a blind bore
+    let mut lengths: Vec<Characteristic> = Vec::new();
+    let mut length_to = |z: f64, side: Side| {
+        // the front and back faces are the overall length's
+        let known = lengths.iter().any(|c| (c.z_back - z).abs() < 1e-3);
+        if known || z.abs() < 1e-3 || (z + length).abs() < 1e-3 {
+            return;
+        }
+        if let Some(zone) = general_zone(-z, quality) {
+            lengths.push(Characteristic {
+                kind: DimensionKind::ShoulderPosition,
+                side,
+                zone,
+                z_front: 0.0,
+                z_back: z,
+            });
+        }
+    };
+    for f in features {
+        match f.kind {
+            FeatureKind::Shoulder => length_to(0.5 * (f.z_front + f.z_back), f.side),
+            FeatureKind::HoleBottom => length_to(f.z_front, f.side),
+            FeatureKind::Groove => {
+                length_to(f.z_front, f.side);
+                length_to(f.z_back, f.side);
+            }
+            _ => {}
+        }
+        if f.length() < 1e-9 || overlaps_thread_zone(f, thread_zones) {
+            continue;
+        }
+        let sized = match (f.kind, f.side) {
+            (FeatureKind::Diameter, Side::Outer) => {
+                diameter_zone(f, fits, quality).map(|z| (DimensionKind::OuterDiameter, z))
+            }
+            (FeatureKind::Diameter, Side::Inner) => {
+                diameter_zone(f, fits, quality).map(|z| (DimensionKind::InnerDiameter, z))
+            }
+            (FeatureKind::Groove, _) => {
+                general_zone(groove_bottom(f), quality).map(|z| (DimensionKind::GrooveDiameter, z))
+            }
+            _ => None,
+        };
+        if let Some((kind, zone)) = sized {
+            diameters.push(Characteristic {
+                kind,
+                side: f.side,
+                zone,
+                z_front: f.z_front,
+                z_back: f.z_back,
+            });
+        }
+    }
+    diameters.sort_by(|a, b| b.z_front.total_cmp(&a.z_front));
+    lengths.sort_by(|a, b| b.z_back.total_cmp(&a.z_back));
+    if let Some(zone) = general_zone(length, quality) {
+        lengths.push(Characteristic {
+            kind: DimensionKind::OverallLength,
+            side: Side::Outer,
+            zone,
+            z_front: 0.0,
+            z_back: -length,
+        });
+    }
+    diameters.append(&mut lengths);
+    diameters
+}
+
+/// Diameter (mm) of a groove's bottom.
+fn groove_bottom(feat: &Feature) -> f64 {
+    match feat.side {
+        Side::Outer => (feat.d_front.min(feat.d_back) - 2.0 * feat.depth).max(0.0),
+        Side::Inner => feat.d_front.max(feat.d_back) + 2.0 * feat.depth,
     }
 }
 
