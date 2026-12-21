@@ -1,0 +1,253 @@
+//! Reading IntuiSCAN's measured profile and comparing it with the plan.
+//!
+//! References:
+//! - IntuiSCAN `docs/formats/edges-v1.md`, "profile-v1.json" (the format and its rule that
+//!   a sample with any flag set is unreliable),
+//! - the shape and errors put into IntuiSCAN's simulation
+//!   (`tests/reference/scan/scan_collar_shaft.py`), which its runtime did not see,
+//! - ISO 14253-1:2017 §5.2–5.4 (decision rules), DIN EN ISO 286-2:2019-09 Table 22
+//!   (Ø20 h6: 0/−13 µm), ISO 2768-1 Table 1 class m,
+//! - closed form for the synthetic profiles.
+
+use intuicam_analysis::TurnProfile;
+use intuicam_cam::samples::collar_shaft_mesh;
+use intuicam_geom::Zr;
+use intuicam_project::scan::{compare, MeasuredProfile, ProfileError, Sample, Use};
+use intuicam_project::{Decision, FitRequest, Job, Settings, ThreadRequest, ToleranceSource};
+use intuicam_tooling::{MetricThread, Quality};
+
+const SIMULATED: &str = include_str!("../../../tests/reference/scan/collar_shaft_profile.json");
+
+fn collar_shaft() -> Job {
+    let mut job = Job::new(Settings::default());
+    job.set_part("collar shaft", collar_shaft_mesh());
+    job.settings.fits = vec![FitRequest::parse("Ø20 h6").unwrap()];
+    job
+}
+
+fn sample(z: f64, d: f64, u95_um: f64) -> Sample {
+    Sample {
+        z: Some(z),
+        r_mean: Some(d / 2.0),
+        r_min: Some(d / 2.0),
+        r_max: Some(d / 2.0),
+        runout: Some(0.0),
+        n: 100,
+        u95_um: Some(u95_um),
+        flags: 0,
+    }
+}
+
+fn profile(samples: Vec<Sample>) -> MeasuredProfile {
+    MeasuredProfile {
+        format: "intuiscan-profile-v1".into(),
+        units: "mm".into(),
+        axes: "ISO 841: z along spindle, r = radius".into(),
+        calibration: "test".into(),
+        dz: Some(0.1),
+        samples,
+        warnings: Vec::new(),
+    }
+}
+
+// Reference: the errors in scan_collar_shaft.py (+12, −30, −7, 0 µm; 4 µm off centre) and
+// the limits of h6 and ISO 2768-m: +12 µm breaks h6, the others keep their tolerance.
+#[test]
+fn a_simulated_scan_shows_the_errors_put_into_the_part() {
+    let measured = MeasuredProfile::from_json(SIMULATED).unwrap();
+    let r = collar_shaft().compare_scan(&measured).unwrap();
+    let expected = [
+        ("Ø20.000", 0.012, Decision::NonConform),
+        ("groove Ø17.000", -0.030, Decision::Conform),
+        ("Ø20.000", -0.007, Decision::Conform),
+        ("Ø30.000", 0.0, Decision::Conform),
+    ];
+    assert_eq!(r.diameters.len(), expected.len(), "{:?}", r.diameters);
+    for (c, (label, error, decision)) in r.diameters.iter().zip(expected) {
+        assert_eq!(c.label, label);
+        assert_eq!(c.decision, decision, "{c:?}");
+        // the mean size within the scanner's own expanded uncertainty of the true one
+        let off = c.mean_mm.unwrap() - (c.zone.nominal_mm + error);
+        assert!(off.abs() <= c.uncertainty_mm.unwrap(), "{c:?}");
+        // run-out 2e of the 4 µm offset, give or take the spindle's own 2 × 1 µm and noise
+        assert!((c.runout_mm.unwrap() - 0.008).abs() < 0.003, "{c:?}");
+        assert!(c.covered > 0.75, "{c:?}");
+    }
+    assert_eq!(r.decision(), Decision::NonConform);
+    assert!(matches!(
+        r.diameters[0].zone.source,
+        ToleranceSource::Iso286(_)
+    ));
+
+    // k = 2 (95 %): that share of the single samples holds the true diameter
+    let truth = |z: f64| match z {
+        z if z > -21.0 => 20.012,
+        z if z > -24.0 => 16.970,
+        z if z > -30.0 => 19.993,
+        _ => 30.0,
+    };
+    let used: Vec<_> = r
+        .stations
+        .iter()
+        .filter(|s| s.used == Use::Compared)
+        .collect();
+    let held = used
+        .iter()
+        .filter(|s| (s.measured_mm.unwrap() - truth(s.z)).abs() <= s.uncertainty_mm.unwrap())
+        .count();
+    assert!(
+        used.len() > 250 && held * 100 >= used.len() * 95,
+        "{held} of {}",
+        used.len()
+    );
+    // every sample is accounted for
+    assert_eq!(r.stations.len(), measured.samples.len());
+    // the Ø12 bore is out of sight
+    assert_eq!(r.inside_not_seen, 1);
+}
+
+// Reference: the example of docs/formats/edges-v1.md, which has only the required fields.
+#[test]
+fn the_example_of_the_format_reads() {
+    let text = r#"{
+      "format": "intuiscan-profile-v1",
+      "units": "mm",
+      "axes": "ISO 841: z along spindle, r = radius",
+      "calibration": "<calib id>",
+      "samples": [
+        {"z": -12.30, "r_mean": 9.9985, "r_min": 9.9960, "r_max": 10.0011,
+         "runout": 0.0051, "n": 412, "u95_um": 2.1, "flags": 0}
+      ]
+    }"#;
+    let p = MeasuredProfile::from_json(text).unwrap();
+    let r = collar_shaft().compare_scan(&p).unwrap();
+    let s = r.stations[0];
+    assert_eq!(s.used, Use::Compared);
+    // 2 · 9.9985 − 20 = −3 µm; u95_um is of the diameter
+    assert!((s.deviation_mm().unwrap() + 0.003).abs() < 1e-9);
+    assert!((s.uncertainty_mm.unwrap() - 0.0021).abs() < 1e-12);
+
+    let with = |from: &str, to: &str| MeasuredProfile::from_json(&text.replace(from, to));
+    assert_eq!(
+        with("profile-v1", "profile-v2"),
+        Err(ProfileError::Format("intuiscan-profile-v2".into()))
+    );
+    assert_eq!(
+        with("\"mm\"", "\"inch\""),
+        Err(ProfileError::Units("inch".into()))
+    );
+    assert!(matches!(
+        with("ISO 841: z", "x"),
+        Err(ProfileError::Axes(_))
+    ));
+    assert!(matches!(
+        with("\"flags\": 0", "\"n2\": 0"),
+        Err(ProfileError::Json(_))
+    ));
+    // a number the scanner could not compute is null
+    let p = with("\"u95_um\": 2.1", "\"u95_um\": null").unwrap();
+    let r = collar_shaft().compare_scan(&p).unwrap();
+    assert_eq!(r.stations[0].used, Use::Incomplete);
+    assert_eq!(r.decision(), Decision::Unmeasured);
+}
+
+// Reference: edges-v1.md: samples with any flag set must not be used, whatever the bit.
+#[test]
+fn a_flagged_sample_never_counts() {
+    let good = vec![sample(-10.0, 19.993, 2.0), sample(-10.1, 19.993, 2.0)];
+    let clean = collar_shaft().compare_scan(&profile(good.clone())).unwrap();
+    assert_eq!(clean.diameters[0].decision, Decision::Conform);
+    for bit in [0, 1, 2, 3, 4, 5, 6, 30] {
+        let mut s = good.clone();
+        s.push(Sample {
+            flags: 1 << bit,
+            ..sample(-10.2, 25.0, 2.0)
+        });
+        let r = collar_shaft().compare_scan(&profile(s)).unwrap();
+        assert_eq!(r.diameters, clean.diameters, "bit {bit}");
+        assert_eq!(r.count(Use::Flagged), 1);
+        assert_eq!(r.stations[2].deviation_mm(), None);
+    }
+}
+
+// Reference: ISO 14253-1:2017 §5.2–5.4 on Ø20 h6 (19.987…20.000) with U = 2 µm.
+#[test]
+fn each_diameter_follows_the_decision_rules() {
+    for (d, decision) in [
+        (19.9935, Decision::Conform),
+        (19.9981, Decision::Indeterminate),
+        (20.0019, Decision::Indeterminate),
+        (20.0021, Decision::NonConform),
+        (19.9849, Decision::NonConform),
+    ] {
+        // one such sample among good ones decides
+        let p = profile(vec![sample(-10.0, 19.9935, 2.0), sample(-10.1, d, 2.0)]);
+        let r = collar_shaft().compare_scan(&p).unwrap();
+        assert_eq!(r.diameters[0].decision, decision, "Ø{d}");
+        assert!((r.diameters[0].covered - 0.2 / 20.0).abs() < 1e-6);
+        // the other diameters were not scanned, so the part is never passed
+        let all = if decision == Decision::NonConform {
+            decision
+        } else {
+            Decision::Unmeasured
+        };
+        assert_eq!(r.decision(), all);
+    }
+}
+
+// Reference: closed form, a cone r = 10 + z·tan 2° between z = 0 and −20 and a cylinder
+// Ø30 behind it. A measured radius on the cone deviates by nothing; at the step, off the
+// part and on a wall there is no single planned radius.
+#[test]
+fn the_planned_radius_follows_a_cone_and_stops_at_steps() {
+    let t = 2f64.to_radians().tan();
+    let planned = TurnProfile {
+        outer: [
+            (0.0, 0.0),
+            (0.0, 10.0),
+            (-20.0, 10.0 - 20.0 * t),
+            (-20.0, 15.0),
+            (-30.0, 15.0),
+            (-30.0, 0.0),
+        ]
+        .map(|(z, r)| Zr::new(z, r))
+        .to_vec(),
+        inner: Vec::new(),
+        length: 30.0,
+        max_radius: 15.0,
+        through_bore: false,
+        warnings: Vec::new(),
+    };
+    let at = |z: f64, d: f64| {
+        let p = profile(vec![sample(z, d, 2.0)]);
+        compare(&p, &planned, &[], &[], &[], Quality::default()).stations[0]
+    };
+    for z in [-0.5, -7.3, -19.5] {
+        let s = at(z, 2.0 * (10.0 + z * t) + 0.004);
+        assert_eq!(s.used, Use::Compared, "z {z}");
+        assert!((s.deviation_mm().unwrap() - 0.004).abs() < 1e-9, "z {z}");
+    }
+    assert_eq!(at(-19.95, 18.6).used, Use::AtStep);
+    assert_eq!(at(-20.05, 30.0).used, Use::AtStep);
+    assert_eq!(at(-20.5, 30.0).used, Use::Compared);
+    assert_eq!(at(-0.05, 20.0).used, Use::AtStep);
+    assert_eq!(at(0.5, 20.0).used, Use::OffPart);
+    assert_eq!(at(-30.5, 32.0).used, Use::OffPart);
+}
+
+// Reference: ISO 965-1: a thread's size is its pitch diameter, not its silhouette.
+#[test]
+fn a_thread_is_not_judged_as_a_diameter() {
+    let mut job = collar_shaft();
+    job.settings.fits.clear();
+    job.settings.threads = vec![ThreadRequest {
+        thread: MetricThread::parse("M20x1.5-6g", false).unwrap(),
+        length: None,
+    }];
+    assert!(!job.plan().unwrap().thread_zones.is_empty());
+    let p = profile(vec![sample(-10.0, 18.5, 2.0), sample(-45.0, 30.0, 2.0)]);
+    let r = job.compare_scan(&p).unwrap();
+    assert_eq!(r.stations[0].used, Use::OnThread);
+    assert_eq!(r.stations[1].used, Use::Compared);
+    assert!(r.diameters.iter().all(|c| c.z_front < -1.0 - 1e-9));
+}

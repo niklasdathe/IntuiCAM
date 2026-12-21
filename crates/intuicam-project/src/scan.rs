@@ -1,0 +1,447 @@
+//! The profile IntuiSCAN measured on a turned part, and its comparison with the planned one.
+//!
+//! IntuiSCAN (the optical profile scanner of the Intui lathe toolchain) writes the
+//! silhouette of a turning part as `profile-v1.json`. The format is its
+//! `docs/formats/edges-v1.md`, section "profile-v1.json"; IntuiCAM reads it with
+//! [`MeasuredProfile::from_json`] and compares it with the plan in
+//! [`Job::compare_scan`](crate::Job::compare_scan).
+//!
+//! What counts and what does not:
+//!
+//! * A sample with **any** flag set is never used, whatever the bit means, so a bit a later
+//!   scanner adds is respected too. The same goes for a sample with a value missing.
+//! * A sample next to a step of the *planned* contour, outside the part or on a thread is
+//!   left out as well: there is no single planned radius to compare it with.
+//! * Every sample left out is counted with its reason ([`Use`]).
+//!
+//! Each outside diameter is judged by the ISO 14253-1:2017 §5.2–5.4 decision rules
+//! ([`ToleranceZone::evaluate`]) with the sample's own expanded uncertainty. The scanner
+//! sees the outside only, so bores are never judged.
+//!
+//! **No machine correction is made or proposed.** The format keeps automatic corrections
+//! off during the scanner's prototype validation, and forbids them from flagged samples.
+
+use intuicam_analysis::features::Side;
+use intuicam_analysis::{Feature, FeatureKind, TurnProfile};
+use intuicam_cam::{outside_diameter_zone, Decision, FitRequest, ToleranceZone};
+use intuicam_geom::Zr;
+use intuicam_tooling::Quality;
+use serde::{Deserialize, Serialize};
+
+/// `format` of the files this build reads.
+pub const PROFILE_FORMAT: &str = "intuiscan-profile-v1";
+
+/// Largest change (mm) of the planned radius within one sample spacing of a sample that
+/// still gives it one planned radius: IntuiSCAN's own shoulder threshold (20 µm, its
+/// `ProfileOptions::shoulder_um`), above which it flags a transition itself.
+const STEP_MM: f64 = 0.020;
+
+/// Spacing (mm) taken when the file names none and has too few samples to show it:
+/// IntuiSCAN's default bin.
+const DEFAULT_DZ: f64 = 0.1;
+
+/// Why a file is not a profile this build can use.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum ProfileError {
+    /// Not JSON, or not the format's fields.
+    #[error("not a measured profile: {0}")]
+    Json(String),
+    /// Another format or version.
+    #[error("format \"{0}\" is not supported (this version reads \"{PROFILE_FORMAT}\")")]
+    Format(String),
+    /// Another length unit than the format's.
+    #[error("units \"{0}\" are not supported (the format is in \"mm\")")]
+    Units(String),
+    /// Other axes than the format's.
+    #[error("axes \"{0}\" are not supported (the format is in ISO 841 axes)")]
+    Axes(String),
+}
+
+/// One axial position of the measured profile. A value the scanner could not compute is
+/// `null` in the file and `None` here.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Sample {
+    /// Position along the spindle (mm, ISO 841, 0 on the finished front face).
+    pub z: Option<f64>,
+    /// Mean radius over a revolution (mm).
+    pub r_mean: Option<f64>,
+    /// Smallest radius seen (mm).
+    pub r_min: Option<f64>,
+    /// Largest radius seen (mm).
+    pub r_max: Option<f64>,
+    /// Circular run-out (mm, ISO 1101).
+    pub runout: Option<f64>,
+    /// Frames averaged.
+    pub n: u64,
+    /// Expanded uncertainty (k = 2) of the **diameter** `2·r_mean` (µm).
+    pub u95_um: Option<f64>,
+    /// 0 for a reliable sample; every other value says why it is not.
+    pub flags: u32,
+}
+
+/// A `profile-v1.json` file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MeasuredProfile {
+    /// [`PROFILE_FORMAT`].
+    pub format: String,
+    /// `mm`.
+    pub units: String,
+    /// The axes in words; starts with `ISO 841`.
+    pub axes: String,
+    /// Identifier of the calibration used, `none` without one.
+    pub calibration: String,
+    /// Axial spacing of the samples (mm), when the writer names it.
+    #[serde(default)]
+    pub dz: Option<f64>,
+    /// The samples.
+    pub samples: Vec<Sample>,
+    /// What the scanner warns about.
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+impl MeasuredProfile {
+    /// Reads a `profile-v1.json`.
+    ///
+    /// # Errors
+    ///
+    /// [`ProfileError`] when it is not JSON, or not this format, unit or axes.
+    pub fn from_json(text: &str) -> Result<Self, ProfileError> {
+        #[derive(Deserialize)]
+        struct Head {
+            format: String,
+        }
+        let json = |e: serde_json::Error| ProfileError::Json(e.to_string());
+        // the format first: another version may have other fields
+        let head: Head = serde_json::from_str(text).map_err(json)?;
+        if head.format != PROFILE_FORMAT {
+            return Err(ProfileError::Format(head.format));
+        }
+        let p: Self = serde_json::from_str(text).map_err(json)?;
+        if p.units != "mm" {
+            return Err(ProfileError::Units(p.units));
+        }
+        if !p.axes.starts_with("ISO 841") {
+            return Err(ProfileError::Axes(p.axes));
+        }
+        Ok(p)
+    }
+
+    /// The axial spacing of the samples (mm): the file's, else the smallest one found.
+    #[must_use]
+    pub fn spacing(&self) -> f64 {
+        if let Some(dz) = self.dz.filter(|d| d.is_finite() && *d > 0.0) {
+            return dz;
+        }
+        let mut z: Vec<f64> = self
+            .samples
+            .iter()
+            .filter_map(|s| s.z)
+            .filter(|z| z.is_finite())
+            .collect();
+        z.sort_by(f64::total_cmp);
+        let gap = z
+            .windows(2)
+            .map(|w| w[1] - w[0])
+            .filter(|d| *d > 1e-6)
+            .fold(f64::INFINITY, f64::min);
+        if gap.is_finite() {
+            gap
+        } else {
+            DEFAULT_DZ
+        }
+    }
+}
+
+/// Whether a sample was compared, and if not, why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Use {
+    /// Compared with the plan.
+    Compared,
+    /// The scanner flagged it as unreliable.
+    Flagged,
+    /// A value it needs is missing or not a number.
+    Incomplete,
+    /// In front of or behind the part.
+    OffPart,
+    /// The planned contour steps within one sample spacing.
+    AtStep,
+    /// On a thread, whose silhouette is not a plain diameter.
+    OnThread,
+}
+
+/// One sample beside the plan.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Station {
+    /// Position along the spindle (mm).
+    pub z: f64,
+    /// Measured diameter (mm).
+    pub measured_mm: Option<f64>,
+    /// Planned diameter (mm), where the plan has one.
+    pub planned_mm: Option<f64>,
+    /// Expanded uncertainty (k = 2) of the measured diameter (mm).
+    pub uncertainty_mm: Option<f64>,
+    /// Run-out (mm).
+    pub runout_mm: Option<f64>,
+    /// Whether it was compared.
+    pub used: Use,
+}
+
+impl Station {
+    /// Measured minus planned diameter (mm): positive where material is left. `None` for a
+    /// sample that was not compared.
+    #[must_use]
+    pub fn deviation_mm(&self) -> Option<f64> {
+        (self.used == Use::Compared).then(|| Some(self.measured_mm? - self.planned_mm?))?
+    }
+}
+
+/// One outside diameter judged against its tolerance.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiameterCheck {
+    /// `Ø20.000` or `groove Ø17.000`.
+    pub label: String,
+    /// Front end (mm).
+    pub z_front: f64,
+    /// Back end (mm).
+    pub z_back: f64,
+    /// Its tolerance.
+    pub zone: ToleranceZone,
+    /// Samples compared on it.
+    pub compared: usize,
+    /// Share (0–1) of its length these samples stand for.
+    pub covered: f64,
+    /// Smallest measured diameter (mm).
+    pub min_mm: Option<f64>,
+    /// Mean measured diameter (mm).
+    pub mean_mm: Option<f64>,
+    /// Largest measured diameter (mm).
+    pub max_mm: Option<f64>,
+    /// Largest expanded uncertainty (k = 2) of the samples (mm).
+    pub uncertainty_mm: Option<f64>,
+    /// Largest run-out of the samples (mm).
+    pub runout_mm: Option<f64>,
+    /// The ISO 14253-1 decision on the samples compared. It says nothing about the rest of
+    /// the length ([`DiameterCheck::covered`]).
+    pub decision: Decision,
+}
+
+/// The measured profile beside the planned one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScanReport {
+    /// The scanner's calibration identifier.
+    pub calibration: String,
+    /// Axial spacing of the samples (mm).
+    pub spacing_mm: f64,
+    /// Every sample, front to back.
+    pub stations: Vec<Station>,
+    /// Samples without a position, which cannot be placed at all.
+    pub unplaced: usize,
+    /// The outside diameters, front to back.
+    pub diameters: Vec<DiameterCheck>,
+    /// Bores and internal grooves of the part: out of the scanner's sight, not judged.
+    pub inside_not_seen: usize,
+    /// The scanner's own warnings.
+    pub warnings: Vec<String>,
+}
+
+impl ScanReport {
+    /// Number of samples with this outcome.
+    #[must_use]
+    pub fn count(&self, used: Use) -> usize {
+        self.stations.iter().filter(|s| s.used == used).count()
+    }
+
+    /// The decision on all outside diameters together: non-conforming when one is, else
+    /// unmeasured when one was not measured (or there is none), else indeterminate when
+    /// one is, else conforming.
+    #[must_use]
+    pub fn decision(&self) -> Decision {
+        let has = |d| self.diameters.iter().any(|c| c.decision == d);
+        if has(Decision::NonConform) {
+            Decision::NonConform
+        } else if self.diameters.is_empty() || has(Decision::Unmeasured) {
+            Decision::Unmeasured
+        } else if has(Decision::Indeterminate) {
+            Decision::Indeterminate
+        } else {
+            Decision::Conform
+        }
+    }
+}
+
+/// The smallest and largest radius of the contour within `[lo, hi]`.
+fn radius_range(outer: &[Zr], lo: f64, hi: f64) -> Option<(f64, f64)> {
+    let mut range: Option<(f64, f64)> = None;
+    for w in outer.windows(2) {
+        let (a, b) = if w[0].z <= w[1].z {
+            (w[0], w[1])
+        } else {
+            (w[1], w[0])
+        };
+        if b.z < lo || a.z > hi {
+            continue;
+        }
+        let ends = if b.z - a.z < 1e-9 {
+            [a.r, b.r]
+        } else {
+            [lo, hi].map(|z| a.lerp(b, ((z - a.z) / (b.z - a.z)).clamp(0.0, 1.0)).r)
+        };
+        for r in ends {
+            range = Some(range.map_or((r, r), |(l, h)| (l.min(r), h.max(r))));
+        }
+    }
+    range
+}
+
+fn finite(v: Option<f64>) -> Option<f64> {
+    v.filter(|x| x.is_finite())
+}
+
+fn station(
+    s: &Sample,
+    z: f64,
+    dz: f64,
+    planned: &TurnProfile,
+    thread_zones: &[[f64; 4]],
+) -> Station {
+    let on_part = z <= 0.0 && z >= -planned.length;
+    // the outermost radius: what a silhouette shows
+    let radius = on_part
+        .then(|| radius_range(&planned.outer, z, z))
+        .flatten()
+        .map(|(_, r)| r);
+    let u = finite(s.u95_um).filter(|u| *u >= 0.0);
+    let measured = finite(s.r_mean).filter(|r| *r > 0.0);
+    let on_thread = |r: f64| {
+        thread_zones.iter().any(|t| {
+            z >= t[0].min(t[1]) - dz
+                && z <= t[0].max(t[1]) + dz
+                && r >= t[2].min(t[3]) - 0.5
+                && r <= t[2].max(t[3]) + 0.5
+        })
+    };
+    let stepped = z + dz > 0.0
+        || z - dz < -planned.length
+        || radius_range(&planned.outer, z - dz, z + dz).is_none_or(|(lo, hi)| hi - lo > STEP_MM);
+    let used = if s.flags != 0 {
+        Use::Flagged
+    } else if measured.is_none() || u.is_none() {
+        Use::Incomplete
+    } else if let Some(r) = radius {
+        if on_thread(r) {
+            Use::OnThread
+        } else if stepped {
+            Use::AtStep
+        } else {
+            Use::Compared
+        }
+    } else {
+        Use::OffPart
+    };
+    Station {
+        z,
+        measured_mm: measured.map(|r| 2.0 * r),
+        planned_mm: radius.map(|r| 2.0 * r),
+        uncertainty_mm: u.map(|u| u * 1e-3),
+        runout_mm: finite(s.runout),
+        used,
+    }
+}
+
+/// Judges one diameter on the samples that lie on it.
+fn check(feat: &Feature, zone: ToleranceZone, stations: &[Station], dz: f64) -> DiameterCheck {
+    let mut decision = Decision::Conform;
+    let mut sizes = Vec::new();
+    let mut largest_u: Option<f64> = None;
+    let mut runout: Option<f64> = None;
+    for s in stations {
+        if s.used != Use::Compared || s.z > feat.z_front || s.z < feat.z_back {
+            continue;
+        }
+        let (Some(d), Some(u)) = (s.measured_mm, s.uncertainty_mm) else {
+            continue;
+        };
+        sizes.push(d);
+        largest_u = Some(largest_u.map_or(u, |v| v.max(u)));
+        if let Some(r) = s.runout_mm {
+            runout = Some(runout.map_or(r, |v| v.max(r)));
+        }
+        // each sample with its own uncertainty; the worst decision stands
+        decision = match (decision, zone.evaluate(d, d, u)) {
+            (Decision::NonConform, _) | (_, Decision::NonConform) => Decision::NonConform,
+            (Decision::Conform, Decision::Conform) => Decision::Conform,
+            _ => Decision::Indeterminate,
+        };
+    }
+    if sizes.is_empty() {
+        decision = Decision::Unmeasured;
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let n = sizes.len() as f64;
+    let measured = !sizes.is_empty();
+    let prefix = if feat.kind == FeatureKind::Groove {
+        "groove Ø"
+    } else {
+        "Ø"
+    };
+    DiameterCheck {
+        label: format!("{prefix}{:.3}", zone.nominal_mm),
+        z_front: feat.z_front,
+        z_back: feat.z_back,
+        compared: sizes.len(),
+        covered: (n * dz / feat.length()).min(1.0),
+        min_mm: measured.then(|| sizes.iter().copied().fold(f64::INFINITY, f64::min)),
+        mean_mm: measured.then(|| sizes.iter().sum::<f64>() / n),
+        max_mm: measured.then(|| sizes.iter().copied().fold(f64::NEG_INFINITY, f64::max)),
+        uncertainty_mm: largest_u,
+        runout_mm: runout,
+        zone,
+        decision,
+    }
+}
+
+/// Compares `measured` with the `planned` contour and judges the outside diameters among
+/// `features` (module docs). Both are in the setup frame, work zero on the front face.
+#[must_use]
+pub fn compare(
+    measured: &MeasuredProfile,
+    planned: &TurnProfile,
+    features: &[Feature],
+    fits: &[FitRequest],
+    thread_zones: &[[f64; 4]],
+    quality: Quality,
+) -> ScanReport {
+    let dz = measured.spacing();
+    let mut stations: Vec<Station> = measured
+        .samples
+        .iter()
+        .filter_map(|s| Some(station(s, finite(s.z)?, dz, planned, thread_zones)))
+        .collect();
+    stations.sort_by(|a, b| b.z.total_cmp(&a.z));
+    let mut diameters: Vec<DiameterCheck> = features
+        .iter()
+        .filter(|f| f.length() > 1e-9)
+        .filter_map(|f| {
+            let zone = outside_diameter_zone(f, fits, thread_zones, quality)?;
+            Some(check(f, zone, &stations, dz))
+        })
+        .collect();
+    diameters.sort_by(|a, b| b.z_front.total_cmp(&a.z_front));
+    ScanReport {
+        calibration: measured.calibration.clone(),
+        spacing_mm: dz,
+        unplaced: measured.samples.len() - stations.len(),
+        stations,
+        diameters,
+        inside_not_seen: features
+            .iter()
+            .filter(|f| {
+                f.side == Side::Inner
+                    && matches!(f.kind, FeatureKind::Diameter | FeatureKind::Groove)
+            })
+            .count(),
+        warnings: measured.warnings.clone(),
+    }
+}
