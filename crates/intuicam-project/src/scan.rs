@@ -98,9 +98,29 @@ pub struct MeasuredProfile {
     /// What the scanner warns about.
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// Where the frames came from: `sim` (simulated, not a measurement) or `sensor`;
+    /// absent when unknown.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// Known error sources that `u95_um` does not contain. Absent in older files, which
+    /// contain none of them ([`MeasuredProfile::excluded`]).
+    #[serde(default)]
+    pub u95_excludes: Option<Vec<String>>,
 }
 
+/// The error sources the format names for `u95_excludes`.
+const ERROR_SOURCES: [&str; 3] = ["guideway", "datum-drift", "surface"];
+
 impl MeasuredProfile {
+    /// The error sources its uncertainty leaves out; all the known ones when the file does
+    /// not say.
+    #[must_use]
+    pub fn excluded(&self) -> Vec<String> {
+        self.u95_excludes
+            .clone()
+            .unwrap_or_else(|| ERROR_SOURCES.map(String::from).to_vec())
+    }
+
     /// Reads a `profile-v1.json`.
     ///
     /// # Errors
@@ -244,9 +264,19 @@ pub struct ScanReport {
     pub inside_not_seen: usize,
     /// The scanner's own warnings.
     pub warnings: Vec<String>,
+    /// [`MeasuredProfile::source`].
+    pub source: Option<String>,
+    /// [`MeasuredProfile::excluded`]: the decisions do not allow for these.
+    pub uncertainty_excludes: Vec<String>,
 }
 
 impl ScanReport {
+    /// Whether the profile was simulated, and so says nothing about a real part.
+    #[must_use]
+    pub fn simulated(&self) -> bool {
+        self.source.as_deref() == Some("sim")
+    }
+
     /// Number of samples with this outcome.
     #[must_use]
     pub fn count(&self, used: Use) -> usize {
@@ -443,5 +473,7 @@ pub fn compare(
             })
             .count(),
         warnings: measured.warnings.clone(),
+        source: measured.source.clone(),
+        uncertainty_excludes: measured.excluded(),
     }
 }

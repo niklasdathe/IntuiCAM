@@ -46,11 +46,18 @@ are not judged either: the format gives no uncertainty for `z`.
 
 ## How far to trust a decision
 
-The decisions are only as good as the uncertainty in the file. `u95_um` holds the noise and
-the calibration, not the straightness of the lathe's Z slide: in the simulated scan above
-the error grows to 3.8 µm over 60 mm with a stated 3.4 µm (slide assumed straight to
-10 µm over 300 mm). A size within a few µm of its limit is therefore less certain than the
-report says until the scanner includes that term. Nothing here has met a real scan yet.
+The report, the picture and the JSON say whether the scan was simulated, came from the
+scanner, or does not say (files before IntuiSCAN #84).
+
+The decisions are only as good as the uncertainty in the file. The report lists what it
+leaves out (the file's `u95_excludes`):
+
+- the straightness of the Z slide, unless the profile was made with
+  `intuiscan profile --guideway`, which adds a term that grows with the distance from the
+  datum. Without it the simulated scan above was 3.8 µm off at 60 mm with 3.4 µm stated;
+- drift since the datum was measured, and the surface finish.
+
+A file that does not list them contains none of these. Nothing here has met a real scan yet.
 
 ## No corrections
 
