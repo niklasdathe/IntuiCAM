@@ -116,7 +116,7 @@ def main(out):
     cal = WORK / "cal" / "calib.json"
     cli("replay", WORK / "scan", "--out", WORK / "edges.csv", "--method", "fit", "--calib", cal)
     cli("profile", WORK / "edges.csv", "--out", out, "--calib", cal, "--method", "fit",
-        "--dz", DZ)
+        "--dz", DZ, "--guideway", "10/300")  # as straight as the simulated slide
 
 
 if __name__ == "__main__":

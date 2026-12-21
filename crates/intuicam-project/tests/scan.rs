@@ -47,11 +47,35 @@ fn profile(samples: Vec<Sample>) -> MeasuredProfile {
         dz: Some(0.1),
         samples,
         warnings: Vec::new(),
+        source: None,
+        u95_excludes: None,
     }
 }
 
+// Reference: edges-v1.md: `source` absent is unknown, not real; files without
+// `u95_excludes` contain none of the known error sources.
+#[test]
+fn a_profile_says_what_it_is_and_what_its_uncertainty_leaves_out() {
+    let mut p = profile(vec![sample(-10.0, 19.993, 2.0)]);
+    let r = collar_shaft().compare_scan(&p).unwrap();
+    assert_eq!((r.source.as_deref(), r.simulated()), (None, false));
+    assert_eq!(
+        r.uncertainty_excludes,
+        ["guideway", "datum-drift", "surface"]
+    );
+    p.source = Some("sim".into());
+    p.u95_excludes = Some(vec!["surface".into()]);
+    let text = serde_json::to_string(&p).unwrap();
+    let r = collar_shaft()
+        .compare_scan(&MeasuredProfile::from_json(&text).unwrap())
+        .unwrap();
+    assert!(r.simulated());
+    assert_eq!(r.uncertainty_excludes, ["surface"]);
+}
+
 // Reference: the errors in scan_collar_shaft.py (+12, −30, −7, 0 µm; 4 µm off centre) and
-// the limits of h6 and ISO 2768-m: +12 µm breaks h6, the others keep their tolerance.
+// the limits of h6 and ISO 2768-m: +12 µm breaks h6; −7 µm lies in it, but closer to its
+// lower limit than the uncertainty there, so it is not proved; the others keep theirs.
 #[test]
 fn a_simulated_scan_shows_the_errors_put_into_the_part() {
     let measured = MeasuredProfile::from_json(SIMULATED).unwrap();
@@ -59,7 +83,7 @@ fn a_simulated_scan_shows_the_errors_put_into_the_part() {
     let expected = [
         ("Ø20.000", 0.012, Decision::NonConform),
         ("groove Ø17.000", -0.030, Decision::Conform),
-        ("Ø20.000", -0.007, Decision::Conform),
+        ("Ø20.000", -0.007, Decision::Indeterminate),
         ("Ø30.000", 0.0, Decision::Conform),
     ];
     assert_eq!(r.diameters.len(), expected.len(), "{:?}", r.diameters);
@@ -102,6 +126,8 @@ fn a_simulated_scan_shows_the_errors_put_into_the_part() {
     );
     // every sample is accounted for
     assert_eq!(r.stations.len(), measured.samples.len());
+    assert!(r.simulated());
+    assert_eq!(r.uncertainty_excludes, ["datum-drift", "surface"]);
     // the Ø12 bore is out of sight
     assert_eq!(r.inside_not_seen, 1);
 }
