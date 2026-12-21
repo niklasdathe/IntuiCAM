@@ -37,9 +37,10 @@ pub use deviation::{
     face_deviations, polygon_section, DeviationOptions, DeviationReport, FaceDeviation,
 };
 pub use dimension::{
-    apply_drilling_capability, drilled_bores, outside_diameter_zone, verify_dimensions,
-    verify_plan_dimensions, Decision, DimensionCheck, DimensionKind, DimensionOptions,
-    DimensionalReport, DrilledBore, ToleranceSource, ToleranceZone,
+    apply_drilling_capability, dimension_characteristics, drilled_bores, outside_diameter_zone,
+    verify_dimensions, verify_plan_dimensions, Characteristic, Decision, DimensionCheck,
+    DimensionKind, DimensionOptions, DimensionalReport, DrilledBore, ToleranceSource,
+    ToleranceZone,
 };
 pub use finding::{Finding, Severity};
 pub use fit::FitRequest;
