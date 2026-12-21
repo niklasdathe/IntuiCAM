@@ -11,9 +11,10 @@ use intuicam_geom::lathe::Zr;
 use intuicam_geom::mesh::TriMesh;
 use intuicam_nc::{MachineBody, MachineKinematics, MachineScene, Moves};
 use intuicam_project::verify::{
-    twin_work_zero, verify, RunInput, Verdict, VerifyOptions, VerifyReport,
+    twin_work_zero, verify, verify_multi_setup, RunInput, StageId, Verdict, VerifyOptions,
+    VerifyReport,
 };
-use intuicam_project::Job;
+use intuicam_project::{post_setup, Job, MultiSetupOptions, SetupStrategy};
 
 use crate::verify_render::{pose_png, section_svg, PosedBody};
 
@@ -34,10 +35,16 @@ pub struct VerifyRunArgs {
     /// `run_sim.py --trace` (`.csv` or `.csv.gz`).
     #[arg(long, value_name = "FILE")]
     pub trace: Option<PathBuf>,
+    /// Replay this recorded run for setup 2 (`G55`) in multi-setup mode (`.csv` or `.csv.gz`).
+    #[arg(long, value_name = "FILE")]
+    pub trace_op2: Option<PathBuf>,
     /// The program that was run, if not the one posted now (a hand-edited program on the
     /// same plan and tools).
     #[arg(long, value_name = "FILE")]
     pub program: Option<PathBuf>,
+    /// The setup 2 (`G55`) program that was run, if not the one posted now.
+    #[arg(long, value_name = "FILE")]
+    pub program_op2: Option<PathBuf>,
     /// A `niklasdathe/linuxcnc-lathe-sim` checkout: its machine meshes for the 3D check
     /// and its runner for a live run (default: `$LINUXCNC_LATHE_SIM_DIR`).
     #[arg(long, value_name = "DIR")]
@@ -51,12 +58,27 @@ pub struct VerifyRunArgs {
     /// spindle axis.
     #[arg(long, value_name = "Z,X", allow_hyphen_values = true)]
     pub g54: Option<String>,
+    /// The work offset setup 2 (`G55`) ran with, `Z,X` in machine coordinates (X as a radius).
+    /// Default: the twin's setup, setup 2's soft-jaw face on the jaw face and `X0` on the
+    /// spindle axis.
+    #[arg(long, value_name = "Z,X", allow_hyphen_values = true)]
+    pub g55: Option<String>,
     /// Directory for the report (`report.json`, `report.md`) and the renders.
     #[arg(long, value_name = "DIR", default_value = "verify")]
     pub out: PathBuf,
     /// Feed override of a live run, % (LinuxCNC caps it by the ini's `MAX_FEED_OVERRIDE`).
     #[arg(long, default_value_t = 100.0)]
     pub feed_override: f64,
+}
+
+fn parse_work_offset(flag: &str, t: &str) -> Result<Zr, String> {
+    let (z, x) = t
+        .split_once(',')
+        .ok_or_else(|| format!("{flag} {t:?} is not Z,X"))?;
+    Ok(Zr::new(
+        z.trim().parse().map_err(|_| format!("{flag} {t:?}"))?,
+        x.trim().parse().map_err(|_| format!("{flag} {t:?}"))?,
+    ))
 }
 
 fn env_dir(arg: Option<&PathBuf>, var: &str) -> Option<PathBuf> {
@@ -154,15 +176,29 @@ pub fn twin_scene(meshes: &[(String, Moves, TriMesh)]) -> Result<MachineScene, S
 
 /// One headless LinuxCNC run of `program` (sim repo `runner/run_sim.py --trace`), one at a
 /// time on this computer: the trace CSV and LinuxCNC's errors.
+#[allow(clippy::too_many_arguments)]
 fn run_live(
     lcnc: &Path,
     sim: &Path,
     machine_id: &str,
     program: &intuicam_post::Program,
     g54: Zr,
+    g55: Option<Zr>,
     feed_override: f64,
     out: &Path,
+    suffix: &str,
 ) -> Result<(String, Vec<String>), String> {
+    let runner_path = sim.join("runner/run_sim.py");
+    if g55.is_some() {
+        let runner_text = std::fs::read_to_string(&runner_path)
+            .map_err(|e| format!("{}: {e}", runner_path.display()))?;
+        if !runner_text.contains("--g55-x") {
+            return Err(format!(
+                "{} does not support --g55-x / --g55-z (update linuxcnc-lathe-sim for live two-setup verification)",
+                runner_path.display()
+            ));
+        }
+    }
     let index: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(sim.join("machines.json"))
             .map_err(|e| format!("{}: {e}", sim.join("machines.json").display()))?,
@@ -185,15 +221,15 @@ fn run_live(
             )
         })?;
     let (ngc, tbl, csv) = (
-        out.join("program.ngc"),
-        out.join("tool.tbl"),
-        out.join("trace.csv"),
+        out.join(format!("program{suffix}.ngc")),
+        out.join(format!("tool{suffix}.tbl")),
+        out.join(format!("trace{suffix}.csv")),
     );
     let result = (|| {
         std::fs::write(&ngc, &program.text).map_err(|e| e.to_string())?;
         std::fs::write(&tbl, program.linuxcnc_tool_table()).map_err(|e| e.to_string())?;
-        let o = Command::new("python3")
-            .arg(sim.join("runner/run_sim.py"))
+        let mut cmd = Command::new("python3");
+        cmd.arg(&runner_path)
             .args(["--linuxcnc-dir".as_ref(), lcnc.as_os_str()])
             .args(["--ini".as_ref(), ini.as_os_str()])
             .args(["--ngc".as_ref(), ngc.as_os_str()])
@@ -203,7 +239,16 @@ fn run_live(
                 &format!("{:.6}", g54.r),
                 "--g54-z",
                 &format!("{:.6}", g54.z),
-            ])
+            ]);
+        if let Some(g55) = g55 {
+            cmd.args([
+                "--g55-x",
+                &format!("{:.6}", g55.r),
+                "--g55-z",
+                &format!("{:.6}", g55.z),
+            ]);
+        }
+        let o = cmd
             .args([
                 "--feed-override",
                 &format!("{feed_override:.2}"),
@@ -240,7 +285,11 @@ fn run_live(
 
 /// Runs `intuicam verify` on `job` (built from the `plan` options).
 #[allow(clippy::too_many_lines)] // one command
-pub fn run(mut job: Job, a: &VerifyRunArgs) -> Result<Verdict, String> {
+pub fn run(
+    mut job: Job,
+    a: &VerifyRunArgs,
+    multi_setup: Option<SetupStrategy>,
+) -> Result<Verdict, String> {
     let start = std::time::Instant::now();
     let mut clock = || start.elapsed().as_secs_f64();
     std::fs::create_dir_all(&a.out).map_err(|e| format!("{}: {e}", a.out.display()))?;
@@ -258,26 +307,6 @@ pub fn run(mut job: Job, a: &VerifyRunArgs) -> Result<Verdict, String> {
     let kin = MachineKinematics::MODULATHE_V2_SIM;
     let is_twin = job.settings.machine.id == "modulathe-v2";
 
-    // the program: posted now, or the one given
-    let posted = job.program().map_err(|e| e.to_string())?.clone();
-    let mut program = posted.clone();
-    if let Some(p) = &a.program {
-        program.text = read_text(p)?;
-    }
-    let plan = job.plan().map_err(|e| e.to_string())?.clone();
-    let work_zero = match &a.g54 {
-        Some(t) => {
-            let (z, x) = t
-                .split_once(',')
-                .ok_or_else(|| format!("--g54 {t:?} is not Z,X"))?;
-            Zr::new(
-                z.trim().parse().map_err(|_| format!("--g54 {t:?}"))?,
-                x.trim().parse().map_err(|_| format!("--g54 {t:?}"))?,
-            )
-        }
-        None => twin_work_zero(&kin, plan.workpiece.chuck_face),
-    };
-
     let sim = env_dir(a.lathe_sim.as_ref(), "LINUXCNC_LATHE_SIM_DIR");
     let lcnc = env_dir(a.linuxcnc.as_ref(), "LINUXCNC_DIR");
     let meshes = match (&sim, is_twin) {
@@ -286,56 +315,194 @@ pub fn run(mut job: Job, a: &VerifyRunArgs) -> Result<Verdict, String> {
     };
     let scene = meshes.as_deref().map(twin_scene).transpose()?;
 
-    // the run
-    let (trace, errors) = if let Some(t) = &a.trace {
-        (Some(read_text(t)?), Vec::new())
-    } else if let (Some(l), Some(s)) = (&lcnc, &sim) {
-        eprintln!(
-            "running {} lines on LinuxCNC ({})…",
-            program.text.lines().count(),
-            job.settings.machine.id
-        );
-        let (t, e) = run_live(
-            l,
-            s,
-            &job.settings.machine.id,
-            &program,
-            work_zero,
-            a.feed_override,
-            &a.out,
-        )?;
-        (Some(t).filter(|t| !t.is_empty()), e)
-    } else {
-        (None, Vec::new())
-    };
+    let (report, work_zero, g55_zero, op1_wp, op2_wp) = if let Some(strategy) = multi_setup {
+        let an_warnings = job.analysis().map_err(|e| e.to_string())?.warnings.clone();
+        let multi = job
+            .multi_setup_plan(MultiSetupOptions {
+                strategy,
+                stock_form: job.settings.analysis.stock.form,
+                ..MultiSetupOptions::default()
+            })
+            .map_err(|e| e.to_string())?;
+        let (mut prog1, _) = post_setup(&multi, 1, &job.settings, &an_warnings)
+            .expect("setup 1 is always planned")
+            .map_err(|e| e.to_string())?;
+        if let Some(p) = &a.program {
+            prog1.text = read_text(p)?;
+        }
+        let mut prog2 = match post_setup(&multi, 2, &job.settings, &an_warnings) {
+            Some(r) => Some(r.map_err(|e| e.to_string())?.0),
+            None => None,
+        };
+        if let (Some(p), Some(p2)) = (&a.program_op2, &mut prog2) {
+            p2.text = read_text(p)?;
+        }
 
-    let input = RunInput {
-        program: &program,
-        trace: trace.as_deref(),
-        run_errors: &errors,
-        work_zero,
-        kinematics: kin,
-        scene: scene.as_ref(),
+        let work_zero = match &a.g54 {
+            Some(t) => parse_work_offset("--g54", t)?,
+            None => twin_work_zero(&kin, multi.op1.plan.workpiece.chuck_face),
+        };
+        let g55_zero = match &multi.op2 {
+            Some(s2) => Some(match &a.g55 {
+                Some(t) => parse_work_offset("--g55", t)?,
+                None => twin_work_zero(&kin, s2.plan.workpiece.chuck_face),
+            }),
+            None => None,
+        };
+
+        let (trace1, errors1) = if let Some(t) = &a.trace {
+            (Some(read_text(t)?), Vec::new())
+        } else if let (Some(l), Some(s)) = (&lcnc, &sim) {
+            eprintln!(
+                "running setup 1 ({} lines) on LinuxCNC ({})…",
+                prog1.text.lines().count(),
+                job.settings.machine.id
+            );
+            let (t, e) = run_live(
+                l,
+                s,
+                &job.settings.machine.id,
+                &prog1,
+                work_zero,
+                None,
+                a.feed_override,
+                &a.out,
+                "",
+            )?;
+            (Some(t).filter(|t| !t.is_empty()), e)
+        } else {
+            (None, Vec::new())
+        };
+
+        let (trace2, errors2) = if let (Some(p2), Some(g55)) = (&prog2, g55_zero) {
+            if let Some(t) = &a.trace_op2 {
+                (Some(read_text(t)?), Vec::new())
+            } else if let (Some(l), Some(s)) = (&lcnc, &sim) {
+                eprintln!(
+                    "running setup 2 ({} lines) on LinuxCNC ({})…",
+                    p2.text.lines().count(),
+                    job.settings.machine.id
+                );
+                let (t, e) = run_live(
+                    l,
+                    s,
+                    &job.settings.machine.id,
+                    p2,
+                    work_zero,
+                    Some(g55),
+                    a.feed_override,
+                    &a.out,
+                    "_op2",
+                )?;
+                (Some(t).filter(|t| !t.is_empty()), e)
+            } else {
+                (None, Vec::new())
+            }
+        } else {
+            (None, Vec::new())
+        };
+
+        let op1_input = RunInput {
+            program: &prog1,
+            trace: trace1.as_deref(),
+            run_errors: &errors1,
+            work_zero,
+            kinematics: kin,
+            scene: scene.as_ref(),
+        };
+        let op2_input = prog2.as_ref().zip(g55_zero).map(|(p2, g55)| RunInput {
+            program: p2,
+            trace: trace2.as_deref(),
+            run_errors: &errors2,
+            work_zero: g55,
+            kinematics: kin,
+            scene: scene.as_ref(),
+        });
+        let report = verify_multi_setup(
+            &mut job,
+            &multi,
+            &op1_input,
+            op2_input.as_ref(),
+            &VerifyOptions::default(),
+            &mut clock,
+        );
+        (
+            report,
+            work_zero,
+            g55_zero,
+            multi.op1.plan.workpiece.clone(),
+            multi.op2.as_ref().map(|s2| s2.plan.workpiece.clone()),
+        )
+    } else {
+        // the program: posted now, or the one given
+        let posted = job.program().map_err(|e| e.to_string())?.clone();
+        let mut program = posted.clone();
+        if let Some(p) = &a.program {
+            program.text = read_text(p)?;
+        }
+        let plan = job.plan().map_err(|e| e.to_string())?.clone();
+        let work_zero = match &a.g54 {
+            Some(t) => parse_work_offset("--g54", t)?,
+            None => twin_work_zero(&kin, plan.workpiece.chuck_face),
+        };
+
+        // the run
+        let (trace, errors) = if let Some(t) = &a.trace {
+            (Some(read_text(t)?), Vec::new())
+        } else if let (Some(l), Some(s)) = (&lcnc, &sim) {
+            eprintln!(
+                "running {} lines on LinuxCNC ({})…",
+                program.text.lines().count(),
+                job.settings.machine.id
+            );
+            let (t, e) = run_live(
+                l,
+                s,
+                &job.settings.machine.id,
+                &program,
+                work_zero,
+                None,
+                a.feed_override,
+                &a.out,
+                "",
+            )?;
+            (Some(t).filter(|t| !t.is_empty()), e)
+        } else {
+            (None, Vec::new())
+        };
+
+        let input = RunInput {
+            program: &program,
+            trace: trace.as_deref(),
+            run_errors: &errors,
+            work_zero,
+            kinematics: kin,
+            scene: scene.as_ref(),
+        };
+        let report = verify(&mut job, &input, &VerifyOptions::default(), &mut clock);
+        (report, work_zero, None, plan.workpiece, None)
     };
-    let report = verify(&mut job, &input, &VerifyOptions::default(), &mut clock);
 
     // renders: one per finding above information that has a place. On the machine, the
     // first contact of its parts is the crash: what touches in the same 2 ms (the other
     // jaws of the same chuck) is drawn, later findings only listed.
-    let crash_t = report
-        .findings
-        .iter()
-        .filter(|f| {
-            f.stage == intuicam_project::verify::StageId::Machine
-                && f.severity == intuicam_cam::Severity::Critical
-                && f.kind == "machine_contact"
-        })
-        .filter_map(|f| f.t_s)
-        .fold(f64::INFINITY, f64::min);
+    let crash_t_for = |setup: Option<u8>| {
+        report
+            .findings
+            .iter()
+            .filter(|f| {
+                f.setup == setup
+                    && f.stage == StageId::Machine
+                    && f.severity == intuicam_cam::Severity::Critical
+                    && f.kind == "machine_contact"
+            })
+            .filter_map(|f| f.t_s)
+            .fold(f64::INFINITY, f64::min)
+    };
     let mut names = Vec::new();
     for (i, f) in report.findings.iter().enumerate() {
-        let after_crash = f.stage == intuicam_project::verify::StageId::Machine
-            && f.t_s.is_some_and(|t| t > crash_t + 0.002);
+        let after_crash =
+            f.stage == StageId::Machine && f.t_s.is_some_and(|t| t > crash_t_for(f.setup) + 0.002);
         // a finding nowhere in particular (the plan's) has nothing to show
         if f.severity == intuicam_cam::Severity::Info
             || (f.line.is_none() && f.at.is_none())
@@ -346,22 +513,28 @@ pub fn run(mut job: Job, a: &VerifyRunArgs) -> Result<Verdict, String> {
         }
         let mut files = Vec::new();
         let stem = format!(
-            "{:02}-{}{}",
+            "{:02}-{}{}{}",
             i + 1,
+            f.setup.map_or_else(String::new, |s| format!("op{s}-")),
             f.kind,
             f.line.map_or(String::new(), |l| format!("-line{l}"))
         );
-        let svg = section_svg(
-            &report,
-            f,
-            work_zero,
-            plan.workpiece.chuck_face,
-            plan.workpiece.stock_radius,
-        );
+        let (wz, cf, sr) = match (f.setup, &op2_wp, g55_zero) {
+            (Some(2), Some(wp2), g55) => {
+                (g55.unwrap_or(work_zero), wp2.chuck_face, wp2.stock_radius)
+            }
+            _ => (work_zero, op1_wp.chuck_face, op1_wp.stock_radius),
+        };
+        let svg = section_svg(&report, f, wz, cf, sr);
         let p = renders.join(format!("{stem}.svg"));
         std::fs::write(&p, svg).map_err(|e| format!("{}: {e}", p.display()))?;
         files.push(format!("renders/{stem}.svg"));
-        if let (Some(m), Some(tr)) = (&meshes, &report.trace) {
+        let tr = if f.setup == Some(2) {
+            report.setup2_trace.as_ref()
+        } else {
+            report.trace.as_ref()
+        };
+        if let (Some(m), Some(tr)) = (&meshes, tr) {
             let bodies: Vec<PosedBody<'_>> = m
                 .iter()
                 .map(|(n, mv, mesh)| PosedBody {
@@ -381,7 +554,7 @@ pub fn run(mut job: Job, a: &VerifyRunArgs) -> Result<Verdict, String> {
 
     let json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
     write(&a.out.join("report.json"), &json)?;
-    let md = markdown(&job, &report, work_zero, &names, a);
+    let md = markdown(&job, &report, work_zero, g55_zero, &names, a);
     write(&a.out.join("report.md"), &md)?;
     print!("{}", summary(&report));
     if scene.is_some() {
@@ -415,12 +588,15 @@ fn summary(r: &VerifyReport) -> String {
         .iter()
         .filter(|f| f.severity != intuicam_cam::Severity::Info)
     {
+        let setup = f
+            .setup
+            .map_or_else(String::new, |n| format!("[setup {n}] "));
         let at = match (f.line, f.t_s) {
             (Some(l), Some(t)) => format!("line {l}, t {t:.3} s: "),
             (Some(l), None) => format!("line {l}: "),
             _ => String::new(),
         };
-        let _ = writeln!(s, "finding   {:?} {}{}", f.severity, at, f.message);
+        let _ = writeln!(s, "finding   {:?} {setup}{at}{}", f.severity, f.message);
     }
     let _ = writeln!(s, "verdict   {}", r.verdict().label().to_uppercase());
     s
@@ -430,22 +606,40 @@ fn markdown(
     job: &Job,
     r: &VerifyReport,
     work_zero: Zr,
+    g55_zero: Option<Zr>,
     renders: &[Vec<String>],
     a: &VerifyRunArgs,
 ) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "# Verification of {}\n", job.part_name());
     let _ = writeln!(s, "**Verdict: {}**\n", r.verdict().label());
-    let run = match (&a.trace, &a.linuxcnc) {
-        (Some(t), _) => format!("replay of `{}`", t.display()),
-        (None, _) if r.samples > 0 => "live LinuxCNC run".into(),
-        _ => "no run".into(),
+    let run = match (&a.trace, &a.trace_op2) {
+        (Some(t1), Some(t2)) => format!(
+            "replay of `{}` (setup 1) and `{}` (setup 2)",
+            t1.display(),
+            t2.display()
+        ),
+        (Some(t), None) => format!("replay of `{}`", t.display()),
+        (None, Some(t2)) => format!("replay of `{}` (setup 2)", t2.display()),
+        (None, None) if r.samples > 0 => "live LinuxCNC run".into(),
+        (None, None) => "no run".into(),
     };
-    let _ = writeln!(
-        s,
-        "Machine `{}`, {run}, work offset `G54 Z{:.4} X{:.4}` (X as a radius).\n",
-        job.settings.machine.id, work_zero.z, work_zero.r
-    );
+    match g55_zero {
+        Some(g55) => {
+            let _ = writeln!(
+                s,
+                "Machine `{}`, {run}, work offsets `G54 Z{:.4} X{:.4}` (setup 1), `G55 Z{:.4} X{:.4}` (setup 2) (X as a radius).\n",
+                job.settings.machine.id, work_zero.z, work_zero.r, g55.z, g55.r
+            );
+        }
+        None => {
+            let _ = writeln!(
+                s,
+                "Machine `{}`, {run}, work offset `G54 Z{:.4} X{:.4}` (X as a radius).\n",
+                job.settings.machine.id, work_zero.z, work_zero.r
+            );
+        }
+    }
     s.push_str("| Stage | Result | Time | What it did |\n|---|---|---|---|\n");
     for st in &r.stages {
         let _ = writeln!(
@@ -457,9 +651,10 @@ fn markdown(
             st.summary
         );
     }
-    if r.stages.iter().any(|st| {
-        st.id == intuicam_project::verify::StageId::Machine && st.summary.starts_with("3D")
-    }) {
+    if r.stages
+        .iter()
+        .any(|st| st.id == StageId::Machine && st.summary.starts_with("3D"))
+    {
         let faults = known_faults();
         if !faults.is_empty() {
             s.push_str(
@@ -477,9 +672,10 @@ fn markdown(
             continue;
         }
         any = true;
+        let setup = f.setup.map_or_else(String::new, |n| format!("setup {n}, "));
         let _ = writeln!(
             s,
-            "- **{:?}** ({}, {}): {}",
+            "- **{:?}** ({setup}{}, {}): {}",
             f.severity,
             f.stage.label(),
             f.kind,
