@@ -31,6 +31,23 @@ pub fn section_svg(
     chuck_face: f64,
     stock_radius: f64,
 ) -> String {
+    let is_op2 = f.setup == Some(2);
+    let nominal: &[Zr] = if is_op2 && !r.setup2_nominal.is_empty() {
+        &r.setup2_nominal
+    } else {
+        &r.nominal
+    };
+    let material = if is_op2 && r.setup2_material.is_some() {
+        r.setup2_material.as_ref()
+    } else {
+        r.material.as_ref()
+    };
+    let trace = if is_op2 && r.setup2_trace.is_some() {
+        r.setup2_trace.as_ref()
+    } else {
+        r.trace.as_ref()
+    };
+
     // the window: the part and stock, the finding's spot and the tool there
     let mut lo = Zr::new(f64::INFINITY, 0.0);
     let mut hi = Zr::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -39,7 +56,7 @@ pub fn section_svg(
         hi.z = hi.z.max(p.z);
         hi.r = hi.r.max(p.r);
     };
-    for p in &r.nominal {
+    for p in nominal {
         grow(*p);
     }
     grow(Zr::new(chuck_face - 5.0, stock_radius + 2.0));
@@ -82,7 +99,7 @@ pub fn section_svg(
         );
     }
     // material left by the run
-    if let Some(m) = &r.material {
+    if let Some(m) = material {
         let mut d = String::new();
         for poly in &m.0 {
             for ring in std::iter::once(poly.exterior()).chain(poly.interiors()) {
@@ -99,9 +116,9 @@ pub fn section_svg(
         );
     }
     // the part as modelled
-    if !r.nominal.is_empty() {
+    if !nominal.is_empty() {
         let mut d = String::new();
-        for (i, p) in r.nominal.iter().enumerate() {
+        for (i, p) in nominal.iter().enumerate() {
             let (x, y) = px(*p);
             let _ = write!(d, "{}{x:.2},{y:.2} ", if i == 0 { "M" } else { "L" });
         }
@@ -119,7 +136,7 @@ pub fn section_svg(
         r##"<line x1="{ax0:.1}" y1="{ay:.1}" x2="{ax1:.1}" y2="{ay:.1}" stroke="#444" stroke-dasharray="12 3 2 3" stroke-width="0.8"/>"##
     );
     // tool path of the 4 s before the finding
-    if let (Some(trace), Some(k0)) = (&r.trace, f.sample) {
+    if let (Some(trace), Some(k0)) = (trace, f.sample) {
         tool_path(&mut s, trace, k0, work_zero, &px);
     }
     if let Some(t) = tool {
@@ -141,7 +158,7 @@ pub fn section_svg(
         );
     }
     if let Some(at) = f.at {
-        deviation_inset(&mut s, r, at, width);
+        deviation_inset(&mut s, r, f.setup, at, width);
     }
     if let Some(run) = &f.run {
         if let Some(p) = run.point_b {
@@ -162,9 +179,12 @@ pub fn section_svg(
         intuicam_cam::Severity::Quality | intuicam_cam::Severity::Incomplete => "#9a6700",
         intuicam_cam::Severity::Info => "#333",
     };
+    let setup_tag = f
+        .setup
+        .map_or_else(String::new, |n| format!("setup {n} · "));
     let _ = write!(
         s,
-        r##"<text x="10" y="20" font-weight="bold" fill="{colour}">{:?} · {} · {}</text>"##,
+        r##"<text x="10" y="20" font-weight="bold" fill="{colour}">{setup_tag}{:?} · {} · {}</text>"##,
         f.severity,
         esc(f.stage.label()),
         esc(&f.kind)
@@ -195,12 +215,19 @@ pub fn section_svg(
 
 /// A small chart in the top right: the deviation (µm, material left positive) of the
 /// stations within 6 mm of `at`, along `z`.
-fn deviation_inset(s: &mut String, r: &VerifyReport, at: Zr, width: f64) {
+fn deviation_inset(s: &mut String, r: &VerifyReport, setup: Option<u8>, at: Zr, width: f64) {
+    let part_l = r.nominal.iter().map(|p| -p.z).fold(0.0_f64, f64::max);
+    let flip = setup == Some(2) && part_l > 0.0;
+    let at_op1 = if flip {
+        Zr::new(-part_l - at.z, at.r)
+    } else {
+        at
+    };
     // the face nearest the spot, away from its corners (a nose radius rounds them)
     let Some(face) = r
         .stations
         .iter()
-        .min_by(|p, q| p.at.distance(at).total_cmp(&q.at.distance(at)))
+        .min_by(|p, q| p.at.distance(at_op1).total_cmp(&q.at.distance(at_op1)))
         .and_then(|q| r.faces.iter().find(|f| f.face_index == q.face_index))
     else {
         return;
@@ -213,7 +240,10 @@ fn deviation_inset(s: &mut String, r: &VerifyReport, at: Zr, width: f64) {
             q.face_index == face.face_index
                 && q.at.distance(face.from).min(q.at.distance(face.to)) >= corner
         })
-        .filter_map(|q| q.deviation_mm.map(|d| (q.at.z, 1e3 * d)))
+        .filter_map(|q| {
+            let z = if flip { -part_l - q.at.z } else { q.at.z };
+            q.deviation_mm.map(|d| (z, 1e3 * d))
+        })
         .collect();
     if pts.len() < 2 {
         return;
@@ -548,5 +578,93 @@ mod tests {
             &[0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]
         );
         assert_eq!(&p[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+    }
+
+    // Reference: ISO 841 / DIN 66217 two-setup datum transfer and Setup 2 section SVG
+    // rendering: when `f.setup == Some(2)`, `section_svg` renders the Setup 2 contour,
+    // material, and trace with a `setup 2` title prefix.
+    #[test]
+    fn section_svg_renders_setup_2_fields_and_title() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let bytes = std::fs::read(root.join("assets/models/collar_shaft.step")).unwrap();
+        let m = intuicam_io::read_model("collar_shaft.step", &bytes).unwrap();
+        let mut job = intuicam_project::Job::new(intuicam_project::Settings {
+            tools: intuicam_tooling::ToolLibrary::default_lathe(),
+            ..intuicam_project::Settings::default()
+        });
+        job.set_part_with_faces("collar_shaft", m.merged(), m.faces.clone());
+        let plan = job.plan().unwrap();
+        let mat = plan.remaining_material();
+
+        let mut report: super::VerifyReport = serde_json::from_str(
+            r#"{
+                "verdict": "refused",
+                "setups": 2,
+                "stages": [],
+                "findings": [
+                    {
+                        "setup": 2,
+                        "stage": "part",
+                        "severity": "Critical",
+                        "kind": "face",
+                        "message": "face short",
+                        "line": 3,
+                        "block": null,
+                        "t_s": null,
+                        "sample": null,
+                        "machine_xz": null,
+                        "at": null,
+                        "run": null
+                    }
+                ],
+                "faces": [],
+                "faces_not_verified": [],
+                "sizes": null,
+                "samples": 5,
+                "run_time_s": 0.1
+            }"#,
+        )
+        .unwrap();
+
+        let mut f2 = report.findings[0].clone();
+        f2.at = Some(intuicam_geom::lathe::Zr::new(0.0, 12.0));
+        report.setup2_nominal = vec![
+            intuicam_geom::lathe::Zr::new(0.0, 0.0),
+            intuicam_geom::lathe::Zr::new(0.0, 12.0),
+            intuicam_geom::lathe::Zr::new(-25.0, 12.0),
+            intuicam_geom::lathe::Zr::new(-25.0, 0.0),
+        ];
+        report.setup2_material = Some(mat);
+        report.setup2_trace = Some(
+            intuicam_nc::MachineTrace::parse(
+                "sample,t_s,x_mm,z_mm,spindle_revs,spindle_rpm,vel_mm_s,tool,line,motion_type,in_position\n\
+                 0,0.0,15.0,2.0,0,1000,0,1,1,1,1\n\
+                 1,0.1,12.0,-5.0,1,1000,0,1,2,2,1\n\
+                 2,0.2,12.0,-15.0,2,1000,0,1,3,2,1\n\
+                 3,0.3,12.0,-22.0,3,1000,0,1,4,2,1\n\
+                 4,0.4,15.0,-22.0,4,1000,0,1,5,1,1\n",
+            )
+            .unwrap(),
+        );
+
+        let mut f1 = f2.clone();
+        f1.setup = Some(1);
+        let z0 = intuicam_geom::lathe::Zr::new(0.0, 0.0);
+        let svg2 = super::section_svg(&report, &f2, z0, -80.0, 16.0);
+        let svg1 = super::section_svg(&report, &f1, z0, -80.0, 16.0);
+        assert!(
+            svg2.contains("setup 2 · "),
+            "expected 'setup 2 · ' in SVG title"
+        );
+        assert!(
+            svg1.contains("setup 1 · "),
+            "expected 'setup 1 · ' in SVG title"
+        );
+        assert!(!svg1.contains("setup 2"), "unexpected 'setup 2' in Op1 SVG");
+        assert_ne!(svg1, svg2);
+        assert!(
+            svg2.matches("<path").count() > svg1.matches("<path").count(),
+            "expected Setup 2 geometry paths in SVG"
+        );
     }
 }
