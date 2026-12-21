@@ -55,7 +55,11 @@ leaves out (the file's `u95_excludes`):
 - the straightness of the Z slide, unless the profile was made with
   `intuiscan profile --guideway`, which adds a term that grows with the distance from the
   datum. Without it the simulated scan above was 3.8 µm off at 60 mm with 3.4 µm stated;
-- drift since the datum was measured, and the surface finish.
+- drift since the datum was measured;
+- the surface finish. The scanner reads the mean line of the feed marks, a micrometer their
+  peaks: about 5.2·Ra more on the diameter, 8.3 µm at Ra 1.6 (IntuiSCAN's simulation). When
+  the profile was made with `intuiscan profile --surface-ra`, IntuiCAM adds that offset to
+  every diameter and its uncertainty to every sample, and says so.
 
 A file that does not list them contains none of these. Nothing here has met a real scan yet.
 

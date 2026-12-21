@@ -50,7 +50,7 @@ fn excluded_text(r: &ScanReport) -> String {
         .map(|e| match e.as_str() {
             "guideway" => "straightness of the Z slide",
             "datum-drift" => "drift since the datum was measured",
-            "surface" => "surface finish",
+            "surface" => "surface finish (turned surfaces scan smaller than a micrometer reads)",
             other => other,
         })
         .collect();
@@ -131,6 +131,15 @@ pub fn text(r: &ScanReport) -> String {
     }
     for w in &r.warnings {
         let _ = writeln!(s, "scanner   {w}");
+    }
+    if let Some(f) = r.surface {
+        let _ = writeln!(
+            s,
+            "surface   +{:.1} µm on every diameter for the peaks of Ra {} (U {:.1} µm), as a micrometer reads",
+            f.contact_minus_optical_um,
+            f.ra_um,
+            2.0 * f.u_um
+        );
     }
     let _ = writeln!(s, "outside diameters (ISO 14253-1):");
     for c in &r.diameters {
@@ -356,12 +365,22 @@ pub fn svg(r: &ScanReport, outer: &[Zr]) -> String {
         z -= step;
     }
     let ly = bottom + 58.0;
+    let mut notes = Vec::new();
+    if let Some(f) = r.surface {
+        notes.push(format!(
+            "Diameters include +{:.1} µm for the peaks of Ra {}, as a micrometer reads.",
+            f.contact_minus_optical_um, f.ra_um
+        ));
+    }
     if !r.uncertainty_excludes.is_empty() {
+        notes.push(format!("The uncertainty leaves out: {}.", excluded_text(r)));
+    }
+    if !notes.is_empty() {
         let _ = write!(
             s,
-            r##"<text x="{left}" y="{:.1}" fill="#7a5b00">The uncertainty leaves out: {}.</text>"##,
+            r##"<text x="{left}" y="{:.1}" fill="#7a5b00">{}</text>"##,
             ly + 22.0,
-            esc(&excluded_text(r))
+            esc(&notes.join(" "))
         );
     }
     let _ = write!(
