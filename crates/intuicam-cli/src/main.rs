@@ -304,7 +304,12 @@ fn parse_edge(text: &str) -> Option<(intuicam_geom::lathe::Zr, f64)> {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     if let Command::Verify(a) = &cli.command {
-        return match build_job(&a.plan).and_then(|job| verify_cmd::run(job, &a.run)) {
+        let multi = match a.plan.multi_setup {
+            MultiSetupArg::Off => None,
+            MultiSetupArg::Auto => Some(SetupStrategy::Auto),
+            MultiSetupArg::Two => Some(SetupStrategy::TwoSetup),
+        };
+        return match build_job(&a.plan).and_then(|job| verify_cmd::run(job, &a.run, multi)) {
             Ok(v) => ExitCode::from(verify_cmd::exit_code(v)),
             Err(e) => {
                 eprintln!("error: {e}");

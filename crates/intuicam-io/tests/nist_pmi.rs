@@ -285,3 +285,76 @@ fn links_resolve_in_a_file_in_inches() {
     );
     assert_linked_cylinders(file, &m, 13);
 }
+
+// Reference: NIST MBE PMI Validation and Conformance Testing Project AP242 test cases
+// (CTC 02/04/05, FTC 07/08/11, STC 07/08) and ISO 10303-42 B-rep face pcurves / cross-system
+// solid equivalence across CAD writers.
+#[test]
+fn previously_failing_ap242_files_import_their_solids() {
+    let Some(dir) = nist_dir() else { return };
+
+    fn main_solid_metrics(file: &str, m: &intuicam_io::Model) -> (f64, [f64; 3]) {
+        assert!(
+            !m.warnings.iter().any(|w| w.contains("pcurves failed")),
+            "{file}: pcurve warnings remained: {:?}",
+            m.warnings
+        );
+        assert!(!m.faces.is_empty(), "{file}: no exact faces");
+        let (_, mesh) = m
+            .bodies
+            .iter()
+            .max_by(|a, b| a.1.volume().total_cmp(&b.1.volume()))
+            .unwrap_or_else(|| panic!("{file}: no imported bodies"));
+        let vol = mesh.volume();
+        assert!(vol > 0.0, "{file}: main solid volume {vol} <= 0");
+        let b = mesh.bounds();
+        let mut ext = [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z];
+        ext.sort_by(f64::total_cmp);
+        (vol, ext)
+    }
+
+    let ctc02 = sizes(&dir, "nist_ctc_02_asme1_ap242-e2.stp");
+    main_solid_metrics("nist_ctc_02_asme1_ap242-e2.stp", &ctc02);
+    assert_linked_cylinders("nist_ctc_02_asme1_ap242-e2.stp", &ctc02, 7);
+
+    let ctc04 = sizes(&dir, "nist_ctc_04_asme1_ap242-e1.stp");
+    main_solid_metrics("nist_ctc_04_asme1_ap242-e1.stp", &ctc04);
+
+    let ctc05 = sizes(&dir, "nist_ctc_05_asme1_ap242-e1.stp");
+    main_solid_metrics("nist_ctc_05_asme1_ap242-e1.stp", &ctc05);
+
+    let ftc07_m = sizes(&dir, "nist_ftc_07_asme1_ap242-e2.stp");
+    let ftc07 = main_solid_metrics("nist_ftc_07_asme1_ap242-e2.stp", &ftc07_m);
+    assert_linked_cylinders("nist_ftc_07_asme1_ap242-e2.stp", &ftc07_m, 11);
+
+    let ftc11 = sizes(&dir, "nist_ftc_11_asme1_ap242-e2.stp");
+    main_solid_metrics("nist_ftc_11_asme1_ap242-e2.stp", &ftc11);
+    assert_linked_cylinders("nist_ftc_11_asme1_ap242-e2.stp", &ftc11, 2);
+
+    let stc07_m = sizes(&dir, "nist_stc_07_asme1_ap242-e3.stp");
+    let stc07 = main_solid_metrics("nist_stc_07_asme1_ap242-e3.stp", &stc07_m);
+
+    let stc08_m = sizes(&dir, "nist_stc_08_asme1_ap242-e3.stp");
+    let stc08 = main_solid_metrics("nist_stc_08_asme1_ap242-e3.stp", &stc08_m);
+    assert_linked_cylinders("nist_stc_08_asme1_ap242-e3.stp", &stc08_m, 7);
+
+    let ftc08_m = sizes(&dir, "nist_ftc_08_asme1_ap242-e2.stp");
+    let ftc08 = main_solid_metrics("nist_ftc_08_asme1_ap242-e2.stp", &ftc08_m);
+
+    for (label, (v1, ext1), (v2, ext2)) in [
+        ("ftc_07 vs stc_07", ftc07, stc07),
+        ("ftc_08 vs stc_08", ftc08, stc08),
+    ] {
+        let rel_diff = (v1 - v2).abs() / v1.max(v2);
+        assert!(
+            rel_diff < 0.005,
+            "{label}: volume mismatch {v1} vs {v2} (rel_diff={rel_diff})"
+        );
+        for (axis, (a, b)) in ext1.into_iter().zip(ext2).enumerate() {
+            assert!(
+                (a - b).abs() < 0.05,
+                "{label}: extent axis {axis} mismatch {a} vs {b} ({ext1:?} vs {ext2:?})"
+            );
+        }
+    }
+}
