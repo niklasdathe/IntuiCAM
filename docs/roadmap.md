@@ -316,6 +316,23 @@ In order; each item names its reference, as in the phase tables above.
    interactive path, but may be used offline as an independent calibration reference. Predictions are labelled as such and
    physics findings stay `quality` until calibrated on the owner's lathe.
 
+15. **Plan from a scanned part** (proposed, owner's idea, 2026-12-21, #411): the planning
+   side of "scan, edit, machine" (IntuiGUI backlog 8, IntuiGUI #67, its
+   [`docs/roadmap.md`](https://github.com/niklasdathe/IntuiGUI/blob/main/docs/roadmap.md)):
+   an existing part is clamped, scanned by IntuiSCAN, its real features are edited in
+   IntuiGUI, and the result is machined. IntuiCAM provides three parts, host-independent:
+   (a) **features from a profile**: fit cylinders, cones, arcs, shoulders, grooves and
+   chamfers to `profile-v1.json`, each with its measured size and uncertainty; flagged or
+   unseen regions stay unknown; (b) **scanned stock**: the part as it is instead of a bar,
+   the largest measured radius for collisions and the smallest for whether an edit still
+   has material to cut; (c) **planning the difference** between the scanned and the edited
+   contour, with the usual simulation, readback and release gate. Builds on the profile
+   reader and `compare-scan` (#405) and rest machining (step 7). The outside only: bores
+   and the clamped length come from the operator or a probe. **Reference:** IntuiSCAN's
+   end-to-end simulation of parts with a known contour for the fit, Pappus for the
+   removed volume, ISO 286 for fits, ISO 14253-1 for the check by a second scan, LinuxCNC
+   on the virtual lathe for the program.
+
 ### Backlog 3a — Stepped bores and internal rest machining
 
 **Observed failure and root cause.** In the web app with the extended Paulimot
