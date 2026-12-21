@@ -18,6 +18,7 @@
 
 pub mod handoff;
 pub mod samples;
+pub mod scan;
 pub mod verify;
 
 pub use intuicam_analysis::edges::{ChamferRequest, EdgeFinish, FinishedProfile, RoundRequest};
@@ -912,6 +913,34 @@ impl Job {
             &fits,
             self.settings.quality,
             options,
+        ))
+    }
+
+    /// Compares a measured profile of the finished part (IntuiSCAN, [`scan`]) with the
+    /// planned one: the outer contour with its edges finished ([`Job::finished`]), in the
+    /// setup frame of [`Job::plan`] (work zero on the finished front face, ISO 841 `z`),
+    /// and each outside diameter with its tolerance.
+    ///
+    /// Only reports: nothing here changes an offset, the plan or the program.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Job::plan`].
+    pub fn compare_scan(
+        &mut self,
+        measured: &scan::MeasuredProfile,
+    ) -> Result<scan::ScanReport, JobError> {
+        let thread_zones = self.plan()?.thread_zones.clone();
+        let planned = self.finished()?.profile;
+        let a = self.analysis()?.clone();
+        let fits = resolve_fits(&self.settings.fits, &a);
+        Ok(scan::compare(
+            measured,
+            &planned,
+            &a.features,
+            &fits,
+            &thread_zones,
+            self.settings.quality,
         ))
     }
 

@@ -691,6 +691,30 @@ fn build_check(
     }
 }
 
+/// The tolerance zone of an outside cylinder or groove bottom, as [`verify_dimensions`]
+/// judges it: its ISO 286 class or drawing limits from `fits`, else the general tolerance
+/// of `quality`. `None` for any other feature, a threaded cylinder (its size is not a
+/// plain diameter) or a size without a tolerance.
+#[must_use]
+pub fn outside_diameter_zone(
+    feat: &Feature,
+    fits: &[FitRequest],
+    thread_zones: &[[f64; 4]],
+    quality: Quality,
+) -> Option<ToleranceZone> {
+    if feat.side != Side::Outer || overlaps_thread_zone(feat, thread_zones) {
+        return None;
+    }
+    match feat.kind {
+        FeatureKind::Diameter => diameter_zone(feat, fits, quality),
+        FeatureKind::Groove => general_zone(
+            (feat.d_front.min(feat.d_back) - 2.0 * feat.depth).max(0.0),
+            quality,
+        ),
+        _ => None,
+    }
+}
+
 fn diameter_zone(feat: &Feature, fits: &[FitRequest], quality: Quality) -> Option<ToleranceZone> {
     if let Some(fit) = fits.iter().find(|f| f.applies_to(feat)) {
         if let Some((lo, hi)) = fit.limits() {

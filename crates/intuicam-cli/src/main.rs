@@ -11,8 +11,10 @@
 //! intuicam machine-model --machine modulathe-v2 --step out.step --stl-dir stl/
 //! intuicam verify part.step --lathe-sim ../linuxcnc-lathe-sim --linuxcnc ../linuxcnc --out verify/
 //! intuicam verify part.step --trace run.csv.gz --lathe-sim ../linuxcnc-lathe-sim
+//! intuicam compare-scan part.step --profile profile.json --svg scan.svg
 //! ```
 
+mod scan_cmd;
 mod verify_cmd;
 mod verify_render;
 
@@ -62,6 +64,19 @@ enum Command {
     /// and give one verdict: proven, proven with findings, not verified (exit 3) or
     /// refused (exit 4). Takes every option of `plan`.
     Verify(Box<VerifyArgs>),
+    /// Compare the profile IntuiSCAN measured on the finished part with the planned one
+    /// and judge every outside diameter (ISO 14253-1): in tolerance (exit 0), not proved
+    /// or not measured (exit 3), out of tolerance (exit 4). Takes every option of `plan`
+    /// that shapes the part. Reports only: no offset or program is changed.
+    CompareScan(Box<CompareScanArgs>),
+}
+
+#[derive(clap::Args)]
+struct CompareScanArgs {
+    #[command(flatten)]
+    plan: PlanArgs,
+    #[command(flatten)]
+    scan: scan_cmd::ScanArgs,
 }
 
 #[derive(clap::Args)]
@@ -281,8 +296,17 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Command::CompareScan(a) = &cli.command {
+        return match build_job(&a.plan).and_then(|job| scan_cmd::run(job, &a.scan)) {
+            Ok(d) => ExitCode::from(scan_cmd::exit_code(d)),
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let result = match cli.command {
-        Command::Verify(_) => unreachable!("handled above"),
+        Command::Verify(_) | Command::CompareScan(_) => unreachable!("handled above"),
         Command::Plan(a) if a.timings => {
             let recorder = intuicam_perf::recorder::Recorder::new();
             let start = std::time::Instant::now();

@@ -730,3 +730,48 @@ fn the_app_export_writes_what_the_cli_writes() {
     }
     assert_eq!(two, 1, "the double-ended shaft is made in two setups");
 }
+
+// Reference: tests/reference/scan (IntuiSCAN's simulation, Ø20 made 12 µm over): out of
+// ISO 286 h6 (0/−13 µm), inside ISO 2768-m (±0.2 mm).
+#[test]
+fn compares_a_simulated_scan_with_the_part() {
+    let step = root().join("assets/models/collar_shaft.step");
+    let scan = root().join("tests/reference/scan/collar_shaft_profile.json");
+    let (svg, json) = (out_dir().join("scan.svg"), out_dir().join("scan.json"));
+    let run = |scan: &std::path::Path, more: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_intuicam"))
+            .args(["compare-scan", step.to_str().unwrap()])
+            .args(["--profile", scan.to_str().unwrap()])
+            .args(more)
+            .output()
+            .unwrap()
+    };
+    let out = run(
+        &scan,
+        &[
+            "--fit",
+            "Ø20 h6",
+            "--svg",
+            svg.to_str().unwrap(),
+            "--report",
+            json.to_str().unwrap(),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(4), "{stdout}");
+    assert_eq!(stdout.matches("OUT OF TOLERANCE").count(), 1, "{stdout}");
+    assert!(stdout.contains("21 flagged by the scanner"), "{stdout}");
+    assert!(std::fs::read_to_string(&svg).unwrap().ends_with("</svg>"));
+    let report: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&json).unwrap()).unwrap();
+    assert_eq!(report["diameters"][0]["decision"], "NonConform");
+
+    let out = run(&scan, &[]);
+    assert_eq!(out.status.code(), Some(0));
+
+    let other = out_dir().join("not-a-profile.json");
+    std::fs::write(&other, r#"{"format": "intuiscan-calib-v1"}"#).unwrap();
+    let out = run(&other, &[]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("intuiscan-calib-v1"));
+}
