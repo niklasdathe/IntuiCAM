@@ -451,3 +451,438 @@ fn fillet_head_recorded_run_is_not_refused() {
     };
     assert_eq!(r["verdict"], want);
 }
+
+fn sim_supports_g55(sim: &Path) -> bool {
+    std::fs::read_to_string(sim.join("runner/run_sim.py")).is_ok_and(|t| t.contains("--g55-x"))
+}
+
+fn arc_samples(a: Zr, b: Zr, c: Zr, clockwise: bool) -> Vec<Zr> {
+    use std::f64::consts::TAU;
+    let ang = |p: Zr| (p.r - c.r).atan2(p.z - c.z);
+    let (a0, a1) = (ang(a), ang(b));
+    let mut sweep = if clockwise {
+        -(a0 - a1).rem_euclid(TAU)
+    } else {
+        (a1 - a0).rem_euclid(TAU)
+    };
+    if sweep.abs() < 1e-12 {
+        sweep = if clockwise { -TAU } else { TAU };
+    }
+    let r = a.distance(c).max(b.distance(c));
+    let sag = 1e-4;
+    let step = if r > sag {
+        2.0 * (1.0 - sag / r).acos()
+    } else {
+        TAU
+    };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let n = ((sweep.abs() / step).ceil() as usize).clamp(4, 2000);
+    (1..=n)
+        .map(|i| {
+            if i == n {
+                b
+            } else {
+                #[allow(clippy::cast_precision_loss)]
+                let t = a0 + sweep * (i as f64 / n as f64);
+                Zr::new(c.z + r * t.cos(), c.r + r * t.sin())
+            }
+        })
+        .collect()
+}
+
+fn synthetic_trace(program: &intuicam_post::Program, actual_work_zero: Zr) -> String {
+    use intuicam_cam::ThreadCycle;
+    use intuicam_nc::read::{read, Dialect, MotionKind, SpindleSpeed};
+    use std::f64::consts::PI;
+    use std::fmt::Write as _;
+
+    let nc = read(&program.text, Dialect::LinuxCnc).expect("read LinuxCNC program");
+    let mut out = String::from(
+        "sample,t_s,x_mm,z_mm,spindle_revs,spindle_rpm,vel_mm_s,tool,line,motion_type,in_position\n",
+    );
+    let mut sample: u64 = 0;
+    let mut t_s: f64 = 0.0;
+    let mut revs: f64 = 0.0;
+    let mut prev_tool: i32 = -1;
+    let mut last_pos = Zr::new(0.0, 0.0);
+    let mut last_line: i32 = 1;
+    let mut last_mtype: i32 = 1;
+    let mut last_rpm: f64 = 0.0;
+
+    let emit = |out: &mut String,
+                sample: &mut u64,
+                t_s: f64,
+                pos: Zr,
+                revs: f64,
+                rpm: f64,
+                tool: i32,
+                line: i32,
+                mtype: i32,
+                in_pos: bool| {
+        let x = actual_work_zero.r + pos.r;
+        let z = actual_work_zero.z + pos.z;
+        let in_p = i32::from(in_pos);
+        let _ = writeln!(
+            out,
+            "{},{t_s:.6},{x:.6},{z:.6},{revs:.6},{rpm:.3},0.0,{tool},{line},{mtype},{in_p}",
+            *sample
+        );
+        *sample += 1;
+    };
+
+    for (idx, m) in nc.motions.iter().enumerate() {
+        let tool = i32::try_from(m.tool.unwrap_or(0)).unwrap_or(0);
+        let line = i32::try_from(m.line).unwrap_or(1);
+        let rpm_at = |r: f64| -> f64 {
+            if !m.spindle.running {
+                return 0.0;
+            }
+            let mag = match m.spindle.speed {
+                Some(SpindleSpeed::Rpm(s)) => s,
+                Some(SpindleSpeed::Css { vc, max_rpm }) => {
+                    let d = (2.0 * r.abs()).max(1.0);
+                    let raw = (vc * 1000.0) / (PI * d);
+                    max_rpm.map_or(raw, |cap| raw.min(cap))
+                }
+                None => 0.0,
+            };
+            if m.spindle.clockwise {
+                mag
+            } else {
+                -mag
+            }
+        };
+
+        if idx == 0 {
+            let rpm = rpm_at(m.to.r);
+            emit(
+                &mut out,
+                &mut sample,
+                t_s,
+                m.to,
+                revs,
+                rpm,
+                tool,
+                line,
+                1,
+                false,
+            );
+            prev_tool = tool;
+            last_pos = m.to;
+            last_line = line;
+            last_mtype = 1;
+            last_rpm = rpm;
+            continue;
+        }
+
+        let mut segs: Vec<(Zr, Zr, i32, f64)> = Vec::new();
+        match m.kind {
+            MotionKind::Rapid => segs.push((m.from, m.to, 1, 20.0)),
+            MotionKind::Linear { feed } => {
+                let speed = (feed * rpm_at(m.to.r).abs() / 60.0).max(2.0);
+                segs.push((m.from, m.to, 2, speed));
+            }
+            MotionKind::Thread { lead } => {
+                let speed = (lead * rpm_at(m.to.r).abs() / 60.0).max(5.0);
+                segs.push((m.from, m.to, 2, speed));
+            }
+            MotionKind::Arc {
+                clockwise,
+                centre,
+                feed,
+            } => {
+                let speed = (feed * rpm_at(m.to.r).abs() / 60.0).max(2.0);
+                let mut cur = m.from;
+                for q in arc_samples(m.from, m.to, centre, clockwise) {
+                    segs.push((cur, q, 3, speed));
+                    cur = q;
+                }
+            }
+            MotionKind::ThreadCycle(c) => {
+                let cycle = ThreadCycle {
+                    pitch: c.pitch,
+                    z_start: m.from.z,
+                    z_end: c.z_end,
+                    drive_r: m.from.r,
+                    crest_r: m.from.r + c.crest_offset,
+                    depth: c.depth,
+                    first_depth: c.first_depth,
+                    degression: c.degression,
+                    compound_deg: c.compound_deg,
+                    spring_passes: c.spring_passes,
+                };
+                let mut cur = m.from;
+                for mv in &cycle.path().moves {
+                    let (mtype, speed) = match mv.kind {
+                        intuicam_cam::MoveKind::Rapid => (1, 20.0),
+                        intuicam_cam::MoveKind::Feed { feed } => (2, (feed * 10.0).max(2.0)),
+                        intuicam_cam::MoveKind::Thread { lead } => (2, (lead * 10.0).max(5.0)),
+                    };
+                    segs.push((cur, mv.to, mtype, speed));
+                    cur = mv.to;
+                }
+            }
+        }
+
+        if tool != prev_tool {
+            let start_p = segs.first().map_or(m.from, |s| s.0);
+            let rpm = rpm_at(start_p.r);
+            t_s += 0.005;
+            revs += (rpm / 60.0) * 0.005;
+            emit(
+                &mut out,
+                &mut sample,
+                t_s,
+                start_p,
+                revs,
+                rpm,
+                tool,
+                line,
+                segs.first().map_or(1, |s| s.2),
+                false,
+            );
+            prev_tool = tool;
+        }
+
+        for (a, b, mtype, speed) in segs {
+            let dist = a.distance(b);
+            if mtype == 3 {
+                let dt = (dist / speed).max(0.001);
+                let rpm = rpm_at(b.r);
+                t_s += dt;
+                revs += (rpm / 60.0) * dt;
+                emit(
+                    &mut out,
+                    &mut sample,
+                    t_s,
+                    b,
+                    revs,
+                    rpm,
+                    tool,
+                    line,
+                    mtype,
+                    false,
+                );
+                last_pos = b;
+                last_line = line;
+                last_mtype = mtype;
+                last_rpm = rpm;
+                continue;
+            }
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let steps = ((dist / 1.5).ceil() as usize).clamp(4, 120);
+            let step_dt = (dist / speed / steps as f64).max(0.002);
+            for k in 1..=steps {
+                #[allow(clippy::cast_precision_loss)]
+                let frac = k as f64 / steps as f64;
+                let p = a + (b - a) * frac;
+                let rpm = rpm_at(p.r);
+                t_s += step_dt;
+                revs += (rpm / 60.0) * step_dt;
+                emit(
+                    &mut out,
+                    &mut sample,
+                    t_s,
+                    p,
+                    revs,
+                    rpm,
+                    tool,
+                    line,
+                    mtype,
+                    false,
+                );
+                last_pos = p;
+                last_line = line;
+                last_mtype = mtype;
+                last_rpm = rpm;
+            }
+        }
+    }
+
+    t_s += 0.005;
+    emit(
+        &mut out,
+        &mut sample,
+        t_s,
+        last_pos,
+        revs,
+        last_rpm,
+        prev_tool.max(0),
+        last_line,
+        last_mtype,
+        true,
+    );
+    out
+}
+
+// Reference: `assets/models/showcase_shaft.intuicam` (two setups: G54 + G55, rear M24×1.5-6g
+// thread per ISO 965-1, Ø20 k5 bearing seat per ISO 286-2 Table 22, ISO 2768-1 class m,
+// ISO 14253-1:2017 §5). Without traces -> exit 3; with clean Op1+Op2 traces -> 0 critical
+// findings (exit 0 with twin meshes, exit 3 without) + report.json/report.md; with Op2 G55 Z
+// shifted −0.5 mm -> exit 4 (refused) with setup 2 face finding and render.
+#[test]
+fn showcase_shaft_multi_setup_through_the_cli() {
+    let part = root().join("assets/models/showcase_shaft.intuicam");
+
+    // 1. No traces -> exit 3 (not_verified).
+    let (code_none, r_none) = verify("multi_showcase_none", &part, &["--multi-setup", "auto"]);
+    assert_eq!(code_none, 3);
+    assert_eq!(r_none["verdict"], "not_verified");
+    assert_eq!(r_none["setups"], 2);
+    let md_none =
+        std::fs::read_to_string(out_dir("multi_showcase_none").join("report.md")).unwrap();
+    assert!(
+        md_none.contains("G54") && md_none.contains("G55"),
+        "{md_none}"
+    );
+
+    // Prepare programs and synthetic traces from the project.
+    let project_json = std::fs::read_to_string(&part).unwrap();
+    let mut job = intuicam_project::Job::from_project(
+        intuicam_project::Project::from_json(&project_json).unwrap(),
+    );
+    let notes = job.analysis().unwrap().warnings.clone();
+    let multi = job
+        .multi_setup_plan(intuicam_project::MultiSetupOptions {
+            strategy: intuicam_project::SetupStrategy::Auto,
+            ..Default::default()
+        })
+        .unwrap();
+    let s2 = multi.op2.as_ref().unwrap();
+    let (prog1, _) = intuicam_project::post_setup(&multi, 1, &job.settings, &notes)
+        .unwrap()
+        .unwrap();
+    let (prog2, _) = intuicam_project::post_setup(&multi, 2, &job.settings, &notes)
+        .unwrap()
+        .unwrap();
+    let kin = intuicam_nc::MachineKinematics::MODULATHE_V2_SIM;
+    let g54 = intuicam_project::verify::twin_work_zero(&kin, multi.op1.plan.workpiece.chuck_face);
+    let g55 = intuicam_project::verify::twin_work_zero(&kin, s2.plan.workpiece.chuck_face);
+
+    let traces_dir = out_dir("multi_showcase_traces");
+    let tr1 = traces_dir.join("op1.csv");
+    let tr2 = traces_dir.join("op2.csv");
+    let tr2_bad = traces_dir.join("op2_bad.csv");
+    std::fs::write(&tr1, synthetic_trace(&prog1, g54)).unwrap();
+    std::fs::write(&tr2, synthetic_trace(&prog2, g55)).unwrap();
+    std::fs::write(
+        &tr2_bad,
+        synthetic_trace(&prog2, Zr::new(g55.z - 0.5, g55.r)),
+    )
+    .unwrap();
+
+    // 2. Clean Op1 + Op2 traces -> exit 0 (with twin meshes) and report.json / report.md.
+    let (code_ok, r_ok) = verify(
+        "multi_showcase_ok",
+        &part,
+        &[
+            "--multi-setup",
+            "auto",
+            "--trace",
+            tr1.to_str().unwrap(),
+            "--trace-op2",
+            tr2.to_str().unwrap(),
+        ],
+    );
+    assert!(critical(&r_ok).is_empty(), "{:#?}", critical(&r_ok));
+    assert_eq!(r_ok["setups"], 2);
+    if sim().is_some() {
+        assert!(
+            r_ok["verdict"] == "proven" || r_ok["verdict"] == "proven_with_findings",
+            "{}",
+            r_ok["verdict"]
+        );
+        assert_eq!(code_ok, 0);
+    } else {
+        assert_eq!(r_ok["verdict"], "not_verified");
+        assert_eq!(code_ok, 3);
+    }
+    let out_ok = out_dir("multi_showcase_ok");
+    assert!(out_ok.join("report.json").exists());
+    let md_ok = std::fs::read_to_string(out_ok.join("report.md")).unwrap();
+    assert!(md_ok.contains("G54") && md_ok.contains("G55"), "{md_ok}");
+
+    // 3. Sabotaged Op2 trace -> exit 4 (refused) with setup == 2 finding and render.
+    let (code_bad, r_bad) = verify(
+        "multi_showcase_bad",
+        &part,
+        &[
+            "--multi-setup",
+            "auto",
+            "--trace",
+            tr1.to_str().unwrap(),
+            "--trace-op2",
+            tr2_bad.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(code_bad, 4);
+    assert_eq!(r_bad["verdict"], "refused");
+    assert!(
+        critical(&r_bad)
+            .iter()
+            .any(|f| f["setup"] == 2 && f["stage"] == "part" && f["kind"] == "face"),
+        "{:#?}",
+        critical(&r_bad)
+    );
+    let md_bad = std::fs::read_to_string(out_dir("multi_showcase_bad").join("report.md")).unwrap();
+    assert!(md_bad.contains("setup 2"), "{md_bad}");
+    let has_op2_svg = std::fs::read_dir(out_dir("multi_showcase_bad").join("renders"))
+        .unwrap()
+        .flatten()
+        .any(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.contains("op2-") && e.path().extension().is_some_and(|x| x == "svg")
+        });
+    assert!(has_op2_svg, "expected op2 SVG render");
+}
+
+// Reference: live LinuxCNC multi-setup run of showcase_shaft using runner/run_sim.py --g55-x /
+// --g55-z (niklasdathe/linuxcnc-lathe-sim#30); gated on both live() and run_sim.py supporting
+// --g55-x so older pinned CI checkouts skip cleanly.
+#[test]
+fn showcase_shaft_multi_setup_is_proven_live() {
+    let Some((lcnc, sim)) = live() else {
+        eprintln!("skipped live multi-setup verify: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
+        return;
+    };
+    if !sim_supports_g55(&sim) {
+        eprintln!(
+            "skipped live multi-setup verify: {}/runner/run_sim.py lacks --g55-x",
+            sim.display()
+        );
+        return;
+    }
+    let _one = LIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let part = root().join("assets/models/showcase_shaft.intuicam");
+    let out = out_dir("live_showcase_shaft");
+    let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+        .arg("verify")
+        .arg(&part)
+        .args(["--multi-setup", "auto"])
+        .arg("--linuxcnc")
+        .arg(&lcnc)
+        .arg("--lathe-sim")
+        .arg(&sim)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    eprintln!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let r: Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
+    assert!(critical(&r).is_empty(), "{:#?}", critical(&r));
+    assert!(
+        r["verdict"] == "proven" || r["verdict"] == "proven_with_findings",
+        "{}",
+        r["verdict"]
+    );
+    assert_eq!(r["setups"], 2);
+    assert!(out.join("trace.csv").exists());
+    assert!(out.join("trace_op2.csv").exists());
+}
