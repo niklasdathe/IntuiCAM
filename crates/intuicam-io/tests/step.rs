@@ -193,6 +193,7 @@ fn analysis_of_the_step_part_reads_the_drawing() {
             OperationKind::Drilling,
             OperationKind::RoughTurning,
             OperationKind::RoughBoring,
+            OperationKind::FinishFacing,
             OperationKind::FinishTurning,
             OperationKind::FinishBoring,
             OperationKind::Grooving,

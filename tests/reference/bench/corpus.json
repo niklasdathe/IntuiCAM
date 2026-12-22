@@ -11,27 +11,7 @@
       "generator": {
         "thread_probability": 0.3
       },
-      "known_failures": [],
-      "known_gaps": [
-        {
-          "check": "finish-front",
-          "at_most": 1.88,
-          "reason": "the front face is cut by the roughing tool only and never finished",
-          "waits_on": "#445"
-        },
-        {
-          "check": "finish-groove",
-          "at_most": 10.8,
-          "reason": "groove plunges retract without a dwell or a sweep of the floor, which keeps a step of up to one feed",
-          "waits_on": "#446"
-        },
-        {
-          "check": "power",
-          "at_most": 1.4,
-          "reason": "the finishing pass meets the whole axial allowance of a shoulder at once",
-          "waits_on": "#447"
-        }
-      ]
+      "known_failures": []
     },
     {
       "name": "paulimot-ci",
@@ -63,32 +43,6 @@
           "reason": "the same unbored material as this part's leftover check, 1 mm (the search depth) or more on the bore wall",
           "waits_on": "backlog 3a (stepped bores and internal rest machining)"
         }
-      ],
-      "known_gaps": [
-        {
-          "check": "finish-front",
-          "at_most": 1.45,
-          "reason": "the front face is cut by the roughing tool only and never finished",
-          "waits_on": "#445"
-        },
-        {
-          "check": "finish-groove",
-          "at_most": 10.8,
-          "reason": "groove plunges retract without a dwell or a sweep of the floor, which keeps a step of up to one feed",
-          "waits_on": "#446"
-        },
-        {
-          "check": "removal",
-          "at_most": 1.45,
-          "reason": "the same groove floor step is more than the general tolerance of a small diameter",
-          "waits_on": "#446"
-        },
-        {
-          "check": "power",
-          "at_most": 1.05,
-          "reason": "the finishing pass meets the whole axial allowance of a shoulder at once",
-          "waits_on": "#447"
-        }
       ]
     },
     {
@@ -103,30 +57,6 @@
       },
       "known_failures": [],
       "known_gaps": [
-        {
-          "check": "fit",
-          "at_most": 2.1,
-          "reason": "the finishing path aims at mid-zone without the height of the feed marks",
-          "waits_on": "#448"
-        },
-        {
-          "check": "finish-front",
-          "at_most": 1.88,
-          "reason": "the front face is cut by the roughing tool only and never finished",
-          "waits_on": "#445"
-        },
-        {
-          "check": "finish-groove",
-          "at_most": 11.2,
-          "reason": "groove plunges retract without a dwell or a sweep of the floor, which keeps a step of up to one feed",
-          "waits_on": "#446"
-        },
-        {
-          "check": "power",
-          "at_most": 1.4,
-          "reason": "the finishing pass meets the whole axial allowance of a shoulder at once",
-          "waits_on": "#447"
-        },
         {
           "check": "deflection",
           "at_most": 2.4,
@@ -165,26 +95,6 @@
           "check": "leftover",
           "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
           "waits_on": "backlog 3a (stepped bores and internal rest machining)"
-        }
-      ],
-      "known_gaps": [
-        {
-          "check": "finish-front",
-          "at_most": 1.88,
-          "reason": "the front face is cut by the roughing tool only and never finished",
-          "waits_on": "#445"
-        },
-        {
-          "check": "finish-groove",
-          "at_most": 11.3,
-          "reason": "groove plunges retract without a dwell or a sweep of the floor, which keeps a step of up to one feed",
-          "waits_on": "#446"
-        },
-        {
-          "check": "power",
-          "at_most": 1.4,
-          "reason": "the finishing pass meets the whole axial allowance of a shoulder at once",
-          "waits_on": "#447"
         }
       ]
     },
@@ -271,12 +181,6 @@
           "waits_on": "backlog 3a (stepped bores and internal rest machining)"
         },
         {
-          "seed": 63,
-          "check": "finish",
-          "reason": "the finishing pass does not follow the bored drill-point cone",
-          "waits_on": "#450"
-        },
-        {
           "seed": 64,
           "check": "leftover",
           "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
@@ -317,32 +221,6 @@
           "check": "leftover",
           "reason": "bore planning leaves material (blind or through bore, boring-bar reach and drill sizes of this library); present on main before the thread work",
           "waits_on": "backlog 3a (stepped bores and internal rest machining)"
-        }
-      ],
-      "known_gaps": [
-        {
-          "check": "finish-front",
-          "at_most": 1.45,
-          "reason": "the front face is cut by the roughing tool only and never finished",
-          "waits_on": "#445"
-        },
-        {
-          "check": "finish-groove",
-          "at_most": 10.8,
-          "reason": "groove plunges retract without a dwell or a sweep of the floor, which keeps a step of up to one feed",
-          "waits_on": "#446"
-        },
-        {
-          "check": "removal",
-          "at_most": 1.65,
-          "reason": "the same groove floor step is more than the general tolerance of a small diameter",
-          "waits_on": "#446"
-        },
-        {
-          "check": "power",
-          "at_most": 1.05,
-          "reason": "the finishing pass meets the whole axial allowance of a shoulder at once",
-          "waits_on": "#447"
         }
       ]
     },

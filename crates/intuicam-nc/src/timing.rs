@@ -39,6 +39,9 @@ pub struct SegmentTiming {
 pub struct CycleTimeReport {
     /// Total slide motion duration across all segments (s).
     pub motion_s: f64,
+    /// Total of the programmed dwells (`G4`), s.
+    #[serde(default)]
+    pub dwell_s: f64,
     /// Time feed moves stand still waiting for the spindle to reach speed, when
     /// `spindle_accel_rpm_s` is known (s). As in LinuxCNC (`spindle.N.at-speed`), a feed
     /// move waits after a spindle start or speed change, and under `G96` after a rapid;
@@ -47,7 +50,7 @@ pub struct CycleTimeReport {
     pub spindle_ramp_s: f64,
     /// Total tool-change dwell across tool switches (`tool_changes * tool_change_time`, s).
     pub tool_change_s: f64,
-    /// Grand total `motion_s + spindle_ramp_s + tool_change_s` (s).
+    /// Grand total `motion_s + dwell_s + spindle_ramp_s + tool_change_s` (s).
     pub total_s: f64,
     /// Highest tangential velocity reached on any segment (`mm/s`).
     pub peak_vel_mm_s: f64,
@@ -689,6 +692,8 @@ pub(crate) enum Step {
     /// The slides stand still before motion `motion`.
     Wait {
         motion: usize,
+        /// Program line.
+        line: usize,
         kind: WaitKind,
         secs: f64,
         /// Spindle speed at the start and the end of the wait, rpm.
@@ -703,6 +708,8 @@ pub enum WaitKind {
     ToolChange,
     /// A feed move waits for the spindle to reach its speed (LinuxCNC `spindle.N.at-speed`).
     SpindleAtSpeed,
+    /// A programmed dwell (`G4`).
+    Dwell,
     /// The slides stand still in a recorded run (a stop, a tool change, a wait).
     Standstill,
 }
@@ -728,13 +735,28 @@ pub(crate) fn walk(
     let mut tool_changes = 0usize;
     let mut last_tool: Option<u32> = None;
 
+    let dwell_s: f64 = program.dwells.iter().map(|d| d.seconds).sum();
+    let mut dwells = program.dwells.iter().peekable();
+
     for (mi, m) in program.motions.iter().enumerate() {
+        while let Some(d) = dwells.next_if(|d| d.after_motions <= mi) {
+            if let Some(r) = rec.as_deref_mut() {
+                r.push(Step::Wait {
+                    motion: mi,
+                    line: d.line,
+                    kind: WaitKind::Dwell,
+                    secs: d.seconds,
+                    rpm: (actual_rpm, actual_rpm),
+                });
+            }
+        }
         if let Some(t) = m.tool {
             if last_tool != Some(t) {
                 tool_changes += 1;
                 if let Some(r) = rec.as_deref_mut() {
                     r.push(Step::Wait {
                         motion: mi,
+                        line: m.line,
                         kind: WaitKind::ToolChange,
                         secs: machine.tool_change_time,
                         rpm: (actual_rpm, actual_rpm),
@@ -763,6 +785,7 @@ pub(crate) fn walk(
                 if let Some(r) = rec.as_deref_mut() {
                     r.push(Step::Wait {
                         motion: mi,
+                        line: m.line,
                         kind: WaitKind::SpindleAtSpeed,
                         secs: (target - actual_rpm).abs() / a,
                         rpm: (actual_rpm, target),
@@ -1032,6 +1055,8 @@ pub(crate) fn walk(
                 let mut cur = path.start;
                 for mv in &path.moves {
                     match mv.kind {
+                        // (a threading cycle has none)
+                        intuicam_cam::MoveKind::Dwell { .. } => {}
                         intuicam_cam::MoveKind::Rapid => {
                             push_linear(cur.r, cur.z, mv.to.r, mv.to.z, k.traj_v);
                         }
@@ -1073,9 +1098,10 @@ pub(crate) fn walk(
     let tool_change_s = (tool_changes as f64) * machine.tool_change_time;
     CycleTimeReport {
         motion_s,
+        dwell_s,
         spindle_ramp_s,
         tool_change_s,
-        total_s: motion_s + spindle_ramp_s + tool_change_s,
+        total_s: motion_s + dwell_s + spindle_ramp_s + tool_change_s,
         peak_vel_mm_s,
         tool_changes,
         segments,
