@@ -1,0 +1,256 @@
+//! Keeps a contour pass within the spindle's power (#447).
+//!
+//! The cutting data of a finishing pass is chosen for its depth of cut. Running along the
+//! spindle axis into a shoulder, an insert whose edge stands almost parallel to that
+//! shoulder (κr 93°) meets the allowance on it over nearly its whole height within the
+//! last turns: millimetres of edge instead of tenths. The feed is lowered there, and only
+//! there, so that Kienzle's cutting force needs no more than the spindle gives.
+//!
+//! References: O. Kienzle, VDI-Z 94 (1952), `Fc = kc1.1 · b · h^(1−mc)` with the chip
+//! thickness `h = f · sin κ` of each part of the edge; `P = 2π·n·M`.
+
+use std::f64::consts::TAU;
+
+use geo::MultiPolygon;
+use intuicam_geom::lathe::Zr;
+use intuicam_tooling::{MachineProfile, Material};
+
+use crate::config::union_all;
+use crate::grid::GridOps;
+use crate::path::{Move, MoveKind, Spindle, Toolpath};
+use crate::simulate::sweep;
+
+/// Share of the spindle's net power a contour pass may use: the feed is chosen at
+/// positions [`STEP`] apart. A planning choice, no standard.
+const POWER_SHARE: f64 = 0.9;
+/// Distance (mm) between the positions looked at.
+const STEP: f64 = 0.1;
+/// Lowest feed (mm/rev) it goes to, the finishing feed's own floor
+/// ([`intuicam_tooling::cutting::recommend`]): a thinner chip rubs.
+const MIN_FEED: f64 = 0.03;
+
+/// The pass of one tool and what it runs on.
+pub struct Load<'a> {
+    /// Outline of the insert at its real edge angles
+    /// ([`crate::shape::cutting_outline`]), counter-clockwise.
+    pub edges: &'a [Zr],
+    /// Workpiece material.
+    pub material: &'a Material,
+    /// Machine.
+    pub machine: &'a MachineProfile,
+    /// Spindle law.
+    pub spindle: Spindle,
+}
+
+/// The parts of the segment `a → b` inside the polygons of `boundary` (their edges), by
+/// the even-odd rule: `(middle, length)` each.
+fn inside(a: Zr, b: Zr, boundary: &[(Zr, Zr)]) -> Vec<(Zr, f64)> {
+    let d = b - a;
+    let mut cuts = vec![0.0, 1.0];
+    for &(p, q) in boundary {
+        let e = q - p;
+        let den = d.cross(e);
+        if den.abs() < 1e-15 {
+            continue;
+        }
+        let t = (p - a).cross(e) / den;
+        let u = (p - a).cross(d) / den;
+        if t > 0.0 && t < 1.0 && (0.0..=1.0).contains(&u) {
+            cuts.push(t);
+        }
+    }
+    cuts.sort_by(f64::total_cmp);
+    let within = |p: Zr| {
+        boundary
+            .iter()
+            .filter(|(u, v)| {
+                (u.z > p.z) != (v.z > p.z) && u.r + (v.r - u.r) * (p.z - u.z) / (v.z - u.z) > p.r
+            })
+            .count()
+            % 2
+            == 1
+    };
+    let len = a.distance(b);
+    cuts.windows(2)
+        .filter(|w| w[1] - w[0] > 1e-12)
+        .map(|w| (a.lerp(b, 0.5 * (w[0] + w[1])), (w[1] - w[0]) * len))
+        .filter(|&(m, _)| within(m))
+        .collect()
+}
+
+impl Load<'_> {
+    /// Net cutting power (kW) with the reference point at `p`, feeding along the unit
+    /// vector `dir` at `f` mm/rev into the material bounded by `boundary`.
+    fn power_kw(&self, p: Zr, dir: Zr, f: f64, boundary: &[(Zr, Zr)]) -> f64 {
+        let n = self.edges.len();
+        let at = p + dir * (0.5 * f); // the middle of the chip
+        let mut torque = 0.0; // N·mm
+        for i in 0..n {
+            let (a, b) = (self.edges[i], self.edges[(i + 1) % n]);
+            let u = (b - a).normalized();
+            let h = f * Zr::new(u.r, -u.z).dot(dir);
+            if h <= 1e-9 {
+                continue;
+            }
+            for (m, width) in inside(a + at, b + at, boundary) {
+                // half planes past the axis belong to the turn before
+                if m.r.abs() > 0.0 {
+                    let force = self.material.kc11 * width * h.powf(1.0 - self.material.mc);
+                    torque += force * m.r.abs();
+                }
+            }
+        }
+        TAU * self.rpm(p) / 60.0 * torque / 1e6
+    }
+
+    fn rpm(&self, p: Zr) -> f64 {
+        self.spindle
+            .rpm_at(p.r)
+            .min(self.machine.effective_max_rpm())
+    }
+
+    /// The feeds (mm/rev) that keep the power within bounds at `n + 1` even positions on
+    /// `from → to`, or `None` where the planned feed `f` does everywhere.
+    fn feeds(
+        &self,
+        from: Zr,
+        to: Zr,
+        f: f64,
+        n: usize,
+        wp: &MultiPolygon<f64>,
+    ) -> Option<Vec<f64>> {
+        let reach = |pick: fn(f64, f64) -> f64, of: fn(&Zr) -> f64, none: f64| {
+            self.edges.iter().map(of).fold(none, pick)
+        };
+        let (lo, hi) = (
+            from.z.min(to.z) - f + reach(f64::min, |q| q.z, f64::INFINITY),
+            from.z.max(to.z) + f + reach(f64::max, |q| q.z, f64::NEG_INFINITY),
+        );
+        let boundary: Vec<(Zr, Zr)> =
+            wp.0.iter()
+                .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors()))
+                .flat_map(|r| r.0.windows(2))
+                .filter(|w| w[0].x.max(w[1].x) >= lo && w[0].x.min(w[1].x) <= hi)
+                .map(|w| (Zr::new(w[0].x, w[0].y), Zr::new(w[1].x, w[1].y)))
+                .collect();
+        let dir = (to - from).normalized();
+        let mut over = false;
+        #[allow(clippy::cast_precision_loss)]
+        let feeds = (0..=n)
+            .map(|k| {
+                let p = from.lerp(to, k as f64 / n as f64);
+                let power = self.power_kw(p, dir, f, &boundary);
+                let limit = POWER_SHARE * self.machine.available_power_kw(self.rpm(p));
+                if power <= limit || limit <= 0.0 {
+                    return f;
+                }
+                over = true;
+                (f * (limit / power).powf(1.0 / (1.0 - self.material.mc))).clamp(MIN_FEED.min(f), f)
+            })
+            .collect();
+        over.then_some(feeds)
+    }
+
+    /// `path` with its feed lowered where the cut into `standing` (the material before
+    /// the pass) needs more power than the spindle gives. The positions stay: a move is
+    /// divided where its feed changes.
+    #[must_use]
+    pub fn limit(&self, path: &Toolpath, standing: &MultiPolygon<f64>) -> Toolpath {
+        let mut wp = standing.clone();
+        let mut done = Vec::new(); // sweeps not yet taken off `wp`
+        let mut out = Toolpath::new(path.start);
+        for (from, m) in path.segments() {
+            let MoveKind::Feed { feed } = m.kind else {
+                out.moves.push(*m);
+                continue;
+            };
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let n = (from.distance(m.to) / STEP).ceil().max(1.0) as usize;
+            // material already cut only adds load: it is taken off where that matters
+            let mut feeds = self.feeds(from, m.to, feed, n, &wp);
+            if feeds.is_some() && !done.is_empty() {
+                wp = wp.difference(&union_all(std::mem::take(&mut done)));
+                feeds = self.feeds(from, m.to, feed, n, &wp);
+            }
+            done.push(sweep(self.edges, from, m.to));
+            let Some(feeds) = feeds else {
+                out.moves.push(*m);
+                continue;
+            };
+            // one feed over each run of steps that needs a lower one
+            let low: Vec<f64> = feeds.windows(2).map(|w| w[0].min(w[1])).collect();
+            let mut k = 0;
+            while k < n {
+                let slow = low[k] < feed;
+                let mut e = k + 1;
+                while e < n && (low[e] < feed) == slow {
+                    e += 1;
+                }
+                #[allow(clippy::cast_precision_loss)]
+                let to = if e == n {
+                    m.to
+                } else {
+                    from.lerp(m.to, e as f64 / n as f64)
+                };
+                out.moves.push(Move {
+                    kind: MoveKind::Feed {
+                        feed: low[k..e].iter().copied().fold(feed, f64::min),
+                    },
+                    to,
+                });
+                k = e;
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::rect;
+    use intuicam_tooling::material::builtin_material;
+
+    // Reference: closed form of the geometry and Kienzle's law. An edge standing exactly
+    // parallel to a shoulder (κr 90°) 6 mm high meets the 0.4 mm allowance on it all at
+    // once: b = 6 mm, h = f, so Fc = kc1.1·6·f^(1−mc) at the mean radius 13 mm. Along
+    // the shaft before it only the 0.4 mm of radial allowance is cut.
+    #[test]
+    fn the_feed_drops_only_in_front_of_a_shoulder_and_to_the_closed_form() {
+        let material = builtin_material("c45").unwrap();
+        let mut machine = MachineProfile::generic_fanuc();
+        machine.spindle_envelope = None;
+        machine.spindle_power_kw = 5.0; // 80 % net: 4 kW
+        let rpm = 3000.0;
+        let edges = [Zr::new(0.0, 0.0), Zr::new(20.0, 1.0), Zr::new(0.0, 20.0)];
+        let load = Load {
+            edges: &edges,
+            material: &material,
+            machine: &machine,
+            spindle: Spindle::Fixed { rpm },
+        };
+        // a shaft r 10 with 0.4 mm on it, a shoulder at z −20 up to r 16 with 0.4 mm on it
+        let stock = MultiPolygon(vec![
+            rect(-20.0, 0.0, 0.0, 10.4),
+            rect(-40.0, -19.6, 0.0, 16.0),
+        ]);
+        let stock = union_all(stock.0);
+        let mut path = Toolpath::new(Zr::new(2.0, 10.0));
+        path.feed(Zr::new(-20.0, 10.0), 0.15);
+        path.feed(Zr::new(-20.0, 18.0), 0.15);
+        let got = load.limit(&path, &stock);
+        let feeds: Vec<(Zr, f64)> = got
+            .moves
+            .iter()
+            .map(|m| (m.to, m.kind.per_rev().unwrap()))
+            .collect();
+        assert_eq!(feeds.len(), 3, "{feeds:?}");
+        assert_eq!((feeds[0].1, feeds[2].1), (0.15, 0.15));
+        assert!((feeds[0].0.z + 19.6).abs() < 0.2, "{feeds:?}");
+        assert_eq!(feeds[1].0, Zr::new(-20.0, 10.0));
+        let torque = 0.9 * 4.0e6 / (TAU * rpm / 60.0); // N·mm
+        let force = torque / 13.0;
+        let f = (force / (material.kc11 * 6.0)).powf(1.0 / (1.0 - material.mc));
+        assert!((feeds[1].1 - f).abs() < 0.01 * f, "{} for {f}", feeds[1].1);
+    }
+}

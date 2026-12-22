@@ -29,10 +29,11 @@ use crate::bore::{bore_sections, drill_point_height, drill_reach_z};
 use crate::config::ConfigSpace;
 use crate::finding::Finding;
 use crate::grid::GridOps;
+use crate::load::Load;
 use crate::ops::{self, CLEARANCE};
 use crate::overrides::{self, PlanOverrides, RoughingStrategy};
 use crate::path::{MoveKind, Spindle, Toolpath};
-use crate::shape::{blade_outline, tool_outline, turning_outline};
+use crate::shape::{blade_outline, cutting_outline, tool_outline, turning_outline};
 use crate::simulate::{verify_with, Cut, Verification};
 use crate::thread::{self as threading, ThreadCycle, ThreadRequest};
 use crate::workpiece::{mirror_path, Workpiece};
@@ -1434,7 +1435,7 @@ fn plan_setup_with_relief(
                     wp.stock()
                         .intersection(&MultiPolygon(vec![crate::config::rect(
                             wp.stock_back() - 1.0,
-                            0.0,
+                            face_allowance,
                             0.0,
                             wp.stock_radius + 1.0,
                         )]));
@@ -2329,6 +2330,16 @@ fn plan_setup_with_relief(
         .ok_or_else(|| PlanError::NoContour("finishing".into()))?;
     let fhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
     let finishing = ops::contour_pass(&cs_f, &chain, finish_data.feed_per_rev, fhome);
+    let finishing = Load {
+        edges: &cutting_outline(gf),
+        material: req.material,
+        machine: req.machine,
+        spindle: constant_speed(&finish_data),
+    }
+    .limit(
+        &finishing,
+        &crate::simulate::remove(&wp.stock(), &cut_log.borrow()),
+    );
     push(
         OperationKind::FinishTurning,
         finish.tool,
@@ -2396,13 +2407,23 @@ fn plan_setup_with_relief(
             if let Some(path) = finish_bore_path.filter(|p| !p.moves.is_empty()) {
                 let d_bore = 2.0 * min_bore_radius(req.profile).unwrap_or(r0);
                 let c = data_for(OperationKind::FinishBoring, tool, d_bore);
+                let path = Load {
+                    edges: &mirror_outline(&cutting_outline(&g)),
+                    material: req.material,
+                    machine: req.machine,
+                    spindle: constant_speed(&c),
+                }
+                .limit(
+                    &mirror_path(&path),
+                    &crate::simulate::remove(&wp.stock(), &cut_log.borrow()),
+                );
                 push(
                     OperationKind::FinishBoring,
                     tool,
                     true,
                     c,
                     constant_speed(&c),
-                    mirror_path(&path),
+                    path,
                     mirror_outline(&k),
                     g.nose_radius,
                     with_fits(
