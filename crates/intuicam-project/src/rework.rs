@@ -8,8 +8,13 @@
 //! [`AIR`] above the old surface, and its passes are kept only where they cut
 //! ([`SetupPlanOptions::rework`]).
 //!
+//! What the scanner cannot see a person states: how the part is held ([`Clamping`]) and
+//! whether it is hollow ([`Inside`]).
+//!
 //! An edit that needs material the part does not have is refused: turning only removes.
 
+use geo::Area;
+use intuicam_analysis::edges::SHARP_ANGLE_DEG;
 use intuicam_analysis::{recognize_features, FeatureKind, StockSpec, TurnProfile};
 use intuicam_cam::config::polygon;
 use intuicam_cam::grid::GridOps;
@@ -22,7 +27,9 @@ use intuicam_job::Manifest;
 use intuicam_nc::CheckReport;
 use intuicam_post::{PostOptions, Program};
 use serde::{Deserialize, Serialize};
+use std::fmt::Write as _;
 
+use crate::hollow::{self, Inside, Wall};
 use crate::scan_part::{Level, ScannedFeature, ScannedPart};
 use crate::{handoff, post_checked, JobError, Settings};
 
@@ -31,6 +38,8 @@ const AIR: f64 = 0.3;
 /// How far (mm) a new surface ends in front of or behind a shoulder that stays: the
 /// scan gives shoulder positions without an uncertainty. Regression value.
 const SHOULDER_GAP: f64 = 0.1;
+/// Share of a chamfer that may still stand when it counts as cut. Regression value.
+const UNCUT_SHARE: f64 = 0.1;
 /// Narrowest stretch (mm) that is planned.
 const MIN_WIDTH: f64 = 1e-6;
 
@@ -61,14 +70,64 @@ pub enum Edit {
         /// Diameter of its floor (mm).
         diameter: f64,
     },
-    /// Cut a 45° chamfer (`1 × 45°`, ISO 129-1) on the front edge of a diameter, the size
-    /// it has after the other edits.
+    /// Cut a 45° chamfer (`1 × 45°`, ISO 129-1) on an edge of a diameter, the size it has
+    /// after the other edits.
     Chamfer {
         /// Index into [`ScannedPart::features`].
         feature: usize,
         /// Width along z and height in radius (mm).
         width: f64,
+        /// Which of its two edges.
+        #[serde(default)]
+        end: End,
     },
+    /// Move the shoulder at the front end of a diameter towards the chuck, square to the
+    /// spindle, down to the surface in front of it. A small depth cleans the face and takes
+    /// away the step a smaller diameter in front of it leaves (#495).
+    Shoulder {
+        /// Index into [`ScannedPart::features`]: the larger diameter, behind the shoulder.
+        feature: usize,
+        /// How far (mm).
+        depth: f64,
+    },
+}
+
+/// An end of a surface.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum End {
+    /// The one away from the chuck.
+    #[default]
+    Front,
+    /// The one towards the chuck.
+    Back,
+}
+
+impl End {
+    /// 1 at the front, −1 at the back: the direction out of the surface along z.
+    fn sign(self) -> f64 {
+        match self {
+            Self::Front => 1.0,
+            Self::Back => -1.0,
+        }
+    }
+
+    /// The end of `f` this is.
+    fn of(self, f: &ScannedFeature) -> f64 {
+        match self {
+            Self::Front => f.z_front,
+            Self::Back => f.z_back,
+        }
+    }
+}
+
+impl std::fmt::Display for End {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Front => "front",
+            Self::Back => "back",
+        })
+    }
 }
 
 /// How the part is held.
@@ -117,24 +176,67 @@ pub enum ReworkError {
     #[error("{0} is not a usable size")]
     Size(String),
     /// No edge there to break.
-    #[error("{0} has no front edge to chamfer: the part goes on or rises in front of it")]
-    NoEdge(String),
+    #[error("{0} has no {1} edge: the part goes on or rises beyond it")]
+    NoEdge(String, End),
     /// Bigger than the edge.
     #[error(
-        "a chamfer of {asked:.2} mm does not fit on the front edge of {what}: {largest:.2} mm is \
+        "a chamfer of {asked:.2} mm does not fit on the {end} edge of {what}: {largest:.2} mm is \
          the largest there"
     )]
     ChamferTooLarge {
         /// The feature.
         what: String,
+        /// Which edge.
+        end: End,
         /// Asked for (mm).
         asked: f64,
-        /// What the step in front and the length of the surface allow (mm).
+        /// What the step beside it and the length of the surface allow (mm).
         largest: f64,
     },
     /// The part already has it.
-    #[error("the front edge of {0} already has a chamfer this large")]
-    ChamferThere(String),
+    #[error("the {1} edge of {0} already has a chamfer this large")]
+    ChamferThere(String, End),
+    /// No tool of the set gets to it.
+    #[error(
+        "no turning tool of the set reaches the chamfer at z {0:.2}: its insert or holder would \
+         touch the part"
+    )]
+    ChamferNotCut(f64),
+    /// The shoulder cannot be moved.
+    #[error("the shoulder in front of {0} cannot be moved: {1}")]
+    Shoulder(String, String),
+    /// What was said about the inside is not possible.
+    #[error("the inside of the part: {0}")]
+    Inside(String),
+    /// The cut would open the bore.
+    #[error(
+        "the edit at z {z_front:.2}…{z_back:.2} down to Ø{diameter:.2} cuts into the bore {bore}"
+    )]
+    IntoBore {
+        /// Front end (mm).
+        z_front: f64,
+        /// Back end (mm).
+        z_back: f64,
+        /// Smallest diameter of the cut (mm).
+        diameter: f64,
+        /// The bore as stated.
+        bore: String,
+    },
+    /// Flats, a hexagon, a keyway.
+    #[error(
+        "the part is not round at z {z_front:.2}…{z_back:.2} (Ø{d_min:.2} to Ø{d_max:.2} over one \
+         turn): a flat, a hexagon or a keyway is not changed by turning"
+    )]
+    NotRound {
+        /// Front end (mm).
+        z_front: f64,
+        /// Back end (mm).
+        z_back: f64,
+        /// Smallest diameter seen (mm).
+        d_min: f64,
+        /// Largest (mm).
+        d_max: f64,
+    },
     /// Not on one diameter.
     #[error("the groove at z {0:.2}…{1:.2} does not lie on one measured diameter")]
     GrooveOffPart(f64, f64),
@@ -174,6 +276,8 @@ struct Window {
     r_back: f64,
     /// Cut with a blade.
     groove: bool,
+    /// Ends [`SHOULDER_GAP`] in front of a shoulder.
+    ridge: bool,
 }
 
 impl Window {
@@ -184,7 +288,45 @@ impl Window {
             r_front: r,
             r_back: r,
             groove,
+            ridge: false,
         }
+    }
+
+    fn cone(z_front: f64, z_back: f64, r_front: f64, r_back: f64) -> Self {
+        Self {
+            z_front,
+            z_back,
+            r_front,
+            r_back,
+            groove: false,
+            ridge: false,
+        }
+    }
+
+    /// z of the edge a chamfer is on: where it is lowest.
+    fn edge(&self) -> f64 {
+        if self.r_front < self.r_back {
+            self.z_front
+        } else {
+            self.z_back
+        }
+    }
+
+    /// Whether most of what stood over this chamfer is gone from `left`: the triangle
+    /// between it and its corner.
+    fn is_cut(&self, left: &geo::MultiPolygon<f64>) -> bool {
+        let (front, back) = (
+            Zr::new(self.z_front, self.r_front),
+            Zr::new(self.z_back, self.r_back),
+        );
+        let corner = if front.r < back.r {
+            Zr::new(front.z, back.r)
+        } else {
+            Zr::new(back.z, front.r)
+        };
+        let over = geo::MultiPolygon(vec![polygon(&[back, front, corner])]);
+        let stands = over.intersection(left).unsigned_area();
+        stands < UNCUT_SHARE * over.unsigned_area()
     }
 
     fn covers(&self, z: f64) -> bool {
@@ -236,10 +378,15 @@ pub struct Rework {
     pub removed_mm3: f64,
     /// What the program's header says the part is.
     pub blank: String,
+    /// What was stated about its inside.
+    pub inside: Inside,
+    /// The thinnest wall the edits leave over a bore; `None` in a solid part.
+    pub wall: Option<Wall>,
 }
 
-/// Plans `edits` of `part`, held as `clamping` says, with the job's material, machine,
-/// tools and quality.
+/// Plans `edits` of `part`, held as `clamping` and hollow as `inside` says, with the job's
+/// material, machine, tools and quality. New edges are broken as [`Settings::edges`] asks
+/// (ISO 13715), where a tool of the set gets to them.
 ///
 /// # Errors
 ///
@@ -249,7 +396,20 @@ pub fn plan(
     settings: &Settings,
     part: &ScannedPart,
     clamping: Clamping,
+    inside: &Inside,
     edits: &[Edit],
+) -> Result<Rework, ReworkError> {
+    plan_but(settings, part, clamping, inside, edits, &[])
+}
+
+/// [`plan`] without breaking the edges at the z of `sharp`, which no tool reached.
+fn plan_but(
+    settings: &Settings,
+    part: &ScannedPart,
+    clamping: Clamping,
+    inside: &Inside,
+    edits: &[Edit],
+    sharp: &[f64],
 ) -> Result<Rework, ReworkError> {
     let Clamping {
         chuck_face_z,
@@ -266,7 +426,13 @@ pub fn plan(
         )));
     }
     let limit = chuck_face_z + settings.machine.chuck.jaw_clearance.max(0.0);
-    let windows = windows(part, limit, edits)?;
+    let asked = windows(part, limit, edits)?;
+    let breaks = if settings.edges.deburr {
+        edge_breaks(part, limit, &asked, settings.edges.break_size, sharp)
+    } else {
+        Vec::new()
+    };
+    let windows: Vec<Window> = asked.iter().chain(&breaks).copied().collect();
 
     let stock_back = chuck_face_z - gripped_mm;
     let mut stock = part.envelope.clone();
@@ -274,8 +440,28 @@ pub fn plan(
         last.z_back = last.z_back.min(stock_back);
     }
     let stock: Vec<Piece> = stock.iter().map(Piece::from).collect();
+    let solid_stock = section(&steps(&stock), stock_back);
+    let rings = vec![inside
+        .opened(&solid_stock, stock_back)
+        .map_err(ReworkError::Inside)?];
+    let mut walls = Vec::new();
+    for w in &windows {
+        let (front, back) = (Zr::new(w.z_front, w.r_front), Zr::new(w.z_back, w.r_back));
+        let Some(wall) = inside.wall(front, back, stock_back) else {
+            continue;
+        };
+        if wall.is_open() {
+            return Err(ReworkError::IntoBore {
+                z_front: w.z_front,
+                z_back: w.z_back,
+                diameter: 2.0 * w.r_front.min(w.r_back),
+                bore: wall.bore.to_string(),
+            });
+        }
+        walls.push((wall, w.groove));
+    }
     let wanted = lowered(&stock, &windows);
-    let target = cones_in_air(&in_air(&wanted, chuck_face_z), &windows);
+    let target = cones_in_air(&in_air(&wanted, chuck_face_z), &stock, &windows);
     let top = stock.iter().map(|l| l.r_front).fold(0.0, f64::max);
     let profile = turn_profile(&steps(&target), stock_back);
     // a recess between surfaces that stay is no groove: only one asked for is cut with a
@@ -293,12 +479,13 @@ pub fn plan(
         .map(|l| l.r_front)
         .fold(0.0, f64::max);
     let blank = format!(
-        "Blank: scanned part{}, held on D{:.2} x {gripped_mm:.1}",
+        "Blank: scanned part{}, {}, held on D{:.2} x {gripped_mm:.1}",
         if part.simulated() {
             " (SIMULATED scan)"
         } else {
             ""
         },
+        inside.note(),
         2.0 * grip_radius
     );
     let bar = StockSpec {
@@ -311,7 +498,6 @@ pub fn plan(
         fits_chuck: true,
         reason: blank.clone(),
     };
-    let rings = vec![section(&steps(&stock), stock_back)];
     let mut plan = plan_setup(
         &PlanRequest {
             profile: &profile,
@@ -344,16 +530,58 @@ pub fn plan(
             .collect();
         return Err(ReworkError::NothingCut(why.join("; ")));
     }
-    plan.warnings.extend(notes(part, clamping, edits.len()));
+    let left = plan.remaining_material();
+    let uncut = |w: &&Window| !w.is_cut(&left);
+    if let Some(w) = asked.iter().filter(|w| w.slope() != 0.0).find(uncut) {
+        return Err(ReworkError::ChamferNotCut((w.z_front + w.z_back) / 2.0));
+    }
+    let breaks: Vec<&Window> = breaks.iter().filter(|w| w.slope() != 0.0).collect();
+    if sharp.is_empty() && breaks.iter().copied().any(|w| uncut(&w)) {
+        // planned again without them, so that neither the contour nor the simulation has a
+        // break nobody cuts
+        let not_cut: Vec<f64> = breaks
+            .iter()
+            .copied()
+            .filter(uncut)
+            .map(Window::edge)
+            .collect();
+        return plan_but(settings, part, clamping, inside, edits, &not_cut);
+    }
+    let edges = Edges {
+        broken: breaks.len(),
+        size: settings.edges.break_size,
+        sharp: sharp.to_vec(),
+    };
+    plan.warnings
+        .extend(notes(part, clamping, edits.len(), &edges));
+    if asked.iter().any(|w| w.ridge) {
+        plan.warnings.push(Finding::quality(format!(
+            "a step {SHOULDER_GAP} mm long stays in front of the shoulder beside a new diameter, \
+             because the scan does not give a shoulder's position closely enough to cut up to \
+             it: take {SHOULDER_GAP} mm off the shoulder too if another part has to seat there"
+        )));
+    }
+    plan.warnings.extend(hollow::findings(
+        inside,
+        &walls,
+        &plan,
+        settings,
+        grip_radius,
+    ));
 
     let solid = |ring: &[Zr]| geo::MultiPolygon(vec![polygon(ring)]);
-    let before = solid(&rings[0]);
+    let before = solid(&solid_stock);
     let after = before.intersection(&solid(&section(&steps(&wanted), stock_back)));
     Ok(Rework {
         plan,
         contour: wanted_contour(part, &windows),
         removed_mm3: pappus_volume_mm3(&before) - pappus_volume_mm3(&after),
         blank,
+        inside: inside.clone(),
+        wall: walls
+            .into_iter()
+            .map(|(w, _)| w)
+            .min_by(|a, b| a.thickness.total_cmp(&b.thickness)),
     })
 }
 
@@ -409,7 +637,7 @@ impl Rework {
 }
 
 /// What a person should know that the planner cannot.
-fn notes(part: &ScannedPart, clamping: Clamping, edits: usize) -> Vec<Finding> {
+fn notes(part: &ScannedPart, clamping: Clamping, edits: usize, edges: &Edges) -> Vec<Finding> {
     let mut out = Vec::new();
     if part.simulated() {
         out.push(Finding::quality(
@@ -423,16 +651,45 @@ fn notes(part: &ScannedPart, clamping: Clamping, edits: usize) -> Vec<Finding> {
             part.z_back, clamping.chuck_face_z
         )));
     }
+    for n in &part.not_round {
+        out.push(Finding::quality(format!(
+            "the part is not round at z {:.2}…{:.2} (a flat, a hexagon or a keyway): it stays as \
+             it is, and jaws must not close on it unless they fit it",
+            n.z_front, n.z_back
+        )));
+    }
     out.push(Finding::quality(
         "sizes hold only as well as the tool offsets agree with the scanner: turn one test cut, \
          scan it and correct the offset before the last pass",
     ));
-    out.push(Finding::info(format!(
-        "{} change(s) to the scanned part are cut; no other surface is touched, and new edges \
-         are left sharp where no chamfer was asked for",
-        edits
-    )));
+    let mut said =
+        format!("{edits} change(s) to the scanned part are cut; no other surface is touched");
+    if edges.broken > 0 {
+        let _ = write!(
+            said,
+            "; {} new edge(s) broken by {} mm (ISO 13715)",
+            edges.broken, edges.size
+        );
+    }
+    out.push(Finding::info(said));
+    if !edges.sharp.is_empty() {
+        let at: Vec<_> = edges.sharp.iter().map(|z| format!("{z:.2}")).collect();
+        out.push(Finding::quality(format!(
+            "no turning tool of the set reaches the new edge at z {}: it stays sharp, break it by \
+             hand",
+            at.join(", ")
+        )));
+    }
     out
+}
+
+/// What became of the new edges.
+struct Edges {
+    broken: usize,
+    /// Size of the break (mm).
+    size: f64,
+    /// z of those no tool reaches.
+    sharp: Vec<f64>,
 }
 
 /// Longest stretch (mm) between the scan's end and the jaws that goes without a word.
@@ -446,7 +703,7 @@ fn windows(part: &ScannedPart, limit: f64, edits: &[Edit]) -> Result<Vec<Window>
     let mut out: Vec<Window> = Vec::new();
     for e in edits {
         let (feature, diameter, groove) = match e {
-            Edit::Chamfer { .. } => continue,
+            Edit::Chamfer { .. } | Edit::Shoulder { .. } => continue,
             Edit::Diameter { feature, diameter } => (*feature, *diameter, None),
             Edit::Fit { feature, fit } => (
                 *feature,
@@ -502,10 +759,29 @@ fn windows(part: &ScannedPart, limit: f64, edits: &[Edit]) -> Result<Vec<Window>
         allowed(part, limit, &w)?;
         out.push(w);
     }
+    for e in edits {
+        if let Edit::Shoulder { feature, depth } = e {
+            let w = shoulder(part, &out, *feature, *depth)?;
+            allowed(part, limit, &w)?;
+            // the step in front of it goes with it
+            for near in out
+                .iter_mut()
+                .filter(|n| n.z_back <= w.z_front + 1e-9 && n.z_back > w.z_back)
+            {
+                near.ridge = false;
+            }
+            out.push(w);
+        }
+    }
     let turned = out.clone();
     for e in edits {
-        if let Edit::Chamfer { feature, width } = e {
-            for w in chamfer(part, &turned, edits, *feature, *width)? {
+        if let Edit::Chamfer {
+            feature,
+            width,
+            end,
+        } = e
+        {
+            for w in chamfer(part, &turned, edits, *feature, *width, *end)? {
                 allowed(part, limit, &w)?;
                 out.push(w);
             }
@@ -514,7 +790,8 @@ fn windows(part: &ScannedPart, limit: f64, edits: &[Edit]) -> Result<Vec<Window>
     Ok(out)
 }
 
-/// Whether the tools may go where `w` is: not into the chuck, nor where the scan is blind.
+/// Whether the tools may go where `w` is: not into the chuck, nor where the scan is blind or
+/// the part not round.
 fn allowed(part: &ScannedPart, limit: f64, w: &Window) -> Result<(), ReworkError> {
     if w.z_back < limit {
         return Err(ReworkError::InChuck {
@@ -530,10 +807,156 @@ fn allowed(part: &ScannedPart, limit: f64, w: &Window) -> Result<(), ReworkError
     {
         return Err(ReworkError::Unknown(u[0], u[1]));
     }
+    if let Some(n) = part
+        .not_round
+        .iter()
+        .find(|n| n.z_front > w.z_back && n.z_back < w.z_front)
+    {
+        return Err(ReworkError::NotRound {
+            z_front: n.z_front,
+            z_back: n.z_back,
+            d_min: n.d_min,
+            d_max: n.d_max,
+        });
+    }
     Ok(())
 }
 
-/// The chamfer of `width` on the front edge of feature `index`, on the part as the edits
+/// Radius of the part at `z` as the edits `turned` leave it.
+fn left_at(part: &ScannedPart, turned: &[Window], z: f64) -> f64 {
+    turned
+        .iter()
+        .filter(|w| w.covers(z))
+        .map(|w| w.at(z))
+        .fold(part.radius_at(z), f64::min)
+}
+
+/// Where the edge of `f` at `end` stands: on the shoulder, beyond an older chamfer.
+fn edge_of(part: &ScannedPart, f: &ScannedFeature, end: End) -> f64 {
+    let near = end.of(f);
+    part.features
+        .iter()
+        .filter(|c| c.kind == FeatureKind::Chamfer)
+        .map(|c| match end {
+            End::Front => (c.z_back, c.z_front),
+            End::Back => (c.z_front, c.z_back),
+        })
+        .find(|(z, _)| (z - near).abs() < 1e-3)
+        .map_or(near, |(_, far)| far)
+}
+
+/// The shoulder in front of feature `index` moved back by `depth`, down to the surface in
+/// front of it as `turned` leaves it; [`SHOULDER_GAP`] over one that stays as it is.
+fn shoulder(
+    part: &ScannedPart,
+    turned: &[Window],
+    index: usize,
+    depth: f64,
+) -> Result<Window, ReworkError> {
+    let f = part
+        .features
+        .get(index)
+        .ok_or(ReworkError::NoFeature(index))?;
+    if f.kind != FeatureKind::Diameter {
+        return Err(ReworkError::NotADiameter(f.label()));
+    }
+    let not = |why: String| ReworkError::Shoulder(f.label(), why);
+    if !(depth.is_finite() && depth >= SHOULDER_GAP - 1e-9) {
+        return Err(not(format!(
+            "at least {SHOULDER_GAP} mm have to come off, because the scan does not say closer \
+             where it stands"
+        )));
+    }
+    let edge = edge_of(part, f, End::Front);
+    if edge > -1e-6 {
+        return Err(not(
+            "it is the front face, which is the zero of the scan and of the program".into(),
+        ));
+    }
+    if edge - depth <= f.z_back {
+        return Err(not(format!(
+            "the surface behind it is only {:.2} mm long",
+            f.z_front - f.z_back
+        )));
+    }
+    let z = edge + SHOULDER_GAP + 1e-3;
+    let beside = turned.iter().find(|w| w.covers(z) && w.slope() == 0.0);
+    let floor = beside.map_or(part.radius_at(z) + SHOULDER_GAP, |w| w.at(z));
+    if floor > part.radius_at(edge - 1e-3) - 1e-3 {
+        return Err(ReworkError::NoEdge(f.label(), End::Front));
+    }
+    Ok(Window::cylinder(
+        beyond(part, turned, edge, floor, 1.0).max(edge + SHOULDER_GAP),
+        edge - depth,
+        floor,
+        false,
+    ))
+}
+
+/// How far on the side `s` of the shoulder at `edge` the envelope still stands over `r`: it
+/// is up to a sample wider than the shoulder.
+fn beyond(part: &ScannedPart, turned: &[Window], edge: f64, r: f64, s: f64) -> f64 {
+    let mut end = edge;
+    let mut on = |l: &Level| {
+        let (near, far) = if s > 0.0 {
+            (l.z_back, l.z_front)
+        } else {
+            (l.z_front, l.z_back)
+        };
+        let ahead = s * (far - end) > 1e-9 && s * (near - end) <= 1e-9;
+        let z = (end + far) / 2.0;
+        let stands = l.r > r && turned.iter().all(|w| !w.covers(z) || w.at(z) > r);
+        if ahead && stands && s * (end - edge) < MAX_OVERHANG {
+            end = far;
+        }
+    };
+    if s > 0.0 {
+        part.envelope.iter().rev().for_each(&mut on);
+    } else {
+        part.envelope.iter().for_each(&mut on);
+    }
+    if s * (end - edge) > MAX_OVERHANG {
+        // that is a surface, not an overhang
+        edge
+    } else {
+        end
+    }
+}
+
+/// Furthest (mm) the envelope reaches past a shoulder. Regression value: two of the
+/// scanner's default bins of 0.2 mm.
+const MAX_OVERHANG: f64 = 0.4;
+
+/// The chamfer of `width` at the edge `edge` of a surface of radius `r`, the part falling
+/// away on the side `s` (1 in front, −1 behind), and what the envelope has beyond the edge.
+fn chamfer_at(
+    part: &ScannedPart,
+    turned: &[Window],
+    (edge, r): (f64, f64),
+    width: f64,
+    s: f64,
+) -> Vec<Window> {
+    let low = r - width;
+    let far = beyond(part, turned, edge, low, s);
+    let (w, ahead) = if s > 0.0 {
+        (
+            Window::cone(edge, edge - width, low, r),
+            Window::cylinder(far, edge, low, false),
+        )
+    } else {
+        (
+            Window::cone(edge + width, edge, r, low),
+            Window::cylinder(edge, far, low, false),
+        )
+    };
+    (ahead.z_front - ahead.z_back > 1e-9)
+        .then_some(ahead)
+        .into_iter()
+        .chain([w])
+        .collect()
+}
+
+/// The chamfer of `width` on the edge `end` of feature `index`, on the part as the edits
 /// `turned` leave it.
 fn chamfer(
     part: &ScannedPart,
@@ -541,6 +964,7 @@ fn chamfer(
     edits: &[Edit],
     index: usize,
     width: f64,
+    end: End,
 ) -> Result<Vec<Window>, ReworkError> {
     let f = part
         .features
@@ -555,92 +979,144 @@ fn chamfer(
     if !(width.is_finite() && width > 0.0) {
         return Err(ReworkError::Size(format!("{width} × 45°")));
     }
+    let s = end.sign();
     let new = edits.iter().find_map(|e| match e {
         Edit::Diameter { feature, diameter } if *feature == index => Some(*diameter),
         Edit::Fit { feature, fit } if *feature == index => fit.target(),
         _ => None,
     });
     let r = new.unwrap_or(m.diameter_mm) / 2.0;
-    // the shoulder the edge stands on, in front of an older chamfer
-    let edge = part
-        .features
-        .iter()
-        .find(|c| c.kind == FeatureKind::Chamfer && (c.z_back - f.z_front).abs() < 1e-3)
-        .map_or(f.z_front, |c| c.z_front);
-    let in_front = if edge > -1e-6 {
+    let moved = edits.iter().find_map(|e| match e {
+        Edit::Shoulder { feature, depth } if *feature == index && end == End::Front => Some(*depth),
+        _ => None,
+    });
+    let edge = edge_of(part, f, end) - moved.unwrap_or(0.0);
+    let beside = if edge > -1e-6 {
         0.0
     } else {
-        let z = edge + 1e-3;
-        turned
-            .iter()
-            .filter(|w| w.covers(z))
-            .map(|w| w.at(z))
-            .fold(part.radius_at(z), f64::min)
+        left_at(part, turned, edge + s * 1e-3)
     };
-    let step = r - in_front;
+    let step = r - beside;
     if step < 1e-3 {
-        return Err(ReworkError::NoEdge(f.label()));
+        return Err(ReworkError::NoEdge(f.label(), end));
     }
-    // the surface goes on to the next groove or its own end
-    let end = turned
+    // the surface goes on to the next groove or its own other end
+    let length = turned
         .iter()
-        .filter(|w| w.z_front < edge && w.z_front > f.z_back && w.r_front < r)
-        .map(|w| w.z_front)
-        .fold(f.z_back, f64::max);
-    let largest = step.min(edge - end);
+        .filter(|w| w.r_front < r && w.r_back < r)
+        .filter(|w| w.z_front < f.z_front - 1e-9 && w.z_back > f.z_back + 1e-9)
+        .map(|w| {
+            if s > 0.0 {
+                edge - w.z_front
+            } else {
+                w.z_back - edge
+            }
+        })
+        .filter(|l| *l > 0.0)
+        .fold(
+            match end {
+                End::Front => edge - f.z_back,
+                End::Back => f.z_front - edge,
+            },
+            f64::min,
+        );
+    let largest = step.min(length);
     if width > largest {
         return Err(ReworkError::ChamferTooLarge {
             what: f.label(),
+            end,
             asked: width,
             largest: (largest * 100.0).floor() / 100.0,
         });
     }
-    let w = Window {
-        z_front: edge,
-        z_back: edge - width,
-        r_front: r - width,
-        r_back: r,
-        groove: false,
-    };
-    let cuts = part.contour.iter().any(|p| {
-        p.z <= edge && p.z >= edge - width && {
-            let left = turned
-                .iter()
-                .filter(|t| t.covers(p.z))
-                .map(|t| t.at(p.z))
-                .fold(p.r, f64::min);
-            left > w.at(p.z) + 1e-2
-        }
-    });
+    let windows = chamfer_at(part, turned, (edge, r), width, s);
+    let w = windows[windows.len() - 1];
+    // the farthest a corner of the part stands over it
+    let inside = [w.z_front - 1e-6, w.z_back + 1e-6];
+    let corners = part.contour.iter().map(|p| p.z).filter(|z| w.covers(*z));
+    let cuts = inside
+        .into_iter()
+        .chain(corners)
+        .any(|z| left_at(part, turned, z) > w.at(z) + 1e-2);
     if !cuts {
-        return Err(ReworkError::ChamferThere(f.label()));
+        return Err(ReworkError::ChamferThere(f.label(), end));
     }
-    // the envelope is up to a sample wider than the shoulder
-    let front = end_of_cut(part, f.z_front, f.d_front / 2.0, w.r_front, 1.0);
-    let ahead = (front > edge).then(|| Window::cylinder(front, edge, w.r_front, false));
-    Ok(ahead.into_iter().chain([w]).collect())
+    Ok(windows)
+}
+
+/// Breaks of `size` on every sharp edge the edits `asked` make (ISO 13715), where the
+/// surfaces beside it leave room for them. Edges the part had before stay as they are.
+/// Those at the z of `but` are left out.
+fn edge_breaks(
+    part: &ScannedPart,
+    limit: f64,
+    asked: &[Window],
+    size: f64,
+    but: &[f64],
+) -> Vec<Window> {
+    if !(size.is_finite() && size > 0.0) {
+        return Vec::new();
+    }
+    let mut contour = vec![Zr::new(0.0, 0.0)];
+    contour.extend(wanted_contour(part, asked));
+    let mut out = Vec::new();
+    for w in contour.windows(3) {
+        let (a, b, c) = (w[0], w[1], w[2]);
+        let (u, v) = ((b - a).normalized(), (c - b).normalized());
+        let turn = u.cross(v).abs().atan2(u.dot(v)).to_degrees();
+        let sharp = 180.0 - turn < SHARP_ANGLE_DEG - 1e-6;
+        let old = part.contour.iter().any(|p| p.distance(b) < 1e-4);
+        // which of the two faces is the shoulder; an edge between two cones is left alone
+        let (wall, surface, s) = if (a.z - b.z).abs() < 1e-6 && a.r < b.r {
+            ((a, b), (b, c), 1.0)
+        } else if (c.z - b.z).abs() < 1e-6 && c.r < b.r {
+            ((b, c), (a, b), -1.0)
+        } else {
+            continue;
+        };
+        let room = wall.0.distance(wall.1).min(surface.0.distance(surface.1)) >= 2.0 * size;
+        if !sharp || old || !room || but.iter().any(|z| (z - b.z).abs() < 1e-6) {
+            continue;
+        }
+        let new = chamfer_at(part, asked, (b.z, b.r), size, s);
+        if new.iter().all(|w| allowed(part, limit, w).is_ok()) {
+            out.extend(new);
+        }
+    }
+    out
 }
 
 /// The stretch of feature `f` turned down to `r`.
 fn whole(part: &ScannedPart, f: &ScannedFeature, r: f64) -> Window {
-    Window::cylinder(
+    let (z_front, z_back) = (
         end_of_cut(part, f.z_front, f.d_front / 2.0, r, 1.0),
         end_of_cut(part, f.z_back, f.d_back / 2.0, r, -1.0),
-        r,
-        f.kind == FeatureKind::Groove,
-    )
+    );
+    Window {
+        ridge: f.kind == FeatureKind::Diameter
+            && part
+                .not_round
+                .iter()
+                .all(|n| (n.z_front - f.z_back).abs() > 1e-3)
+            && (z_back - f.z_back - SHOULDER_GAP).abs() < 1e-9,
+        ..Window::cylinder(z_front, z_back, r, f.kind == FeatureKind::Groove)
+    }
 }
 
 /// Where a cut at radius `r` along a surface of radius `old` ends, on the side `s` (1 in
 /// front, −1 behind) where the surface ends at `edge`: [`SHOULDER_GAP`] before a shoulder
-/// that rises there; where the part falls away (over a chamfer, a groove's wall) on until
+/// that rises there or a stretch that is not round; where the part falls away (over a chamfer, a groove's wall) on until
 /// nothing of the envelope stands in the way.
 fn end_of_cut(part: &ScannedPart, edge: f64, old: f64, r: f64, s: f64) -> f64 {
     const NEAR: f64 = 1e-6;
     if s > 0.0 && edge > -NEAR {
         return 0.0;
     }
-    if part.radius_at(edge + s * NEAR) > old + 1e-3 {
+    let odd = part
+        .not_round
+        .iter()
+        .any(|n| (if s > 0.0 { n.z_back } else { n.z_front } - edge).abs() < 1e-3);
+    if odd || part.radius_at(edge + s * NEAR) > old + 1e-3 {
         return edge - s * SHOULDER_GAP;
     }
     let far = part
@@ -695,13 +1171,7 @@ fn end_of_cut(part: &ScannedPart, edge: f64, old: f64, r: f64, s: f64) -> f64 {
 /// The windows' ends inside `z_front` … `z_back`, and where one crosses another or the
 /// line from `r_front` to `r_back`; then `z_back`. Front to back.
 fn breaks(p: &Piece, windows: &[Window]) -> Vec<f64> {
-    let own = Window {
-        z_front: p.z_front,
-        z_back: p.z_back,
-        r_front: p.r_front,
-        r_back: p.r_back,
-        groove: false,
-    };
+    let own = Window::cone(p.z_front, p.z_back, p.r_front, p.r_back);
     let near: Vec<Window> = windows
         .iter()
         .copied()
@@ -728,13 +1198,7 @@ fn breaks(p: &Piece, windows: &[Window]) -> Vec<f64> {
 fn lowered(pieces: &[Piece], windows: &[Window]) -> Vec<Piece> {
     let mut out = Vec::new();
     for p in pieces {
-        let own = Window {
-            z_front: p.z_front,
-            z_back: p.z_back,
-            r_front: p.r_front,
-            r_back: p.r_back,
-            groove: false,
-        };
+        let own = Window::cone(p.z_front, p.z_back, p.r_front, p.r_back);
         let mut z_front = p.z_front;
         for z_back in breaks(p, windows) {
             if z_front - z_back < 1e-9 {
@@ -760,36 +1224,38 @@ fn lowered(pieces: &[Piece], windows: &[Window]) -> Vec<Piece> {
 }
 
 /// `target` with every new cone going on [`AIR`] past both its ends, so that the tool runs
-/// in and out along it: over the surface behind, and clear of the shoulder in front.
-fn cones_in_air(target: &[Piece], windows: &[Window]) -> Vec<Piece> {
+/// in and out along it: over the surface at its high end, and clear of the shoulder at its
+/// low end, unless material of `stock` to be cut stands there.
+fn cones_in_air(target: &[Piece], stock: &[Piece], windows: &[Window]) -> Vec<Piece> {
+    let mirrored = |v: &[Piece]| -> Vec<Piece> {
+        v.iter()
+            .map(|p| Piece {
+                r_front: -p.r_front,
+                r_back: -p.r_back,
+                ..*p
+            })
+            .collect()
+    };
     let mut out = target.to_vec();
-    for w in windows.iter().filter(|w| w.slope() > 0.0) {
-        let behind = Window {
-            z_front: w.z_back,
-            z_back: w.z_back - AIR,
-            r_front: w.r_back,
-            r_back: w.at(w.z_back - AIR),
-            groove: false,
+    for w in windows.iter().filter(|w| w.slope() != 0.0) {
+        let (front, back) = (w.z_front + AIR, w.z_back - AIR);
+        let before = Window::cone(front, w.z_front, w.at(front), w.r_front);
+        let behind = Window::cone(w.z_back, back, w.r_back, w.at(back));
+        let (high, low) = if w.slope() > 0.0 {
+            (behind, before)
+        } else {
+            (before, behind)
         };
-        out = lowered(&out, &[behind]);
-        // in front of a shoulder: raised, so the mirror image is lowered
-        let front = Window {
-            z_front: w.z_front + AIR,
-            z_back: w.z_front,
-            r_front: -w.at(w.z_front + AIR),
-            r_back: -w.r_front,
-            groove: false,
-        };
-        let mirrored = |v: &[Piece]| -> Vec<Piece> {
-            v.iter()
-                .map(|p| Piece {
-                    r_front: -p.r_front,
-                    r_back: -p.r_back,
-                    ..*p
-                })
-                .collect()
-        };
-        out = mirrored(&lowered(&mirrored(&out), &[front]));
+        out = lowered(&out, &[high]);
+        let clear = low.r_front.min(low.r_back);
+        let stands = stock
+            .iter()
+            .any(|p| p.z_front > low.z_back && p.z_back < low.z_front && p.r_front > clear);
+        if !stands {
+            // raised, so the mirror image is lowered
+            let up = Window::cone(low.z_front, low.z_back, -low.r_front, -low.r_back);
+            out = mirrored(&lowered(&mirrored(&out), &[up]));
+        }
     }
     out
 }

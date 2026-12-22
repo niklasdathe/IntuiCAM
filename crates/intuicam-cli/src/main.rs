@@ -13,7 +13,7 @@
 //! intuicam verify part.step --trace run.csv.gz --lathe-sim ../linuxcnc-lathe-sim
 //! intuicam compare-scan part.step --profile profile.json --svg scan.svg
 //! intuicam scan-features profile.json
-//! intuicam rework profile.json --chuck-face -50 --gripped 25 --set 2=19.6 -o part.ngc
+//! intuicam rework profile.json --chuck-face -50 --gripped 25 --solid --set 2=19.6 -o part.ngc
 //! intuicam measurement-report part.step --profile profile.json --header report.toml -o report.pdf
 //! intuicam measurement-report part.step --watch scans/ --header report.toml
 //! ```
