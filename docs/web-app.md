@@ -48,9 +48,9 @@ in a web worker on the page and on a thread of its own on the desktop:
 - If the planner stops on some settings, the window says so and goes on with the next edit.
 
 Measured 2026-12-22, headless Chromium with software rendering on a 4-core cloud VM, "Break
-sharp edges" switched three times on the first sample (the plan itself still takes about
-3 s there):
+sharp edges" switched three times on the first sample (the plan itself still takes 3 to 5 s
+there):
 
 | | before | after |
 |---|---|---|
-| Longest time the page does not answer | 3.1–3.2 s | 0.05–0.06 s (one frame, software-drawn) |
+| Longest time the page does not answer | 3.1–3.2 s | 0.06–0.07 s (one frame, software-drawn) |
