@@ -1213,6 +1213,7 @@ impl IntuiCamApp {
                 let tools = &self.settings.tools;
                 let fits_kind = |t: &intuicam_tooling::Tool| match kind {
                     OperationKind::Facing
+                    | OperationKind::FinishFacing
                     | OperationKind::RoughTurning
                     | OperationKind::FinishTurning => !t.is_internal() && t.category() == "turning",
                     OperationKind::Grooving => !t.is_internal() && t.category() == "grooving",

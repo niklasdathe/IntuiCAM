@@ -66,6 +66,8 @@ pub struct PlanRequest<'a> {
 pub enum OperationKind {
     /// Facing the front end.
     Facing,
+    /// Finishing the front face, with the finishing tool.
+    FinishFacing,
     /// Drilling on the axis.
     Drilling,
     /// Roughing the outside.
@@ -93,12 +95,14 @@ pub enum OperationKind {
 
 impl OperationKind {
     /// Operation entity name per ISO 14649-12:2005(E) Annex A (`facing_rough`,
+    /// `facing_finish`,
     /// `contouring_rough`, `contouring_finish`, `grooving_finish`, `threading_finish`,
     /// `cutting_in`) and ISO 14649-11 / Annex E (`drilling`).
     #[must_use]
     pub fn iso_14649_name(self) -> &'static str {
         match self {
             Self::Facing => "facing_rough",
+            Self::FinishFacing => "facing_finish",
             Self::Drilling => "drilling",
             Self::RoughTurning | Self::RoughBoring => "contouring_rough",
             // unverified: ISO 14649-121 has no entity for turning towards the tailstock;
@@ -117,6 +121,7 @@ impl OperationKind {
     pub fn label(self) -> &'static str {
         match self {
             Self::Facing => "Facing",
+            Self::FinishFacing => "Finish facing",
             Self::Drilling => "Drilling",
             Self::RoughTurning => "Rough turning",
             Self::RoughBoring => "Rough boring",
@@ -137,9 +142,11 @@ impl OperationKind {
             Self::Facing => OperationClass::Facing,
             Self::Drilling => OperationClass::Drilling,
             Self::RoughTurning | Self::RoughBoring => OperationClass::Roughing,
-            Self::FinishTurning | Self::FinishBoring | Self::RestBoring | Self::BackTurning => {
-                OperationClass::Finishing
-            }
+            Self::FinishFacing
+            | Self::FinishTurning
+            | Self::FinishBoring
+            | Self::RestBoring
+            | Self::BackTurning => OperationClass::Finishing,
             Self::Grooving => OperationClass::Grooving,
             Self::Threading => OperationClass::Threading,
             Self::PartingOff => OperationClass::Parting,
@@ -1325,16 +1332,26 @@ fn plan_setup_with_relief(
     };
 
     // 1. facing
+    let face_r_end = if wp.stock_inner_radius > 0.5 {
+        wp.stock_inner_radius - 0.5
+    } else {
+        -0.1
+    };
+    // what facing leaves on the front face for the finishing tool (5a)
+    let mut face_allowance = 0.0;
     if wp.stock_front > 1e-6 {
         let face_data = data_for(OperationKind::Facing, rough.tool, d_stock);
         let ap = face_data.depth_of_cut.min(wp.stock_front);
-        let face_r_end = if wp.stock_inner_radius > 0.5 {
-            wp.stock_inner_radius - 0.5
-        } else {
-            -0.1
-        };
+        // the roughing feed's marks may already be as fine as asked (Ra = f²/(32 rε))
+        let fine = face_data
+            .expected_ra_um
+            .is_some_and(|got| got <= req.quality.roughness_ra_um * (1.0 + 1e-6));
+        if !fine && !disabled(OperationKind::Facing) && !disabled(OperationKind::FinishFacing) {
+            face_allowance = allowance.min(MAX_FACE_ALLOWANCE).min(wp.stock_front);
+        }
+        let finish_face = face_allowance > 1e-6;
         let path = ops::facing(
-            &ops::levels(wp.stock_front, 0.0, ap),
+            &ops::levels(wp.stock_front, face_allowance, ap),
             crate::shape::front_reach(&kr),
             wp.stock_radius,
             face_data.feed_per_rev,
@@ -1350,8 +1367,14 @@ fn plan_setup_with_relief(
             kr.clone(),
             gr.nose_radius,
             format!(
-                "{:.2} mm face allowance in passes of ≤ {:.2} mm with the roughing tool",
-                wp.stock_front, ap
+                "{:.2} mm face allowance in passes of ≤ {:.2} mm with the roughing tool{}",
+                wp.stock_front,
+                ap,
+                if finish_face {
+                    format!(", {face_allowance:.2} mm left for finishing")
+                } else {
+                    String::new()
+                }
             ),
         );
     }
@@ -1425,7 +1448,14 @@ fn plan_setup_with_relief(
             };
             let c = data_over(OperationKind::Drilling, tool, d, record);
             let rpm = req.machine.rpm_for(c.cutting_speed, d);
-            let path = ops::drill(&cs, 0.0, wp.chuck_face, target, peck, c.feed_per_rev);
+            let path = ops::drill(
+                &cs,
+                face_allowance,
+                wp.chuck_face,
+                target,
+                peck,
+                c.feed_per_rev,
+            );
             let min_cut_z = |p: &Toolpath| {
                 p.moves
                     .iter()
@@ -1438,7 +1468,7 @@ fn plan_setup_with_relief(
             if !holder_parts.is_empty() {
                 let drill_only_path = ops::drill(
                     &cs_drill_only,
-                    0.0,
+                    face_allowance,
                     wp.chuck_face,
                     target,
                     peck,
@@ -1843,11 +1873,14 @@ fn plan_setup_with_relief(
         }
     }
 
-    // the material standing when roughing starts: the bar faced to z 0
+    // the material standing when roughing starts: the bar faced to the finishing allowance
     let faced = wp
         .stock()
         .intersection(&MultiPolygon(vec![crate::config::rect(
-            -1e4, 0.0, -1e4, 1e4,
+            -1e4,
+            face_allowance,
+            -1e4,
+            1e4,
         )]));
     // 3. rough turning: G71-style passes, then a contour pass at the allowance
     // (the holder too: a pass stops where its holder would meet the part)
@@ -2232,6 +2265,41 @@ fn plan_setup_with_relief(
             let _ = data_for(OperationKind::RoughBoring, br_tool, d_bore);
         }
         bore_finish = Some((bf_tool, gbf, bf_data, r_start, z_end, r_stop, r0));
+    }
+
+    // 5a. finish facing: the roughing feed's marks go, before the contour that starts on
+    // the face
+    if face_allowance > 1e-6 {
+        let tool = chosen(OperationKind::FinishFacing, &mut warnings).unwrap_or(finish);
+        let g = &tool.geometry;
+        let k = turning_outline(g);
+        let c = data_for(
+            OperationKind::FinishFacing,
+            tool.tool,
+            2.0 * req.profile.max_radius,
+        );
+        let path = ops::facing(
+            &[0.0],
+            crate::shape::front_reach(&k),
+            wp.stock_radius,
+            c.feed_per_rev,
+            face_r_end,
+        );
+        push(
+            OperationKind::FinishFacing,
+            tool.tool,
+            false,
+            c,
+            constant_speed(&c),
+            path,
+            k,
+            g.nose_radius,
+            format!(
+                "{face_allowance:.2} mm off the front face; feed {:.3} mm/rev for Ra {:.1} µm",
+                c.feed_per_rev,
+                c.expected_ra_um.unwrap_or(f64::NAN)
+            ),
+        );
     }
 
     // 5. finish turning
@@ -4009,6 +4077,11 @@ pub const COLLISION_DEPTH: f64 = MODEL_TOL;
 /// feed instead (a light cut; the finishing allowance is 0.4 mm). Regression value, no
 /// outside reference.
 const GRAZE_DEPTH: f64 = 0.1;
+
+/// Most (mm) facing leaves on the front face for the finishing tool: tools roughing the
+/// outside or the bore wait [`ops::CLEARANCE`] in front of z 0, a drill half a millimetre
+/// in front of what is left. A planning choice, no standard.
+const MAX_FACE_ALLOWANCE: f64 = 0.5;
 
 /// Height (mm) above the material standing over a groove's rim at which a blade's
 /// plunge turns from rapid to feed ([`crate::simulate::material_plunges`]). Regression
