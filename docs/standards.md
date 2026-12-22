@@ -25,7 +25,7 @@ Which standard governs which part of IntuiCAM. ✔ = followed in code, ○ = pla
 | Chamfer dimensioning (`0.5 × 45°`) | ISO 129-1 | `ChamferRequest::designation`; `C0.5` input as in JIS B 0001 | ✔ notation |
 | Undercuts | DIN 509 (forms E, F) | feature recognition | ○ |
 | Thread run-outs / undercuts | DIN 76-1 | feature recognition, threading | ○ |
-| Metric threads | ISO 68-1 (profile), DIN 13-1 (h3, d3), ISO 261 (pitches), ISO 965-1 (designation, g/G/h/H deviations) | `intuicam-tooling::thread` | ✔ profile; ○ ISO 261 and ISO 965-1 values unverified against the standards; ○ tolerance grades (Td2, TD2) |
+| Metric threads | ISO 68-1 (profile), DIN 13-1 (h3, d3), ISO 261 (pitches), ISO 965-1 (designation, g/G/h/H deviations) | `intuicam-tooling::thread` | ✔ profile; ✔ ISO 261 pitches up to 100 mm (DIN ISO 261:1999-11 Table 2); ✔ ISO 965-1 g/G deviations (DIN ISO 965-1:2026-09 Table 1); ○ tolerance grades (Td2, TD2) |
 | Centre holes | ISO 6411 / DIN 332 | drilling | ○ |
 | G-code | ISO 6983-1 / DIN 66025 | `intuicam-post` | ○ |
 | CAD exchange | ISO 10303-21 (Part 21), AP203/AP214/AP242 | `intuicam-io` via solidcore-step | ○; ✔ AP242 semantic PMI: ISO 286 classes on diameters (`limits_and_fits`, CAx-IF PMI practice 5.2.5) |
