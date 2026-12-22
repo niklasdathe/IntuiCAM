@@ -37,9 +37,14 @@ const EDGE_PICK_PX: f64 = 7.0;
 /// A sample part bundled with the app (`assets/models/`): its STEP file (with its ISO 286
 /// classes as semantic PMI) and the setup a user would make on it
 /// ([`intuicam_project::samples`]).
+///
+/// The web app has neither: it opens the part solved when the page was built
+/// ([`crate::web::solved_sample`]).
 struct Sample {
     file: &'static str,
+    #[cfg(not(target_arch = "wasm32"))]
     step: &'static [u8],
+    #[cfg(not(target_arch = "wasm32"))]
     settings: fn() -> Settings,
     label: &'static str,
     about: &'static str,
@@ -51,7 +56,9 @@ struct Sample {
 const SAMPLES: [Sample; 2] = [
     Sample {
         file: "showcase_shaft.step",
+        #[cfg(not(target_arch = "wasm32"))]
         step: include_bytes!("../../../assets/models/showcase_shaft.step"),
+        #[cfg(not(target_arch = "wasm32"))]
         settings: intuicam_project::samples::showcase_shaft_settings,
         label: "Sample 1: shaft",
         about: "Two setups, M24×1.5 cut in setup 2, stepped blind bore, Ø20 k5 from the \
@@ -60,7 +67,9 @@ const SAMPLES: [Sample; 2] = [
     },
     Sample {
         file: "showcase_sleeve.step",
+        #[cfg(not(target_arch = "wasm32"))]
         step: include_bytes!("../../../assets/models/showcase_sleeve.step"),
+        #[cfg(not(target_arch = "wasm32"))]
         settings: intuicam_project::samples::showcase_sleeve_settings,
         label: "Sample 2: sleeve",
         about: "Two setups, M24×1 inside, stepped through bore, groove, chamfers front and back, \
@@ -68,6 +77,15 @@ const SAMPLES: [Sample; 2] = [
                 Planned with no finding to act on.",
     },
 ];
+
+/// The sample the web app opens on, as `samples/<name>.json` is named.
+#[cfg(target_arch = "wasm32")]
+pub const FIRST_SAMPLE: &str = "showcase_shaft";
+
+/// A sample part being fetched.
+#[cfg(target_arch = "wasm32")]
+type FetchedSample =
+    std::rc::Rc<std::cell::RefCell<Option<Result<intuicam_project::SolvedJob, String>>>>;
 
 /// Files picked by the user, handed over from the dialog (async on the web).
 type Picked = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
@@ -145,12 +163,24 @@ pub struct IntuiCamApp {
     theme: intuicam_theme::file::Watcher,
     /// The illustrated tips on the settings.
     tips: crate::tips::Tips,
+    /// Frames drawn, up to the two after which the page shows the app.
+    #[cfg(target_arch = "wasm32")]
+    frames: u8,
+    /// A model file the kernel worker is reading, and its name.
+    #[cfg(target_arch = "wasm32")]
+    importing: Option<(String, crate::kernel::Reply<intuicam_io::Model>)>,
+    /// A sample part being fetched.
+    #[cfg(target_arch = "wasm32")]
+    fetching: FetchedSample,
 }
 
 impl IntuiCamApp {
     /// A new app with the sample part loaded.
     #[must_use]
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        #[cfg(target_arch = "wasm32")] sample: Result<intuicam_project::SolvedJob, String>,
+    ) -> Self {
         // the shared Intui theme (intuicam-theme): our own fonts first, egui's bundled
         // ones kept as fallbacks for symbols; the user's theme file where there is one
         #[cfg(not(target_arch = "wasm32"))]
@@ -206,8 +236,17 @@ impl IntuiCamApp {
             pending_export: false,
             export_checkbox: false,
             tips: crate::tips::Tips::default(),
+            #[cfg(target_arch = "wasm32")]
+            frames: 0,
+            #[cfg(target_arch = "wasm32")]
+            importing: None,
+            #[cfg(target_arch = "wasm32")]
+            fetching: FetchedSample::default(),
         };
+        #[cfg(not(target_arch = "wasm32"))]
         app.load_sample(&SAMPLES[0]);
+        #[cfg(target_arch = "wasm32")]
+        app.take_sample(sample);
         app
     }
 
@@ -222,7 +261,12 @@ impl IntuiCamApp {
     }
 
     /// Opens a file by what its name says it is ([`FileKind`]).
-    fn open_bytes(&mut self, path: &str, bytes: Vec<u8>) {
+    fn open_bytes(
+        &mut self,
+        #[cfg(target_arch = "wasm32")] ctx: &egui::Context,
+        path: &str,
+        bytes: Vec<u8>,
+    ) {
         match FileKind::of(path) {
             // played once the Toolpaths tab shows
             FileKind::Run => {
@@ -234,7 +278,12 @@ impl IntuiCamApp {
             FileKind::Scan => self.load_scan(path, &bytes),
             FileKind::Part => {
                 let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-                self.load(name, &bytes);
+                self.load(
+                    #[cfg(target_arch = "wasm32")]
+                    ctx,
+                    name,
+                    &bytes,
+                );
             }
         }
     }
@@ -249,6 +298,17 @@ impl IntuiCamApp {
             }
             Err(e) => self.message = Some((format!("{name}: {e}"), true)),
         }
+    }
+
+    /// The next picked file to open. One picked with a part waits until the part is read:
+    /// a scan belongs to the part that is open.
+    fn next_picked(&self) -> Option<(String, Vec<u8>)> {
+        #[cfg(target_arch = "wasm32")]
+        if self.importing.is_some() {
+            return None;
+        }
+        let mut picked = self.picked.lock().unwrap();
+        (!picked.is_empty()).then(|| picked.remove(0))
     }
 
     /// Opens the files dropped on the window, the part before what belongs to it.
@@ -279,8 +339,31 @@ impl IntuiCamApp {
         }
     }
 
-    fn load(&mut self, name: &str, bytes: &[u8]) {
-        match load_bytes(&mut self.job, name, bytes) {
+    /// Opens a part or project file. On the web a model file goes to the kernel worker,
+    /// and [`Self::take_arrived`] opens what it read.
+    fn load(
+        &mut self,
+        #[cfg(target_arch = "wasm32")] ctx: &egui::Context,
+        name: &str,
+        bytes: &[u8],
+    ) {
+        #[cfg(target_arch = "wasm32")]
+        if !is_project(name) {
+            let request = intuicam_kernel_web::Request::ReadModel { name: name.into() };
+            self.message = Some((format!("Reading {name}…"), false));
+            self.importing = Some((name.into(), crate::kernel::ask(ctx, &request, bytes)));
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        let loaded = load_project(&mut self.job, bytes);
+        #[cfg(not(target_arch = "wasm32"))]
+        let loaded = load_bytes(&mut self.job, name, bytes);
+        self.show_loaded(name, loaded);
+    }
+
+    /// Shows the part just loaded into the job, or why it was not.
+    fn show_loaded(&mut self, name: &str, loaded: Result<Vec<String>, String>) {
+        match loaded {
             Ok(warnings) => {
                 self.part_view = None;
                 self.selection = None;
@@ -303,26 +386,84 @@ impl IntuiCamApp {
 
     /// Opens a sample's STEP file and applies its setup, keeping the classes its PMI
     /// gave.
+    #[cfg(not(target_arch = "wasm32"))]
     fn load_sample(&mut self, sample: &Sample) {
         self.load(sample.file, sample.step);
         apply_sample(&mut self.job, sample);
     }
 
-    fn open_dialog(&self) {
-        self.pick_file("Parts and projects", &["step", "stp", "stl", "intuicam"]);
+    /// Fetches a solved sample; [`Self::take_arrived`] opens it.
+    #[cfg(target_arch = "wasm32")]
+    fn fetch_sample(&mut self, ctx: &egui::Context, sample: &Sample) {
+        let name = sample.file.trim_end_matches(".step");
+        let (slot, ctx) = (self.fetching.clone(), ctx.clone());
+        self.importing = None;
+        wasm_bindgen_futures::spawn_local(async move {
+            let solved = crate::web::solved_sample(name).await;
+            *slot.borrow_mut() = Some(solved);
+            ctx.request_repaint();
+        });
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn take_sample(&mut self, solved: Result<intuicam_project::SolvedJob, String>) {
+        let loaded = solved.map(|s| {
+            self.job = Job::from_solved(s);
+            Vec::new()
+        });
+        self.show_loaded("Sample part", loaded);
+    }
+
+    /// Opens what the kernel worker read or the page fetched since the last frame.
+    #[cfg(target_arch = "wasm32")]
+    fn take_arrived(&mut self) {
+        let fetched = self.fetching.borrow_mut().take();
+        if let Some(solved) = fetched {
+            self.take_sample(solved);
+        }
+        let read = self
+            .importing
+            .as_ref()
+            .and_then(|(name, reply)| Some((name.clone(), reply.take()?)));
+        if let Some((name, model)) = read {
+            self.importing = None;
+            let loaded = model.map(|m| load_model(&mut self.job, &name, m));
+            self.show_loaded(&name, loaded);
+        }
+    }
+
+    fn open_dialog(&self, #[cfg(target_arch = "wasm32")] ctx: &egui::Context) {
+        self.pick_file(
+            #[cfg(target_arch = "wasm32")]
+            ctx,
+            "Parts and projects",
+            &["step", "stp", "stl", "intuicam"],
+        );
     }
 
     /// Asks for a measured profile (IntuiSCAN's `profile-v1.json`).
-    fn open_scan_dialog(&self) {
-        self.pick_file("Measured profiles", &["json"]);
+    fn open_scan_dialog(&self, #[cfg(target_arch = "wasm32")] ctx: &egui::Context) {
+        self.pick_file(
+            #[cfg(target_arch = "wasm32")]
+            ctx,
+            "Measured profiles",
+            &["json"],
+        );
     }
 
     /// Asks for a file, opened on a later frame.
-    fn pick_file(&self, filter: &'static str, extensions: &'static [&'static str]) {
+    fn pick_file(
+        &self,
+        #[cfg(target_arch = "wasm32")] ctx: &egui::Context,
+        filter: &'static str,
+        extensions: &'static [&'static str],
+    ) {
         if !self.safety_acknowledged {
             return;
         }
         let picked = self.picked.clone();
+        #[cfg(target_arch = "wasm32")]
+        let ctx = ctx.clone();
         #[cfg(not(target_arch = "wasm32"))]
         {
             if let Some(path) = rfd::FileDialog::new()
@@ -347,6 +488,8 @@ impl IntuiCamApp {
             {
                 let bytes = f.read().await;
                 picked.lock().unwrap().push((f.file_name(), bytes));
+                // the page sleeps until something happens on it
+                ctx.request_repaint();
             }
         });
     }
@@ -357,7 +500,10 @@ impl IntuiCamApp {
         ui.label(RichText::new(self.job.part_name()).strong());
         ui.horizontal(|ui| {
             if ui.button("Open…").clicked() {
-                self.open_dialog();
+                self.open_dialog(
+                    #[cfg(target_arch = "wasm32")]
+                    ui.ctx(),
+                );
             }
             for sample in &SAMPLES {
                 if ui
@@ -365,7 +511,10 @@ impl IntuiCamApp {
                     .on_hover_text(sample.about)
                     .clicked()
                 {
+                    #[cfg(not(target_arch = "wasm32"))]
                     self.load_sample(sample);
+                    #[cfg(target_arch = "wasm32")]
+                    self.fetch_sample(ui.ctx(), sample);
                 }
             }
         });
@@ -1800,7 +1949,10 @@ impl IntuiCamApp {
                     )
                     .clicked()
                 {
-                    self.open_run_dialog();
+                    self.open_run_dialog(
+                        #[cfg(target_arch = "wasm32")]
+                        ui.ctx(),
+                    );
                 }
             }
         });
@@ -1892,7 +2044,10 @@ impl IntuiCamApp {
                 "Open a measured profile…"
             };
             if ui.button(open).clicked() {
-                self.open_scan_dialog();
+                self.open_scan_dialog(
+                    #[cfg(target_arch = "wasm32")]
+                    ui.ctx(),
+                );
             }
         });
         if close {
@@ -1928,8 +2083,16 @@ impl IntuiCamApp {
         let key = (machine.id.clone(), plan.workpiece.stock_radius.to_bits());
         if self.machine3d.as_ref().is_none_or(|m| m.key != key) {
             let (program, _) = self.shown_program();
-            let made =
-                program.and_then(|p| crate::playback::Machine3d::new(&machine, plan, &p, &th(ui)));
+            let made = program.and_then(|p| {
+                crate::playback::Machine3d::new(
+                    &machine,
+                    plan,
+                    &p,
+                    &th(ui),
+                    #[cfg(target_arch = "wasm32")]
+                    ui.ctx(),
+                )
+            });
             match made {
                 Ok(m) => {
                     #[cfg(not(target_arch = "wasm32"))]
@@ -1952,6 +2115,14 @@ impl IntuiCamApp {
         if m.poll(&th(ui)) {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        #[cfg(target_arch = "wasm32")]
+        if m.preparing() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Preparing the machine…");
+            });
+            return;
         }
         #[cfg(not(target_arch = "wasm32"))]
         let mut pick = false;
@@ -2018,8 +2189,10 @@ impl IntuiCamApp {
     }
 
     /// Asks for a recorded LinuxCNC run (`run_sim.py --trace`).
-    fn open_run_dialog(&self) {
+    fn open_run_dialog(&self, #[cfg(target_arch = "wasm32")] ctx: &egui::Context) {
         let picked = self.picked_run.clone();
+        #[cfg(target_arch = "wasm32")]
+        let ctx = ctx.clone();
         #[cfg(not(target_arch = "wasm32"))]
         {
             if let Some(path) = rfd::FileDialog::new()
@@ -2044,6 +2217,8 @@ impl IntuiCamApp {
             {
                 let bytes = f.read().await;
                 picked.lock().unwrap().push((f.file_name(), bytes));
+                // the page sleeps until something happens on it
+                ctx.request_repaint();
             }
         });
     }
@@ -2121,6 +2296,10 @@ impl IntuiCamApp {
     }
 
     fn show_safety_modals(&mut self, ui: &Ui) {
+        // the web page asks before the app is there (index.html)
+        if cfg!(target_arch = "wasm32") && !self.safety_acknowledged {
+            return;
+        }
         if !self.safety_acknowledged {
             egui::Modal::new(egui::Id::unique("safety_gate"))
                 .backdrop_color(Color32::from_black_alpha(160))
@@ -2135,9 +2314,10 @@ impl IntuiCamApp {
                     ui.separator();
                     ui.checkbox(
                         &mut self.safety_checkbox,
-                        "I understand this is experimental software provided AS IS, and I assume \
-                         full responsibility for independently verifying any G-code before running \
-                         it on a machine.",
+                        SAFETY_NOTICE
+                            .lines()
+                            .find_map(|l| l.strip_prefix("? "))
+                            .unwrap_or_default(),
                     );
                     ui.add_space(6.0);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2249,45 +2429,26 @@ impl IntuiCamApp {
     }
 }
 
+/// The safety notice, also in the web page (`intuicam-web-build`): `!` marks the warning,
+/// `#` a heading, `?` what the user confirms.
+const SAFETY_NOTICE: &str = include_str!("../../../assets/safety_notice.txt");
+
 fn safety_notice_body(ui: &mut Ui) {
-    ui.label(
-        RichText::new(
-            "Experimental pre-release software — DO NOT run generated G-code on a CNC machine \
-             without independent verification.",
-        )
-        .strong()
-        .color(th(ui).ui.warning.c()),
-    );
-    ui.add_space(8.0);
-    ui.label(RichText::new("No warranty (AS IS)").strong());
-    ui.label(
-        "IntuiCAM is provided strictly \"AS IS\", without warranty of any kind (see LICENSE). \
-         Built-in simulation, readback, and clearance checks are incomplete models and cannot \
-         guarantee collision-free or safe machining.",
-    );
-    ui.add_space(6.0);
-    ui.label(RichText::new("CNC machining hazards").strong());
-    ui.label(
-        "Lathes and CNC machine tools operate at high speeds and forces and can cause severe \
-         personal injury, death, machine crashes, or property damage.",
-    );
-    ui.add_space(6.0);
-    ui.label(RichText::new("Operator responsibility").strong());
-    ui.label(
-        "Before running any program on a real machine, you must independently verify toolpaths, \
-         tool geometry and offsets, work zero (Z0 finished front face, X diameter), \
-         chuck/jaw/tailstock clearances, spindle speed clamps, machine travel limits, and \
-         controller dialect compatibility (note: Fanuc output is currently unverified against a \
-         real Fanuc control). Always verify in an external simulator and dry-run / air-cut in \
-         single-block mode with feed hold and E-stop ready.",
-    );
-    ui.add_space(6.0);
-    ui.label(RichText::new("Limitation of liability").strong());
-    ui.label(
-        "To the fullest extent permitted by applicable law, the authors and contributors shall not \
-         be liable for any damage, crash, loss, or injury arising from use of this software or its \
-         output.",
-    );
+    for line in SAFETY_NOTICE.lines() {
+        match line.split_once(' ') {
+            Some(("!", text)) => {
+                ui.label(RichText::new(text).strong().color(th(ui).ui.warning.c()));
+            }
+            Some(("#", text)) => {
+                ui.add_space(6.0);
+                ui.label(RichText::new(text).strong());
+            }
+            Some(("?", _)) => {}
+            _ => {
+                ui.label(line);
+            }
+        }
+    }
 }
 
 impl IntuiCamApp {
@@ -2321,9 +2482,27 @@ impl IntuiCamApp {
 
 impl eframe::App for IntuiCamApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        let picked = std::mem::take(&mut *self.picked.lock().unwrap());
-        for (name, bytes) in picked {
-            self.open_bytes(&name, bytes);
+        #[cfg(target_arch = "wasm32")]
+        self.take_arrived();
+        while let Some((name, bytes)) = self.next_picked() {
+            self.open_bytes(
+                #[cfg(target_arch = "wasm32")]
+                ui.ctx(),
+                &name,
+                bytes,
+            );
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.safety_acknowledged = crate::web::notice_accepted();
+            // the first frame only measures some of the widgets: the second is shown
+            if self.frames < 2 {
+                self.frames += 1;
+                if self.frames == 2 {
+                    crate::web::started();
+                }
+                ui.ctx().request_repaint();
+            }
         }
         self.take_dropped(ui.ctx());
         #[cfg(not(target_arch = "wasm32"))]
@@ -2492,17 +2671,27 @@ impl FileKind {
 ///
 /// A new CAD part clears part-specific selections (chamfers and threads) and adopts any
 /// semantic PMI fits from the file; a `.intuicam` project restores everything it saved.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn load_bytes(job: &mut Job, name: &str, bytes: &[u8]) -> Result<Vec<String>, String> {
-    if name.to_ascii_lowercase().ends_with(".intuicam") {
-        return std::str::from_utf8(bytes)
-            .map_err(|e| e.to_string())
-            .and_then(|t| Project::from_json(t).map_err(|e| e.to_string()))
-            .map(|p| {
-                *job = Job::from_project(p);
-                Vec::new()
-            });
+    if is_project(name) {
+        return load_project(job, bytes);
     }
     let m = intuicam_io::read_model(name, bytes).map_err(|e| e.to_string())?;
+    Ok(load_model(job, name, m))
+}
+
+fn is_project(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".intuicam")
+}
+
+fn load_project(job: &mut Job, bytes: &[u8]) -> Result<Vec<String>, String> {
+    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+    *job = Job::from_project(Project::from_json(text).map_err(|e| e.to_string())?);
+    Ok(Vec::new())
+}
+
+/// Puts a model read from the file `name` into the job; returns what to tell the user.
+fn load_model(job: &mut Job, name: &str, m: intuicam_io::Model) -> Vec<String> {
     let stem = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s).to_string();
     job.set_part_with_faces(stem, m.merged(), m.faces.clone());
@@ -2522,11 +2711,12 @@ pub(crate) fn load_bytes(job: &mut Job, name: &str, bytes: &[u8]) -> Result<Vec<
             .into_iter()
             .map(|w| format!("tolerance class in the file not used: {w}")),
     );
-    Ok(warnings)
+    warnings
 }
 
 /// Applies a sample's setup to the job its STEP file was just loaded into: everything
 /// but the ISO 286 classes, which the file's PMI gave.
+#[cfg(not(target_arch = "wasm32"))]
 fn apply_sample(job: &mut Job, sample: &Sample) {
     let fits = std::mem::take(&mut job.settings.fits);
     job.settings = Settings {

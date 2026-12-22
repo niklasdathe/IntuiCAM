@@ -1,0 +1,16 @@
+# The web app: `trunk serve --release` here, `trunk build --release` for the site.
+
+[build]
+target = "index.html"
+
+# The sample parts, solved while the app compiles (crates/intuicam-web-build).
+[[hooks]]
+stage = "build"
+command = "cargo"
+command_arguments = ["run", "--quiet", "--release", "-p", "intuicam-web-build", "--", "samples"]
+
+# The safety notice and the version in the page, and the service worker.
+[[hooks]]
+stage = "post_build"
+command = "cargo"
+command_arguments = ["run", "--quiet", "--release", "-p", "intuicam-web-build", "--", "finish"]
