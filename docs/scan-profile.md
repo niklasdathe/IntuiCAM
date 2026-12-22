@@ -75,7 +75,8 @@ bound less its own is outside. The derivation is in `intuicam-project::gdt`.
 - **Stop for form.** While the carriage moves, a section is seen from about a dozen angles.
   Roundness, run-out and cylindricity conform only with at least two sections seen from 105
   angles (15 waves per turn, 7 points each; ISO 12181-2, **unverified**), so the carriage has
-  to stop there for some turns. The centre of a section needs no stop.
+  to stop there for some turns. The centre of a section needs no stop. `intuicam scan-stops`
+  plans these stops, see below.
 - **The Z slide.** Total run-out and cylindricity compare radii along the part. They stay
   *not proved* while the scanner's uncertainty leaves out the straightness of the slide.
 - **The datum axis** is the least-squares line through the centres of the sections, not the
@@ -87,6 +88,30 @@ bound less its own is outside. The derivation is in `intuicam-project::gdt`.
   With those two the scan can only prove that a tolerance is kept without them.
 - **A tolerance over a tenth of the diameter** is not judged: Open CASCADE writes
   millimetre values with the unit metre, which makes them 1000 times too large.
+
+## Where the scan has to stop
+
+```
+intuicam scan-stops part.step --back-limit -55 --report stops.json
+```
+
+lists the places for the part's roundness, cylindricity and run-out tolerances: three on each
+of their outside cylinders and on their datums, as far apart as steps, threads and the chuck
+(`--back-limit`) allow. The scan needs two; the third is there for one that the scanner flags.
+A tolerance it cannot serve is named with the reason. From code: `Job::scan_stops`
+(`intuicam-project::scan_stops`).
+
+![The planned stops on the collar shaft, and what a simulated scan with them proves](images/scan/scan_stops.png)
+
+*Simulated scan.*
+
+It also gives the spindle speed and the number of frames. At most speeds the frames soon see
+the same angles again: at 600 /min and 125 frames/s only 25 different ones, however long the
+stop. The speed is chosen so that few frames see every angle, with ±0.03 % for the spindle.
+No speed allows for much more than that. So the scan must not go on after a fixed time: it
+has to stay until the spindle encoder shows no gap wider than `max_gap_rad`, and change the
+speed a little when the gaps do not close. IntuiGUI will run the scan (its issue #75); nothing
+does so yet.
 
 ## What is left out, and counted
 
