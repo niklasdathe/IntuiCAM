@@ -52,11 +52,12 @@
               "title": "Machine",
               "enum": [
                 "modulathe-v2",
+                "intui-lathe",
                 "generic-fanuc",
                 "bench-linuxcnc",
                 "haas-desktop-lathe"
               ],
-              "default": "modulathe-v2"
+              "default": "intui-lathe"
             },
             "tools": {
               "type": "string",
@@ -161,11 +162,12 @@
               "title": "Machine",
               "enum": [
                 "modulathe-v2",
+                "intui-lathe",
                 "generic-fanuc",
                 "bench-linuxcnc",
                 "haas-desktop-lathe"
               ],
-              "default": "modulathe-v2"
+              "default": "intui-lathe"
             },
             "tools": {
               "type": "string",

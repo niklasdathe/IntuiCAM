@@ -304,7 +304,7 @@ pub fn run(
         }
     }
     std::fs::create_dir_all(&renders).map_err(|e| format!("{}: {e}", renders.display()))?;
-    let kin = MachineKinematics::MODULATHE_V2_SIM;
+    let kin = MachineKinematics::for_machine(&job.settings.machine.id);
     let is_twin = job.settings.machine.id == "modulathe-v2";
 
     let sim = env_dir(a.lathe_sim.as_ref(), "LINUXCNC_LATHE_SIM_DIR");
