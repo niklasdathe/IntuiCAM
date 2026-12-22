@@ -12,7 +12,7 @@
 //! would are cut after it is backed off.
 
 use geo::{Area, MultiPolygon};
-use intuicam_tooling::{LiveCentre, Tool, ToolKind};
+use intuicam_tooling::{CentreHole, LiveCentre, Tool, ToolKind};
 
 use crate::config::polygon;
 use crate::finding::Finding;
@@ -23,12 +23,13 @@ use crate::simulate::sweep;
 /// Face (mm) left around the centre hole. Regression value, no outside reference.
 const FACE_AROUND_HOLE: f64 = 0.5;
 
-/// The largest centre drill of the library whose hole the front face takes.
+/// The centre drills of the library whose hole the front face takes, the largest hole
+/// first: it carries the most, a smaller one leaves the tools more room.
 ///
 /// # Errors
 ///
 /// Why there is none.
-pub(crate) fn choose_drill<'a>(req: &PlanRequest<'a>) -> Result<&'a Tool, String> {
+pub(crate) fn fitting_drills<'a>(req: &PlanRequest<'a>) -> Result<Vec<&'a Tool>, String> {
     if !req.profile.inner.is_empty() || req.stock.inner_radius() > 0.0 {
         return Err("a bore opens in the front face, where the centre hole would go".into());
     }
@@ -40,28 +41,28 @@ pub(crate) fn choose_drill<'a>(req: &PlanRequest<'a>) -> Result<&'a Tool, String
         .filter(|p| p.z >= -1e-3)
         .map(|p| p.r)
         .fold(0.0, f64::max);
-    let drills = req.tools.tools.iter().filter_map(|t| match t.kind {
-        ToolKind::CentreDrill { hole, .. } => Some((t, hole)),
-        _ => None,
-    });
-    let mut any = None;
-    let mut best: Option<(&Tool, f64)> = None;
-    for (t, hole) in drills {
-        any = Some(hole);
-        let fits = hole.diameter / 2.0 + FACE_AROUND_HOLE <= face;
-        if fits && best.is_none_or(|(_, d)| hole.diameter > d) {
-            best = Some((t, hole.diameter));
-        }
-    }
-    match (best, any) {
-        (Some((t, _)), _) => Ok(t),
-        (None, Some(hole)) => Err(format!(
+    let mut drills: Vec<(&Tool, CentreHole)> = req
+        .tools
+        .tools
+        .iter()
+        .filter_map(|t| match t.kind {
+            ToolKind::CentreDrill { hole, .. } => Some((t, hole)),
+            _ => None,
+        })
+        .collect();
+    drills.sort_by(|a, b| b.1.diameter.total_cmp(&a.1.diameter));
+    let Some(&(_, smallest)) = drills.last() else {
+        return Err("the tool library has no centre drill".into());
+    };
+    drills.retain(|(_, h)| h.diameter / 2.0 + FACE_AROUND_HOLE <= face);
+    if drills.is_empty() {
+        return Err(format!(
             "the Ø{:.2} front face is too small for the centre hole {}",
             2.0 * face,
-            hole.designation()
-        )),
-        (None, None) => Err("the tool library has no centre drill".into()),
+            smallest.designation()
+        ));
     }
+    Ok(drills.into_iter().map(|(t, _)| t).collect())
 }
 
 /// Whether a tool or its holder runs into `centre` anywhere on its path.

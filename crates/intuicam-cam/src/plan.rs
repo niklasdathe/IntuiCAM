@@ -807,18 +807,25 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     if !setup_opts.tailstock || !free.warnings.iter().any(asks_for_support) {
         return Ok(free);
     }
-    let held = crate::centre::choose_drill(req).and_then(|drill| {
-        let with = |slim_roughing: bool| {
-            let centre = CentreUse {
-                drill,
-                slim_roughing,
-            };
-            let held = plan_held(req, setup_opts, Some(centre)).map_err(|e| e.to_string())?;
-            crate::centre::support(held)
-        };
-        // the roughing tool may be too broad beside the centre where the slimmer
-        // finishing tool is not
-        with(false).or_else(|_| with(true))
+    let held = crate::centre::fitting_drills(req).and_then(|drills| {
+        let mut held = Err(String::new());
+        for drill in drills {
+            // the roughing tool may be too broad beside the centre where the slimmer
+            // finishing tool is not
+            for slim_roughing in [false, true] {
+                let centre = CentreUse {
+                    drill,
+                    slim_roughing,
+                };
+                held = plan_held(req, setup_opts, Some(centre))
+                    .map_err(|e| e.to_string())
+                    .and_then(crate::centre::support);
+                if held.is_ok() {
+                    return held;
+                }
+            }
+        }
+        held
     });
     match held {
         Ok(p) => Ok(p),

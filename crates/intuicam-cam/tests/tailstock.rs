@@ -204,7 +204,7 @@ fn without_room_or_a_drill_for_the_hole_the_plan_says_why() {
     assert!(says(&none, Severity::Incomplete, "no centre drill"));
     let point = shaft(&[
         (0.0, 0.0),
-        (0.0, 2.0),
+        (0.0, 1.5),
         (-8.0, 6.0),
         (-130.0, 6.0),
         (-130.0, 0.0),
@@ -258,4 +258,50 @@ fn a_centre_drill_cuts_its_own_hole() {
         "{below} vs {}",
         2.0 * half
     );
+}
+
+// Reference: closed form (#456, the pin of #332). At the 45° chamfer's run-in the nose
+// starts 0.9 mm in front of the face at r = 3.2 − 0.9 = 2.3 mm. The centre there is
+// 5.3/2 + 0.9·tan 30° = 3.17 mm in radius in an A2.5 hole and 3.35/2 + 0.52 = 2.19 mm in an
+// A1.6 hole: only the smaller one leaves room.
+#[test]
+fn a_small_end_gets_the_smaller_centre_hole() {
+    let lib = ToolLibrary::paulimot_12mm_with_drills();
+    let pin = shaft(&[
+        (0.0, 0.0),
+        (0.0, 3.2),
+        (-0.8, 4.0),
+        (-60.0, 4.0),
+        (-60.0, 8.0),
+        (-140.0, 8.0),
+        (-140.0, 0.0),
+    ]);
+    let held = plan_with(&pin, &lib, true, &[]);
+    assert!(criticals(&held).is_empty(), "{:?}", held.warnings);
+    assert_eq!(held.workpiece.centre_hole.unwrap().pilot_diameter, 1.6);
+}
+
+// Reference: Hoffmann Group article 111000 (HSS, DIN 333 A) in steel under 750 N/mm²:
+// 30 m/min, and f 0.03 mm/rev at size 2.5, 0.02 at size 1.6.
+#[test]
+fn centre_drills_run_at_the_makers_speed_and_feed() {
+    use intuicam_tooling::cutting::{recommend, CuttingRequest, OperationClass};
+    let lib = ToolLibrary::paulimot_12mm_with_drills();
+    let steel = builtin_material("c45").unwrap();
+    for (id, f) in [("centre-drill-a2.5", 0.03), ("centre-drill-a1.6", 0.02)] {
+        let tool = lib.tools.iter().find(|t| t.id == id).unwrap();
+        let data = recommend(&CuttingRequest {
+            material: &steel,
+            tool,
+            class: OperationClass::Drilling,
+            quality: Quality::default(),
+            machine: &MachineProfile::modulathe_v2(),
+            diameter: 5.3,
+        });
+        assert!((data.feed_per_rev / f - 1.0).abs() < 0.05, "{id}: {data:?}");
+        assert!(
+            (data.cutting_speed / 30.0 - 1.0).abs() < 0.15,
+            "{id}: {data:?}"
+        );
+    }
 }

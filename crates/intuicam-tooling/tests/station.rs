@@ -177,9 +177,9 @@ fn default_map_respects_od_and_id_stations() {
     assert!(d.map.pocket_of(1).unwrap() <= 3);
 }
 
-/// Reference: LinuxCNC tool table `T` vs `P`: the built-in Paulimot library numbers 17
-/// tools (more than 12 pockets), but the five in Morse-taper shanks (four drills and the
-/// centre drill) sit in the tailstock
+/// Reference: LinuxCNC tool table `T` vs `P`: the built-in Paulimot library numbers 18
+/// tools (more than 12 pockets), but the six in Morse-taper shanks (four drills and two
+/// centre drills) sit in the tailstock
 /// and take no pocket; the toolpost-block ER20 drill (T14) cannot enter a turret
 /// station (ISO 10889-1 turret holders), so the other 11 are placed and T14 is reported.
 #[test]
@@ -187,7 +187,7 @@ fn library_exceeds_the_turret_but_mounted_tools_fit() {
     let tools = lib();
     let l = StationLayout::for_machine(&MachineProfile::generic_fanuc());
     let all: Vec<u32> = tools.iter().map(|t| t.number).collect();
-    assert_eq!(all.len(), 17);
+    assert_eq!(all.len(), 18);
     let d = ToolStationMap::derive_default(&l, &tools, &all);
     assert_eq!(d.map.assignments.len(), 11);
     assert_eq!(d.unplaced, vec![14]);
