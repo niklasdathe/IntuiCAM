@@ -1604,6 +1604,33 @@ mod tests {
         }
     }
 
+    // Reference: Roark 7th ed., Table 9.2 case 5, spread over 16 mm wide jaws (integral of
+    // the case over the arc, checked in `intuicam_tooling::wall`), and the C45 yield strength
+    // of the material table. Grip Ø30 over a Ø28 bore: θ = 60°, α = asin(8/15) = 32.2°,
+    // R 14.5, t 1: M = W·R/2·(1/θ − (sin θ − sin(θ − α))/(α·sin θ)), σ = 6M/(b·t²) + N/(b·t).
+    // By hand for the chuck's F = 3W = 58 000 N and b 21: 6104 N/mm², far above 340. A 5 mm
+    // wall (Ø20 bore) carries the same force at 294 N/mm² (issue #439).
+    #[test]
+    fn soft_jaws_over_a_thin_walled_bore_are_checked() {
+        let about = |rb: f64| -> Vec<Finding> {
+            let plan = cup_plan(rb, 0.0).op2.expect("a second setup").plan;
+            plan.warnings
+                .into_iter()
+                .filter(|w| w.message.contains("mm wall of the"))
+                .collect()
+        };
+        let thin = about(14.0);
+        assert_eq!(thin.len(), 1, "{thin:?}");
+        assert!(
+            thin[0]
+                .message
+                .contains("1.00 mm wall of the Ø30.0 grip over the Ø28.0 bore"),
+            "{thin:?}"
+        );
+        assert!(thin[0].is_critical() && thin[0].message.contains("bend it to 6104 N/mm²"));
+        assert!(about(10.0).is_empty());
+    }
+
     // Reference: closed form. A 118° drill point (ISO 235 / DIN 338 type N) leaves the cone
     // z = −28 − (rb − |r|)/tan 59° on both sides of the axis; no feed move may run with the
     // insert on the far one (issue #463: the pass turned back out along it).
