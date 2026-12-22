@@ -210,10 +210,11 @@ In order; each item names its reference, as in the phase tables above.
    groove no blade fits refused. P3 size against ISO 2768 and ISO 286, Ra from the
    simulated feed marks **done** (`removal`, `fit`, `finish*`); P4 forces, power, chuck
    torque and bending **done** (`chips`, `power`, `chuck-torque`, `deflection`,
-   `intuicam-bench render --process`). Their findings are `known_gaps` of the corpus:
-   front face never finished (#445), groove floors (#446), shoulder load of the
-   finishing pass (#447), fits (#448), slenderness against fits (#449), bored cone
-   (#450). Then P5/P6 real-part corpus and operation order.
+   `intuicam-bench render --process`). The planner answers their
+   findings: the front face is finished (#445), groove floors get a dwell and a sweep
+   (#446), the finishing feed drops in front of shoulders (#447), feed marks stand
+   centred in a fit's zone (#448), a blind hole's cone gets a dwell (#450). Slenderness
+   against fits (#449) is the known gap left. Then P5/P6 real-part corpus and operation order.
 7. **Releases**: a native build offered for download (Windows, macOS, Linux) beside
    the web build; CI green on every push (`fmt`, `clippy -D warnings`, tests, wasm
    build).

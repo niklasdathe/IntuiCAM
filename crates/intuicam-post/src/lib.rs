@@ -460,6 +460,17 @@ impl Writer<'_> {
         self.motion = None;
     }
 
+    /// A dwell of at least `seconds`: `G04 P`, in seconds on LinuxCNC (G-code reference,
+    /// "G4 Dwell") and in whole milliseconds on Fanuc, whose `P` takes no decimal point
+    /// (unverified). `G04` is not modal: the motion mode stays.
+    fn dwell(&mut self, seconds: f64) {
+        let ms = (seconds * 1000.0).ceil().max(1.0);
+        self.line(&match self.dialect {
+            Dialect::Fanuc => format!("G04 P{ms:.0}"),
+            Dialect::LinuxCnc => format!("G04 P{}", format_number(ms / 1000.0, 3)),
+        });
+    }
+
     /// Thread cutting to `p`, synchronised with the spindle at `lead` mm/rev: ISO 6983
     /// `G33` with the lead in `K` (LinuxCNC), Fanuc system A `G32` with the lead in `F`.
     /// The G word and the lead are written on every such line.
@@ -702,6 +713,10 @@ pub fn post_with_notes(
                 MoveKind::Rapid => w.motion(0, p, None),
                 MoveKind::Feed { feed } => w.motion(1, p, Some(feed)),
                 MoveKind::Thread { lead } => w.thread(p, lead),
+                MoveKind::Dwell { revs } => {
+                    let rpm = op.spindle.rpm_at(p.r).min(rpm_cap).max(1.0);
+                    w.dwell(revs * 60.0 / rpm);
+                }
             }
             from = m.to;
             k += 1;
