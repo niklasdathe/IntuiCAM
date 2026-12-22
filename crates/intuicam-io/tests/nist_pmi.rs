@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use intuicam_geom::exact::ExactSurface;
+use intuicam_geom::exact::{ExactSurface, GeometricCharacteristic as G};
 
 fn nist_dir() -> Option<PathBuf> {
     let Some(dir) = std::env::var_os("INTUICAM_NIST_PMI_DIR") else {
@@ -355,6 +355,53 @@ fn previously_failing_ap242_files_import_their_solids() {
                 (a - b).abs() < 0.05,
                 "{label}: extent axis {axis} mismatch {a} vs {b} ({ext1:?} vs {ext2:?})"
             );
+        }
+    }
+}
+
+// Reference: the feature control frames on NIST's drawings nist_ctc_05_asme1_rd.pdf (in
+// inches) and nist_ftc_11_asme1_rb.pdf (mm): the characteristics a turned part's scan can
+// be judged on, with their datums.
+#[test]
+fn run_out_roundness_and_concentricity_read_as_drawn() {
+    let Some(dir) = nist_dir() else { return };
+    const INCH: f64 = 25.4;
+    type Frames = &'static [(G, f64, &'static [&'static str])];
+    let expected: [(&str, Frames); 2] = [
+        (
+            "nist_ctc_05_asme1_ap242-e1.stp",
+            &[
+                (G::CircularRunout, 0.035 * INCH, &["A-B"]),
+                (G::CircularRunout, 0.025 * INCH, &["A-B"]),
+                (G::CircularRunout, 0.025 * INCH, &["A-B"]),
+                (G::Concentricity, 0.030 * INCH, &["A"]),
+                (G::Roundness, 0.002 * INCH, &[]),
+                (G::TotalRunout, 0.002 * INCH, &["A"]),
+                (G::TotalRunout, 0.015 * INCH, &["B"]),
+            ],
+        ),
+        (
+            "nist_ftc_11_asme1_ap242-e2.stp",
+            &[
+                (G::CircularRunout, 1.2, &["A", "B"]),
+                (G::Roundness, 1.2, &[]),
+            ],
+        ),
+    ];
+    for (file, expected) in expected {
+        let bytes = std::fs::read(dir.join(file)).unwrap();
+        let m = intuicam_io::read_model(file, &bytes).expect("read");
+        let is: Vec<_> = m
+            .gdt
+            .tolerances
+            .iter()
+            .filter(|t| expected.iter().any(|e| e.0 == t.characteristic))
+            .collect();
+        assert_eq!(is.len(), expected.len(), "{file}: {is:?}");
+        for (t, (kind, value, datums)) in is.iter().zip(expected) {
+            assert_eq!(t.characteristic, *kind);
+            assert!((t.value - value).abs() < 1e-6, "{t:?}");
+            assert_eq!(t.datums, *datums);
         }
     }
 }

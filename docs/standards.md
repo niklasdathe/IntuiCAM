@@ -31,11 +31,12 @@ Which standard governs which part of IntuiCAM. ✔ = followed in code, ○ = pla
 | CAD exchange | ISO 10303-21 (Part 21), AP203/AP214/AP242 | `intuicam-io` via solidcore-step | ○; ✔ AP242 semantic PMI: ISO 286 classes on diameters (`limits_and_fits`, CAx-IF PMI practice 5.2.5) |
 | Technical drawings: principles, lines, views and sections | ISO 128-1:2020, ISO 128-2:2022, ISO 128-3:2022 | drawing export (backlog 10) | ○ |
 | Dimensioning and tolerance indication on drawings | ISO 129-1:2018, ISO 14405-1, ISO 8015 | drawing export | ○ |
-| Geometrical tolerancing, datums | ISO 1101:2017, ISO 5459:2024, ISO 7083 | drawing export, AP242 PMI | ○ |
+| Geometrical tolerancing, datums | ISO 1101:2017, ISO 5459:2024, ISO 7083 | AP242 PMI (`intuicam-io::pmi`), `intuicam-project::gdt`, `intuicam-report` | ✔ read from PMI (compared with NIST's drawings); ○ evaluation and frames **unverified** against the texts, drawing export |
+| Roundness, cylindricity | ISO 12181-1/-2, ISO 12180-1/-2 | `intuicam-project::gdt` | ○ **unverified**; unfiltered, peak to valley about the least-squares circle |
 | Surface texture indication | ISO 21920-1:2021 (replaces ISO 1302:2002) | drawing export | ○ |
 | Title block, sheets, scales, lettering, projection | ISO 7200:2004, ISO 5457:1999, ISO 5455:1979, ISO 3098, ISO 5456-2 | drawing export | ○ |
 | Thread representation on drawings | ISO 6410-1/-3 | drawing export | ○ |
 | Measurement report: contents | ISO/IEC 17025:2017 §7.8.2, §7.8.3, §7.8.6 (read from public summaries) | `intuicam-report` | ✔ contents; not an accreditation |
 | Measurement report: decisions | ISO 14253-1:2017 §5.2–5.4 | `ToleranceZone::evaluate`, `intuicam-project::scan`, `intuicam-report` | ✔ rule; ○ the scanner's uncertainty is incomplete (IntuiSCAN#83) |
-| Meaning of a size (two-point size by default) | ISO 14405-1:2025 §6.2, ISO 8015 | `intuicam-project::scan` | ✔ bounded from the radii; ○ measured two-point sizes (IntuiSCAN#87) |
+| Meaning of a size (two-point size by default) | ISO 14405-1:2025 §6.2, ISO 8015 | `intuicam-project::scan` | ✔ bounded from the radii; from the form where the scanner gives it |
 | Measurement report: drawing, sheet, title block | ISO 128-2:2022, ISO 128-3:2022 and ISO 129-1:2018 (checked), ISO 5455, ISO 5457, ISO 6410-1 (unverified against the texts), ISO 7200:2004 Tables 1–3, §6 | `intuicam-report` | ✔ applied; lettering is Roboto, not ISO 3098 |

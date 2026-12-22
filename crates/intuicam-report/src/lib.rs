@@ -13,12 +13,13 @@
 //! | the decision on each size | ISO 14253-1:2017 §5.2–5.4 |
 //! | what "size" means | ISO 14405-1 (two-point size by default), ISO 8015 |
 //! | limits | ISO 286-1/-2, ISO 2768-1 |
+//! | geometrical tolerances and datums | ISO 1101, ISO 5459 ([`intuicam_project::gdt`]) |
 //! | the drawing | ISO 128-2, ISO 128-3, ISO 129-1, ISO 6410-1, ISO 5455 (scales) |
 //! | sheet and title block | ISO 5457 (A4), ISO 7200:2004 Tables 1–3, §6 |
 //!
 //! The clauses of ISO/IEC 17025, ISO 7200 and ISO 14405-1 were read from public summaries
 //! and previews; those of ISO 128, 129-1, 5457 and 6410-1 are **unverified** against the
-//! texts.
+//! texts, as are those of ISO 1101 and 5459.
 //!
 //! The report never says more than was measured: a characteristic nobody measured is listed
 //! as such and keeps the part from being declared conforming, a field nobody filled in reads
@@ -26,11 +27,13 @@
 //!
 //! Host-independent: no clock and no files. The caller passes the date.
 
+mod frame;
 mod layout;
 mod pdf;
 
 use intuicam_analysis::features::Side;
 use intuicam_analysis::TurnProfile;
+use intuicam_project::gdt::GeometryCheck;
 use intuicam_project::scan::{MeasuredProfile, ScanReport, Use};
 use intuicam_project::{
     Characteristic, Decision, DimensionKind, Job, JobError, ToleranceSource, ToleranceZone,
@@ -129,14 +132,16 @@ pub enum Kind {
     Thread,
     /// The roughness Ra of the turned surfaces.
     Roughness,
+    /// A geometrical tolerance.
+    Geometry,
 }
 
 /// A measured value.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Value {
-    /// Mean.
+    /// Mean; for a geometrical tolerance the deviation, or the most it can be.
     pub mean: f64,
-    /// Smallest and largest local value.
+    /// Smallest and largest local value; for a geometrical tolerance the bounds.
     pub range: Option<[f64; 2]>,
     /// Expanded uncertainty (k = 2).
     pub uncertainty: f64,
@@ -167,6 +172,10 @@ pub struct Item {
     pub method: String,
     /// The decision.
     pub decision: Decision,
+    /// The geometrical tolerance, as the model gives it, and where it is.
+    pub geometry: Option<GeometryCheck>,
+    /// Letter of the datum its cylinder is.
+    pub datum: Option<String>,
 }
 
 /// The report.
@@ -283,6 +292,15 @@ fn item(c: &Characteristic, scan: &ScanReport) -> Item {
         (_, _, Side::Inner) => "not measured: the scanner sees the outside only".into(),
         _ => "not measured: no usable sample of the scan lies on it".into(),
     };
+    let datum = scan.datums.iter().find(|d| {
+        kind == Kind::Diameter
+            && d.side == c.side
+            && d.on.is_some_and(|[front, back, r]| {
+                // chamfers and radii shorten the one or the other
+                let mid = 0.5 * (front + back);
+                mid <= c.z_front && mid >= c.z_back && (2.0 * r - c.zone.nominal_mm).abs() < 0.1
+            })
+    });
     Item {
         no: 0,
         kind,
@@ -301,6 +319,49 @@ fn item(c: &Characteristic, scan: &ScanReport) -> Item {
             .map_or(Decision::Unmeasured, |d| d.decision),
         value,
         method,
+        geometry: None,
+        datum: datum.map(|d| d.letter.clone()),
+    }
+}
+
+fn geometry_item(c: &GeometryCheck) -> Item {
+    let t = &c.tolerance;
+    let value = c.value_mm.zip(c.uncertainty_mm).map(|(v, u)| Value {
+        mean: v,
+        range: c.bounds_mm,
+        uncertainty: u,
+    });
+    let mut method = match (&value, &c.note) {
+        (Some(_), _) => format!("optical scan, {} sections", c.sections),
+        (None, Some(why)) => format!("not measured: {why}"),
+        (None, None) => "not measured".into(),
+    };
+    if let (Some(_), Some(why)) = (&value, &c.note) {
+        method.push_str("; ");
+        method.push_str(why);
+    }
+    if !t.modifiers.is_empty() {
+        let names: Vec<String> = t
+            .modifiers
+            .iter()
+            .map(|m| m.to_lowercase().replace('_', " "))
+            .collect();
+        method.push_str(&format!("; modifiers of the model: {}", names.join(", ")));
+    }
+    Item {
+        no: 0,
+        kind: Kind::Geometry,
+        side: c.side,
+        label: c.label(),
+        source: t.characteristic.name().into(),
+        limits: [None, Some(t.value)],
+        nominal: t.value,
+        at: c.on.map(|[front, back, _]| [front, back]),
+        value,
+        method,
+        decision: c.decision,
+        geometry: Some(c.clone()),
+        datum: None,
     }
 }
 
@@ -320,8 +381,8 @@ fn judge(limits: [Option<f64>; 2], lo: f64, hi: f64, u: f64) -> Decision {
 impl Report {
     /// Collects the report of `job`'s part from its scan and what was measured by hand.
     ///
-    /// The numbers run through the diameters front to back, the lengths, the threads and the
-    /// roughness, and depend on the drawing only, not on what was measured.
+    /// The numbers run through the diameters front to back, the lengths, the threads, the
+    /// roughness and the geometrical tolerances, and depend on the drawing only, not on what was measured.
     ///
     /// # Errors
     ///
@@ -372,6 +433,8 @@ impl Report {
                     "not measured: the part has no cylinder for it".into()
                 },
                 decision: Decision::Unmeasured,
+                geometry: None,
+                datum: None,
             });
         }
         let ra = job.settings.quality.roughness_ra_um;
@@ -387,7 +450,10 @@ impl Report {
             value: None,
             method: "not measured: needs a roughness tester".into(),
             decision: Decision::Unmeasured,
+            geometry: None,
+            datum: None,
         });
+        items.extend(scan.geometry.iter().map(geometry_item));
         for (i, it) in items.iter_mut().enumerate() {
             it.no = i + 1;
         }
