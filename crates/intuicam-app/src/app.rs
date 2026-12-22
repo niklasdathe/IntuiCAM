@@ -2672,7 +2672,7 @@ impl FileKind {
 /// A new CAD part clears part-specific selections (chamfers and threads) and adopts any
 /// semantic PMI fits from the file; a `.intuicam` project restores everything it saved.
 #[cfg(not(target_arch = "wasm32"))]
-fn load_bytes(job: &mut Job, name: &str, bytes: &[u8]) -> Result<Vec<String>, String> {
+pub(crate) fn load_bytes(job: &mut Job, name: &str, bytes: &[u8]) -> Result<Vec<String>, String> {
     if is_project(name) {
         return load_project(job, bytes);
     }
