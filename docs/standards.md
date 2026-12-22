@@ -15,7 +15,7 @@ Which standard governs which part of IntuiCAM. ✔ = followed in code, ○ = pla
 | Workpiece material groups | ISO 513 (main groups), VDI 3323 (groups 1–41) | `material.rs` | ✔ |
 | Material names / numbers | EN 10027-1/-2, EN 573-3 (Al), EN 1982/12164 (Cu) | `material.rs` | ✔ |
 | Bar stock sizes | EN 10060 (hot rolled), EN 10278 (bright), tubes | `stock.rs`, `workholding.rs` | ✔ partly verified; ✔ hex swept/inscribed & tube ID geometry |
-| Workholding & centrifugal clamping | DIN EN 1550 / ISO 16156, VDI 3106 | `workholding.rs`, `plan.rs`, `multi_setup.rs` | ✔ EN 1550 residual floor & torque/axial safety checks; ○ catalogue friction µ unverified |
+| Workholding & centrifugal clamping | DIN EN 1550 / ISO 16156, VDI 3106 | `workholding.rs`, `plan.rs`, `multi_setup.rs` | ✔ EN 1550 residual floor; ✔ VDI 3106:2004-04 clause 2 friction, slip, tipping and safety factors; ○ collet friction unverified |
 | General tolerances | ISO 2768-1:1989 (draft successor ISO/DIS 2768:2025) | `tolerance.rs`, `Quality` | ✔ verified |
 | Limits and fits, IT grades | ISO 286-1/-2 | `tolerance.rs`, `fits.rs` | ✔ IT1–IT18 verified; ✔ fundamental deviations a–h, js, k–u and A–H, JS, K–U up to 500 mm (ISO 286-1 Tables 2–5, 4.3.2.5), verified against ISO 286-2; ✔ classes for general use (4.4, Figures 10, 11) offered in the app; ✔ toleranced cylinders finished to the middle of the zone; ○ cd, ef, fg, j, v–zc |
 | Surface texture | ISO 21920-1/-2 (Ra), ISO 1302 N-grades | `tolerance.rs`, `Quality` | ✔ |

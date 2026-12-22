@@ -264,6 +264,10 @@ pub struct ClampingLoad {
     pub cutting_diameter_mm: f64,
     /// [`material_friction_factor`] of the workpiece.
     pub material_friction_factor: f64,
+    /// `true` when a tailstock centre or a steady rest supports the work during the cut:
+    /// the jaws then hold it against slip only (VDI 3106:2004-04 clause 2, eq. 7).
+    #[serde(default)]
+    pub supported: bool,
 }
 
 /// Minimum safety factor `S_sp` on the clamping force (VDI 3106:2004-04 eq. 1).
@@ -315,6 +319,7 @@ fn jaw_cg_m(spec: &WorkholdingSpec, load: &ClampingLoad) -> f64 {
 ///   `√((F_c·l_z)² + (F_p·l_z − F_f·d_z/2)²)`.
 /// - Steinberger (eqs. 11 and 12) as well where it applies (three jaws,
 ///   `d_sp ≥ 0.8·d_z`, `l_w ≥ d_sp`). The larger result governs.
+/// - Work supported by a tailstock or a steady does not tip: `F_spk = 0`.
 /// - Chuck setting (eq. 16): `F_sp0 = S_sp·(S_z·(F_spz + F_spk) + m·r_s·ω²)`. Clamping
 ///   in a bore leaves the centrifugal force out, since it only helps there.
 ///
@@ -334,13 +339,14 @@ pub fn required_clamping(spec: &WorkholdingSpec, load: &ClampingLoad) -> Require
     let round = f_c * d_z / (d_sp * mu.tangential);
     let slip = round.hypot(f_f / mu.axial);
     let m_k = (f_c * l_z).hypot(f_p * l_z - f_f * d_z / 2.0);
-    let tipping = m_k / (0.67 * l_sp + 0.5 * mu.axial * d_sp);
+    let tips = if load.supported { 0.0 } else { 1.0 };
+    let tipping = tips * m_k / (0.67 * l_sp + 0.5 * mu.axial * d_sp);
 
     let mut slip_force_n = SAFETY_FRICTION * slip;
     let mut tipping_force_n = tipping;
     if spec.jaw_count == 3 && d_sp >= 0.8 * d_z && l_z >= d_sp {
         let s_slip = STEINBERGER * round;
-        let s_tipping = STEINBERGER * f_c * l_z / (0.75 * d_sp * mu.tangential);
+        let s_tipping = tips * STEINBERGER * f_c * l_z / (0.75 * d_sp * mu.tangential);
         if s_slip + s_tipping > slip_force_n + tipping_force_n {
             (slip_force_n, tipping_force_n) = (s_slip, s_tipping);
         }
@@ -533,6 +539,7 @@ mod tests {
             cutting_force_passive_n: 0.0,
             cutting_diameter_mm: 36.0,
             material_friction_factor: 1.0,
+            supported: false,
         };
         let eval = evaluate_clamping(&spec, &load);
         let expected_fc = 600.0 * PI * PI;
@@ -591,6 +598,7 @@ mod tests {
             cutting_force_passive_n: 1200.0,
             cutting_diameter_mm: 60.0,
             material_friction_factor: 1.0,
+            supported: false,
         };
         // the same jaw set as six jaws: Steinberger is for three jaws only
         let six = WorkholdingSpec {
@@ -629,8 +637,29 @@ mod tests {
             cutting_force_passive_n: 160.0,
             cutting_diameter_mm: 500.0,
             material_friction_factor: 1.0,
+            supported: false,
         };
         close(required_clamping(&spec, &load).slip_force_n, 6521.0, 1e-3);
+        // supported by a tailstock: F_spz alone, times S_sp and S_z (eqs. 1 and 7)
+        let held = required_clamping(
+            &spec,
+            &ClampingLoad {
+                supported: true,
+                ..load
+            },
+        );
+        assert_eq!(held.tipping_force_n, 0.0);
+        close(held.static_force_n, 1.5 * 1.5 * 6521.0, 1e-3);
+    }
+
+    // Reference: VDI 3106:2004-04 clause 2, corrections listed with Table 1.
+    #[test]
+    fn friction_is_corrected_for_the_material() {
+        let factor = |id| material_friction_factor(&crate::material::builtin_material(id).unwrap());
+        assert_eq!(factor("c45"), 1.0);
+        assert_eq!(factor("en-aw-6082"), 0.97);
+        assert_eq!(factor("cuzn39pb3"), 0.92);
+        assert_eq!(factor("en-gjl-250"), 0.80);
     }
 
     // Reference: closed polygon area by shoelace formula for soft_jaw_profile.

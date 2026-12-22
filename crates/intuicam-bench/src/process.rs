@@ -49,7 +49,10 @@ use intuicam_nc::read::{FeedMode, SpindleSpeed, G76};
 use intuicam_nc::{MotionKind, NcProgram, ToolTableEntry};
 use intuicam_project::Settings;
 use intuicam_tooling::slenderness::{youngs_modulus, Beam, Support};
-use intuicam_tooling::workholding::{evaluate_clamping, ClampingLoad};
+use intuicam_tooling::workholding::{
+    evaluate_clamping, material_friction_factor, ClampingLoad, SAFETY_CLAMPING_FORCE,
+    SAFETY_CUTTING_FORCE, SAFETY_FRICTION,
+};
 use intuicam_tooling::{MachineProfile, Material, ToolKind};
 use serde::{Deserialize, Serialize};
 
@@ -749,8 +752,12 @@ impl Setup<'_> {
                 spindle_rpm: rpm,
                 cutting_force_tangential_n: cut.force,
                 cutting_force_axial_n: 0.0,
+                cutting_force_passive_n: 0.0,
                 // the diameter at which the force makes the torque the elements add up to
                 cutting_diameter_mm: 2000.0 * cut.torque / cut.force.max(1e-9),
+                material_friction_factor: material_friction_factor(self.material),
+                // the torque alone; the planner's own check covers tipping
+                supported: true,
             },
         );
         Peak {
@@ -762,7 +769,7 @@ impl Setup<'_> {
             cut,
             power_kw: TAU * rpm / 60.0 * cut.torque / 1000.0,
             available_kw: self.machine.available_power_kw(rpm),
-            grip_safety: eval.torque_safety_factor.min(1e6),
+            grip_safety: eval.holding_ratio.min(1e6),
         }
     }
 }
@@ -1006,7 +1013,7 @@ pub fn analyse(
         faces,
         loads: forces.loads,
         requested_ra_um: settings.quality.roughness_ra_um,
-        grip_target: machine.chuck.workholding_or_default().min_safety_factor,
+        grip_target: SAFETY_CLAMPING_FORCE * SAFETY_CUTTING_FORCE * SAFETY_FRICTION,
         chip_area: forces.chip_area,
         removed_area: forces.removed_area,
     }

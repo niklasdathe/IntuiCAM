@@ -3663,6 +3663,7 @@ pub fn clamping_check(
         cutting_force_passive_n: 0.0,
         cutting_diameter_mm: 0.0,
         material_friction_factor: intuicam_tooling::material_friction_factor(material),
+        supported: false,
     };
     let at_peak_speed = evaluate_clamping(spec, &idle);
     let mut check = ClampingCheck {
