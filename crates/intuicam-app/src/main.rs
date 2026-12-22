@@ -2,6 +2,9 @@
 //! in `crates/intuicam-app`).
 
 mod app;
+#[cfg(target_arch = "wasm32")]
+mod kernel;
+#[cfg(not(target_arch = "wasm32"))]
 mod machine_brep;
 mod playback;
 mod tips;
