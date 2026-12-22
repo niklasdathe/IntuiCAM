@@ -12,7 +12,7 @@ use intuicam_geom::{DMat4, DVec3};
 use intuicam_nc::{operation_starts, LocatedKind, MaterialRun, Timeline, ToolTableEntry, WaitKind};
 use intuicam_post::{Dialect, Program};
 use intuicam_tooling::assembly::{MachineAssembly, MachinePose};
-use intuicam_tooling::MachineProfile;
+use intuicam_tooling::{centre_mesh, MachineProfile};
 use intuicam_view::lathe::{triangulate, PlaybackFrame};
 use intuicam_view::playback::{clock, Marker, Transport};
 use intuicam_view::view3d::{extrude_zr, revolve_region, PartMesh, Placed};
@@ -466,6 +466,8 @@ pub struct Machine3d {
         crate::kernel::Reply<intuicam_io::tool_model::ToolSolids>,
     )>,
     tools: Vec<(u32, PartMesh, PartMesh)>,
+    /// The live centre of a plan that uses the tailstock, in part coordinates.
+    live_centre: Option<PartMesh>,
     #[cfg(not(target_arch = "wasm32"))]
     replacements: std::sync::mpsc::Receiver<(u32, PartMesh, PartMesh)>,
     /// The ModuLathe from exact B-rep, once read (it takes a few seconds, in the
@@ -655,6 +657,11 @@ impl Machine3d {
             #[cfg(not(target_arch = "wasm32"))]
             replacements,
             tools,
+            live_centre: plan
+                .operations
+                .iter()
+                .find(|o| !o.centre.is_empty())
+                .map(|o| PartMesh::new(&centre_mesh(&o.centre), Color32::from_gray(150))),
             brep: None,
             #[cfg(not(target_arch = "wasm32"))]
             loading: None,
@@ -794,15 +801,18 @@ impl Machine3d {
 
     /// The parts where they stand: the slides at the tool's reference point `tool_at`
     /// (part frame), the chuck turned by `revs` (shown [`SPINDLE_SLOWDOWN`] times
-    /// slower), and the optional background-built stock.
+    /// slower), the live centre when it is in (`centre_in`), and the optional
+    /// background-built stock.
     pub fn placed<'a>(
         &'a self,
         tool: Option<u32>,
         tool_at: Zr,
         revs: f64,
+        centre_in: bool,
         stock: Option<&'a PartMesh>,
     ) -> Vec<Placed<'a>> {
         let shift = DMat4::from_translation(DVec3::new(0.0, 0.0, -self.chuck_face));
+        let live = self.live_centre.as_ref().filter(|_| centre_in);
         let (x, z) = (tool_at.r, tool_at.z - self.chuck_face);
         let tf = self.envelopes.assembly.transforms(MachinePose {
             x,
@@ -828,6 +838,10 @@ impl Machine3d {
                     transform: DMat4::from_cols_array_2d(&group_motion(*g, &b.model_pose, &pose)),
                 })
                 .collect();
+            out.extend(live.map(|part| Placed {
+                part,
+                transform: shift,
+            }));
             if let Some(s) = stock {
                 out.push(Placed {
                     part: s,
@@ -880,6 +894,10 @@ impl Machine3d {
                 transform: DMat4::IDENTITY,
             });
         }
+        out.extend(live.map(|part| Placed {
+            part,
+            transform: shift,
+        }));
         if let Some(s) = stock {
             out.push(Placed {
                 part: s,
