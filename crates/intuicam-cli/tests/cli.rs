@@ -731,6 +731,33 @@ fn the_app_export_writes_what_the_cli_writes() {
     assert_eq!(two, 1, "the double-ended shaft is made in two setups");
 }
 
+// Reference: the part's STEP file (docs/scan-profile.md, "Where the scan has to stop"):
+// form and run-out tolerances on both Ø20 and the Ø30, which is their datum.
+#[test]
+fn lists_the_stops_of_the_scan() {
+    let step = root().join("tests/reference/step/collar_shaft_gdt_occt.step");
+    let json = out_dir().join("stops.json");
+    let run = |more: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_intuicam"))
+            .args(["scan-stops", step.to_str().unwrap()])
+            .args(more)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["--report", json.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert_eq!(stdout.matches("on Ø30.000").count(), 3, "{stdout}");
+    let stops: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&json).unwrap()).unwrap();
+    assert_eq!(stops["stops"].as_array().unwrap().len(), 9);
+    // the chuck hides the Ø30
+    let out = run(&["--back-limit", "-29"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(stdout.matches("not served").count(), 3, "{stdout}");
+    assert!(!run(&["--scan-rpm", "0"]).status.success());
+}
+
 // Reference: tests/reference/scan (IntuiSCAN's simulation, Ø20 made 12 µm over): out of
 // ISO 286 h6 (0/−13 µm), inside ISO 2768-m (±0.2 mm).
 #[test]

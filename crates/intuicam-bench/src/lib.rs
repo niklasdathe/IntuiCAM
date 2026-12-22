@@ -10,7 +10,10 @@
 pub mod case;
 pub mod check;
 pub mod corpus;
+pub mod fits;
 pub mod generate;
+pub mod process;
+pub mod process_svg;
 pub mod readback;
 pub mod refusal;
 pub mod report;

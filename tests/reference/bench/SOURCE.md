@@ -16,6 +16,11 @@ Run it with `intuicam-bench corpus [--profile NAME] [--ci] [--out results.json]`
 test is a ratchet: a failure that is not listed fails the test, and a listed failure
 that now passes fails it too, so the list only ever shrinks.
 
+`known_gaps` does the same for a planner gap that many parts of a profile share: the
+check may fail on any part, up to `at_most` times its limit (set a few per cent above the
+worst part). A worse result is a new failure, and a gap no part falls into any more fails
+the test until it is removed.
+
 ## References per check
 
 Each check is anchored to an outside authority (CLAUDE.md, rule 1); the exact wording
@@ -33,6 +38,13 @@ is in the `reference` field of every check result.
 | `leftover` | closed form `r²(cot(β/2) − (π − β)/2)` per concave corner |
 | `program` | ISO 6983-1 program structure, released only when the simulation is clean |
 | `thread` | ISO 261 coarse pitch equals the lead of the threading moves (ISO 6983-1 `G33 K`, Fanuc `G32 F`) read back from the posted program; the thread reaches the requested length and stays inside the undercut (DIN 76-1) |
+| `removal` | ISO 2768-1 medium class against the constructed section, for the surface the read-back program leaves; ISO 2768-1 text not checked, values **unverified** |
+| `fit` | ISO 286-1/-2 zone of a toleranced diameter |
+| `finish`, `finish-front`, `finish-groove` | the asked Ra (ISO 21920-2 mean deviation, no profile filters) of the simulated feed marks; closed form `f²/(31.18·rε)`; 5 % margin for the circle against the parabola |
+| `chips` | conservation of material: the sum of the chip areas equals the area between bar and part, within 3 % |
+| `power` | Kienzle `Fc = Σ kc1.1·h^(1−mc)·Δb` along the engaged edge, `P = 2π·n·M`, against the machine's spindle power |
+| `chuck-torque` | cutting torque against the clamping torque, VDI 3106 safety |
+| `deflection` | end-loaded cantilever `δ = F·L³/(3·E·I)` (Roark), the passive force taken equal to the cutting force (assumption, upper bound), against the diameter's tolerance |
 | `refusal` | construction: the part breaks a limit of the machine profile or tool library, or a shop rule; the job must refuse it with a message and release no program |
 
 ## Threads
@@ -54,6 +66,18 @@ is in the `reference` field of every check result.
 - The feature recogniser reads the undercut together with the shoulder it opens into as
   one `Groove` (its outward wall runs up to the next cylinder), so that is what the
   ground truth records.
+
+## Fits
+
+`fit_probability` gives cylinders and through bores an ISO 286 class (IT6 and coarser,
+`crates/intuicam-bench/src/fits.rs`) from a random stream of their own, so the parts of
+the other profiles do not change.
+
+## Finish, size and load
+
+Everything in `crates/intuicam-bench/src/process.rs` is a **prediction** from the posted
+program read back: no run-out, built-up edge, vibration or spring-back, and the specific
+cutting forces are handbook values. `intuicam-bench render --process` draws one part.
 
 ## Unmakeable parts
 

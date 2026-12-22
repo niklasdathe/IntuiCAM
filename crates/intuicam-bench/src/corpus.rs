@@ -32,6 +32,37 @@ pub struct KnownFailure {
     pub waits_on: String,
 }
 
+/// A check many parts of a profile fail today for one reason, a gap of the planner rather
+/// than of single parts. It is a ratchet too: it holds every part to the worst result
+/// recorded, and must be removed once no part fails the check.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KnownGap {
+    /// The check that fails.
+    pub check: String,
+    /// The worst result allowed, as a multiple of the check's limit: anything worse is a
+    /// new failure.
+    pub at_most: f64,
+    /// Why it fails, honestly.
+    pub reason: String,
+    /// The issue or roadmap item that fixes it.
+    pub waits_on: String,
+}
+
+/// How a [`KnownGap`] fared in a run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GapResult {
+    /// The gap.
+    pub gap: KnownGap,
+    /// Parts that fail the check within the gap's bound.
+    pub cases: usize,
+    /// The worst of them, as a multiple of the limit.
+    pub worst: f64,
+    /// Its seed.
+    pub seed: u64,
+    /// What was measured there.
+    pub detail: String,
+}
+
 /// A named run of seeds.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
@@ -58,6 +89,9 @@ pub struct Profile {
     /// Checks the profile's cases fail today.
     #[serde(default)]
     pub known_failures: Vec<KnownFailure>,
+    /// Checks many of its cases fail today for one reason.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub known_gaps: Vec<KnownGap>,
 }
 
 fn yes() -> bool {
@@ -127,13 +161,19 @@ pub struct ProfileResult {
     pub still_failing: Vec<(KnownFailure, String)>,
     /// Listed failures that now pass: remove them from the manifest.
     pub fixed: Vec<KnownFailure>,
+    /// Known gaps that parts still fall into.
+    #[serde(default)]
+    pub gaps: Vec<GapResult>,
+    /// Known gaps no part falls into any more: remove them from the manifest.
+    #[serde(default)]
+    pub closed_gaps: Vec<KnownGap>,
 }
 
 impl ProfileResult {
-    /// `true` when nothing unexpected failed and no listed failure was fixed.
+    /// `true` when nothing unexpected failed and no listed failure or gap was fixed.
     #[must_use]
     pub fn ok(&self) -> bool {
-        self.unexpected.is_empty() && self.fixed.is_empty()
+        self.unexpected.is_empty() && self.fixed.is_empty() && self.closed_gaps.is_empty()
     }
 
     /// Cases whose every check passed.
@@ -160,6 +200,20 @@ impl ProfileResult {
                 s,
                 "  KNOWN FAILURE seed {} {}: {detail} (why: {}; waits on {})",
                 k.seed, k.check, k.reason, k.waits_on
+            );
+        }
+        for g in &self.gaps {
+            let _ = writeln!(
+                s,
+                "  KNOWN GAP {}: {} parts, worst {:.3} times the limit (up to {} allowed), seed {}: {} (why: {}; waits on {})",
+                g.gap.check, g.cases, g.worst, g.gap.at_most, g.seed, g.detail, g.gap.reason, g.gap.waits_on
+            );
+        }
+        for g in &self.closed_gaps {
+            let _ = writeln!(
+                s,
+                "  CLOSED GAP {}: no part fails it any more: remove it from the known gaps of the corpus manifest (waited on {})",
+                g.check, g.waits_on
             );
         }
         for (seed, check, detail) in &self.unexpected {
@@ -205,6 +259,26 @@ impl ProfileResult {
                 self.profile, k.seed, k.check
             );
         }
+        for g in &self.closed_gaps {
+            let _ = writeln!(
+                s,
+                "::error title=bench {}: known gap of {} is closed::remove it from tests/reference/bench/corpus.json",
+                self.profile, g.check
+            );
+        }
+        for g in &self.gaps {
+            let _ = writeln!(
+                s,
+                "::warning title=bench {}: known gap of {} on {} parts::worst seed {}: {} (why: {}; waits on {})",
+                self.profile,
+                g.gap.check,
+                g.cases,
+                g.seed,
+                esc(&g.detail),
+                esc(&g.gap.reason),
+                esc(&g.gap.waits_on)
+            );
+        }
         for (k, detail) in &self.still_failing {
             let _ = writeln!(
                 s,
@@ -231,7 +305,7 @@ impl ProfileResult {
             self.passed(),
             self.report.cases.len()
         );
-        if self.unexpected.is_empty() && self.still_failing.is_empty() && self.fixed.is_empty() {
+        if self.ok() && self.still_failing.is_empty() && self.gaps.is_empty() {
             s.push_str("No failing check.\n\n");
             return s;
         }
@@ -249,6 +323,27 @@ impl ProfileResult {
                 k.check,
                 cell(&k.reason),
                 cell(&k.waits_on)
+            );
+        }
+        for g in &self.closed_gaps {
+            let _ = writeln!(
+                s,
+                "| :x: CLOSED GAP, remove from list | | {} | passes | {} | {} |",
+                g.check,
+                cell(&g.reason),
+                cell(&g.waits_on)
+            );
+        }
+        for g in &self.gaps {
+            let _ = writeln!(
+                s,
+                "| :warning: KNOWN GAP, {} parts | {} (worst) | {} | {} | {} | {} |",
+                g.cases,
+                g.seed,
+                g.gap.check,
+                cell(&g.detail),
+                cell(&g.gap.reason),
+                cell(&g.gap.waits_on)
             );
         }
         for (k, detail) in &self.still_failing {
@@ -320,14 +415,49 @@ pub fn run_profile(profile: &Profile) -> ProfileResult {
         .iter()
         .map(|k| (k.seed, k.check.clone()))
         .collect();
-    let unexpected = cases
+    let mut unexpected = Vec::new();
+    let mut gaps: Vec<GapResult> = Vec::new();
+    for (c, k) in cases
         .iter()
-        .flat_map(|c| {
-            c.checks
-                .iter()
-                .filter(|k| k.status == Status::Fail && !known.contains(&(c.seed, k.name.clone())))
-                .map(|k| (c.seed, k.name.clone(), k.detail.clone()))
-        })
+        .flat_map(|c| c.checks.iter().map(move |k| (c, k)))
+        .filter(|(c, k)| k.status == Status::Fail && !known.contains(&(c.seed, k.name.clone())))
+    {
+        let share = match (k.value, k.limit) {
+            (Some(v), Some(l)) if l > 0.0 => v / l,
+            _ => f64::INFINITY,
+        };
+        let gap = profile
+            .known_gaps
+            .iter()
+            .find(|g| g.check == k.name && share <= g.at_most);
+        let Some(gap) = gap else {
+            unexpected.push((c.seed, k.name.clone(), k.detail.clone()));
+            continue;
+        };
+        let i = gaps
+            .iter()
+            .position(|g| g.gap.check == gap.check)
+            .unwrap_or_else(|| {
+                gaps.push(GapResult {
+                    gap: gap.clone(),
+                    cases: 0,
+                    worst: 0.0,
+                    seed: c.seed,
+                    detail: String::new(),
+                });
+                gaps.len() - 1
+            });
+        let g = &mut gaps[i];
+        g.cases += 1;
+        if share > g.worst {
+            (g.worst, g.seed, g.detail) = (share, c.seed, k.detail.clone());
+        }
+    }
+    let closed_gaps = profile
+        .known_gaps
+        .iter()
+        .filter(|g| !failing.iter().any(|(_, check)| *check == g.check))
+        .cloned()
         .collect();
     let fixed = profile
         .known_failures
@@ -353,6 +483,8 @@ pub fn run_profile(profile: &Profile) -> ProfileResult {
         unexpected,
         still_failing,
         fixed,
+        gaps,
+        closed_gaps,
     }
 }
 
@@ -382,6 +514,9 @@ mod tests {
                     k.seed
                 );
                 assert!(!k.reason.is_empty() && !k.waits_on.is_empty());
+            }
+            for g in &p.known_gaps {
+                assert!(g.at_most > 1.0 && !g.reason.is_empty() && !g.waits_on.is_empty());
             }
         }
     }

@@ -73,6 +73,9 @@ pub struct DialectReadback {
     pub holder: Option<Collision>,
     /// The deepest tool or holder in the chuck.
     pub chuck: Option<Collision>,
+    /// The program read back, with the tool table it was posted with; `None` when it
+    /// did not read.
+    pub program: Option<(intuicam_nc::NcProgram, Vec<ToolTableEntry>)>,
 }
 
 fn nc_dialect(d: Dialect) -> intuicam_nc::Dialect {
@@ -232,7 +235,7 @@ pub fn scan(
 /// The reference point of a tool from the programmed point, for the tool table's
 /// orientation (LinuxCNC user manual, "Lathe Tool Orientation"; the same map the
 /// reader's own check uses).
-fn to_reference(t: &ToolTableEntry) -> Option<Zr> {
+pub(crate) fn to_reference(t: &ToolTableEntry) -> Option<Zr> {
     let r = t.nose_radius;
     match t.orientation {
         0 | 9 => Some(Zr::new(0.0, 0.0)),
@@ -243,7 +246,7 @@ fn to_reference(t: &ToolTableEntry) -> Option<Zr> {
 }
 
 /// Points along an arc, coarse (for locating, not for measuring).
-fn arc_steps(a: Zr, b: Zr, c: Zr, clockwise: bool) -> Vec<Zr> {
+pub(crate) fn arc_steps(a: Zr, b: Zr, c: Zr, clockwise: bool) -> Vec<Zr> {
     use std::f64::consts::TAU;
     let ang = |p: Zr| (p.r - c.r).atan2(p.z - c.z);
     let (a0, a1) = (ang(a), ang(b));
@@ -388,6 +391,7 @@ pub fn read_back_dialect(
                 travel: None,
                 holder: None,
                 chuck: None,
+                program: None,
             }
         }
     };
@@ -448,6 +452,7 @@ pub fn read_back_dialect(
         travel,
         holder,
         chuck,
+        program: nc.map(|nc| (nc, table)),
     }
 }
 
