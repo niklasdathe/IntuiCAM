@@ -8,8 +8,7 @@ with thread annotations, and dial in fits with toolpath offsets.
 
 - **Threads are profile features.** `intuicam-tooling::thread` has the ISO 68-1 basic
   profile (closed form from the fundamental triangle), DIN 13-1 root `h3 = 17/24·H`,
-  ISO 261 pitches and ISO 965-1 g/G deviations (both **unverified**, from FreeCAD's
-  tables). Tolerance grades (`Td2`, `TD2`) are not implemented.
+  ISO 261 pitches and ISO 965-1 g/G deviations (both checked against the standards). Tolerance grades (`Td2`, `TD2`) are not implemented.
 - **Planning.** `intuicam-cam::thread::place` finds the crest cylinder (outside at `d`,
   inside at `D1` or drawn at `D`), the DIN 76-1 undercut behind it, and `end_z` ends the
   full-depth pass in the undercut. `ThreadCycle` reproduces LinuxCNC's `G76` move for move
