@@ -195,7 +195,11 @@ impl Program {
 /// LinuxCNC lathe tool orientation of an operation's tool.
 #[must_use]
 pub fn orientation(op: &Operation, point: ProgrammedPoint) -> u8 {
-    if op.kind == OperationKind::Drilling || op.nose_radius <= 0.0 {
+    if matches!(
+        op.kind,
+        OperationKind::Drilling | OperationKind::CentreDrilling
+    ) || op.nose_radius <= 0.0
+    {
         0
     } else if point == ProgrammedPoint::NoseCentre {
         9
@@ -586,6 +590,7 @@ pub fn post_with_notes(
     }
 
     let mut current_tool: Option<u32> = None;
+    let mut centre_in = false;
     for (i, op) in plan.operations.iter().enumerate() {
         let point = opts.programmed_point;
         let o = orientation(op, point);
@@ -596,6 +601,18 @@ pub fn post_with_notes(
                 orientation: o,
                 name: op.tool_name.clone(),
             });
+        }
+        if centre_in == op.centre.is_empty() {
+            // no standard code moves a tailstock: stop for the operator (ISO 6983-1 M05,
+            // M00)
+            centre_in = !centre_in;
+            w.line("M05");
+            w.comment(if centre_in {
+                "RUN THE TAILSTOCK CENTRE INTO THE CENTRE HOLE, THEN CYCLE START"
+            } else {
+                "BACK THE TAILSTOCK CENTRE OFF CLEAR OF THE PART, THEN CYCLE START"
+            });
+            w.line("M00");
         }
         w.comment(&format!(
             "OP{} {} - {} - {}",

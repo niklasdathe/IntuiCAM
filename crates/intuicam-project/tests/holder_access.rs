@@ -233,6 +233,7 @@ fn short_stickout_drill_holder_stops_safely_and_forced_plunge_collides() {
             outline: drill_op.outline.clone(),
             holder: drill_op.holder.clone(),
             path: forced,
+            centre: Vec::new(),
         }],
     );
     // Remaining bar outside the Ø12 hole spans r ∈ [6, 16]; the Ø24 (r = 12) chuck nose at

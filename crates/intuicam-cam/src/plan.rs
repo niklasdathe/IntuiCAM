@@ -20,8 +20,8 @@ use intuicam_tooling::cutting::CuttingRequest;
 use intuicam_tooling::iso::{Hand, HolderSpec};
 use intuicam_tooling::slenderness::{youngs_modulus, Beam, Support, MAX_UNSUPPORTED_SLENDERNESS};
 use intuicam_tooling::{
-    evaluate_clamping, recommend, Chuck, ClampingLoad, CuttingData, MachineProfile, Material,
-    OperationClass, Quality, StockForm, Tool, ToolKind, ToolLibrary, WorkholdingSpec,
+    evaluate_clamping, recommend, Chuck, ClampingLoad, CuttingData, LiveCentre, MachineProfile,
+    Material, OperationClass, Quality, StockForm, Tool, ToolKind, ToolLibrary, WorkholdingSpec,
 };
 use serde::{Deserialize, Serialize};
 
@@ -71,6 +71,8 @@ pub enum OperationKind {
     FinishFacing,
     /// Drilling on the axis.
     Drilling,
+    /// Making the centre hole for the tailstock centre in the front face.
+    CentreDrilling,
     /// Roughing the outside.
     RoughTurning,
     /// Roughing the bore.
@@ -98,13 +100,14 @@ impl OperationKind {
     /// Operation entity name per ISO 14649-12:2005(E) Annex A (`facing_rough`,
     /// `facing_finish`,
     /// `contouring_rough`, `contouring_finish`, `grooving_finish`, `threading_finish`,
-    /// `cutting_in`) and ISO 14649-11 / Annex E (`drilling`).
+    /// `cutting_in`) and ISO 14649-11 / Annex E (`drilling`, `center_drilling`).
     #[must_use]
     pub fn iso_14649_name(self) -> &'static str {
         match self {
             Self::Facing => "facing_rough",
             Self::FinishFacing => "facing_finish",
             Self::Drilling => "drilling",
+            Self::CentreDrilling => "center_drilling",
             Self::RoughTurning | Self::RoughBoring => "contouring_rough",
             // unverified: ISO 14649-121 has no entity for turning towards the tailstock;
             // it is a contouring finish with the feed direction reversed
@@ -124,6 +127,7 @@ impl OperationKind {
             Self::Facing => "Facing",
             Self::FinishFacing => "Finish facing",
             Self::Drilling => "Drilling",
+            Self::CentreDrilling => "Centre drilling",
             Self::RoughTurning => "Rough turning",
             Self::RoughBoring => "Rough boring",
             Self::FinishTurning => "Finish turning",
@@ -141,7 +145,7 @@ impl OperationKind {
     pub fn class(self) -> OperationClass {
         match self {
             Self::Facing => OperationClass::Facing,
-            Self::Drilling => OperationClass::Drilling,
+            Self::Drilling | Self::CentreDrilling => OperationClass::Drilling,
             Self::RoughTurning | Self::RoughBoring => OperationClass::Roughing,
             Self::FinishFacing
             | Self::FinishTurning
@@ -199,6 +203,10 @@ pub struct Operation {
     /// it as the strategy's feed direction). `None` for every other operation.
     #[serde(default)]
     pub roughing: Option<crate::overrides::RoughingStrategy>,
+    /// The tailstock centre in the front face during this operation, in parts (part
+    /// frame). Empty when the work is held in the chuck only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub centre: Vec<Vec<Zr>>,
 }
 
 /// The result of planning.
@@ -786,6 +794,10 @@ pub struct SetupPlanOptions {
     /// right-hand tools could not reach that lies wholly behind it to that setup, and
     /// says so ([`crate::back::apply`]). `None` for a single or the last setup.
     pub next_setup_from: Option<f64>,
+    /// Hold work that is too slender for the chuck alone ([`slenderness_findings`]) in a
+    /// tailstock centre as well. This drills a centre hole into its front face, which
+    /// stays there, so it is off unless asked for.
+    pub tailstock: bool,
 }
 
 impl Default for SetupPlanOptions {
@@ -801,6 +813,7 @@ impl Default for SetupPlanOptions {
             overrides: PlanOverrides::default(),
             partial_parting: true,
             next_setup_from: None,
+            tailstock: false,
         }
     }
 }
@@ -868,7 +881,59 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 .join("; "),
         ));
     }
-    let (first, relief) = plan_setup_with_relief(req, setup_opts, 0.0)?;
+    let mut free = plan_held(req, setup_opts, None)?;
+    if !setup_opts.tailstock || !free.warnings.iter().any(asks_for_support) {
+        return Ok(free);
+    }
+    let held = crate::centre::choose_drill(req).and_then(|drill| {
+        let with = |slim_roughing: bool| {
+            let centre = CentreUse {
+                drill,
+                slim_roughing,
+            };
+            let held = plan_held(req, setup_opts, Some(centre)).map_err(|e| e.to_string())?;
+            crate::centre::support(held)
+        };
+        // the roughing tool may be too broad beside the centre where the slimmer
+        // finishing tool is not
+        with(false).or_else(|_| with(true))
+    });
+    match held {
+        Ok(p) => Ok(p),
+        Err(why) => {
+            free.warnings.push(Finding::incomplete(format!(
+                "tailstock centre: {why}; the part is planned in the chuck only"
+            )));
+            Ok(free)
+        }
+    }
+}
+
+/// How a plan makes room for a tailstock centre.
+#[derive(Clone, Copy)]
+struct CentreUse<'a> {
+    /// The centre drill that makes the hole for it.
+    drill: &'a Tool,
+    /// Roughs with the finishing tool.
+    slim_roughing: bool,
+}
+
+/// Whether a finding of [`slenderness_findings`] says the chuck alone does not do.
+fn asks_for_support(f: &Finding) -> bool {
+    f.message.starts_with(SLENDER) && f.severity != crate::Severity::Info
+}
+
+/// How [`slenderness_findings`]' findings begin.
+const SLENDER: &str = "slender part: ";
+
+/// [`plan_setup`] with the work in the chuck, and in a tailstock centre when `centre`
+/// says how to make room for one.
+fn plan_held(
+    req: &PlanRequest<'_>,
+    setup_opts: &SetupPlanOptions,
+    centre: Option<CentreUse<'_>>,
+) -> Result<Plan, PlanError> {
+    let (first, relief) = plan_setup_with_relief(req, setup_opts, 0.0, centre)?;
     // Back turning stopped by the bar left for the chuck (#199): turn that bar down to
     // the part's back radius over a longer stretch, where the bar in front of the jaws
     // allows, and plan again.
@@ -881,7 +946,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     if relief < MIN_RELIEF {
         return Ok(first);
     }
-    let (mut second, _) = plan_setup_with_relief(req, setup_opts, relief)?;
+    let (mut second, _) = plan_setup_with_relief(req, setup_opts, relief, centre)?;
     let critical = |p: &Plan| p.warnings.iter().filter(|w| w.is_critical()).count();
     if second.verification.leftover_area + 1e-6 >= first.verification.leftover_area
         || critical(&second) > critical(&first)
@@ -909,6 +974,9 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
 /// parting clearance stock sizing leaves (`StockOptions::parting_clearance`, 2 mm). A
 /// planning choice, no standard.
 const MIN_BAR_BEFORE_JAWS: f64 = 2.0;
+/// How far (mm) in front of the finished face turning starts when a tailstock centre
+/// stands in it, instead of [`CLEARANCE`]. Regression value, no outside reference.
+const GAP_BESIDE_CENTRE: f64 = 0.5;
 /// Smallest back-turning relief (mm) worth a second planning run.
 const MIN_RELIEF: f64 = 0.1;
 
@@ -919,6 +987,7 @@ fn plan_setup_with_relief(
     req: &PlanRequest<'_>,
     setup_opts: &SetupPlanOptions,
     relief: f64,
+    centre: Option<CentreUse<'_>>,
 ) -> Result<(Plan, Option<f64>), PlanError> {
     let mut warnings = Vec::new();
     let stock_form = if matches!(setup_opts.stock_form, StockForm::RoundBar) {
@@ -1128,6 +1197,14 @@ fn plan_setup_with_relief(
         }
     }
     let mut profile = req.profile.clone();
+    let centre_hole = centre.and_then(|c| match c.drill.kind {
+        ToolKind::CentreDrill { hole, .. } => Some(hole),
+        _ => None,
+    });
+    if let Some(hole) = centre_hole {
+        // the part is made with the hole in its front face, whatever the model says
+        profile.inner = hole.wall();
+    }
     // the cylinder a thread is cut on is turned to its crest (ISO 965-1): outside the
     // major diameter d + es, below the model's; inside the minor diameter D1 + EI,
     // which the thread's crests are, however the model draws the bore
@@ -1285,6 +1362,7 @@ fn plan_setup_with_relief(
         }
     };
     let mut wp = Workpiece::new(&profile, req.stock, parting_width);
+    wp.centre_hole = centre_hole;
     wp.back_face_allowance = setup_opts.back_face_allowance.max(0.0);
     if !setup_opts.skip_parting && setup_opts.initial_stock.is_none() {
         wp.back_relief = relief.max(0.0);
@@ -1340,6 +1418,11 @@ fn plan_setup_with_relief(
     let finish = chosen(OperationKind::FinishTurning, &mut warnings)
         .or_else(|| pick_finish(&external))
         .ok_or_else(|| PlanError::NoTool("finish turning".into()))?;
+    let rough = if centre.is_some_and(|c| c.slim_roughing) {
+        finish
+    } else {
+        rough
+    };
     let (gr, gf) = (&rough.geometry, &finish.geometry);
     let (kr, kf) = (turning_outline(gr), turning_outline(gf));
     let rough_data = data_for(OperationKind::RoughTurning, rough.tool, d_stock);
@@ -1370,7 +1453,12 @@ fn plan_setup_with_relief(
 
     // tool change point: clear of the bar for every tool outline (they extend at
     // most CLEARANCE + their length behind or above the reference point)
-    let tool_change = Zr::new(wp.stock_front + 10.0, wp.stock_radius + 10.0);
+    let tool_change = Zr::new(
+        wp.stock_front + 10.0,
+        wp.stock_radius
+            .max(centre_hole.map_or(0.0, |_| LiveCentre::default().head_diameter / 2.0))
+            + 10.0,
+    );
     let suppressed: std::cell::RefCell<Vec<OperationKind>> = std::cell::RefCell::new(Vec::new());
     let make = |kind: OperationKind,
                 tool: &Tool,
@@ -1388,6 +1476,21 @@ fn plan_setup_with_relief(
         if disabled(kind) {
             suppressed.borrow_mut().push(kind);
             return None;
+        }
+        // with a centre in the face there is little room in front of it, and the face is
+        // finished: turning starts closer to it
+        let mut path = path;
+        if centre_hole.is_some()
+            && matches!(
+                kind,
+                OperationKind::RoughTurning | OperationKind::FinishTurning
+            )
+        {
+            let near = nose_radius + GAP_BESIDE_CENTRE;
+            path.start.z = path.start.z.min(near);
+            for m in &mut path.moves {
+                m.to.z = m.to.z.min(near);
+            }
         }
         // approach: Z at the safe X, then X; retract: X, then Z
         let mut full = Toolpath::new(tool_change);
@@ -1419,6 +1522,7 @@ fn plan_setup_with_relief(
             thread: None,
             edited: false,
             roughing: None,
+            centre: Vec::new(),
         })
     };
     // what each operation cuts so far (blade or insert outline and path), for a later
@@ -1495,6 +1599,69 @@ fn plan_setup_with_relief(
                 } else {
                     String::new()
                 }
+            ),
+        );
+    }
+
+    // the face's finishing pass (5a)
+    let mut finish_face = (face_allowance > 1e-6).then(|| {
+        let tool = chosen(OperationKind::FinishFacing, &mut warnings).unwrap_or(finish);
+        let k = turning_outline(&tool.geometry);
+        let c = data_for(
+            OperationKind::FinishFacing,
+            tool.tool,
+            2.0 * req.profile.max_radius,
+        );
+        let path = ops::facing(
+            &[0.0],
+            crate::shape::front_reach(&k),
+            wp.stock_radius,
+            c.feed_per_rev,
+            face_r_end,
+        );
+        let reason = format!(
+            "{face_allowance:.2} mm off the front face; feed {:.3} mm/rev for Ra {:.1} µm",
+            c.feed_per_rev,
+            c.expected_ra_um.unwrap_or(f64::NAN)
+        );
+        (tool, c, path, k, reason)
+    });
+
+    // 1b. the centre hole, once the face it bears in is finished: the centre then stands
+    // in the way of any later cut on that face
+    if let (Some(tool), Some(hole)) = (centre.map(|c| c.drill), centre_hole) {
+        if let Some((tool, c, path, k, reason)) = finish_face.take() {
+            push(
+                OperationKind::FinishFacing,
+                tool.tool,
+                false,
+                c,
+                constant_speed(&c),
+                path,
+                k,
+                tool.geometry.nose_radius,
+                reason,
+            );
+            face_allowance = 0.0;
+        }
+        let c = data_for(OperationKind::CentreDrilling, tool, hole.diameter);
+        let mut path = Toolpath::new(Zr::new(CLEARANCE, 0.0));
+        path.feed(Zr::new(-hole.depth, 0.0), c.feed_per_rev);
+        path.rapid(Zr::new(CLEARANCE, 0.0));
+        push(
+            OperationKind::CentreDrilling,
+            tool,
+            false,
+            c,
+            Spindle::Fixed {
+                rpm: req.machine.rpm_for(c.cutting_speed, hole.diameter),
+            },
+            path,
+            tool_outline(tool).expect("centre drill outline"),
+            0.0,
+            format!(
+                "centre hole {} for the tailstock centre",
+                hole.designation()
             ),
         );
     }
@@ -2052,8 +2219,12 @@ fn plan_setup_with_relief(
             (passes, Some(standing))
         }
     };
-    let r_start =
-        (wp.front_outer_radius - 1.0).max((wp.front_outer_radius + wp.front_bore_radius) / 2.0);
+    let r_start = if centre_hole.is_some() {
+        // the centre stands in the face: come in at its edge
+        wp.front_outer_radius - 1e-3
+    } else {
+        (wp.front_outer_radius - 1.0).max((wp.front_outer_radius + wp.front_bore_radius) / 2.0)
+    };
     let chain = ops::contour_chain(&cs_r, r_start, wp.remnant_start() + 1.0)
         .ok_or_else(|| PlanError::NoContour("roughing".into()))?;
     roughing.append(&ops::contour_pass(
@@ -2391,22 +2562,7 @@ fn plan_setup_with_relief(
 
     // 5a. finish facing: the roughing feed's marks go, before the contour that starts on
     // the face
-    if face_allowance > 1e-6 {
-        let tool = chosen(OperationKind::FinishFacing, &mut warnings).unwrap_or(finish);
-        let g = &tool.geometry;
-        let k = turning_outline(g);
-        let c = data_for(
-            OperationKind::FinishFacing,
-            tool.tool,
-            2.0 * req.profile.max_radius,
-        );
-        let path = ops::facing(
-            &[0.0],
-            crate::shape::front_reach(&k),
-            wp.stock_radius,
-            c.feed_per_rev,
-            face_r_end,
-        );
+    if let Some((tool, c, path, k, reason)) = finish_face {
         push(
             OperationKind::FinishFacing,
             tool.tool,
@@ -2415,12 +2571,8 @@ fn plan_setup_with_relief(
             constant_speed(&c),
             path,
             k,
-            g.nose_radius,
-            format!(
-                "{face_allowance:.2} mm off the front face; feed {:.3} mm/rev for Ra {:.1} µm",
-                c.feed_per_rev,
-                c.expected_ra_um.unwrap_or(f64::NAN)
-            ),
+            tool.geometry.nose_radius,
+            reason,
         );
     }
 
@@ -4198,6 +4350,25 @@ fn slender_findings_under(
     let tol = quality.tolerance_at(d_min);
     if force > 0.0 {
         let (free, at) = beam.max_deflection(force, Support::ChuckOnly);
+        if let Some(hole) = &wp.centre_hole {
+            let (held, at) = beam.max_deflection(force, Support::Tailstock);
+            let what = format!(
+                "{SLENDER}held in the chuck and a tailstock centre ({}); under the {force:.0} N \
+                 finishing force it bends {held:.3} mm at most, {at:.0} mm out of the chuck, \
+                 instead of {free:.3} mm",
+                hole.designation()
+            );
+            out.push(if 2.0 * held <= tol {
+                Finding::info(what)
+            } else {
+                Finding::critical(format!(
+                    "{what}: diameters grow by {:.3} mm, more than the ±{tol:.3} mm tolerance of \
+                     Ø{d_min:.1}; it needs a steady rest or a lighter finishing cut",
+                    2.0 * held
+                ))
+            });
+            return out;
+        }
         if 2.0 * free > tol {
             let (held, _) = beam.max_deflection(force, Support::Tailstock);
             let fix = if 2.0 * held <= tol {
@@ -4212,7 +4383,7 @@ fn slender_findings_under(
                 )
             };
             out.push(Finding::critical(format!(
-                "slender part: under the {force:.0} N finishing force it bends {free:.3} mm away \
+                "{SLENDER}under the {force:.0} N finishing force it bends {free:.3} mm away \
                  from the tool {:.0} mm out of the chuck (E {e:.0} N/mm², {e_source}), so \
                  diameters grow by {:.3} mm, more than the ±{tol:.3} mm tolerance of Ø{d_min:.1}; \
                  {fix}",
@@ -4222,9 +4393,9 @@ fn slender_findings_under(
             return out;
         }
     }
-    if ratio > MAX_UNSUPPORTED_SLENDERNESS {
+    if wp.centre_hole.is_none() && ratio > MAX_UNSUPPORTED_SLENDERNESS {
         out.push(Finding::quality(format!(
-            "slender part: the bar stands {overhang:.0} mm out of the chuck, {ratio:.1} times its \
+            "{SLENDER}the bar stands {overhang:.0} mm out of the chuck, {ratio:.1} times its \
              Ø{d_bar:.1}; beyond {MAX_UNSUPPORTED_SLENDERNESS:.0} times it needs a tailstock \
              centre or a steady rest (US Army TC 9-524, p. 7-30), which this plan does not set up"
         )));
@@ -4488,6 +4659,7 @@ impl Operation {
             outline: self.outline.clone(),
             holder: self.holder.clone(),
             path: self.path.clone(),
+            centre: self.centre.clone(),
         }
     }
 }
@@ -4512,6 +4684,39 @@ impl Plan {
             &self.workpiece.fixture(),
             cuts,
         )
+    }
+
+    /// The tailstock centre as it stands while the posted program runs tool `number`,
+    /// once the centre hole is drilled. A run of one tool that goes on after the centre is
+    /// backed off counts as unsupported.
+    #[must_use]
+    pub fn centre_for_tool(&self, number: u32, centre_drilled: bool) -> Vec<Vec<Zr>> {
+        let after = self
+            .operations
+            .iter()
+            .position(|o| o.kind == OperationKind::CentreDrilling)
+            .filter(|_| centre_drilled);
+        let Some(after) = after else {
+            return Vec::new();
+        };
+        let mut runs = self.operations[after + 1..]
+            .iter()
+            .filter(|o| o.tool_number == number);
+        let Some(first) = runs.next() else {
+            return Vec::new();
+        };
+        if runs.any(|o| o.centre.is_empty()) {
+            return Vec::new();
+        }
+        first.centre.clone()
+    }
+
+    /// `true` when `number` is the tool that drills the centre hole.
+    #[must_use]
+    pub fn drills_centre(&self, number: u32) -> bool {
+        self.operations
+            .iter()
+            .any(|o| o.kind == OperationKind::CentreDrilling && o.tool_number == number)
     }
 
     /// Boxes the simulation does not count as part: [`Plan::thread_zones`] and
