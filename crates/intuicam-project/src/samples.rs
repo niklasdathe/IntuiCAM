@@ -26,14 +26,14 @@ fn edge(z: f64, d: f64) -> Zr {
     Zr::new(z, d / 2.0)
 }
 
-/// The Paulimot 12 mm set with its MK2/ER drills, on the ModuLathe v2.
+/// The Paulimot 12 mm set with its MK2/ER drills, on the machine new parts start on.
 fn base() -> Settings {
     Settings {
         tools: ToolLibrary::builtin()
             .into_iter()
             .find(|l| l.id == "paulimot-12mm-drills")
             .expect("built-in library"),
-        ..Settings::default()
+        ..Settings::for_new_part()
     }
 }
 
@@ -62,8 +62,8 @@ pub fn showcase_shaft_settings() -> Settings {
 
 /// The sleeve: `M24×1-6H` 16 mm long in the through bore, 1 × 45° chamfers on the
 /// front edges and the back edge (finished in setup 2), an R0.5 roundover on the Ø30
-/// shoulder, roughing cuts of 0.6 mm (1 mm would need 1.43 kW, and the ModuLathe's
-/// spindle gives 0.88 kW), and a program of straight moves only.
+/// shoulder, roughing cuts of 0.6 mm (1 mm would need 1.43 kW; the project file is
+/// for the ModuLathe, whose spindle gives 0.88 kW), and a program of straight moves only.
 pub fn showcase_sleeve_settings() -> Settings {
     let mut s = base();
     let d1 = 24.0 - 1.25 * 3f64.sqrt() / 2.0 * 1.0;

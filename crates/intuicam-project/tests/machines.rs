@@ -208,4 +208,11 @@ fn a_new_part_starts_on_the_lathe_with_the_owners_motor() {
     assert_eq!(machine.id, "intui-lathe");
     assert!((machine.available_power_kw(3000.0) - 1.5 * 0.95).abs() < 1e-9);
     assert!((machine.available_torque_nm(1000.0) - 4.78 * 1.5 * 0.95).abs() < 0.01);
+    // the app opens on a sample, and a file opened next keeps the sample's machine
+    for sample in [
+        intuicam_project::samples::showcase_shaft_settings(),
+        intuicam_project::samples::showcase_sleeve_settings(),
+    ] {
+        assert_eq!(sample.machine, machine);
+    }
 }

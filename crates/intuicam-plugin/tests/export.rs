@@ -49,7 +49,7 @@ fn program_equals_the_jobs() {
         let got = export(slot, "", DMat4::IDENTITY).unwrap();
         let mut job = Job::new(Settings {
             dialect: Some(dialect),
-            ..Settings::default()
+            ..Settings::for_new_part()
         });
         job.settings.post.program_name = "SHAFT".into();
         job.set_part("Shaft", collar_shaft_mesh());
@@ -62,7 +62,7 @@ fn threads_are_cut_as_listed() {
     let got = export("linuxcnc", r#"{"threads":" M20x1.5 , "}"#, DMat4::IDENTITY).unwrap();
     let mut job = Job::new(Settings {
         dialect: Some(Dialect::LinuxCnc),
-        ..Settings::default()
+        ..Settings::for_new_part()
     });
     job.settings.post.program_name = "SHAFT".into();
     job.settings.threads.push(ThreadRequest {
@@ -124,7 +124,7 @@ fn fits_are_finished_as_listed() {
     let mut job = Job::new(Settings {
         dialect: Some(Dialect::Fanuc),
         tools: intuicam_tooling::ToolLibrary::default_lathe(),
-        ..Settings::default()
+        ..Settings::for_new_part()
     });
     job.settings.post.program_name = "SHAFT".into();
     job.settings.fits = vec![
