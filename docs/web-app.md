@@ -39,7 +39,8 @@ in a web worker on the page and on a thread of its own on the desktop:
   `Job::set_results`). Code of the window that changes `job.settings` would bring the freeze
   back.
 - One plan is under way at a time. Edits made meanwhile are planned next, as one; results of
-  settings that no longer hold are dropped. A value is planned when the pointer lets go of it.
+  settings that no longer hold are dropped, and the page stops a worker that has been at
+  such a plan for more than a second. A value is planned when the pointer lets go of it.
 - Until the results are there the window shows the plan from before the change and says so,
   and nothing can be exported.
 - The worker (`web/plan-worker.js`) runs the app's own WebAssembly module a second time, so

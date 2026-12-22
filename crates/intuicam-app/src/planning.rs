@@ -2,8 +2,9 @@
 //! a worker computes the job's stages for it, and the shown job takes the results when they
 //! are there. The window never waits, and never runs a stage itself.
 //!
-//! One request is under way at a time. An edit made meanwhile is planned next, and results
-//! of settings that no longer hold are dropped.
+//! One request is under way at a time. An edit made meanwhile is planned next (a web worker
+//! that has long been at it is stopped for it), and results of settings that no longer hold
+//! are dropped.
 
 use intuicam_project::{Job, JobError, Project, Results, Settings};
 
@@ -35,6 +36,9 @@ mod engine {
     use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 
     use super::{Planner, Request, Results};
+
+    /// A thread cannot be stopped: it would go on beside the next one.
+    pub const CAN_STOP: bool = false;
 
     /// The planner on a thread of its own.
     #[derive(Default)]
@@ -145,6 +149,8 @@ mod engine {
         worker::warm_up(&REMOTE);
     }
 
+    pub const CAN_STOP: bool = true;
+
     /// The planner in a web worker.
     #[derive(Default)]
     pub struct Engine(Option<Slot>);
@@ -182,12 +188,18 @@ pub fn outdated(job: &Job, settings: &Settings) -> bool {
     job.is_pending() || job.settings != *settings
 }
 
+/// A plan of settings that no longer hold is given up when it has run this long (s), where
+/// that can be done: for a shorter one, starting the planner anew is not worth it.
+const RESTART_AFTER_S: f64 = 1.0;
+
 /// Keeps a job up to date with the settings the user edits.
 #[derive(Default)]
 pub struct Planning {
     engine: engine::Engine,
     /// The settings of the request under way.
     asked: Option<Settings>,
+    /// When it was made (egui's time, s).
+    asked_at: f64,
     /// The planner has the shown part.
     has_part: bool,
 }
@@ -224,8 +236,16 @@ impl Planning {
     /// Asks for the results of `settings` unless `job` shows them or a request is under
     /// way. `hold` while the user still drags a value: only where it ends is planned.
     pub fn ask(&mut self, ctx: &egui::Context, job: &Job, settings: &Settings, hold: bool) {
-        if self.asked.is_some() || !outdated(job, settings) || (hold && !job.is_pending()) {
+        if !outdated(job, settings) || (hold && !job.is_pending()) {
             return;
+        }
+        let now = ctx.input(|i| i.time);
+        if let Some(asked) = &self.asked {
+            let late = now - self.asked_at > RESTART_AFTER_S && asked != settings;
+            if !(engine::CAN_STOP && late) {
+                return;
+            }
+            self.engine.stop();
         }
         let part = (!self.has_part || !self.engine.running()).then(|| job.to_project());
         self.engine.ask(
@@ -237,6 +257,7 @@ impl Planning {
         );
         self.has_part = true;
         self.asked = Some(settings.clone());
+        self.asked_at = now;
     }
 }
 

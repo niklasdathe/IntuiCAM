@@ -2773,7 +2773,8 @@ struct Loaded {
 
 /// Reads a STEP/STL model, to be planned with `settings`, or a saved `.intuicam` project.
 ///
-/// A new CAD part clears part-specific selections (chamfers and threads) and adopts any
+/// A new CAD part clears what was chosen for the part before (chamfers, threads, how it
+/// stands, its bar, edits of its operations) and adopts any
 /// semantic PMI fits from the file; a `.intuicam` project restores everything it saved.
 #[cfg(not(target_arch = "wasm32"))]
 fn load_bytes(settings: &Settings, name: &str, bytes: &[u8]) -> Result<Loaded, String> {
@@ -2810,6 +2811,13 @@ fn load_model(settings: &Settings, name: &str, m: intuicam_io::Model) -> Loaded 
     job.settings.edges.chamfers.clear();
     job.settings.edges.rounds.clear();
     job.settings.threads.clear();
+    // nor does it stand, or is cut, as the other was told to (issue #434)
+    job.settings.analysis.axis_direction = None;
+    job.settings.analysis.flip = false;
+    job.settings.analysis.stock.diameter = None;
+    job.settings.analysis.stock.length = None;
+    job.settings.overrides = Default::default();
+    job.settings.op2_overrides = Default::default();
     // the part's own ISO 286 classes (STEP semantic PMI)
     let (fits, left_out, notes) = FitRequest::from_linked_callouts(&m.callouts, &m.faces);
     job.settings.fits = fits;
@@ -2911,7 +2919,8 @@ mod tests {
 
     // Reference: GitHub issue #185 — threads are picked on one part's cylinders, so
     // loading a new STEP/STL part must clear them just as it clears chamfers, while
-    // loading an .intuicam project restores the project's saved threads.
+    // loading an .intuicam project restores the project's saved threads. Issue #434: the
+    // same for the turn end for end, the bar and the edits of operations; the material stays.
     #[test]
     fn loading_new_part_clears_previous_threads_and_project_restores_them() {
         let shaft = include_bytes!("../../../assets/models/collar_shaft.step");
@@ -2926,12 +2935,24 @@ mod tests {
             corner: Zr::new(-30.0, 15.0),
             size: 0.5,
         });
+        job.settings.analysis.flip = true;
+        job.settings.analysis.stock.diameter = Some(45.0);
+        job.settings.overrides.finish_allowance = Some(0.5);
+        job.settings.op2_overrides.finish_allowance = Some(0.5);
+        job.settings.material = intuicam_tooling::builtin_material("42crmo4").unwrap();
 
         let loaded = load_bytes(&job.settings, "threaded_sleeve.step", sleeve).unwrap();
         let mut job = loaded.job;
         assert!(job.settings.threads.is_empty());
         assert!(job.settings.edges.chamfers.is_empty());
         assert!(job.settings.edges.rounds.is_empty());
+        assert_eq!(job.settings.analysis, Settings::default().analysis);
+        assert_eq!(job.settings.overrides, Settings::default().overrides);
+        assert_eq!(
+            job.settings.op2_overrides,
+            Settings::default().op2_overrides
+        );
+        assert_eq!(job.settings.material.id, "42crmo4");
         // as the planner's thread plans it
         let mut planned = Job::from_project(job.to_project());
         let plan = planned.plan().unwrap();
@@ -2947,10 +2968,12 @@ mod tests {
             thread: MetricThread::parse("M24x1.5-6H", true).unwrap(),
             length: None,
         });
+        job.settings.analysis.flip = true;
         let saved = job.to_project().to_json();
         let loaded = load_bytes(&Settings::default(), "sleeve.intuicam", saved.as_bytes());
         let job = loaded.unwrap().job;
         assert_eq!(job.settings.threads.len(), 1);
+        assert!(job.settings.analysis.flip);
         assert_eq!(job.settings.threads[0].thread.designation(), "M24x1.5-6H");
     }
 }
