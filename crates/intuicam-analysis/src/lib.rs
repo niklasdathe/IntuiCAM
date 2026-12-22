@@ -192,6 +192,23 @@ pub fn analyze(
     analyze_with_faces(mesh, &[], chuck, options)
 }
 
+/// The wall of a blind bore that opens at the back, as segments in setup coordinates: the
+/// front bore of the part turned round. The profile leaves it out (its own warning asks for
+/// a second setup), but its surface is a surface of revolution, not a detail to mill.
+fn back_bore(
+    mesh: &TriMesh,
+    setup: &LatheSetup,
+    profile: &TurnProfile,
+) -> Vec<(intuicam_geom::Zr, intuicam_geom::Zr)> {
+    let opens = profile.outer.last().is_some_and(|p| p.r > 0.0) && !profile.through_bore;
+    if !opens {
+        return Vec::new();
+    }
+    let behind = extract_profile(&mesh.to_local(&setup.reversed(String::new()).frame));
+    let bore = setup::reversed_profile(&behind.inner, profile.length);
+    bore.windows(2).map(|w| (w[0], w[1])).collect()
+}
+
 /// Why a part with alike ends is turned as it is ([`setup::front_first`]).
 const FINER_REASON: &str = "the ends are alike in size; the end that is smaller first, such as \
                             one with a chamfer, faces the tailstock, where this setup's tools reach it";
@@ -316,7 +333,7 @@ pub fn analyze_with_faces(
     if let Some((count, gap)) = axial_gaps(&local, SEPARATE_GAP) {
         return Err(AnalysisError::Separate { count, gap });
     }
-    let contacts: Vec<_> = exact_section
+    let mut contacts: Vec<_> = exact_section
         .iter()
         .flat_map(|s| &s.contacts)
         .filter_map(|c| match *c {
@@ -324,6 +341,7 @@ pub fn analyze_with_faces(
             intuicam_geom::exact::SectionShape::Arc { .. } => None,
         })
         .collect();
+    contacts.extend(back_bore(mesh, &setup, &profile));
     if let Some(off) = detail::off_profile_except(&local, &profile, &contacts) {
         warnings.push(format!(
             "surface between z {:.2} and z {:.2} lies up to {:.2} mm inside the turned outline, \
