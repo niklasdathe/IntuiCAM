@@ -207,6 +207,7 @@ fn synthetic_trace(program: &Program, actual_work_zero: Zr) -> String {
                 for mv in &cycle.path().moves {
                     let (mtype, speed) = match mv.kind {
                         intuicam_cam::MoveKind::Rapid => (1, 20.0),
+                        intuicam_cam::MoveKind::Dwell { .. } => continue,
                         intuicam_cam::MoveKind::Feed { feed } => (2, (feed * 10.0).max(2.0)),
                         intuicam_cam::MoveKind::Thread { lead } => (2, (lead * 10.0).max(5.0)),
                     };

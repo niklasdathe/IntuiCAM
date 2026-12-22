@@ -12,13 +12,24 @@
 use std::f64::consts::PI;
 
 use intuicam_analysis::{analyze, AnalysisOptions};
+use intuicam_cam::plan::clamping_check;
 use intuicam_cam::shape::ARC_TOLERANCE;
 use intuicam_cam::{plan, OperationKind, Plan, PlanRequest};
-use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary};
+use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary, WorkholdingSpec};
 
 fn corner_leftover(r: f64, alpha_deg: f64) -> f64 {
     let a = alpha_deg.to_radians();
     r * r * (1.0 / (a / 2.0).tan() - (PI - a) / 2.0)
+}
+
+/// The plan's findings apart from the clamping force: the generic chuck holds these parts
+/// but gives less than VDI 3106 asks for with its safety factors (#443).
+fn findings(p: &Plan) -> Vec<intuicam_cam::Finding> {
+    p.warnings
+        .iter()
+        .filter(|w| w.is_critical() || !w.contains("workholding: VDI 3106 asks for"))
+        .cloned()
+        .collect()
 }
 
 fn sample_plan(quality: Quality) -> Plan {
@@ -49,7 +60,8 @@ fn sample_part_is_planned_in_shop_order() {
     let p = sample_plan(Quality::default());
     let kinds: Vec<OperationKind> = p.operations.iter().map(|o| o.kind).collect();
     // Reference: operation order of common turning practice (Sandvik Coromant, Metal
-    // Cutting Technology, turning): face, drill, rough OD/ID, finish OD/ID, groove, part.
+    // Cutting Technology, turning): face, drill, rough OD/ID, finish OD/ID, groove, part. The front face carries a
+    // roughness too, so finishing starts with it (ISO 14649-12 facing_finish).
     assert_eq!(
         kinds,
         [
@@ -57,6 +69,7 @@ fn sample_part_is_planned_in_shop_order() {
             OperationKind::Drilling,
             OperationKind::RoughTurning,
             OperationKind::RoughBoring,
+            OperationKind::FinishFacing,
             OperationKind::FinishTurning,
             OperationKind::FinishBoring,
             OperationKind::Grooving,
@@ -77,7 +90,7 @@ fn sample_part_is_planned_in_shop_order() {
     assert_eq!(tool(OperationKind::FinishTurning), "od-finish"); // VBMT, εr 35°
     assert_eq!(tool(OperationKind::Grooving), "od-groove-3"); // 3 mm groove
     assert_eq!(tool(OperationKind::PartingOff), "parting-3");
-    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    assert!(findings(&p).is_empty(), "{:?}", p.warnings);
 }
 
 #[test]
@@ -95,12 +108,20 @@ fn finishing_feed_meets_the_roughness() {
     assert!(fin.cutting.feed_per_rev <= f_max + 1e-12);
     let ra = 1000.0 * fin.cutting.feed_per_rev.powi(2) / (32.0 * 0.4);
     assert!(ra <= 1.6 + 1e-9, "{ra}");
-    // every feed move of the finishing pass runs at that feed
-    for m in &fin.path.moves {
-        if let intuicam_cam::MoveKind::Feed { feed } = m.kind {
-            assert!((feed - fin.cutting.feed_per_rev).abs() < 1e-12);
-        }
-    }
+    // no feed move of the finishing pass runs faster, and the plain cylinders run at that
+    // feed (it is lower only where a shoulder loads the edge more, #447)
+    let feeds: Vec<f64> = fin
+        .path
+        .moves
+        .iter()
+        .filter_map(|m| match m.kind {
+            intuicam_cam::MoveKind::Feed { feed } => Some(feed),
+            _ => None,
+        })
+        .collect();
+    let f = fin.cutting.feed_per_rev;
+    assert!(feeds.iter().all(|&x| x > 0.0 && x <= f + 1e-12));
+    assert!(feeds.iter().any(|&x| (x - f).abs() < 1e-12));
 }
 
 #[test]
@@ -135,7 +156,7 @@ fn internal_undercut_is_grooved_from_inside() {
         Quality::default(),
     );
     let v = &p.verification;
-    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    assert!(findings(&p).is_empty(), "{:?}", p.warnings);
     assert!(v.gouge_area < 1e-4, "{v:?}");
     assert!(v.rapid_collision_area < 1e-6, "{v:?}");
     let g = p
@@ -149,7 +170,7 @@ fn internal_undercut_is_grooved_from_inside() {
     let plunges: Vec<(f64, f64)> = g
         .path
         .segments()
-        .filter(|(_, m)| m.kind.cuts())
+        .filter(|(a, m)| m.kind.cuts() && a.r != m.to.r)
         .map(|(a, m)| (a.r, m.to.r + 0.2))
         .collect();
     assert!(!plunges.is_empty(), "no plunge");
@@ -186,6 +207,52 @@ fn cycle_time_adds_up() {
     );
 }
 
+/// The finishing cuts along a toleranced cylinder leave a surface between two diameters:
+/// the valleys, which the nose centre's path less the nose radius gives, and the crests of
+/// the feed marks. Both must lie within the `limits` of the drawing, and their middle in
+/// the middle of the zone.
+///
+/// Reference: the limits are those of DIN EN ISO 286-2 named by the caller; the marks'
+/// height is the closed form `rε − √(rε² − f²/4)` of a round nose set down once a turn.
+fn assert_marks_centred(
+    p: &Plan,
+    kind: OperationKind,
+    z: (f64, f64),
+    nose: f64,
+    limits: (f64, f64),
+) {
+    let op = p.operations.iter().find(|o| o.kind == kind).unwrap();
+    // material lies outside the path of a bore, inside that of a shaft
+    let out = if kind == OperationKind::FinishBoring {
+        1.0
+    } else {
+        -1.0
+    };
+    let mut seen = 0;
+    for (a, m) in op.path.segments() {
+        let intuicam_cam::MoveKind::Feed { feed } = m.kind else {
+            continue;
+        };
+        let along = (a.r - m.to.r).abs() < 1e-12 && (a.z - m.to.z).abs() > 1.0;
+        // (the boring pass also crosses the bore's floor near the axis)
+        if !along || m.to.r.abs() < 5.0 || !(z.0..=z.1).contains(&((a.z + m.to.z) / 2.0)) {
+            continue;
+        }
+        seen += 1;
+        let valley = 2.0 * (m.to.r.abs() + out * nose);
+        let height = nose - (nose * nose - feed * feed / 4.0).sqrt();
+        let crest = valley - out * 2.0 * height;
+        // the circumscribed tool polygon stands up to ARC_TOLERANCE off the surface
+        let slack = 2.0 * ARC_TOLERANCE + 1e-9;
+        for d in [valley, crest] {
+            assert!(limits.0 <= d && d <= limits.1, "Ø{d} not in {limits:?}");
+        }
+        let off = (valley + crest) / 2.0 - (limits.0 + limits.1) / 2.0;
+        assert!(off.abs() <= slack, "{off} off the middle of {limits:?}");
+    }
+    assert!(seen > 0, "no cut along the cylinder");
+}
+
 #[test]
 fn toleranced_diameters_are_machined_to_the_middle_of_their_zone() {
     // Reference: DIN EN ISO 286-2:2019-09, Table 22: Ø20 h6 = 0/−0.013, Table 6:
@@ -219,9 +286,10 @@ fn toleranced_diameters_are_machined_to_the_middle_of_their_zone() {
         fits: &fits,
     })
     .expect("plan");
-    assert_eq!(p.warnings.len(), 2, "{:?}", p.warnings);
-    assert!(p.warnings[0].contains("Ø25 h7: no Ø25.000 cylinder outside"));
-    assert!(p.warnings[1].contains("Ø30 h5: IT5 is finer"));
+    let found = findings(&p);
+    assert_eq!(found.len(), 2, "{:?}", p.warnings);
+    assert!(found[0].contains("Ø25 h7: no Ø25.000 cylinder outside"));
+    assert!(found[1].contains("Ø30 h5: IT5 is finer"));
     let v = &p.verification;
     // the boring bar's DCMT 07 insert (6.35 mm inscribed circle, ISO 1832 Table A.1)
     // touches the bore along its retract: contact, not a collision
@@ -230,24 +298,14 @@ fn toleranced_diameters_are_machined_to_the_middle_of_their_zone() {
         "{v:?}"
     );
 
-    let radii = |kind: OperationKind, z0: f64, z1: f64| -> Vec<f64> {
-        let op = p.operations.iter().find(|o| o.kind == kind).unwrap();
-        op.path
-            .segments()
-            .filter(|(a, m)| {
-                m.kind.cuts() && (a.r - m.to.r).abs() < 1e-12 && (a.z - m.to.z).abs() > 1.0
-            })
-            .filter(|(a, m)| (z0..=z1).contains(&((a.z + m.to.z) / 2.0)))
-            .map(|(_, m)| m.to.r)
-            .collect()
-    };
     // the Ø20 shaft between the chamfer and the groove, the Ø12 bore below its mouth
-    let outside = radii(OperationKind::FinishTurning, -21.0, -1.0);
-    assert!(!outside.is_empty());
-    for r in outside {
-        let off = r - (19.9935 / 2.0 + 0.4);
-        assert!((-1e-9..=ARC_TOLERANCE).contains(&off), "{r}");
-    }
+    assert_marks_centred(
+        &p,
+        OperationKind::FinishTurning,
+        (-21.0, -1.0),
+        0.4,
+        (19.987, 20.0),
+    );
     let fin = p
         .operations
         .iter()
@@ -255,21 +313,17 @@ fn toleranced_diameters_are_machined_to_the_middle_of_their_zone() {
         .unwrap();
     assert!(
         fin.reason
-            .contains("Ø20 h6 (-0.013/+0.000, ISO 286) to Ø19.9935"),
+            .contains("Ø20 h6 (-0.013/+0.000, ISO 286) to Ø19.9913"),
         "{}",
         fin.reason
     );
-    // (the pass also crosses the bore's floor near the axis)
-    let bore: Vec<f64> = radii(OperationKind::FinishBoring, -9.0, 0.0)
-        .into_iter()
-        .filter(|r| r.abs() > 5.0)
-        .collect();
-    assert!(!bore.is_empty());
-    for r in bore {
-        // the bore is planned mirrored and flipped back: r is the radius itself
-        let off = (12.009 / 2.0 - 0.2) - r.abs();
-        assert!((-1e-9..=ARC_TOLERANCE).contains(&off), "{r}");
-    }
+    assert_marks_centred(
+        &p,
+        OperationKind::FinishBoring,
+        (-9.0, 0.0),
+        0.2,
+        (12.0, 12.018),
+    );
 }
 
 #[test]
@@ -307,29 +361,20 @@ fn explicit_limits_plan_like_the_class_they_equal() {
         fits: &fits,
     })
     .expect("plan");
-    assert_eq!(p.warnings.len(), 1, "{:?}", p.warnings);
+    let found = findings(&p);
+    assert_eq!(found.len(), 1, "{:?}", p.warnings);
     assert!(
-        p.warnings[0].contains("Ø30 ±0.004: a 0.0080 mm zone is IT4 at Ø30"),
+        found[0].contains("Ø30 ±0.004: a 0.0080 mm zone is IT4 at Ø30"),
         "{:?}",
         p.warnings
     );
-    let radii = |kind: OperationKind, z0: f64, z1: f64| -> Vec<f64> {
-        let op = p.operations.iter().find(|o| o.kind == kind).unwrap();
-        op.path
-            .segments()
-            .filter(|(a, m)| {
-                m.kind.cuts() && (a.r - m.to.r).abs() < 1e-12 && (a.z - m.to.z).abs() > 1.0
-            })
-            .filter(|(a, m)| (z0..=z1).contains(&((a.z + m.to.z) / 2.0)))
-            .map(|(_, m)| m.to.r)
-            .collect()
-    };
-    let outside = radii(OperationKind::FinishTurning, -21.0, -1.0);
-    assert!(!outside.is_empty());
-    for r in outside {
-        let off = r - (19.9935 / 2.0 + 0.4);
-        assert!((-1e-9..=ARC_TOLERANCE).contains(&off), "{r}");
-    }
+    assert_marks_centred(
+        &p,
+        OperationKind::FinishTurning,
+        (-21.0, -1.0),
+        0.4,
+        (19.987, 20.0),
+    );
     let fin = p
         .operations
         .iter()
@@ -337,19 +382,17 @@ fn explicit_limits_plan_like_the_class_they_equal() {
         .unwrap();
     assert!(
         fin.reason
-            .contains("Ø20 0/-0.013 (-0.013/+0.000, drawing limits) to Ø19.9935"),
+            .contains("Ø20 0/-0.013 (-0.013/+0.000, drawing limits) to Ø19.9913"),
         "{}",
         fin.reason
     );
-    let bore: Vec<f64> = radii(OperationKind::FinishBoring, -9.0, 0.0)
-        .into_iter()
-        .filter(|r| r.abs() > 5.0)
-        .collect();
-    assert!(!bore.is_empty());
-    for r in bore {
-        let off = (12.009 / 2.0 - 0.2) - r.abs();
-        assert!((-1e-9..=ARC_TOLERANCE).contains(&off), "{r}");
-    }
+    assert_marks_centred(
+        &p,
+        OperationKind::FinishBoring,
+        (-9.0, 0.0),
+        0.2,
+        (12.0, 12.018),
+    );
 }
 
 /// A deliberate interference: after the plan, a square tool of side `w` feeds `l` along
@@ -597,4 +640,45 @@ fn a_roughness_no_feed_reaches_is_reported_and_one_that_is_not_a_roughness_refus
             "{bad}"
         );
     }
+}
+
+// Reference: closed form of the drawing and Kienzle's law `Fc = kc1.1·b·h^(1−mc)`. The
+// collar's shoulder runs from Ø20 to Ø30, so an edge at κr 93° cuts the allowance on it
+// over b = 5/cos 3° mm at once, `h = f·cos 3°`, with its middle at r 12.5. The corner radii
+// and the chamfer leave that within 10 %. The clamping check asks for the force of that cut,
+// not for that of the 0.4 mm cut along the shaft.
+#[test]
+fn the_clamping_check_sees_the_finishing_cut_at_the_shoulder() {
+    let p = sample_plan(Quality::default());
+    let op = p
+        .operations
+        .iter()
+        .find(|o| o.kind == OperationKind::FinishTurning)
+        .unwrap();
+    let material = builtin_material("c45").unwrap();
+    let cos = 3.0_f64.to_radians().cos();
+    let force =
+        |b: f64| material.kc11 * b / cos * (op.cutting.feed_per_rev * cos).powf(1.0 - material.mc);
+    let cut = op
+        .peak_cuts
+        .iter()
+        .max_by(|a, b| a.force_n.total_cmp(&b.force_n))
+        .expect("a peak at the shoulder");
+    assert!(
+        (cut.force_n - force(5.0)).abs() < 0.1 * force(5.0),
+        "{cut:?}, closed form {}",
+        force(5.0)
+    );
+    assert!((cut.at.r - 12.5).abs() < 0.3, "{cut:?}");
+    let check = clamping_check(
+        &p.workpiece,
+        &material,
+        &MachineProfile::generic_fanuc(),
+        &ToolLibrary::default_lathe(),
+        &WorkholdingSpec::default(),
+        std::slice::from_ref(op),
+        32.0,
+    );
+    let asked = check.guideline.0.cutting_force_tangential_n;
+    assert!((asked - force(5.0)).abs() < 0.1 * force(5.0), "{asked}");
 }
