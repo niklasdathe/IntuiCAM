@@ -2,9 +2,10 @@
 //!
 //! The user states *quality* (surface roughness, tolerance); this module turns it, with
 //! the material, tool and machine, into numbers. Reference values are typical coated
-//! carbide starting points per ISO 513 group; every result can be overridden per
+//! carbide starting points per ISO 513 group, high-speed steel for the drills made of it; every result can be overridden per
 //! operation.
 
+use crate::drilling::DrillMaterial;
 use crate::machine::MachineProfile;
 use crate::material::{IsoGroup, Material};
 use crate::tool::{Tool, ToolKind};
@@ -114,6 +115,27 @@ fn reference(group: IsoGroup, class: OperationClass) -> Reference {
     }
 }
 
+/// Cutting speed (m/min) and feed (mm/rev, at Ø10) of an uncoated high-speed steel drill.
+///
+/// Reference: Hoffmann Group article 113150 size 13 (HSS-E stub drill, DIN 1897), read
+/// 2026-12-22. Speeds: steel under 750 N/mm² 30, stainless under 900 N/mm² 12, cast iron 25,
+/// wrought aluminium 80, titanium 5; hardened steel takes its row for steel under
+/// 1400 N/mm² (8). The page's columns are not labelled m/min, so the unit is
+/// **unverified**. Feed: 0.16 mm/rev at Ø13, given once for all materials; where the
+/// carbide table feeds less, that is kept.
+fn hss_drill(group: IsoGroup) -> (f64, f64) {
+    let vc = match group {
+        IsoGroup::P => 30.0,
+        IsoGroup::M => 12.0,
+        IsoGroup::K => 25.0,
+        IsoGroup::N => 80.0,
+        IsoGroup::S => 5.0,
+        IsoGroup::H => 8.0,
+    };
+    let feed = reference(group, OperationClass::Drilling).feed;
+    (vc, feed.min(0.16 / 1.3))
+}
+
 /// Input of a cutting-data request.
 #[derive(Debug, Clone, Copy)]
 pub struct CuttingRequest<'a> {
@@ -201,20 +223,31 @@ pub fn feed_for_ra(ra_um: f64, nose_radius: f64) -> f64 {
 #[must_use]
 pub fn recommend(req: &CuttingRequest<'_>) -> CuttingData {
     let base = reference(req.material.group, req.class);
-    let vc = base.vc * req.material.speed_factor;
+    let mut vc = base.vc * req.material.speed_factor;
     let geom = req.tool.geometry().ok();
     let nose = geom.as_ref().map_or(0.0, |g| g.nose_radius);
     let mut feed = base.feed;
     let mut ap = base.ap;
     match (&req.tool.kind, req.class) {
-        (ToolKind::Drill { diameter, .. }, _) => {
+        (
+            ToolKind::Drill {
+                diameter, material, ..
+            },
+            _,
+        ) => {
+            if *material == DrillMaterial::Hss {
+                (vc, feed) = hss_drill(req.material.group);
+                vc *= req.material.speed_factor;
+            }
             // feed grows roughly with drill diameter
-            feed = (base.feed * diameter / 10.0).clamp(0.03, 0.4);
+            feed = (feed * diameter / 10.0).clamp(0.03, 0.4);
         }
         (ToolKind::CentreDrill { hole, .. }, _) => {
-            // as a drill of the pilot's size, the part that breaks: f 0.03 mm/rev for a
-            // Ø2.5 pilot, Hoffmann Group article 111000 size 2.5
-            feed = (base.feed * hole.pilot_diameter / 10.0).clamp(0.02, 0.4);
+            // high-speed steel, as a drill of the pilot's size, the part that breaks: Hoffmann
+            // Group article 111000 gives f 0.03 mm/rev at size 2.5 and 0.02 at 1.6 in steel
+            (vc, feed) = hss_drill(req.material.group);
+            vc *= req.material.speed_factor;
+            feed = (feed * hole.pilot_diameter / 10.0).clamp(0.02, 0.4);
         }
         (ToolKind::Turning { .. }, OperationClass::Finishing) => {
             let f_ra = feed_for_ra(req.quality.roughness_ra_um, nose);
