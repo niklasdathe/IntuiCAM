@@ -73,7 +73,8 @@ No single standard fixes a measurement report. These govern its parts:
 | meaning of a size | ISO 14405-1, ISO 8015 | two-point sizes, bounded from the measured radii ([IntuiSCAN#87](https://github.com/niklasdathe/IntuiSCAN/issues/87)) |
 | limits | ISO 286-1/-2, ISO 2768-1 | followed |
 | title block | ISO 7200:2004 | all mandatory fields, 180 mm wide |
-| drawing, sheet | ISO 128, 129-1, 5455, 5457, 6410-1 | applied, **unverified** against the texts; lettering is Roboto instead of ISO 3098 |
+| drawing | ISO 128-2:2022, 128-3:2022, 129-1:2018 | applied and checked against the texts (DIN EN ISO editions of 2022 to 2024); lettering is Roboto instead of ISO 3098 type B |
+| sheet, scale, threads | ISO 5457, 5455, 6410-1 | applied, **unverified** against the texts |
 
 Not listed and not checked: chamfers, radii, cones, edge breaks, and form, orientation,
 location and run-out tolerances. The report is not an inspection certificate to EN 10204.
