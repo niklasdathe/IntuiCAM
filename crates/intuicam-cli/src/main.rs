@@ -12,8 +12,11 @@
 //! intuicam verify part.step --lathe-sim ../linuxcnc-lathe-sim --linuxcnc ../linuxcnc --out verify/
 //! intuicam verify part.step --trace run.csv.gz --lathe-sim ../linuxcnc-lathe-sim
 //! intuicam compare-scan part.step --profile profile.json --svg scan.svg
+//! intuicam measurement-report part.step --profile profile.json --header report.toml -o report.pdf
+//! intuicam measurement-report part.step --watch scans/ --header report.toml
 //! ```
 
+mod report_cmd;
 mod scan_cmd;
 mod verify_cmd;
 mod verify_render;
@@ -69,6 +72,19 @@ enum Command {
     /// or not measured (exit 3), out of tolerance (exit 4). Takes every option of `plan`
     /// that shapes the part. Reports only: no offset or program is changed.
     CompareScan(Box<CompareScanArgs>),
+    /// Write the measurement report (PDF) of a turned part from its IntuiSCAN profile: the
+    /// part drawn with its numbered sizes, and every characteristic with its limits, result
+    /// and ISO 14253-1 decision. With `--watch`, one for every scan that arrives in a
+    /// folder. Exits like `compare-scan`. Takes every option of `plan` that shapes the part.
+    MeasurementReport(Box<MeasurementReportArgs>),
+}
+
+#[derive(clap::Args)]
+struct MeasurementReportArgs {
+    #[command(flatten)]
+    plan: PlanArgs,
+    #[command(flatten)]
+    report: report_cmd::ReportArgs,
 }
 
 #[derive(clap::Args)]
@@ -310,8 +326,19 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Command::MeasurementReport(a) = &cli.command {
+        return match build_job(&a.plan).and_then(|job| report_cmd::run(job, &a.report)) {
+            Ok(d) => ExitCode::from(scan_cmd::exit_code(d)),
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let result = match cli.command {
-        Command::Verify(_) | Command::CompareScan(_) => unreachable!("handled above"),
+        Command::Verify(_) | Command::CompareScan(_) | Command::MeasurementReport(_) => {
+            unreachable!("handled above")
+        }
         Command::Plan(a) if a.timings => {
             let recorder = intuicam_perf::recorder::Recorder::new();
             let start = std::time::Instant::now();

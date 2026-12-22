@@ -14,7 +14,7 @@ use intuicam_cam::samples::collar_shaft_mesh;
 use intuicam_geom::Zr;
 use intuicam_project::scan::{compare, MeasuredProfile, ProfileError, Sample, Surface, Use};
 use intuicam_project::{Decision, FitRequest, Job, Settings, ThreadRequest, ToleranceSource};
-use intuicam_tooling::{MetricThread, Quality};
+use intuicam_tooling::{MetricThread, Quality, ToolKind};
 
 const SIMULATED: &str = include_str!("../../../tests/reference/scan/collar_shaft_profile.json");
 
@@ -43,11 +43,11 @@ fn profile(samples: Vec<Sample>) -> MeasuredProfile {
         format: "intuiscan-profile-v1".into(),
         units: "mm".into(),
         axes: "ISO 841: z along spindle, r = radius".into(),
+        source: None,
         calibration: "test".into(),
         dz: Some(0.1),
         samples,
         warnings: Vec::new(),
-        source: None,
         u95_excludes: None,
         surface: None,
     }
@@ -90,6 +90,8 @@ fn the_surface_offset_moves_the_size_and_widens_its_uncertainty() {
     let s = r.stations[0];
     assert!((s.measured_mm.unwrap() - 20.0023).abs() < 1e-9);
     assert!((s.uncertainty_mm.unwrap() - 0.005).abs() < 1e-9);
+    let [lo, hi] = s.local_mm.unwrap();
+    assert!((lo - 20.0023).abs() < 1e-9 && (hi - 20.0023).abs() < 1e-9);
     // 2.3 µm over h6, within 5 µm: neither proved good nor bad
     assert_eq!(r.diameters[0].decision, Decision::Indeterminate);
     assert_eq!(r.uncertainty_excludes, ["guideway", "datum-drift"]);
@@ -111,6 +113,8 @@ fn a_simulated_scan_shows_the_errors_put_into_the_part() {
     let expected = [
         ("Ø20.000", 0.012, Decision::NonConform),
         ("groove Ø17.000", -0.030, Decision::Conform),
+        // 19.993 mm is inside h6, but 4 µm off centre the radii only bound the local
+        // diameters to 19.985…19.999: not proved (ISO 14405-1 two-point size)
         ("Ø20.000", -0.007, Decision::Indeterminate),
         ("Ø30.000", 0.0, Decision::Conform),
     ];
@@ -298,10 +302,76 @@ fn a_thread_is_not_judged_as_a_diameter() {
         thread: MetricThread::parse("M20x1.5-6g", false).unwrap(),
         length: None,
     }];
-    assert!(!job.plan().unwrap().thread_zones.is_empty());
+    // a thread stays one when no tool cuts it
+    job.settings
+        .tools
+        .tools
+        .retain(|t| !matches!(t.kind, ToolKind::Threading { .. }));
+    assert!(job.plan().unwrap().thread_zones.is_empty());
     let p = profile(vec![sample(-10.0, 18.5, 2.0), sample(-45.0, 30.0, 2.0)]);
     let r = job.compare_scan(&p).unwrap();
     assert_eq!(r.stations[0].used, Use::OnThread);
     assert_eq!(r.stations[1].used, Use::Compared);
     assert!(r.diameters.iter().all(|c| c.z_front < -1.0 - 1e-9));
+}
+
+// Reference: ISO 14405-1 (a size without a modifier is the two-point size) and closed form:
+// an ellipse with half-axes a, b has the local diameters 2b…2a, with a mean (to first order)
+// of a + b. Ø20 h6: 19.987…20.000 (DIN EN ISO 286-2:2019-09 Table 22).
+#[test]
+fn an_oval_diameter_is_not_passed_on_its_mean() {
+    let decision = |a: f64, b: f64, bounds: bool| {
+        let samples = (15..195)
+            .map(|i| Sample {
+                r_min: bounds.then_some(b),
+                r_max: bounds.then_some(a),
+                ..sample(-0.1 * f64::from(i), a + b, 1.0)
+            })
+            .collect();
+        let r = collar_shaft().compare_scan(&profile(samples)).unwrap();
+        r.diameters[0].decision
+    };
+    // round, in the middle of h6
+    assert_eq!(decision(9.9970, 9.9970, true), Decision::Conform);
+    // the same mean, oval by 2 × 5 µm: local diameters 19.984…20.004
+    assert_eq!(decision(10.0020, 9.9920, true), Decision::Indeterminate);
+    // without the bounds nothing is proved inside
+    assert_eq!(decision(9.9970, 9.9970, false), Decision::Indeterminate);
+    // a mean above the limit proves local diameters above it, with or without bounds
+    assert_eq!(decision(10.0040, 10.0000, true), Decision::NonConform);
+    assert_eq!(decision(10.0040, 10.0000, false), Decision::NonConform);
+}
+
+// Reference: the section the part is drawn with (`samples::collar_shaft_section`),
+// ISO 2768-1 Table 1 class m (±0.1 above 3 up to 6 mm, ±0.2 up to 30 mm, ±0.3 up to 120 mm)
+// and DIN EN ISO 286-2:2019-09 Table 22 (Ø20 h6: 0/−13 µm).
+#[test]
+fn every_size_of_the_part_is_listed() {
+    use intuicam_project::DimensionKind as K;
+    let list = collar_shaft().characteristics().unwrap();
+    let expected = [
+        (K::InnerDiameter, 12.0, -0.2, 0.2, 0.0, -10.0),
+        (K::OuterDiameter, 20.0, -0.013, 0.0, -1.0, -21.0),
+        (K::GrooveDiameter, 17.0, -0.2, 0.2, -21.0, -24.0),
+        (K::OuterDiameter, 20.0, -0.013, 0.0, -24.0, -30.0),
+        (K::OuterDiameter, 30.0, -0.2, 0.2, -30.0, -60.0),
+        (K::ShoulderPosition, 10.0, -0.2, 0.2, 0.0, -10.0),
+        (K::ShoulderPosition, 21.0, -0.2, 0.2, 0.0, -21.0),
+        (K::ShoulderPosition, 24.0, -0.2, 0.2, 0.0, -24.0),
+        (K::ShoulderPosition, 30.0, -0.2, 0.2, 0.0, -30.0),
+        (K::OverallLength, 60.0, -0.3, 0.3, 0.0, -60.0),
+    ];
+    assert_eq!(list.len(), expected.len(), "{list:#?}");
+    for (c, (kind, nominal, lower, upper, front, back)) in list.iter().zip(expected) {
+        assert_eq!(c.kind, kind);
+        for (is, wanted) in [
+            (c.zone.nominal_mm, nominal),
+            (c.zone.lower_dev_mm, lower),
+            (c.zone.upper_dev_mm, upper),
+            (c.z_front, front),
+            (c.z_back, back),
+        ] {
+            assert!((is - wanted).abs() < 1e-6, "{c:?}: {is} is not {wanted}");
+        }
+    }
 }

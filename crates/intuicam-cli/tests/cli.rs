@@ -777,3 +777,74 @@ fn compares_a_simulated_scan_with_the_part() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("intuiscan-calib-v1"));
 }
+
+// Reference: as above for the decisions (ISO 14253-1, ISO 14405-1). The folder mode has no
+// outside reference; its part is a regression test.
+#[test]
+fn writes_a_measurement_report_for_every_scan() {
+    let step = root().join("assets/models/collar_shaft.step");
+    let scan = root().join("tests/reference/scan/collar_shaft_profile.json");
+    let dir = out_dir().join("scans");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let header = dir.join("report.toml");
+    std::fs::write(&header, "owner = \"Workshop\"\ncustomer = \"Müller\"\n").unwrap();
+    let run = |more: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_intuicam"))
+            .args(["measurement-report", step.to_str().unwrap()])
+            .args(["--fit", "Ø20 h6", "--simulated"])
+            .args(["--header", header.to_str().unwrap()])
+            .args(more)
+            .output()
+            .unwrap()
+    };
+    let (pdf, data) = (dir.join("one.pdf"), dir.join("one.data"));
+    let hand = dir.join("hand.list");
+    std::fs::write(
+        &hand,
+        r#"[{"characteristic": 10, "nominal": 60, "readings": [60.02], "uncertainty": 0.03, "instrument": "caliper 7"}]"#,
+    )
+    .unwrap();
+    let one = [
+        "--profile",
+        scan.to_str().unwrap(),
+        "--pdf",
+        pdf.to_str().unwrap(),
+        "--data",
+        data.to_str().unwrap(),
+        "--hand",
+        hand.to_str().unwrap(),
+        "--serial",
+        "0815",
+    ];
+    let out = run(&one);
+    // the front Ø20 is 12 µm too large
+    assert_eq!(out.status.code(), Some(4), "{out:?}");
+    assert!(std::fs::read(&pdf).unwrap().starts_with(b"%PDF-"));
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&data).unwrap()).unwrap();
+    assert_eq!(v["header"]["customer"], "Müller");
+    assert_eq!(v["header"]["serial"], "0815");
+    assert_eq!(v["items"][1]["decision"], "NonConform");
+    assert_eq!(v["items"][9]["decision"], "Conform");
+
+    // every scan of a folder gets its report, once; what is no scan is named
+    for n in ["part-1", "part-2"] {
+        std::fs::copy(&scan, dir.join(n).with_extension("json")).unwrap();
+    }
+    let watch = ["--watch", dir.to_str().unwrap(), "--once"];
+    let out = run(&watch);
+    assert_eq!(out.status.code(), Some(4), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout)
+            .matches("wrote ")
+            .count(),
+        2
+    );
+    assert!(dir.join("part-1.pdf").exists() && dir.join("part-2.pdf").exists());
+    std::fs::write(dir.join("other.json"), "{}").unwrap();
+    let out = run(&watch);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("wrote "));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("other.json"));
+}

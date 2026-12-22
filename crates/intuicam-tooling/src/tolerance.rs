@@ -54,7 +54,9 @@ impl GeneralTolerance {
         if n < 0.5 {
             return None;
         }
-        let i = ISO_2768_RANGES.iter().position(|hi| n <= *hi)?;
+        let i = ISO_2768_RANGES
+            .iter()
+            .position(|hi| n <= *hi + SIZE_NOISE)?;
         let t = match self {
             Self::Fine => F[i],
             Self::Medium => M[i],
@@ -345,6 +347,11 @@ const ISO_286_TABLE_1: [[f64; 20]; 21] = [
     ], // up to 3150 mm
 ];
 
+/// A nominal size read off a model carries rounding noise (Ø30 as 30.000000000000025). A
+/// size this close (mm) above the end of a range still belongs to it; otherwise it would
+/// get the next range's wider tolerance.
+const SIZE_NOISE: f64 = 1e-6;
+
 /// Width (mm) of the ISO 286-1 standard tolerance `IT<grade>` (grade 1–18) for a nominal
 /// size up to 3150 mm, e.g. 0.025 for IT7 at Ø40. `None` outside the table.
 ///
@@ -354,7 +361,9 @@ pub fn it_tolerance(grade: u8, nominal: f64) -> Option<f64> {
     if !(1..=18).contains(&grade) || nominal <= 0.0 {
         return None;
     }
-    let i = ISO_286_UPPER.iter().position(|hi| nominal <= *hi)?;
+    let i = ISO_286_UPPER
+        .iter()
+        .position(|hi| nominal <= *hi + SIZE_NOISE)?;
     let v = ISO_286_TABLE_1[i][usize::from(grade) + 1];
     v.is_finite().then_some(v / 1000.0)
 }
@@ -381,6 +390,10 @@ mod tests {
         let m = GeneralTolerance::Medium;
         assert_eq!(m.linear(5.0), Some(0.1));
         assert_eq!(m.linear(20.0), Some(0.2));
+        // "over 6 up to 30": a modelled 30 with rounding noise is still 30
+        assert_eq!(m.linear(30.0), Some(0.2));
+        assert_eq!(m.linear(30.000_000_000_000_025), Some(0.2));
+        assert_eq!(m.linear(30.001), Some(0.3));
         assert_eq!(m.linear(60.0), Some(0.3));
         assert_eq!(m.linear(150.0), Some(0.5));
         assert_eq!(GeneralTolerance::Fine.linear(3000.0), None);
@@ -402,6 +415,8 @@ mod tests {
         assert_eq!(it_tolerance(7, 40.0), Some(0.025));
         assert_eq!(it_tolerance(7, 25.0), Some(0.021)); // the standard's own example
         assert_eq!(it_tolerance(6, 20.0), Some(0.013));
+        assert_eq!(it_tolerance(7, 30.000_000_000_000_025), Some(0.021));
+        assert_eq!(it_tolerance(7, 30.001), Some(0.025));
         assert_eq!(it_tolerance(11, 3.0), Some(0.060));
         assert_eq!(it_tolerance(14, 3000.0), Some(5.4));
         assert_eq!(it_tolerance(1, 600.0), Some(0.009));
