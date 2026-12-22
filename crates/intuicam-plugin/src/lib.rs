@@ -62,7 +62,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        let s = Settings::default();
+        let s = Settings::for_new_part();
         Self {
             body: String::new(),
             material: s.material.id,

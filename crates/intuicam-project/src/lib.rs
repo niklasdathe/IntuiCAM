@@ -105,6 +105,18 @@ pub struct Settings {
     pub tailstock: bool,
 }
 
+impl Settings {
+    /// What the app, the command line and the SolidCraft plugin start a new part with: the
+    /// default settings on the owner's machine, the Intui lathe with its 1.5 kW spindle.
+    #[must_use]
+    pub fn for_new_part() -> Self {
+        Self {
+            machine: MachineProfile::intui_lathe(),
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for Settings {
     /// C45 steel on the ModuLathe v2 with the first built-in tool library (the
     /// Paulimot 12 mm set), Ra 1.6 µm and ISO 2768-m.

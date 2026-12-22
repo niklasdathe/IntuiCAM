@@ -170,7 +170,7 @@ fn parse_groove(text: &str) -> Option<Edit> {
 }
 
 fn settings(a: &ReworkArgs) -> Result<Settings, String> {
-    let mut s = Settings::default();
+    let mut s = Settings::for_new_part();
     if let Some(id) = &a.material {
         s.material = builtin_material(id)
             .ok_or_else(|| format!("unknown material '{id}' (see `intuicam materials`)"))?;

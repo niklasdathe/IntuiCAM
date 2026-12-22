@@ -91,7 +91,7 @@ fn plans_the_sample_step_part() {
     let model = intuicam_io::read_model("collar_shaft.step", &bytes).unwrap();
     let mut job = Job::new(Settings {
         tools: intuicam_tooling::ToolLibrary::default_lathe(),
-        ..Settings::default()
+        ..Settings::for_new_part()
     });
     job.set_part_with_faces("collar_shaft", model.merged(), model.faces.clone());
     job.settings.dialect = Some(Dialect::LinuxCnc);
@@ -141,7 +141,7 @@ fn threads_are_cut_as_requested() {
     let model = intuicam_io::read_model("collar_shaft.step", &bytes).unwrap();
     let mut job = Job::new(Settings {
         tools: intuicam_tooling::ToolLibrary::default_lathe(),
-        ..Settings::default()
+        ..Settings::for_new_part()
     });
     job.set_part_with_faces("collar_shaft", model.merged(), model.faces.clone());
     job.settings.post.program_name = "COLLAR_SHAFT".into();
@@ -192,7 +192,7 @@ fn internal_threads_are_cut_as_requested() {
     let model = intuicam_io::read_model("threaded_sleeve.step", &bytes).unwrap();
     let mut job = Job::new(Settings {
         tools: intuicam_tooling::ToolLibrary::default_lathe(),
-        ..Settings::default()
+        ..Settings::for_new_part()
     });
     job.set_part_with_faces("threaded_sleeve", model.merged(), model.faces.clone());
     job.settings.dialect = Some(Dialect::LinuxCnc);
@@ -682,7 +682,7 @@ fn the_app_export_writes_what_the_cli_writes() {
         let model = intuicam_io::read_model(file, &bytes).unwrap();
         let mut job = Job::new(Settings {
             tools: intuicam_tooling::ToolLibrary::default_lathe(),
-            ..Settings::default()
+            ..Settings::for_new_part()
         });
         job.set_part_with_faces(part, model.merged(), model.faces.clone());
         job.settings.dialect = Some(Dialect::LinuxCnc);
