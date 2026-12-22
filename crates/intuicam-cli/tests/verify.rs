@@ -66,8 +66,10 @@ fn c2_shaft_stl() -> PathBuf {
 fn verify(name: &str, part: &Path, extra: &[&str]) -> (i32, Value) {
     let out = out_dir(name);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_intuicam"));
+    // The recorded and live twins here are of the ModuLathe v2, not of the default machine.
     cmd.arg("verify")
         .arg(part)
+        .args(["--machine", "modulathe-v2"])
         .args(extra)
         .arg("--out")
         .arg(&out);
@@ -366,6 +368,7 @@ fn fillet_head_is_proven_live() {
     let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
         .arg("verify")
         .arg(&part)
+        .args(["--machine", "modulathe-v2"])
         .arg("--linuxcnc")
         .arg(&lcnc)
         .arg("--lathe-sim")
@@ -409,6 +412,7 @@ fn rapid_into_the_bar_is_refused_live() {
     let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
         .arg("verify")
         .arg(&part)
+        .args(["--machine", "modulathe-v2"])
         .args(["--tools", "generic-25mm", "--edge-break", "0", "--program"])
         .arg(&program)
         .arg("--linuxcnc")

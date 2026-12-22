@@ -10,7 +10,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use intuicam_geom::Zr;
+use intuicam_geom::mesh::revolve;
+use intuicam_geom::{Frame, TriMesh, Zr};
 
 /// Half the 60° angle of centre holes and centres (degrees).
 const HALF_ANGLE_DEG: f64 = 30.0;
@@ -152,6 +153,20 @@ impl LiveCentre {
             ],
         ]
     }
+}
+
+/// The solid of a centre's half sections ([`LiveCentre::placed`]) turned about the axis.
+#[must_use]
+pub fn centre_mesh(parts: &[Vec<Zr>]) -> TriMesh {
+    let mut mesh = TriMesh::new();
+    for part in parts {
+        let mut m = revolve(part, 48, &Frame::WORLD).welded(1e-9);
+        if m.volume() < 0.0 {
+            m.flip();
+        }
+        mesh.append(&m);
+    }
+    mesh
 }
 
 #[cfg(test)]

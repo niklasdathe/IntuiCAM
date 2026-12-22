@@ -451,18 +451,43 @@ fn rough_levels(
                 .then_some(high)
             });
             if let Some(high) = from_side {
-                pocket_pass(
-                    cs,
-                    &mut p,
-                    z_start,
-                    high,
-                    None,
-                    z_end,
-                    rc,
-                    above,
-                    feed,
-                    &|_, _| true,
-                );
+                let enter_at = |shift: f64| {
+                    let mut pass = Toolpath::new(p.end());
+                    pocket_pass(
+                        cs,
+                        &mut pass,
+                        z_start,
+                        Zr::new(z_in - shift, high.r),
+                        None,
+                        shift,
+                        z_end,
+                        rc,
+                        above,
+                        feed,
+                        &|_, _| true,
+                    );
+                    pass
+                };
+                let mut pass = enter_at(0.0);
+                // The configuration space holds the part only. At the obstacle's edge the
+                // levels above left a corner over it that the contour pass takes later:
+                // where the holder's end would graze that corner (#476), come in a little
+                // further on.
+                if let Some(s) = left.as_mut() {
+                    if !s.clears(&p, &pass) {
+                        let further_on = ENTRY_SHIFTS
+                            .iter()
+                            .filter(|&dz| {
+                                let z = z_in - dz;
+                                z - z_end > 1e-3
+                                    && cs.segment_is_free(Zr::new(z, high.r), Zr::new(z, rc))
+                            })
+                            .map(|&dz| enter_at(dz))
+                            .find(|pass| s.clears(&p, pass));
+                        pass = further_on.unwrap_or(pass);
+                    }
+                }
+                p.moves.extend(pass.moves);
                 spans.push((z_end, hi));
                 continue;
             }
@@ -490,6 +515,7 @@ fn rough_levels(
                 z_start,
                 high,
                 Some(top),
+                0.0,
                 z_end,
                 rc,
                 above,
@@ -521,6 +547,10 @@ fn rough_levels(
     p.rapid(Zr::new(z_start, top));
     p
 }
+
+/// How much further on (mm) a pocket pass is tried to come in where its holder would graze
+/// the corner that the levels above left at the obstacle.
+const ENTRY_SHIFTS: [f64; 5] = [0.05, 0.1, 0.2, 0.4, 0.8];
 
 /// The stock longitudinal passes leave standing (no part), to check a candidate pass
 /// against as the release gate does ([`crate::simulate::verify_with`]): its holder and
@@ -581,7 +611,8 @@ impl Stock {
 /// level `above` where that is free, down to the level `rc` and along it to `z_end`,
 /// lifted off. Without `via_top` the tool goes back out along `high.r` to the front;
 /// with it, the caller takes it out, and the ramp is taken only where `ramp_ok` (from its
-/// start to its end) allows it.
+/// start to its end) allows it. The ramp starts `shift` further towards −z than the
+/// obstacle would let it.
 #[allow(clippy::too_many_arguments)]
 fn pocket_pass(
     cs: &ConfigSpace,
@@ -589,6 +620,7 @@ fn pocket_pass(
     z_start: f64,
     high: Zr,
     via_top: Option<f64>,
+    shift: f64,
     z_end: f64,
     rc: f64,
     above: f64,
@@ -603,6 +635,7 @@ fn pocket_pass(
     // ramp starts no further out than the way in: the level above was cut over `z_in`
     // only.
     let mut ramp = ramp_start(cs, z_in, rc, above);
+    ramp.z -= shift;
     if via_top.is_some() {
         // not from in front of the bar: the way down there is the front's, not over the
         // pocket
