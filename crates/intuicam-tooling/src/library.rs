@@ -701,19 +701,23 @@ impl ToolLibrary {
                 holder: Some(holder),
             },
         });
-        // DIN 333 form A 2.5: shank Ø6.3, 45 mm long (Hoffmann Group article 111000 size
-        // 2.5); 20 mm out of the chuck is an estimate. For tailstock support (#332).
-        tools.push(Tool {
-            id: "centre-drill-a2.5".into(),
-            name: "Centre drill DIN 333 A2.5 (MK2 chuck)".into(),
-            number: 17,
-            kind: ToolKind::CentreDrill {
-                hole: crate::CentreHole::sizes()[3],
-                shank_diameter: 6.3,
-                stickout: 20.0,
-                holder: Some(DrillHolder::mk2_chuck_13mm()),
-            },
-        });
+        // DIN 333 form A: 2.5 with a shank Ø6.3, 45 mm long, and 1.6 with a shank Ø4,
+        // 35.5 mm long (Hoffmann Group article 111000); 20 and 15 mm out of the chuck are
+        // estimates. For tailstock support (#332), the small one for small ends (#456).
+        for (number, size, shank_diameter, stickout) in [(17, 3, 6.3, 20.0), (18, 1, 4.0, 15.0)] {
+            let hole = crate::CentreHole::sizes()[size];
+            tools.push(Tool {
+                id: format!("centre-drill-a{}", hole.pilot_diameter),
+                name: format!("Centre drill DIN 333 A{} (MK2 chuck)", hole.pilot_diameter),
+                number,
+                kind: ToolKind::CentreDrill {
+                    hole,
+                    shank_diameter,
+                    stickout,
+                    holder: Some(DrillHolder::mk2_chuck_13mm()),
+                },
+            });
+        }
         Self {
             id: "paulimot-12mm-drills".into(),
             name: "Paulimot 12 mm set + MK2/ER drills".into(),

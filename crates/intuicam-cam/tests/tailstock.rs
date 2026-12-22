@@ -32,7 +32,22 @@ fn plan_with(
     tailstock: bool,
     threads: &[ThreadRequest],
 ) -> Plan {
-    let machine = MachineProfile::modulathe_v2();
+    plan_on(
+        &MachineProfile::modulathe_v2(),
+        profile,
+        tools,
+        tailstock,
+        threads,
+    )
+}
+
+fn plan_on(
+    machine: &MachineProfile,
+    profile: &TurnProfile,
+    tools: &ToolLibrary,
+    tailstock: bool,
+    threads: &[ThreadRequest],
+) -> Plan {
     let features = recognize_features(profile);
     let stock = size_stock(profile, &machine.chuck, &StockOptions::default());
     plan_setup(
@@ -41,7 +56,7 @@ fn plan_with(
             features: &features,
             stock: &stock,
             material: &builtin_material("c45").unwrap(),
-            machine: &machine,
+            machine,
             tools,
             quality: Quality::default(),
             threads,
@@ -211,7 +226,7 @@ fn without_room_or_a_drill_for_the_hole_the_plan_says_why() {
     assert!(says(&none, Severity::Incomplete, "no centre drill"));
     let point = shaft(&[
         (0.0, 0.0),
-        (0.0, 2.0),
+        (0.0, 1.5),
         (-8.0, 6.0),
         (-130.0, 6.0),
         (-130.0, 0.0),
@@ -264,5 +279,83 @@ fn a_centre_drill_cuts_its_own_hole() {
         (below - 2.0 * half).abs() < 1e-6,
         "{below} vs {}",
         2.0 * half
+    );
+}
+
+// Reference: closed form (#456, the pin of #332). At the 45° chamfer's run-in the nose
+// starts 0.9 mm in front of the face at r = 3.2 − 0.9 = 2.3 mm. The centre there is
+// 5.3/2 + 0.9·tan 30° = 3.17 mm in radius in an A2.5 hole and 3.35/2 + 0.52 = 2.19 mm in an
+// A1.6 hole: only the smaller one leaves room.
+#[test]
+fn a_small_end_gets_the_smaller_centre_hole() {
+    let lib = ToolLibrary::paulimot_12mm_with_drills();
+    let pin = shaft(&[
+        (0.0, 0.0),
+        (0.0, 3.2),
+        (-0.8, 4.0),
+        (-60.0, 4.0),
+        (-60.0, 8.0),
+        (-140.0, 8.0),
+        (-140.0, 0.0),
+    ]);
+    let held = plan_with(&pin, &lib, true, &[]);
+    assert!(criticals(&held).is_empty(), "{:?}", held.warnings);
+    assert_eq!(held.workpiece.centre_hole.unwrap().pilot_diameter, 1.6);
+}
+
+// Reference: Hoffmann Group article 111000 (HSS, DIN 333 A) in steel under 750 N/mm²:
+// 30 m/min, and f 0.03 mm/rev at size 2.5, 0.02 at size 1.6. Article 113150 (HSS-E stub
+// drill, DIN 1897) size 13: 30 m/min and f 0.16 mm/rev (#462).
+#[test]
+fn steel_drills_run_at_the_makers_speed_and_feed() {
+    use intuicam_tooling::cutting::{recommend, CuttingRequest, OperationClass};
+    let lib = ToolLibrary::paulimot_12mm_with_drills();
+    let steel = builtin_material("c45").unwrap();
+    for (id, f) in [
+        ("centre-drill-a2.5", 0.03),
+        ("centre-drill-a1.6", 0.02),
+        ("drill-13-er20", 0.16),
+    ] {
+        let tool = lib.tools.iter().find(|t| t.id == id).unwrap();
+        let data = recommend(&CuttingRequest {
+            material: &steel,
+            tool,
+            class: OperationClass::Drilling,
+            quality: Quality::default(),
+            // strong enough for the full feed
+            machine: &MachineProfile::generic_fanuc(),
+            diameter: 5.3,
+        });
+        assert!((data.feed_per_rev / f - 1.0).abs() < 0.05, "{id}: {data:?}");
+        assert!(
+            (data.cutting_speed / 30.0 - 1.0).abs() < 0.15,
+            "{id}: {data:?}"
+        );
+    }
+}
+
+// Reference: closed form (#457). The Haas drum (R 49.8, turning about an axis 65 mm behind
+// the tool tip) reaches to 65 − 49.8 = 15.2 mm from the tip and stands 4 to 48 mm behind
+// it, beside the live centre's head (Ø43, from 29 mm in front of the face). Turning at
+// radius r leaves r + 15.2 − 21.5 mm: 1.7 mm at Ø16, less than nothing at Ø12.
+#[test]
+fn a_drum_turret_that_would_meet_the_centre_is_seen() {
+    let lib = ToolLibrary::paulimot_12mm_with_drills();
+    let haas = MachineProfile::haas_desktop_lathe();
+    let small = plan_on(&haas, &plain(12.0, 90.0), &lib, true, &[]);
+    assert!(
+        says(
+            &small,
+            Severity::Incomplete,
+            "the tool block would run into it"
+        ),
+        "{:?}",
+        small.warnings
+    );
+    let large = plan_on(&haas, &plain(16.0, 90.0), &lib, true, &[]);
+    assert!(
+        large.workpiece.centre_hole.is_some(),
+        "{:?}",
+        large.warnings
     );
 }
