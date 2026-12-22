@@ -671,6 +671,20 @@ fn a_bore_at_the_back_is_made_by_setup_2_and_seen_by_the_closed_loop() {
     assert_eq!(bores(&multi.op1.plan), 0);
     assert!(bores(&s2.plan) >= 2, "{:?}", s2.plan.warnings);
 
+    // the Ø12 drill's 118° point leaves its cone on the step down to Ø8.5 (#438). It touches
+    // the step's 0.2 mm edge break at r 4.45, z −6, so it meets the Ø12 wall at
+    // z = −6 + (6 − 4.45)/tan 59°
+    let cone = -6.0 + (6.0 - 4.45) / 59f64.to_radians().tan();
+    assert!(
+        s2.plan.warnings.iter().any(|w| {
+            w.severity == Severity::Incomplete
+                && w.message.starts_with("the drills leave")
+                && w.message.contains(&format!("at z {cone:.2}…"))
+        }),
+        "{:?}",
+        s2.plan.warnings
+    );
+
     // what is left of the bar on the finished part: the drawing's volume
     let h = 4.25 / 59f64.to_radians().tan();
     let bore = PI * (36.0 * 6.0 + 4.25 * 4.25 * (10.0 + h / 3.0));
