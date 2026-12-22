@@ -67,6 +67,9 @@ fn check_line(c: &DiameterCheck) -> String {
             c.compared,
             c.covered * 100.0
         );
+        if let Some([lo, hi]) = c.local_mm {
+            let _ = write!(s, ", local diameters within Ø{lo:.4}…Ø{hi:.4}");
+        }
         if let Some(r) = c.runout_mm {
             let _ = write!(s, ", run-out up to {:.1} µm", r * 1e3);
         }
