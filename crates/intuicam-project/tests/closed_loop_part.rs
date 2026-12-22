@@ -25,7 +25,7 @@ use intuicam_project::{Job, Settings};
 
 /// `X` offsets (radius, mm) the collar shaft is run with: the setup error of a wrong `G54 X`
 /// (decision zones below).
-const COLLAR_SHIFTS: [f64; 4] = [0.0, 0.0035, 0.010, -0.005];
+const COLLAR_SHIFTS: [f64; 4] = [0.0, 0.002, 0.010, -0.005];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -431,8 +431,9 @@ const H6_20: (f64, f64) = (19.987, 20.0);
 // C4 gate, deliberate errors with closed-form outcomes (plan §C4): the collar shaft run with
 // its work offset off by `dx` on the radius. The diameter LinuxCNC cuts grows by exactly 2·dx
 // (closed form), and the ISO 14253-1:2017 §5 decision on Ø20 h6 (ISO 286-2) moves from
-// conformance (dx = 0, aimed at mid-zone) through the uncertainty zone (+3.5 µm: 20.0001,
-// within USL + U) to non-conformance (+10 µm over USL, −5 µm under LSL).
+// conformance (dx = 0, the surface centred in the zone) through the uncertainty zone
+// (+2 µm: the feed marks' crests, a third of the zone above their valleys, reach
+// 19.9957 + 0.004 = 19.9997, within USL ± U) to non-conformance (+10 µm over USL, −5 µm under LSL).
 fn collar_gate(runs: &[(f64, C4)]) {
     let u = trace_uncertainty();
     let h6 = |r: &C4| -> Vec<(f64, f64, Decision)> {
@@ -459,13 +460,11 @@ fn collar_gate(runs: &[(f64, C4)]) {
     // nominal run: mid-zone aim within the post's word rounding and the uncertainty
     let mid = 0.5 * (H6_20.0 + H6_20.1);
     for &(lo, hi, d) in &base_h6 {
-        assert!(
-            (lo - mid).abs() <= 0.001 + u && (hi - mid).abs() <= 0.001 + u,
-            "{lo} {hi}"
-        );
+        assert!((0.5 * (lo + hi) - mid).abs() <= 0.001 + u, "{lo} {hi}");
         assert_eq!(d, Decision::Conform);
     }
-    // per face: the h6 journals' cores stand off nominal by the mid-zone aim on the radius
+    // per face: the h6 journals' cores (the tool path's valleys) stand off nominal by the
+    // mid-zone aim less half the feed marks, a sixth of the zone on the diameter (#448)
     for f in base
         .faces
         .faces
@@ -473,7 +472,7 @@ fn collar_gate(runs: &[(f64, C4)]) {
         .filter(|f| f.core.stations > 0 && f.shape == "line")
     {
         if (f.from.r - 10.0).abs() < 1e-6 && (f.to.r - 10.0).abs() < 1e-6 {
-            let want = (mid - 20.0) / 2.0;
+            let want = (mid - (H6_20.1 - H6_20.0) / 6.0 - 20.0) / 2.0;
             assert!(
                 (f.core.min_mm - want).abs() <= 0.0005 + u
                     && (f.core.max_mm - want).abs() <= 0.0005 + u,

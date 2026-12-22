@@ -323,8 +323,9 @@ pub fn drilled_bores(plan: &Plan, library: &ToolLibrary) -> Vec<DrilledBore> {
 /// path (their valleys) and their crests, [`crate::plan::feed_mark_height`] further out on
 /// a shaft and further in in a bore, where a gauge touches (ISO 14405-1 two-point size).
 /// The measured range is widened by them and judged again; the mean moves to the middle
-/// (#448). The marks are those of the finishing move along the cylinder in `operations`;
-/// without one the check stays as it is.
+/// (#448). The marks are those of the finishing moves `operations` plan inside the zone (the
+/// measured size may lie far off it, as with a wrong work offset); without one the check
+/// stays as it is.
 pub fn apply_feed_marks(report: &mut DimensionalReport, operations: &[Operation]) {
     let u = report.uncertainty_mm;
     for c in &mut report.checks {
@@ -351,7 +352,8 @@ pub fn apply_feed_marks(report: &mut DimensionalReport, operations: &[Operation]
             .filter(|(nose, a, m)| {
                 (a.r - m.to.r).abs() < 1e-6
                     && (a.z - m.to.z).abs() > MIN_GAUGE_SPAN
-                    && (2.0 * (m.to.r.abs() - side * nose) - mean).abs() <= MATCH
+                    && (c.zone.lower_limit() - 1e-3..=c.zone.upper_limit() + 1e-3)
+                        .contains(&(2.0 * (m.to.r.abs() - side * nose)))
             })
             .filter_map(|(nose, _, m)| Some(crate::plan::feed_mark_height(m.kind.per_rev()?, nose)))
             .fold(0.0, f64::max);
