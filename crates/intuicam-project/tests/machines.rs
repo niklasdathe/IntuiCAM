@@ -201,13 +201,14 @@ MAX_LIMIT = 20.0
 }
 
 // Reference: the maker's datasheet of the spindle motor A6M100-1500H2A1-M17 (1500 W,
-// 4.78 N·m) behind the owner's belt (1.5:1, 5 % loss assumed): 1.425 kW, 6.81 N·m.
+// 4.78 N·m), 10 % less for its oil seal (A6-RS servo drive manual §10.6), behind the
+// owner's belt (1.5:1, 5 % loss assumed): 1.28 kW, 6.13 N·m.
 #[test]
 fn a_new_part_starts_on_the_lathe_with_the_owners_motor() {
     let machine = intuicam_project::Settings::for_new_part().machine;
     assert_eq!(machine.id, "intui-lathe");
-    assert!((machine.available_power_kw(3000.0) - 1.5 * 0.95).abs() < 1e-9);
-    assert!((machine.available_torque_nm(1000.0) - 4.78 * 1.5 * 0.95).abs() < 0.01);
+    assert!((machine.available_power_kw(3000.0) - 0.9 * 1.5 * 0.95).abs() < 1e-9);
+    assert!((machine.available_torque_nm(1000.0) - 0.9 * 4.78 * 1.5 * 0.95).abs() < 0.01);
     // the app opens on a sample, and a file opened next keeps the sample's machine
     for sample in [
         intuicam_project::samples::showcase_shaft_settings(),

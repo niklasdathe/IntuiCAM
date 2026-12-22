@@ -526,6 +526,10 @@ impl MachineProfile {
     pub const INTUI_MOTOR_KW: f64 = 1.5;
     /// Rated torque (N·m) of that motor, held up to its rated 3000 rpm (same datasheet).
     pub const INTUI_MOTOR_NM: f64 = 4.78;
+    /// Share of the rated figures left for a motor with an oil seal ("must be derated by
+    /// 10% during use", A6-RS servo drive manual §10.6). This motor is IP67, which the
+    /// manual gives only with an oil seal (§10.5.1).
+    pub const INTUI_MOTOR_OIL_SEAL: f64 = 0.9;
     /// Belt reduction, motor turns per spindle turn: 30 and 45 teeth (IntuiLATHE design).
     pub const INTUI_BELT_RATIO: f64 = 1.5;
     /// Efficiency of belt and spindle bearings: assumed, **unverified**.
@@ -535,11 +539,12 @@ impl MachineProfile {
     /// slant-bed lathe with a 100 mm chuck, an eight-station turret and a 1.5 kW servo
     /// spindle on a belt. It is not built yet: every value is a design value.
     ///
-    /// Spindle: the motor's rated (continuous) figures through the belt, 6.81 N·m up to
-    /// 2000 rpm and 1.425 kW from there on. Constant power above the motor's rated speed
-    /// is assumed, the datasheet has no torque curve (**unverified**). Its 14.34 N·m peak
-    /// is not used: the datasheet gives no time for it, and its 15.65 A peak current at the
-    /// rated torque per ampere makes only 8.5 N·m.
+    /// Spindle: the motor's rated (continuous) figures, less 10 % for its oil seal, through
+    /// the belt: 6.13 N·m up to 2000 rpm and 1.28 kW from there on. The maker publishes no
+    /// torque curve for this motor. Constant power above the rated speed is on the safe
+    /// side of the curves of its four smaller sisters (A6-RS manual §10.8: 61-63 % of the
+    /// rated torque left at motor 5250 rpm, constant power 57 %). The 14.34 N·m peak is not
+    /// used: the drive's overload curve (§10.5.2) allows it for seconds only.
     #[must_use]
     pub fn intui_lathe() -> Self {
         Self {
@@ -547,7 +552,7 @@ impl MachineProfile {
             name: "Intui lathe (1.5 kW servo spindle)".into(),
             // the chuck's limit (seller's figure); the motor then turns 5250 of 6000 rpm
             max_rpm: 3500.0,
-            spindle_power_kw: Self::INTUI_MOTOR_KW,
+            spindle_power_kw: Self::INTUI_MOTOR_KW * Self::INTUI_MOTOR_OIL_SEAL,
             // IntuiLATHE requirement R10: Ø100 x 100 in the chuck, Ø40 x 160 with a centre
             max_turning_diameter: 100.0,
             max_turning_length: 160.0,
@@ -588,13 +593,13 @@ impl MachineProfile {
             tool_change_position: None,
             turret_envelope: None,
             spindle_envelope: Some(SpindleEnvelope::from_max_torque(
-                Self::INTUI_MOTOR_KW,
-                Self::INTUI_MOTOR_NM * Self::INTUI_BELT_RATIO,
+                Self::INTUI_MOTOR_KW * Self::INTUI_MOTOR_OIL_SEAL,
+                Self::INTUI_MOTOR_NM * Self::INTUI_MOTOR_OIL_SEAL * Self::INTUI_BELT_RATIO,
                 Self::INTUI_BELT_EFFICIENCY,
             )),
-            // accelerations and the 2500 rpm/s spindle ramp are assumed. At 6.81 N·m the
+            // accelerations and the 2500 rpm/s spindle ramp are assumed. At 6.13 N·m the
             // chuck, shaft, pulley and rotor (0.0068 kg·m², IntuiLATHE) with a Ø100 x 100
-            // steel bar (0.0077) would reach about 4500 rpm/s.
+            // steel bar (0.0077) would reach about 4000 rpm/s.
             dynamics: Some(MachineDynamics {
                 x_max_vel_mm_s: 100.0,
                 z_max_vel_mm_s: 100.0,
@@ -1041,7 +1046,8 @@ mod tests {
     }
 
     // Reference: StepperOnline datasheet A6M100-1500H2A1-M17 (drawing A5981): 1500 W,
-    // 4.78 N·m, 3000 rpm rated, 6000 rpm peak. ISO 80000-4 (`P = 2π·n·M`) and the ideal
+    // 4.78 N·m, 3000 rpm rated, 6000 rpm peak; A6-RS servo drive manual §10.6: 10 % less for
+    // a motor with an oil seal. ISO 80000-4 (`P = 2π·n·M`) and the ideal
     // reduction (torque times ratio, speed over ratio) carry them to the spindle.
     #[test]
     fn intui_lathe_carries_its_motor_to_the_spindle() {
@@ -1052,14 +1058,14 @@ mod tests {
         // rated power and torque meet at the motor's rated speed
         assert!((e.base_rpm * ratio - 3000.0).abs() < 5.0, "{}", e.base_rpm);
         for rpm in [100.0, 1000.0, 1900.0] {
-            assert!((m.available_torque_nm(rpm) - 4.78 * ratio * eta).abs() < 1e-9);
+            assert!((m.available_torque_nm(rpm) - 0.9 * 4.78 * ratio * eta).abs() < 1e-9);
         }
         for rpm in [2100.0, 3500.0] {
-            assert!((m.available_power_kw(rpm) - 1.5 * eta).abs() < 1e-9);
+            assert!((m.available_power_kw(rpm) - 0.9 * 1.5 * eta).abs() < 1e-9);
         }
         assert!(m.effective_max_rpm() * ratio <= 6000.0, "motor's top speed");
-        // no fallback to a share of the rated power at low speed: 100 rpm gives 71 W
-        assert!(m.available_power_kw(100.0) < 0.072);
+        // no fallback to a share of the rated power at low speed: 100 rpm gives 64 W
+        assert!(m.available_power_kw(100.0) < 0.065);
     }
 
     // Reference: Hare & Forbes Machineryhouse product sheet, code C202 (Ø125 three-jaw
