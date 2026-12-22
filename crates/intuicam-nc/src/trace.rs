@@ -243,6 +243,23 @@ impl MachineKinematics {
         jaw_face_z_mm: -40.0,
     };
 
+    /// The Intui lathe of `niklasdathe/linuxcnc-lathe-sim` (`configs/intui_lathe/machine.inc`):
+    /// machine zero 100 mm in front of the jaw face, the length of the longest part held in
+    /// the chuck alone.
+    pub const INTUI_LATHE_SIM: MachineKinematics = MachineKinematics {
+        jaw_face_z_mm: -100.0,
+    };
+
+    /// The simulated machine with this [`MachineProfile`](intuicam_tooling::MachineProfile)
+    /// id; the ModuLathe's figures for a machine without its own.
+    #[must_use]
+    pub fn for_machine(id: &str) -> Self {
+        match id {
+            "intui-lathe" => Self::INTUI_LATHE_SIM,
+            _ => Self::MODULATHE_V2_SIM,
+        }
+    }
+
     /// The twin's pose for machine coordinates `x`, `z` (mm) and the spindle at `revs`.
     #[must_use]
     pub fn pose_at(&self, x: f64, z: f64, revs: f64) -> MachinePose {
@@ -449,6 +466,15 @@ pub fn simulate_trace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Reference: linuxcnc-lathe-sim e83179d, `configs/intui_lathe/machine.inc` (jaw face at
+    // Z -100) and `configs/modulathe_v2` (Z -40), the machines the traces come from.
+    #[test]
+    fn every_simulated_machine_has_its_own_jaw_face() {
+        let jaw = |id| MachineKinematics::for_machine(id).jaw_face_z_mm;
+        assert_eq!(jaw("intui-lathe"), -100.0);
+        assert_eq!(jaw("modulathe-v2"), -40.0);
+    }
 
     // Reference: none outside; the header and values are the first rows of the sim's
     // recorded trace `tests/reference/linuxcnc/01_facing_and_od_turn_g64p0.001.trace.csv.gz`

@@ -212,8 +212,8 @@ impl IntuiCamApp {
         let mut app = Self {
             #[cfg(not(target_arch = "wasm32"))]
             theme,
-            job: Job::new(Settings::default()),
-            settings: Settings::default(),
+            job: Job::new(Settings::for_new_part()),
+            settings: Settings::for_new_part(),
             planning: Planning::default(),
             outdated_since: None,
             picked: Arc::default(),
@@ -2342,7 +2342,7 @@ impl IntuiCamApp {
         };
         let g54 = run_offset(&name).unwrap_or_else(|| {
             intuicam_project::verify::twin_work_zero(
-                &intuicam_nc::MachineKinematics::MODULATHE_V2_SIM,
+                &intuicam_nc::MachineKinematics::for_machine(&self.settings.machine.id),
                 plan.workpiece.chuck_face,
             )
         });

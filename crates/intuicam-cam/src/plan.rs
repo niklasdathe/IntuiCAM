@@ -1049,7 +1049,14 @@ fn plan_setup_with_relief(
         match ov.for_kind(kind) {
             Some(o) if o.enabled && o.changes_data() => {
                 let nose = tool.geometry().ok().map(|g| g.nose_radius);
-                let c = o.apply(base, nose);
+                let mut c = o.apply(base, nose);
+                // `apply` scales the power with the asked cutting speed; the spindle turns
+                // no faster than its limit
+                let real = |vc: f64| {
+                    std::f64::consts::PI * diameter * req.machine.rpm_for(vc, diameter)
+                        / (1000.0 * vc)
+                };
+                c.power_kw *= real(c.cutting_speed) / real(base.cutting_speed);
                 if record {
                     applied.borrow_mut().push((kind, diameter, c, nose));
                 }
@@ -3627,7 +3634,7 @@ fn plan_setup_with_relief(
                 *nose,
                 *diameter,
                 req.quality.roughness_ra_um,
-                req.machine.effective_max_rpm(),
+                req.machine,
             ) {
                 if !reported.contains(&f) {
                     reported.push(f);
