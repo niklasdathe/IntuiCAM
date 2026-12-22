@@ -123,6 +123,7 @@ fn plunge_into_material_left_above_the_rim_feeds_from_just_above_it() {
         outline: blade(),
         holder: Vec::new(),
         path,
+        centre: Vec::new(),
     };
     let got = material_plunges(&stock, &part, std::slice::from_ref(&cut), &[true], 0.5);
     assert_eq!(got.len(), 1, "{got:?}");
@@ -149,6 +150,7 @@ fn plunge_that_would_reach_the_part_is_left_a_rapid() {
         outline: blade(),
         holder: Vec::new(),
         path,
+        centre: Vec::new(),
     };
     assert!(material_plunges(&stock, &part, &[cut], &[true], 0.5).is_empty());
 }
