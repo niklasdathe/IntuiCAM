@@ -15,6 +15,7 @@
 use intuicam_cam::samples::{showcase_shaft_section, showcase_sleeve_section};
 use intuicam_project::samples::{showcase_shaft_settings, showcase_sleeve_settings};
 use intuicam_project::{FitRequest, Job, Settings};
+use intuicam_tooling::MachineProfile;
 
 const MODELS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/models");
 
@@ -48,6 +49,11 @@ fn main() {
                 ("showcase_shaft", showcase_shaft_settings()),
                 ("showcase_sleeve", showcase_sleeve_settings()),
             ] {
+                // the project files stay on the machine LinuxCNC's recorded runs of them are of
+                let settings = Settings {
+                    machine: MachineProfile::modulathe_v2(),
+                    ..settings
+                };
                 let path = format!("{MODELS}/{file}.intuicam");
                 std::fs::write(&path, project(file, settings)).unwrap();
                 println!("wrote {path}");

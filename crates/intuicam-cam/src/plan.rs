@@ -894,18 +894,25 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
     if !setup_opts.tailstock || !free.warnings.iter().any(asks_for_support) {
         return Ok(free);
     }
-    let held = crate::centre::choose_drill(req).and_then(|drill| {
-        let with = |slim_roughing: bool| {
-            let centre = CentreUse {
-                drill,
-                slim_roughing,
-            };
-            let held = plan_held(req, setup_opts, Some(centre)).map_err(|e| e.to_string())?;
-            crate::centre::support(held)
-        };
-        // the roughing tool may be too broad beside the centre where the slimmer
-        // finishing tool is not
-        with(false).or_else(|_| with(true))
+    let held = crate::centre::fitting_drills(req).and_then(|drills| {
+        let mut held = Err(String::new());
+        for drill in drills {
+            // the roughing tool may be too broad beside the centre where the slimmer
+            // finishing tool is not
+            for slim_roughing in [false, true] {
+                let centre = CentreUse {
+                    drill,
+                    slim_roughing,
+                };
+                held = plan_held(req, setup_opts, Some(centre))
+                    .map_err(|e| e.to_string())
+                    .and_then(|p| crate::centre::support(p, req.machine));
+                if held.is_ok() {
+                    return held;
+                }
+            }
+        }
+        held
     });
     match held {
         Ok(p) => Ok(p),
@@ -1042,7 +1049,14 @@ fn plan_setup_with_relief(
         match ov.for_kind(kind) {
             Some(o) if o.enabled && o.changes_data() => {
                 let nose = tool.geometry().ok().map(|g| g.nose_radius);
-                let c = o.apply(base, nose);
+                let mut c = o.apply(base, nose);
+                // `apply` scales the power with the asked cutting speed; the spindle turns
+                // no faster than its limit
+                let real = |vc: f64| {
+                    std::f64::consts::PI * diameter * req.machine.rpm_for(vc, diameter)
+                        / (1000.0 * vc)
+                };
+                c.power_kw *= real(c.cutting_speed) / real(base.cutting_speed);
                 if record {
                     applied.borrow_mut().push((kind, diameter, c, nose));
                 }
@@ -3620,7 +3634,7 @@ fn plan_setup_with_relief(
                 *nose,
                 *diameter,
                 req.quality.roughness_ra_um,
-                req.machine.effective_max_rpm(),
+                req.machine,
             ) {
                 if !reported.contains(&f) {
                     reported.push(f);
