@@ -206,6 +206,10 @@ jobs:
         run: >
           LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
           cargo test -p intuicam-project --test closed_loop_part --locked -- --nocapture
+      - name: A scanned part changed in LinuxCNC (scan, edit, machine; the scan is simulated)
+        run: >
+          LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
+          cargo test -p intuicam-project --test rework --locked -- --nocapture
       - name: Bench parts on the ModuLathe in LinuxCNC vs the readback, face by face (closed loop C4)
         run: >
           LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
