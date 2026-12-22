@@ -51,7 +51,7 @@ pub const FORM_GAP: f64 = 2.0 * PI / 105.0;
 
 /// How far the planned radius may be from the modelled one, whose diameter is machined to
 /// the middle of its tolerance (mm).
-const SAME_RADIUS: f64 = 0.1;
+pub(crate) const SAME_RADIUS: f64 = 0.1;
 
 /// A tolerance above this part of the diameter is taken for a wrong unit in the file: Open
 /// CASCADE writes millimetre values with the unit metre.
@@ -84,15 +84,19 @@ impl GeometryCheck {
     /// As in words: `circular run-out 0.02 A`, `coaxiality Ø0.008 A`.
     #[must_use]
     pub fn label(&self) -> String {
-        let t = &self.tolerance;
-        let zone = if t.diametral { "Ø" } else { "" };
-        let mut s = format!("{} {zone}{}", t.characteristic.name(), t.value);
-        for d in &t.datums {
-            s.push(' ');
-            s.push_str(d);
-        }
-        s
+        label(&self.tolerance)
     }
+}
+
+/// [`GeometryCheck::label`] of a tolerance.
+pub(crate) fn label(t: &GeometricTolerance) -> String {
+    let zone = if t.diametral { "Ø" } else { "" };
+    let mut s = format!("{} {zone}{}", t.characteristic.name(), t.value);
+    for d in &t.datums {
+        s.push(' ');
+        s.push_str(d);
+    }
+    s
 }
 
 /// Where a datum of the model is.
@@ -128,15 +132,15 @@ pub fn datums(
 }
 
 /// A cylinder of the part.
-struct Cylinder {
-    front: f64,
-    back: f64,
-    radius: f64,
-    side: Side,
+pub(crate) struct Cylinder {
+    pub(crate) front: f64,
+    pub(crate) back: f64,
+    pub(crate) radius: f64,
+    pub(crate) side: Side,
 }
 
 /// The cylinders of these faces, or what the faces are instead.
-fn cylinders(
+pub(crate) fn cylinders(
     faces: &[usize],
     section: Option<&ExactSection>,
     planned: &TurnProfile,
