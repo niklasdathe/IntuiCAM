@@ -3,41 +3,97 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>IntuiCAM</title>
-  <link data-trunk rel="rust" data-bin="intuicam-app" data-cargo-profile="wasm-release" data-wasm-opt="z">
+  <link data-trunk rel="rust" data-bin="intuicam-app" data-type="main" data-cargo-profile="wasm-release" data-wasm-opt="z">
+  <!-- the CAD kernel: its own module, run by web/kernel-worker.js -->
+  <link data-trunk rel="rust" href="../intuicam-kernel-web/Cargo.toml" data-bin="intuicam-kernel" data-type="worker" data-cargo-profile="wasm-release" data-wasm-opt="z">
+  <link data-trunk rel="copy-file" href="web/kernel-worker.js">
+  <link rel="preload" as="fetch" crossorigin href="samples/showcase_shaft.json?v={{version}}">
   <style>
-    html, body {
-      margin: 0;
-      height: 100%;
-      overflow: hidden;
-      background: #f4f5f7;
-      font-family: system-ui, -apple-system, sans-serif;
+    /* colours and sizes of the app's own first frame (intuicam-theme, app.rs) */
+    :root {
+      --page: #f8f8f8; --surface: #fff; --line: #dcdcdc; --text: #3c3c3c; --strong: #000;
+      --bar: #e4e4e4; --warning: #a33c00; --accent: #0b57d0; --on-accent: #fff;
     }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --page: #1b1b1b; --surface: #0a0a0a; --line: #3c3c3c; --text: #c8c8c8; --strong: #fff;
+        --bar: #2c2c2c; --warning: #ffb074; --accent: #a8c7fa; --on-accent: #062e6f;
+      }
+    }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: var(--page); color: var(--text); font: 14px/1.45 Roboto, system-ui, -apple-system, sans-serif; }
     canvas { width: 100%; height: 100%; display: block; }
-    #loading {
-      position: fixed;
-      inset: 0;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 0.4rem;
-      padding: 1.5rem;
-      text-align: center;
-      color: #1f2328;
-      background: #f4f5f7;
-      z-index: 10;
-    }
-    #loading strong { font-size: 1.1rem; }
-    #loading span { font-size: 0.9rem; color: #57606a; max-width: 34rem; }
+    #loading { position: fixed; inset: 0; display: grid; grid: 25px 1fr / 306px 1fr 448px; background: var(--page); }
+    #loading header { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 0 8px; border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+    #loading header b { font-size: 18px; color: var(--strong); }
+    #loading section { padding: 10px 8px; overflow: hidden; }
+    #loading section:first-of-type { border-right: 1px solid var(--line); }
+    #loading section:last-of-type { border-left: 1px solid var(--line); }
+    #loading i { display: block; height: 14px; margin-bottom: 14px; border-radius: 3px; background: var(--bar); }
+    #loading main { display: grid; place-items: center; background: var(--surface); text-align: center; padding: 1rem; }
+    @media (max-width: 1000px) { #loading { grid-template-columns: 1fr; } #loading section { display: none; } }
+    #notice { box-sizing: border-box; width: min(556px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 14px 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--page); color: var(--text); }
+    #notice[open] { display: flex; flex-direction: column; }
+    #notice::backdrop { background: rgb(0 0 0 / 63%); }
+    #notice h1 { margin: 0 0 8px; font-size: 18px; color: var(--strong); }
+    #notice h2 { margin: 10px 0 0; font-size: 14px; color: var(--strong); }
+    #notice p { margin: 0; }
+    #notice .warning { font-weight: 600; color: var(--warning); }
+    #notice .text { overflow: auto; min-height: 6rem; padding: 8px 0; border-block: 1px solid var(--line); }
+    #notice label { display: flex; gap: 8px; margin: 10px 0; cursor: pointer; }
+    #notice input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
+    #notice button { align-self: flex-end; padding: 6px 14px; border: 0; border-radius: 4px; font: inherit; font-weight: 600; color: var(--on-accent); background: var(--accent); cursor: pointer; }
+    #notice button:disabled { color: var(--text); background: var(--bar); cursor: default; }
   </style>
 </head>
 <body>
   <canvas id="intuicam"></canvas>
+  <!-- the app's layout until its first frame is drawn (web.rs removes it) -->
   <div id="loading">
-    <strong>Loading IntuiCAM…</strong>
-    <span>Experimental preview — runs locally in your browser via WebAssembly.</span>
-    <noscript><span>JavaScript and WebAssembly are required to run IntuiCAM in the browser.</span></noscript>
+    <header><b>IntuiCAM</b> CNC turning, as simple as slicing</header>
+    <section aria-hidden="true"><i style="width:30%"></i><i style="width:55%"></i><i></i><i style="width:35%"></i><i style="width:80%"></i><i style="width:35%"></i><i style="width:80%"></i><i style="width:45%"></i><i></i></section>
+    <main><p id="loading-status" role="status">Opening the sample part…</p></main>
+    <section aria-hidden="true"><i style="width:45%"></i><i></i><i></i><i style="width:85%"></i><i></i><i style="width:90%"></i></section>
+    <noscript>JavaScript and WebAssembly are required to run IntuiCAM in the browser.</noscript>
   </div>
+  <!-- the safety gate of the desktop app, readable before the app is there -->
+  <dialog id="notice" aria-labelledby="notice-title">
+    <h1 id="notice-title">Experimental Software — Safety &amp; Liability Notice</h1>
+    <div class="text" tabindex="0">{{notice}}</div>
+    <label><input type="checkbox" id="understood"><span>{{confirm}}</span></label>
+    <button id="continue" disabled>Continue to IntuiCAM</button>
+  </dialog>
+  <script>
+    // what the app asks for by name: the version of this build, and whether the notice was
+    // accepted (this visit only, as on the desktop)
+    window.intuicamVersion = '?v={{version}}';
+    window.intuicamAccepted = false;
+    {
+      const notice = document.getElementById('notice');
+      const understood = document.getElementById('understood');
+      const go = document.getElementById('continue');
+      understood.checked = false;
+      understood.onchange = () => { go.disabled = !understood.checked; };
+      go.onclick = () => {
+        window.intuicamAccepted = true;
+        notice.remove();
+        document.getElementById('intuicam').focus();
+      };
+      notice.oncancel = (e) => e.preventDefault();
+      // Chrome closes a dialog on the second Escape whatever oncancel says
+      notice.onclose = () => { if (!window.intuicamAccepted) notice.showModal(); };
+      notice.showModal();
+      understood.focus();
+    }
+    // called by the app after its first frame: only then is the network free
+    window.intuicamStarted = () => {
+      performance.mark('intuicam-started');
+      const worker = '{{service-worker}}';
+      if (worker && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.register(worker).catch((e) => console.warn('not kept for the next visit:', e));
+      }
+    };
+  </script>
 </body>
 </html>

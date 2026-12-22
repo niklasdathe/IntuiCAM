@@ -1,0 +1,10 @@
+! Experimental pre-release software — DO NOT run generated G-code on a CNC machine without independent verification.
+# No warranty (AS IS)
+IntuiCAM is provided strictly "AS IS", without warranty of any kind (see LICENSE). Built-in simulation, readback, and clearance checks are incomplete models and cannot guarantee collision-free or safe machining.
+# CNC machining hazards
+Lathes and CNC machine tools operate at high speeds and forces and can cause severe personal injury, death, machine crashes, or property damage.
+# Operator responsibility
+Before running any program on a real machine, you must independently verify toolpaths, tool geometry and offsets, work zero (Z0 finished front face, X diameter), chuck/jaw/tailstock clearances, spindle speed clamps, machine travel limits, and controller dialect compatibility (note: Fanuc output is currently unverified against a real Fanuc control). Always verify in an external simulator and dry-run / air-cut in single-block mode with feed hold and E-stop ready.
+# Limitation of liability
+To the fullest extent permitted by applicable law, the authors and contributors shall not be liable for any damage, crash, loss, or injury arising from use of this software or its output.
+? I understand this is experimental software provided AS IS, and I assume full responsibility for independently verifying any G-code before running it on a machine.
