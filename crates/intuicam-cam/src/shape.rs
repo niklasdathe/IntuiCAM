@@ -6,6 +6,7 @@
 
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::tool::{CuttingGeometry, Tool, ToolKind};
+use intuicam_tooling::CentreHole;
 
 /// Largest distance (mm) between a circumscribed arc polygon and the true arc.
 pub const ARC_TOLERANCE: f64 = 5e-4;
@@ -106,6 +107,30 @@ pub fn drill_outline(diameter: f64, point_angle_deg: f64, length: f64) -> Vec<Zr
     ]
 }
 
+/// Section of a centre drill about its tip: pilot, 60° cone and shank. Not convex.
+#[must_use]
+pub fn centre_drill_outline(hole: &CentreHole, shank_diameter: f64, length: f64) -> Vec<Zr> {
+    // the wall it leaves, seen from its tip, the cone carried on up to the shank
+    let mut side: Vec<Zr> = hole
+        .wall()
+        .iter()
+        .rev()
+        .map(|p| Zr::new(p.z + hole.depth, p.r))
+        .collect();
+    let mouth = side[side.len() - 1];
+    let (a, rs) = (side[side.len() - 2], shank_diameter / 2.0);
+    if rs > mouth.r {
+        let slope = (mouth.z - a.z) / (mouth.r - a.r);
+        side.push(Zr::new(mouth.z + (rs - mouth.r) * slope, rs));
+    }
+    let r = side[side.len() - 1].r;
+    side.push(Zr::new(length, r));
+    // below the axis from the tip, then back above it: counter-clockwise
+    let mut out: Vec<Zr> = side.iter().map(|p| Zr::new(p.z, -p.r)).collect();
+    out.extend(side.iter().skip(1).rev());
+    out
+}
+
 /// The outline of any tool about its reference point, oriented for the outside of the
 /// part (internal tools are handled by mirroring the problem, see [`crate::config`]).
 #[must_use]
@@ -133,6 +158,17 @@ pub fn tool_outline(tool: &Tool) -> Option<Vec<Zr>> {
                 .as_ref()
                 .map_or(*flute_length, |h| h.effective_stickout(*flute_length));
             drill_outline(*diameter, *point_angle_deg, stickout)
+        }
+        ToolKind::CentreDrill {
+            hole,
+            shank_diameter,
+            stickout,
+            holder,
+        } => {
+            let stickout = holder
+                .as_ref()
+                .map_or(*stickout, |h| h.effective_stickout(*stickout));
+            centre_drill_outline(hole, *shank_diameter, stickout)
         }
     })
 }
