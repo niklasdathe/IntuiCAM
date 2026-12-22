@@ -62,7 +62,8 @@ pub fn showcase_shaft_settings() -> Settings {
 
 /// The sleeve: `M24×1-6H` 16 mm long in the through bore, 1 × 45° chamfers on the
 /// front edges and the back edge (finished in setup 2), an R0.5 roundover on the Ø30
-/// shoulder, deeper roughing cuts, and a program of straight moves only.
+/// shoulder, roughing cuts of 0.6 mm (1 mm would need 1.43 kW, and the ModuLathe's
+/// spindle gives 0.88 kW), and a program of straight moves only.
 pub fn showcase_sleeve_settings() -> Settings {
     let mut s = base();
     let d1 = 24.0 - 1.25 * 3f64.sqrt() / 2.0 * 1.0;
@@ -87,7 +88,7 @@ pub fn showcase_sleeve_settings() -> Settings {
     }];
     s.overrides.operations = vec![OperationOverride {
         kind: OperationKind::RoughTurning,
-        depth_of_cut: Some(1.0),
+        depth_of_cut: Some(0.6),
         ..OperationOverride::default()
     }];
     s.post.arc_tolerance = 0.0;
