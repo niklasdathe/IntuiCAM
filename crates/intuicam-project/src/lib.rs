@@ -44,7 +44,7 @@ use intuicam_nc::ToolTableEntry;
 use intuicam_post::{post_with_notes, Dialect, PostOptions, Program};
 use intuicam_tooling::{builtin_material, MachineProfile, Material, Quality, ToolLibrary};
 use serde::{Deserialize, Serialize};
-pub use solved::{SolvedJob, SolvedProgram};
+pub use solved::{Results, SolvedJob, SolvedProgram};
 
 /// Version of the project file format written by this build.
 pub const FORMAT_VERSION: u32 = 2;
@@ -132,7 +132,7 @@ impl Settings {
 }
 
 /// Why a stage could not run.
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, thiserror::Error, Serialize, Deserialize)]
 pub enum JobError {
     /// No part loaded.
     #[error("no part loaded")]
@@ -150,6 +150,12 @@ pub enum JobError {
     /// The part has no such setup (a second one is planned only when the part needs it).
     #[error("the part has no setup {0}")]
     NoSetup(u8),
+    /// The stages are being computed elsewhere ([`Job::set_pending`]).
+    #[error("the part is being planned")]
+    Pending,
+    /// What computed the stages elsewhere stopped without a result.
+    #[error("the planner stopped: {0}")]
+    Stopped(String),
 }
 
 /// Whether `plan` may be posted: not when it has a critical finding, unless
@@ -563,18 +569,7 @@ impl Job {
     /// Those of [`Job::analysis`] and of the planner.
     pub fn plan(&mut self) -> Result<&Plan, JobError> {
         self.analysis()?;
-        let s = &self.settings;
-        let key = (
-            s.material.clone(),
-            s.machine.clone(),
-            s.tools.clone(),
-            s.quality,
-            s.threads.clone(),
-            s.fits.clone(),
-            s.edges.clone(),
-            s.overrides.clone(),
-            s.partial_parting,
-        );
+        let key = self.plan_key();
         if self.plan.as_ref().is_none_or(|c| c.key != key) {
             let a = self
                 .analysis
@@ -743,20 +738,25 @@ impl Job {
         )
     }
 
+    fn plan_key(&self) -> PlanKey {
+        let s = &self.settings;
+        (
+            s.material.clone(),
+            s.machine.clone(),
+            s.tools.clone(),
+            s.quality,
+            s.threads.clone(),
+            s.fits.clone(),
+            s.edges.clone(),
+            s.overrides.clone(),
+            s.partial_parting,
+        )
+    }
+
     fn setups_key(&self) -> SetupsKey {
         let s = &self.settings;
         (
-            (
-                s.material.clone(),
-                s.machine.clone(),
-                s.tools.clone(),
-                s.quality,
-                s.threads.clone(),
-                s.fits.clone(),
-                s.edges.clone(),
-                s.overrides.clone(),
-                s.partial_parting,
-            ),
+            self.plan_key(),
             s.setup_strategy,
             s.op2_overrides.clone(),
             s.analysis.stock.form,

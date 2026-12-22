@@ -2664,6 +2664,14 @@ fn playback_locates_the_sabotage_on_its_line() {
         let tl = intuicam_nc::Timeline::from_program(&read_back, &machine);
         let located = tl.locate(&p, &table);
         eprintln!("{name}: {located:?}");
+        // the readback's simulation tells whether there is anything to locate
+        let whole =
+            intuicam_nc::check(&p, &text, Dialect::LinuxCnc, &machine, &table, 0.0).verification;
+        assert_eq!(
+            intuicam_nc::LocatedKind::any_in(&whole.unwrap()),
+            !located.is_empty(),
+            "{name}: {located:?}"
+        );
         match expect {
             Some(kind) => {
                 let line = expect_line(&text) as usize;

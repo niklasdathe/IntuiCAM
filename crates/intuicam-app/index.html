@@ -9,6 +9,8 @@
   <!-- the CAD kernel: its own module, run by web/kernel-worker.js -->
   <link data-trunk rel="rust" href="../intuicam-kernel-web/Cargo.toml" data-bin="intuicam-kernel" data-type="worker" data-cargo-profile="wasm-release" data-wasm-opt="z">
   <link data-trunk rel="copy-file" href="web/kernel-worker.js">
+  <!-- the app's own module once more, planning off the page's thread -->
+  <link data-trunk rel="copy-file" href="web/plan-worker.js">
   <link rel="preload" as="fetch" crossorigin href="samples/showcase_shaft.json?v={{version}}">
   <style>
     /* colours and sizes of the app's own first frame (intuicam-theme, app.rs) */

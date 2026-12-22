@@ -66,6 +66,7 @@ pub fn started() {
     if let Ok(f) = global("intuicamStarted").dyn_into::<js_sys::Function>() {
         f.call0(&JsValue::NULL).ok();
     }
+    crate::planning::warm_up();
     crate::kernel::warm_up();
 }
 
