@@ -276,6 +276,7 @@ fn the_planned_radius_follows_a_cone_and_stops_at_steps() {
         length: 30.0,
         max_radius: 15.0,
         through_bore: false,
+        back_inner: Vec::new(),
         warnings: Vec::new(),
     };
     let at = |z: f64, d: f64| {

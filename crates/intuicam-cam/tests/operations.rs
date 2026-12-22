@@ -43,6 +43,7 @@ fn workpiece(outer: &[(f64, f64)], inner: &[(f64, f64)], length: f64) -> Workpie
         length,
         max_radius,
         through_bore: false,
+        back_inner: Vec::new(),
         warnings: vec![],
     };
     let stock = StockSpec {

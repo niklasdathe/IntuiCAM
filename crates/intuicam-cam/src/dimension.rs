@@ -1073,6 +1073,7 @@ mod tests {
             length: 50.0,
             max_radius: 15.0,
             through_bore: false,
+            back_inner: Vec::new(),
             warnings: vec![],
         };
         let features = recognize_features(&prof);
@@ -1166,6 +1167,7 @@ mod tests {
             length: 30.0,
             max_radius: 10.0,
             through_bore: false,
+            back_inner: Vec::new(),
             warnings: vec![],
         };
         let features = recognize_features(&prof);
