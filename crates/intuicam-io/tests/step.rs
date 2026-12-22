@@ -193,13 +193,21 @@ fn analysis_of_the_step_part_reads_the_drawing() {
             OperationKind::Drilling,
             OperationKind::RoughTurning,
             OperationKind::RoughBoring,
+            OperationKind::FinishFacing,
             OperationKind::FinishTurning,
             OperationKind::FinishBoring,
             OperationKind::Grooving,
             OperationKind::PartingOff,
         ]
     );
-    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    // the generic chuck gives less force than VDI 3106 asks for here (#443)
+    assert!(
+        p.warnings
+            .iter()
+            .all(|w| !w.is_critical() && w.contains("workholding: VDI 3106 asks for")),
+        "{:?}",
+        p.warnings
+    );
 }
 
 /// A real-world file: a three-jaw chuck exported by Autodesk Translation Framework through

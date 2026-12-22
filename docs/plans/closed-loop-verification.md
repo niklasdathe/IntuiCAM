@@ -415,13 +415,13 @@ recorded runs `tests/reference/closed_loop/c4_*` on every push):
 
 | Check | Result | Reference, bound |
 |---|---|---|
-| Collar shaft (`collar_shaft_fits_occt.step`, Ø20 h6 from its PMI), G54 X +0 | Ø19.9924…19.9932, **conforms**; journal faces −3.5 µm = the mid-zone aim | ISO 286-2 h6 over 18–30 mm: 0 / −13 µm |
-| G54 X +3.5 µm (radius) | Ø19.9994…20.0002, **indeterminate** | Ø grows by 2δ within U; ISO 14253-1 §5 |
-| G54 X +10 µm | Ø20.0124…20.0132, **does not conform** | same |
-| G54 X −5 µm | Ø19.9824…19.9832, **does not conform** | same |
+| Collar shaft (`collar_shaft_fits_occt.step`, Ø20 h6 from its PMI), G54 X +0 | Ø19.9904…19.9963 from the valleys to the crests of the feed marks (#448), **conforms**; path −4.4 µm = the mid-zone aim less half the marks | ISO 286-2 h6 over 18–30 mm: 0 / −13 µm |
+| G54 X +2 µm (radius) | Ø19.9944…20.0003, **indeterminate** | Ø grows by 2δ within U; ISO 14253-1 §5 |
+| G54 X +10 µm | Ø20.0104…20.0163, **does not conform** | same |
+| G54 X −5 µm | Ø19.9804…19.9863, **does not conform** | same |
 | Ø12 H7 bore of the collar shaft | not machined (no drill in the default set, the plan's own incomplete finding); its face has no surface within 1 mm, the size does not conform | plan finding |
 | Fillet head (`fillet_head_occt.step`), every face's core incl. the R2 fillet | −0.87 … +0.06 µm | post deviation + P + s = 5 µm |
-| R2 fillet solid z −2…0 | 576.611 vs 576.793 mm³ | π(136 + 16π − 8/3), lateral area × 5 µm = 0.92 mm³ |
+| R2 fillet solid z −2…0 | 576.643 vs 576.793 mm³ | π(136 + 16π − 8/3), lateral area × 5 µm = 0.92 mm³ |
 | Volume of each cut part vs Open CASCADE revolve | 0.95·10⁻⁵ (collar), 5.8·10⁻⁷ (fillet) | 10⁻⁴ (plan) |
 
 The deliberate errors were chosen for h6 at Ø20 (13 µm zone) and `U` = 1 µm, so that the
@@ -514,8 +514,8 @@ sim meshes, live on main and pull requests):
 |---|---|---|
 | 5 C3 sabotage programs (recorded) | **refused**, the first critical run finding on the `(EXPECT)` line, its block quoted | C3 closed forms |
 | C3 clean shaft program (recorded) | proven with findings (the plan's tool-reload note) | readback, C3 #234 |
-| Collar shaft G54 X +0 / +3.5 µm (recorded) | proven with findings (plan's bore and partial parting; +3.5: both h6 in the uncertainty zone) | ISO 286-2, ISO 14253-1 |
-| Collar shaft G54 X +10 / −5 µm (recorded) | **refused**: both Ø20 h6 journals out of tolerance, located on lines 140 and 148 at X 10.0 | same |
+| Collar shaft G54 X +0 / +2 µm (recorded) | proven with findings (plan's bore and partial parting; +2: both h6 in the uncertainty zone) | ISO 286-2, ISO 14253-1 |
+| Collar shaft G54 X +10 / −5 µm (recorded) | **refused**: both Ø20 h6 journals out of tolerance, located on their finishing cuts at X 10.0 | same |
 | Fillet head (recorded and live) | proven with findings (partial parting web) | C4 fillet gate |
 | Rapid into the bar (live) | **refused** on its `(EXPECT)` line | C3 |
 

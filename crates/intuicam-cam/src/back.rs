@@ -791,6 +791,7 @@ pub fn apply(
         thread: None,
         roughing: None,
         centre: Vec::new(),
+        peak_cuts: Vec::new(),
     };
     operations.insert(fin_at + 1, op);
     (*verification, *standing) = simulate(ctx, operations);

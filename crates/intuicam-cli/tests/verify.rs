@@ -259,19 +259,20 @@ const H6_20: (f64, f64) = (19.987, 20.0);
 
 // Reference: the C4 deliberate errors (closed form, ISO 286-2, ISO 14253-1:2017 §5). The
 // collar shaft run with its work offset off by dx on the radius cuts its Ø20 h6 journals
-// 2·dx larger than the nominal run, which the post aims at mid-zone (19.9935): dx = 0
-// conforms, +3.5 µm (20.0005 at most, within USL + U) is in the uncertainty zone, +10 µm
+// 2·dx larger than the nominal run, which centres in the zone (valleys to crests of the feed
+// marks, mean 19.9935): dx = 0 conforms, +2 µm (crests at 20.0005 at most, within USL + U)
+// is in the uncertainty zone, +10 µm
 // (20.0135) and −5 µm (19.9835) are proved out of tolerance. The command must refuse the
 // last two for the h6 journals, at a program line that cuts Ø20, and pass the first two
 // with findings only: the plan's own (bore not drilled, part parted partway), which its
-// own simulation reports too, and for +3.5 µm the uncertainty-zone decision.
+// own simulation reports too, and for +2 µm the uncertainty-zone decision.
 #[test]
 fn collar_shaft_setup_errors_are_refused_through_the_cli() {
     let part = root().join("tests/reference/step/collar_shaft_fits_occt.step");
     let have_meshes = sim().is_some();
     for (name, refused) in [
         ("c4_collar_shaft_xp0", false),
-        ("c4_collar_shaft_xp35", false),
+        ("c4_collar_shaft_xp20", false),
         ("c4_collar_shaft_xp100", true),
         ("c4_collar_shaft_xm50", true),
     ] {
@@ -330,7 +331,7 @@ fn collar_shaft_setup_errors_are_refused_through_the_cli() {
                 .count();
             assert_eq!(
                 quality_h6,
-                if name.ends_with("xp35") { 2 } else { 0 },
+                if name.ends_with("xp20") { 2 } else { 0 },
                 "{name}"
             );
         }
@@ -619,6 +620,7 @@ fn synthetic_trace(program: &intuicam_post::Program, actual_work_zero: Zr) -> St
                 for mv in &cycle.path().moves {
                     let (mtype, speed) = match mv.kind {
                         intuicam_cam::MoveKind::Rapid => (1, 20.0),
+                        intuicam_cam::MoveKind::Dwell { .. } => continue,
                         intuicam_cam::MoveKind::Feed { feed } => (2, (feed * 10.0).max(2.0)),
                         intuicam_cam::MoveKind::Thread { lead } => (2, (lead * 10.0).max(5.0)),
                     };
