@@ -842,11 +842,15 @@ struct CentreUse<'a> {
 
 /// Whether a finding of [`slenderness_findings`] says the chuck alone does not do.
 fn asks_for_support(f: &Finding) -> bool {
-    f.message.starts_with(SLENDER) && f.severity != crate::Severity::Info
+    f.severity != crate::Severity::Info
+        && (f.message.starts_with(SLENDER) || f.message.contains(FIT_BENDS))
 }
 
 /// How [`slenderness_findings`]' findings begin.
 const SLENDER: &str = "slender part: ";
+
+/// What its findings on a [`FitZone`] say.
+const FIT_BENDS: &str = "can bend";
 
 /// [`plan_setup`] with the work in the chuck, and in a tailstock centre when `centre`
 /// says how to make room for one.
@@ -4155,6 +4159,29 @@ fn slender_findings_under(
         .max(0.1);
     let tol = quality.tolerance_at(d_min);
     if force > 0.0 {
+        let bent_fits = |support: Support| {
+            fits.iter()
+                .filter_map(|fit| {
+                    let bend = beam.deflection_at(force, fit.z_front - wp.chuck_face, support);
+                    let z = (fit.z_front * 100.0).round() / 100.0 + 0.0; // never "-0.00"
+                    let advice = match support {
+                        Support::ChuckOnly => "or support the part",
+                        Support::Tailstock => "or finish with a lighter cut",
+                    };
+                    (2.0 * bend > fit.width / 2.0).then(|| {
+                        Finding::quality(format!(
+                            "{}: under the {force:.0} N finishing force the part {FIT_BENDS} \
+                             {bend:.4} mm away from the tool at z {z:.2}, so the diameter grows \
+                             by up to {:.4} mm of its {:.4} mm zone; take a spring pass and \
+                             measure, {advice}",
+                            fit.name,
+                            2.0 * bend,
+                            fit.width
+                        ))
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
         let (free, at) = beam.max_deflection(force, Support::ChuckOnly);
         if let Some(hole) = &wp.centre_hole {
             let (held, at) = beam.max_deflection(force, Support::Tailstock);
@@ -4173,6 +4200,7 @@ fn slender_findings_under(
                     2.0 * held
                 ))
             });
+            out.extend(bent_fits(Support::Tailstock));
             return out;
         }
         if 2.0 * free > tol {
@@ -4198,21 +4226,7 @@ fn slender_findings_under(
             )));
             return out;
         }
-        for fit in fits {
-            let x = fit.z_front - wp.chuck_face;
-            let bend = beam.deflection_at(force, x, Support::ChuckOnly);
-            if 2.0 * bend > fit.width / 2.0 {
-                out.push(Finding::quality(format!(
-                    "{}: under the {force:.0} N finishing force the part can bend {bend:.4} mm \
-                     away from the tool at z {:.2}, so the diameter grows by up to {:.4} mm of \
-                     its {:.4} mm zone; take a spring pass and measure, or support the part",
-                    fit.name,
-                    (fit.z_front * 100.0).round() / 100.0 + 0.0, // never "-0.00"
-                    2.0 * bend,
-                    fit.width
-                )));
-            }
-        }
+        out.extend(bent_fits(Support::ChuckOnly));
     }
     if wp.centre_hole.is_none() && ratio > MAX_UNSUPPORTED_SLENDERNESS {
         out.push(Finding::quality(format!(
@@ -4659,6 +4673,18 @@ mod tests {
         );
         assert!(findings(0.0, 0.052).is_empty());
         assert!(findings(-25.0, 0.013).is_empty());
+        // the finding asks for a centre, and a centre at the front end (a propped
+        // cantilever does not move at the prop) takes the bend away
+        assert!(asks_for_support(&tight[0]));
+        let mut held = bar(50.0);
+        held.centre_hole = Some(intuicam_tooling::CentreHole::sizes()[2]);
+        let fit = FitZone {
+            name: "Ø20 h6".into(),
+            z_front: 0.0,
+            width: 0.013,
+        };
+        let held = slender_findings_under(&held, &c45, &q, &[fit], 200.0);
+        assert!(!held.iter().any(asks_for_support), "{held:?}");
     }
 
     fn bar(length: f64) -> Workpiece {
