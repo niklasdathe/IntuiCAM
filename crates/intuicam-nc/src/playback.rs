@@ -26,7 +26,7 @@
 
 use geo::MultiPolygon;
 use intuicam_cam::plan::COLLISION_DEPTH;
-use intuicam_cam::simulate::{remove, Cut};
+use intuicam_cam::simulate::{remove, Cut, Verification};
 use intuicam_cam::{Plan, Toolpath};
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::{MachineProfile, ToolChanger};
@@ -683,6 +683,34 @@ pub enum LocatedKind {
 }
 
 impl LocatedKind {
+    const ALL: [Self; 4] = [
+        Self::Gouge,
+        Self::RapidThroughMaterial,
+        Self::HolderThroughMaterial,
+        Self::IntoChuck,
+    ];
+
+    /// How deep `v` found this, mm, if it did.
+    fn found_in(self, v: &Verification) -> Option<f64> {
+        let (area, least_area, depth) = match self {
+            Self::Gouge => (v.gouge_area, 1e-4, v.gouge_depth),
+            Self::RapidThroughMaterial => (v.rapid_collision_area, 1e-6, v.rapid_collision_depth),
+            Self::HolderThroughMaterial => {
+                (v.holder_collision_area, 1e-6, v.holder_collision_depth)
+            }
+            Self::IntoChuck => (v.fixture_collision_area, 1e-6, v.fixture_collision_depth),
+        };
+        (area > least_area && depth > COLLISION_DEPTH).then_some(depth)
+    }
+
+    /// Whether [`Timeline::locate`] has anything to find in a program whose simulation
+    /// gave `v` ([`crate::CheckReport::verification`]): it simulates the whole program
+    /// again to know.
+    #[must_use]
+    pub fn any_in(v: &Verification) -> bool {
+        Self::ALL.iter().any(|k| k.found_in(v).is_some())
+    }
+
     /// A short description.
     #[must_use]
     pub fn label(self) -> &'static str {
@@ -774,42 +802,16 @@ impl Timeline {
         let n = self.items.len();
         let run = |k: usize| plan.simulate_material(&self.cuts_until(plan, table, k)).0;
         let whole = run(n);
-        let hit = |v: &intuicam_cam::simulate::Verification, kind: LocatedKind| -> (bool, f64) {
-            match kind {
-                LocatedKind::Gouge => (
-                    v.gouge_area > 1e-4 && v.gouge_depth > COLLISION_DEPTH,
-                    v.gouge_depth,
-                ),
-                LocatedKind::RapidThroughMaterial => (
-                    v.rapid_collision_area > 1e-6 && v.rapid_collision_depth > COLLISION_DEPTH,
-                    v.rapid_collision_depth,
-                ),
-                LocatedKind::HolderThroughMaterial => (
-                    v.holder_collision_area > 1e-6 && v.holder_collision_depth > COLLISION_DEPTH,
-                    v.holder_collision_depth,
-                ),
-                LocatedKind::IntoChuck => (
-                    v.fixture_collision_area > 1e-6 && v.fixture_collision_depth > COLLISION_DEPTH,
-                    v.fixture_collision_depth,
-                ),
-            }
-        };
         let mut out = Vec::new();
-        for kind in [
-            LocatedKind::Gouge,
-            LocatedKind::RapidThroughMaterial,
-            LocatedKind::HolderThroughMaterial,
-            LocatedKind::IntoChuck,
-        ] {
-            let (found, depth_mm) = hit(&whole, kind);
-            if !found {
+        for kind in LocatedKind::ALL {
+            let Some(depth_mm) = kind.found_in(&whole) else {
                 continue;
-            }
+            };
             // smallest k with the finding: it happens in item k − 1
             let (mut lo, mut hi) = (0, n);
             while hi - lo > 1 {
                 let mid = (lo + hi) / 2;
-                if hit(&run(mid), kind).0 {
+                if kind.found_in(&run(mid)).is_some() {
                     hi = mid;
                 } else {
                     lo = mid;

@@ -9,7 +9,7 @@ use egui::Color32;
 use intuicam_cam::Plan;
 use intuicam_geom::lathe::Zr;
 use intuicam_geom::{DMat4, DVec3};
-use intuicam_nc::{operation_starts, MaterialRun, Timeline, ToolTableEntry, WaitKind};
+use intuicam_nc::{operation_starts, LocatedKind, MaterialRun, Timeline, ToolTableEntry, WaitKind};
 use intuicam_post::{Dialect, Program};
 use intuicam_tooling::assembly::{MachineAssembly, MachinePose};
 use intuicam_tooling::MachineProfile;
@@ -192,7 +192,7 @@ impl Playback {
         plan: &Plan,
         machine: &MachineProfile,
         setup2: bool,
-        findings: &[intuicam_cam::Finding],
+        readback: Option<&intuicam_nc::CheckReport>,
         theme: &intuicam_theme::Theme,
         recorded: Option<&Recorded>,
     ) -> Result<Self, String> {
@@ -232,7 +232,17 @@ impl Playback {
         // and the program stops
         let mut markers = Vec::new();
         let mut problem = Vec::new();
-        for l in timeline.locate(plan, &table) {
+        // the readback has simulated the planned run: only a problem it met needs a search
+        let clean = recorded.is_none()
+            && readback
+                .and_then(|r| r.verification.as_ref())
+                .is_some_and(|v| !LocatedKind::any_in(v));
+        let located = if clean {
+            Vec::new()
+        } else {
+            timeline.locate(plan, &table)
+        };
+        for l in located {
             markers.push(Marker {
                 t_s: l.t_s,
                 color: theme.ui.error.c(),
@@ -245,7 +255,7 @@ impl Playback {
             });
             problem.push(true);
         }
-        for f in findings {
+        for f in readback.iter().flat_map(|r| &r.findings) {
             let Some(line) = f
                 .message
                 .split("(line ")

@@ -39,7 +39,7 @@ pub use setup::{LatheSetup, Orientation};
 pub use stock::{size_stock, StockForm, StockOptions, StockSpec};
 
 /// Errors of the analysis.
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, thiserror::Error, Serialize, Deserialize)]
 pub enum AnalysisError {
     /// The mesh has no triangles.
     #[error("the part has no geometry")]

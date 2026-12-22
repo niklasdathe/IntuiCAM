@@ -6,10 +6,13 @@ mod app;
 mod kernel;
 #[cfg(not(target_arch = "wasm32"))]
 mod machine_brep;
+mod planning;
 mod playback;
 mod tips;
 #[cfg(target_arch = "wasm32")]
 mod web;
+#[cfg(target_arch = "wasm32")]
+mod worker;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
@@ -37,5 +40,8 @@ fn main() -> eframe::Result {
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
-    web::start();
+    // the planner's worker runs this module too, without a page (planning.rs)
+    if web_sys::window().is_some() {
+        web::start();
+    }
 }
