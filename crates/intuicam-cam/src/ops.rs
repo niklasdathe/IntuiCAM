@@ -566,6 +566,7 @@ impl Stock {
                 outline: self.insert.clone(),
                 holder: self.holder.clone(),
                 path: pass.clone(),
+                centre: Vec::new(),
             }],
         );
         let tol = crate::plan::COLLISION_DEPTH;
@@ -787,6 +788,16 @@ pub fn contour_pass(cs: &ConfigSpace, chain: &[Zr], feed: f64, home: Zr) -> Tool
     // contour ends under an overhang: the back of a ball, an undercut), back out along
     // the contour just cut, which is free by construction, to the first point from
     // which it is; the start, reached from in front, always is.
+    // A bore's flat bottom (planned mirrored) ends past the home radius, at the axis:
+    // rising further would cross it, so leave straight out along the axis (#440).
+    let end = chain[chain.len() - 1];
+    let out = Zr::new(home.z, end.r);
+    if end.r > home.r + 1e-9 && out.z > end.z && cs.segment_is_free(end, out) {
+        p.feed(Zr::new((end.z + CLEARANCE).min(out.z), end.r), feed);
+        p.rapid(out);
+        p.rapid(home);
+        return p;
+    }
     let rise = |q: Zr| {
         let off = Zr::new(q.z, q.r + CLEARANCE);
         cs.segment_is_free(q, off) && cs.segment_is_free(off, Zr::new(q.z, home.r))

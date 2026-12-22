@@ -97,6 +97,10 @@ pub struct Settings {
     /// setups when a rear shoulder blocks right-hand turning; old project files without
     /// the field load with [`SetupStrategy::Auto`].
     pub setup_strategy: SetupStrategy,
+    /// Hold a part too slender for the chuck alone in a tailstock centre as well, which
+    /// drills a centre hole into its front face ([`SetupPlanOptions::tailstock`]). Off by
+    /// default and in old project files.
+    pub tailstock: bool,
 }
 
 impl Default for Settings {
@@ -119,6 +123,7 @@ impl Default for Settings {
             release_unverified: false,
             partial_parting: true,
             setup_strategy: SetupStrategy::Auto,
+            tailstock: false,
         }
     }
 }
@@ -410,6 +415,7 @@ type PlanKey = (
     EdgeFinish,
     PlanOverrides,
     bool,
+    bool,
 );
 /// The plan's inputs, the setup strategy, the second setup's edits and the stock form.
 type SetupsKey = (
@@ -629,6 +635,7 @@ impl Job {
                         stock_form: self.settings.analysis.stock.form,
                         overrides: key.7.clone(),
                         partial_parting: key.8,
+                        tailstock: key.9,
                         ..SetupPlanOptions::default()
                     },
                 )
@@ -691,6 +698,7 @@ impl Job {
                 options.stock_form
             },
             partial_parting: options.partial_parting && s.partial_parting,
+            tailstock: options.tailstock || s.tailstock,
             ..options
         };
         let fits = resolve_fits(&s.fits, a);
@@ -792,6 +800,7 @@ impl Job {
             s.edges.clone(),
             s.overrides.clone(),
             s.partial_parting,
+            s.tailstock,
         )
     }
 

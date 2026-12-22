@@ -8,6 +8,7 @@
 
 pub mod back;
 pub mod bore;
+mod centre;
 pub mod config;
 pub mod deviation;
 pub mod dimension;
