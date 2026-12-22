@@ -3448,6 +3448,7 @@ fn plan_setup_with_relief(
         })
         .collect();
     let smallest_bar = internal.iter().map(|b| b.min_bore).reduce(f64::min);
+    let mut bore_reported = false;
     for s in &sections {
         // a groove is the blade's business: its own finding says what is missing
         if inner_grooves
@@ -3494,10 +3495,50 @@ fn plan_setup_with_relief(
         } else {
             format!("no matching drill: none of Ø{d:.3} ± {tol:.3}, and no bar can open it")
         };
+        bore_reported = true;
         warnings.push(Finding::incomplete(format!(
             "bore Ø{d:.3} z {:.2}…{:.2}: {area:.1} mm² left (not machined: {reason})",
             s.z_front, s.z_back
         )));
+    }
+    // drilled only: the larger drill's point cone on a step and the edges of the mouth and
+    // the steps stay, for no bar follows (#438)
+    let bar_follows = operations.iter().any(|o| {
+        matches!(
+            o.kind,
+            OperationKind::RoughBoring | OperationKind::FinishBoring | OperationKind::RestBoring
+        )
+    });
+    if !bore_reported && !bar_follows && !holes.is_empty() {
+        let z_bottom = profile.inner.iter().map(|p| p.z).fold(0.0, f64::min);
+        let r_max = profile.inner.iter().map(|p| p.r).fold(0.0, f64::max);
+        let cavity = MultiPolygon(vec![crate::config::rect(z_bottom, 0.0, 0.0, r_max)]);
+        let keep = wp.keep_after_turning();
+        for left in standing.intersection(&cavity).difference(&keep).0 {
+            let Some(at) = left.bounding_rect() else {
+                continue;
+            };
+            // a groove is the blade's business, as above
+            let grooved = inner_grooves
+                .iter()
+                .any(|&(b, f)| at.min().x < f - MODEL_TOL && at.max().x > b + MODEL_TOL);
+            // its smaller leg: how far a face or wall beside it is from where it was drawn
+            let size = at.width().min(at.height());
+            if grooved || size <= req.quality.tolerance_at(2.0 * at.max().y) / 2.0 {
+                continue;
+            }
+            warnings.push(Finding::incomplete(format!(
+                "the drills leave {:.2} × {:.2} mm of material in the bore at z {:.2}…{:.2}, \
+                 Ø{:.3}…Ø{:.3} (a drill's point cone or an unbroken edge): no boring bar \
+                 follows them",
+                at.width(),
+                at.height(),
+                at.max().x,
+                at.min().x,
+                2.0 * at.min().y,
+                2.0 * at.max().y
+            )));
+        }
     }
     warnings.extend(tool_changer_findings(
         &operations,
