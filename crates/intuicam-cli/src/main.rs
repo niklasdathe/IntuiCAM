@@ -72,6 +72,10 @@ enum Command {
     /// or not measured (exit 3), out of tolerance (exit 4). Takes every option of `plan`
     /// that shapes the part. Reports only: no offset or program is changed.
     CompareScan(Box<CompareScanArgs>),
+    /// List where the scanner's carriage has to stop so that the model's form and run-out
+    /// tolerances can be judged, with the spindle speed and frames of each stop. Takes every
+    /// option of `plan` that shapes the part.
+    ScanStops(Box<ScanStopsArgs>),
     /// Write the measurement report (PDF) of a turned part from its IntuiSCAN profile: the
     /// part drawn with its numbered sizes, and every characteristic with its limits, result
     /// and ISO 14253-1 decision. With `--watch`, one for every scan that arrives in a
@@ -93,6 +97,14 @@ struct CompareScanArgs {
     plan: PlanArgs,
     #[command(flatten)]
     scan: scan_cmd::ScanArgs,
+}
+
+#[derive(clap::Args)]
+struct ScanStopsArgs {
+    #[command(flatten)]
+    plan: PlanArgs,
+    #[command(flatten)]
+    stops: scan_cmd::StopsArgs,
 }
 
 #[derive(clap::Args)]
@@ -338,6 +350,9 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Verify(_) | Command::CompareScan(_) | Command::MeasurementReport(_) => {
             unreachable!("handled above")
+        }
+        Command::ScanStops(a) => {
+            build_job(&a.plan).and_then(|job| scan_cmd::run_stops(job, &a.stops))
         }
         Command::Plan(a) if a.timings => {
             let recorder = intuicam_perf::recorder::Recorder::new();

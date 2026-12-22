@@ -207,8 +207,13 @@ In order; each item names its reference, as in the phase tables above.
    left uncut with an Incomplete finding, the thread's run-out stopping short of it (#207).
    Open from the known failures: the measured Paulimot blade (or a longer one) for small
    thread undercuts, minimum-wall and slenderness guards, a
-   groove no blade fits refused; then P3/P4 removal against tolerance, Ra from the
-   simulation, forces; P5/P6 real-part corpus and operation order.
+   groove no blade fits refused. P3 size against ISO 2768 and ISO 286, Ra from the
+   simulated feed marks **done** (`removal`, `fit`, `finish*`); P4 forces, power, chuck
+   torque and bending **done** (`chips`, `power`, `chuck-torque`, `deflection`,
+   `intuicam-bench render --process`). Their findings are `known_gaps` of the corpus:
+   front face never finished (#445), groove floors (#446), shoulder load of the
+   finishing pass (#447), fits (#448), slenderness against fits (#449), bored cone
+   (#450). Then P5/P6 real-part corpus and operation order.
 7. **Releases**: a native build offered for download (Windows, macOS, Linux) beside
    the web build; CI green on every push (`fmt`, `clippy -D warnings`, tests, wasm
    build).

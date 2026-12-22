@@ -70,6 +70,9 @@ pub struct CaseReport {
     pub operations: Vec<String>,
     /// Cycle time (s), when a plan was made.
     pub cycle_time_s: Option<f64>,
+    /// The surface left on every face and the loads per tool, from the posted program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<crate::process::ProcessReport>,
     /// Every check.
     pub checks: Vec<CheckResult>,
 }
@@ -191,6 +194,7 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
         tilted,
         operations: Vec::new(),
         cycle_time_s: None,
+        process: None,
         checks: Vec::new(),
     };
     let mut run = CaseRun {
@@ -278,6 +282,7 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
     }
     let mut job = Job::new(settings);
     crate::threads::request(&part, &mut job);
+    job.settings.fits = crate::fits::choose(&part, opts.generator.fit_probability);
     let thread_requested = !job.settings.threads.is_empty();
     job.set_part(name.clone(), mesh);
     let analysis = match job.analysis() {
@@ -550,6 +555,12 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
     run.readbacks = crate::readback::read_back_both(&plan, &job.settings, &notes);
     for r in &run.readbacks {
         report.checks.extend(r.checks());
+    }
+    // 6. what that program does to the part and the machine
+    if let Some((nc, table)) = run.readbacks.iter().find_map(|r| r.program.as_ref()) {
+        let process = crate::process::analyse(&part, &plan, &job.settings, nc, table);
+        report.checks.extend(process.checks());
+        report.process = Some(process);
     }
     run.plan = Some(plan);
     finish(run, report)
