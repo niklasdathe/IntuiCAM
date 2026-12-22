@@ -217,3 +217,18 @@ fn a_solved_sample_opens_without_computing_anything() {
         assert_eq!(opened.runs(), intuicam_project::Runs::default());
     }
 }
+
+// Reference: none outside, a regression test: the depth of cut follows the spindle's power,
+// and at some depths the roughing holder grazed the corner the passes above had left behind
+// the shaft's collar by 0.02 mm, so that the sample was refused (#476).
+#[test]
+fn the_shaft_is_released_at_every_spindle_power() {
+    for power_kw in [0.9, 1.2, 1.35, 1.5] {
+        let mut job = open("showcase_shaft.step", showcase_shaft_settings);
+        let machine = &mut job.settings.machine;
+        machine.spindle_power_kw = power_kw;
+        let motor = machine.spindle_envelope.as_mut().unwrap();
+        motor.max_torque_nm *= power_kw / 1.35;
+        assert!(job.setups().is_ok(), "{power_kw} kW");
+    }
+}
