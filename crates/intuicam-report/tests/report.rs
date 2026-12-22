@@ -299,11 +299,13 @@ fn the_pdf_says_what_the_standards_ask_for() {
     ] {
         assert!(text.contains(s), "{s}");
     }
+    // DIN EN ISO 129-1:2022 §4.1.1: the decimal sign is a comma
     for i in &r.items {
-        assert!(text.matches(&i.label).count() >= 1, "{}", i.label);
+        let label = i.label.replace('.', ",");
+        assert!(text.contains(&label), "{label}");
     }
     assert!(
-        text.contains("20.0117") && text.contains("19.9870"),
+        text.contains("20,0117") && text.contains("19,9870") && !text.contains("20.0117"),
         "{text}"
     );
 }

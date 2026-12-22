@@ -127,6 +127,11 @@ pub struct Page<'f> {
 }
 
 impl<'f> Page<'f> {
+    /// The fonts it is written with.
+    pub fn fonts(&self) -> &'f Fonts {
+        self.fonts
+    }
+
     pub fn new(fonts: &'f Fonts, width: f64, height: f64) -> Self {
         Self {
             fonts,
