@@ -14,7 +14,7 @@ for i, (n, f, seen) in enumerate(rows):
     ax.barh(i, f, color="#3b8beb" if seen else "#f4712f", height=0.55)
     ax.text(f + 6, i, f"{f:.0f} N, {'checked' if seen else 'not checked'}", va="center", fontsize=10)
 ax.set_yticks(range(len(rows)), [r[0] for r in rows]); ax.invert_yaxis(); ax.set_xlim(0, 560)
-ax.set_title("The clamping check skips the largest cutting forces", loc="left", fontsize=13)
+ax.set_title("The clamping check skipped the largest cutting forces", loc="left", fontsize=13)
 ax.set_xlabel("Cutting force (N)")
 for s in ("top", "right", "left"): ax.spines[s].set_visible(False)
 ax.tick_params(axis="y", length=0)
