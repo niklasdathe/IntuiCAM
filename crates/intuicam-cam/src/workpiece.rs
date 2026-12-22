@@ -59,6 +59,10 @@ pub struct Workpiece {
     /// [`Chuck::jaw_clearance`]: intuicam_tooling::machine::Chuck::jaw_clearance
     #[serde(default)]
     pub jaw_clearance: f64,
+    /// The centre hole in the front face for a tailstock centre; the section has it too.
+    /// `None` when the work is held in the chuck only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub centre_hole: Option<intuicam_tooling::CentreHole>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if takes &T
@@ -115,6 +119,7 @@ impl Workpiece {
             grip_length: stock.grip_length(),
             stock_inner_radius: stock.inner_radius(),
             initial_stock: None,
+            centre_hole: None,
         }
     }
 

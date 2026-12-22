@@ -692,7 +692,7 @@ fn workingstep_from_op(
 ) -> StepNcWorkingstep {
     let feature_entity = match op.kind {
         OperationKind::Facing => "face",
-        OperationKind::Drilling => "bore_hole",
+        OperationKind::Drilling | OperationKind::CentreDrilling => "bore_hole",
         OperationKind::RoughTurning | OperationKind::FinishTurning | OperationKind::BackTurning => {
             "outer_diameter"
         }
@@ -721,6 +721,7 @@ fn workingstep_from_op(
     };
     let thread_pitch_mm = op.thread.as_ref().map(|t| t.pitch);
     let nominal_diameter_mm = match op.kind {
+        OperationKind::CentreDrilling => wp.centre_hole.map_or(1.0, |h| h.diameter),
         OperationKind::Drilling => {
             let r_max = op.outline.iter().map(|p| p.r.abs()).fold(0.0, f64::max);
             (2.0 * r_max).max(2.0 * wp.front_bore_radius).max(1.0)
@@ -744,7 +745,10 @@ fn workingstep_from_op(
         tool_name: op.tool_name.clone(),
         estimated_time_s: op.time_s,
         technology: StepNcTechnology {
-            entity: if op.kind == OperationKind::Drilling {
+            entity: if matches!(
+                op.kind,
+                OperationKind::Drilling | OperationKind::CentreDrilling
+            ) {
                 "milling_technology".into()
             } else {
                 "turning_technology".into()

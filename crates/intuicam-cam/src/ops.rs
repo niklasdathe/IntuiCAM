@@ -566,6 +566,7 @@ impl Stock {
                 outline: self.insert.clone(),
                 holder: self.holder.clone(),
                 path: pass.clone(),
+                centre: Vec::new(),
             }],
         );
         let tol = crate::plan::COLLISION_DEPTH;

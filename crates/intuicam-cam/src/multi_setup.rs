@@ -147,6 +147,9 @@ pub struct MultiSetupOptions {
     /// Partial parting off on Op1 when the blade is too short ([`SetupPlanOptions::partial_parting`]).
     #[serde(default = "default_true")]
     pub partial_parting: bool,
+    /// Tailstock centre in each setup whose work is slender ([`SetupPlanOptions::tailstock`]).
+    #[serde(default)]
+    pub tailstock: bool,
 }
 
 fn default_true() -> bool {
@@ -163,6 +166,7 @@ impl Default for MultiSetupOptions {
             op2_workholding: None,
             stock_form: StockForm::RoundBar,
             partial_parting: true,
+            tailstock: false,
         }
     }
 }
@@ -871,6 +875,7 @@ pub fn plan_multi_setup_finished(
                 workholding: opts.workholding,
                 overrides: op1.clone(),
                 partial_parting: opts.partial_parting,
+                tailstock: opts.tailstock,
                 ..SetupPlanOptions::default()
             },
         )?;
@@ -980,6 +985,7 @@ pub fn plan_multi_setup_finished(
             workholding: opts.workholding,
             overrides: op1.clone(),
             partial_parting: opts.partial_parting,
+            tailstock: opts.tailstock,
             next_setup_from: Some(op2_reach_z1),
             ..SetupPlanOptions::default()
         },
@@ -1034,6 +1040,7 @@ pub fn plan_multi_setup_finished(
         grip_radius: Some(datum.radial_datum_diameter_mm * 0.5),
         overrides: op2.clone(),
         partial_parting: false, // Op2 does not part off
+        tailstock: opts.tailstock,
         next_setup_from: None,
     };
     let op2_req = PlanRequest {
