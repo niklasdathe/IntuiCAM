@@ -88,6 +88,7 @@ fn disc() -> Workpiece {
         length: 10.0,
         max_radius: 25.0,
         through_bore: false,
+        back_inner: Vec::new(),
         warnings: vec![],
     };
     let stock = StockSpec {
