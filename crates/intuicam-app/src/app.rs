@@ -658,6 +658,13 @@ impl IntuiCamApp {
                 ui.label("next EN 10060 size");
             }
         });
+        ui.checkbox(&mut s.tailstock, "Tailstock centre for slender parts")
+            .on_hover_text(
+                "When the part stands too far out of the chuck, drill a centre hole \
+                 (ISO 6411 form A) into its front face and hold it in a tailstock centre \
+                 while turning. The hole stays in the part; the program stops for you to run \
+                 the centre in and to back it off",
+            );
         ui.separator();
         self.threads_section(ui);
         ui.separator();
@@ -1223,6 +1230,7 @@ impl IntuiCamApp {
                     OperationKind::Threading => !t.is_internal() && t.category() == "threading",
                     OperationKind::PartingOff => t.category() == "parting",
                     OperationKind::Drilling => t.category() == "drill",
+                    OperationKind::CentreDrilling => t.category() == "centre drill",
                     OperationKind::RoughBoring | OperationKind::FinishBoring => {
                         t.category() == "boring"
                     }

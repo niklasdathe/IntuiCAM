@@ -763,12 +763,14 @@ impl Timeline {
                 .last()
                 .is_some_and(|(t, c)| *t == tool && c.path.end().distance(from) < 1e-9)
             {
+                let centre_drilled = cuts.iter().any(|(t, _)| plan.drills_centre(*t));
                 cuts.push((
                     tool,
                     Cut {
                         outline: op.outline.clone(),
                         holder: op.holder.clone(),
                         path: Toolpath::new(from),
+                        centre: plan.centre_for_tool(tool, centre_drilled),
                     },
                 ));
             }

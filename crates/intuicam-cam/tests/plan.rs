@@ -431,6 +431,7 @@ fn a_cut_into_the_part_is_critical() {
         outline: square,
         holder: Vec::new(),
         path,
+        centre: Vec::new(),
     });
     let v = p.simulate(&cuts);
     let want = (l + w) * d;
