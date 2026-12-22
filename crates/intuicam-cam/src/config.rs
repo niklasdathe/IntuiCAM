@@ -389,7 +389,10 @@ impl<'a> PieceSpace<'a> {
             .chain(&self.solids)
             .flat_map(|s| {
                 let zs = s.crossings_at_r(r);
-                zs.chunks_exact(2).map(|c| (c[0], c[1])).collect::<Vec<_>>()
+                zs.chunks(2)
+                    .filter(|c| c.len() == 2)
+                    .map(|c| (c[0], c[1]))
+                    .collect::<Vec<_>>()
             })
             .chain(self.hulls.iter().filter_map(|h| {
                 let (t0, t1) = clip_convex(h, a, b)?;
