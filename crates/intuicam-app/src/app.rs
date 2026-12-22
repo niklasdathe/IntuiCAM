@@ -2253,16 +2253,21 @@ impl IntuiCamApp {
                 self.sim_dir = Some(dir);
             }
         }
-        let caption = plan
-            .operations
-            .get(frame.operation.unwrap_or(usize::MAX))
+        let op = plan.operations.get(frame.operation.unwrap_or(usize::MAX));
+        let caption = op
             .map(|op| format!("{}: {}", op.kind.label(), op.tool_name))
             .unwrap_or_default();
         ui.label(RichText::new(caption).strong());
         ui.label(RichText::new(frame.readout.join("   ")).monospace());
         let (tool, revs) = pb.tool_and_revs();
         let (centre, radius) = (m.centre, m.radius);
-        let parts = m.placed(tool, frame.tool_at, revs, pb.solid());
+        let parts = m.placed(
+            tool,
+            frame.tool_at,
+            revs,
+            op.is_some_and(|o| !o.centre.is_empty()),
+            pb.solid(),
+        );
         view3d::show_scene(
             ui,
             &mut self.machine_orbit,

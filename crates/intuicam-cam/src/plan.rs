@@ -819,7 +819,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 };
                 held = plan_held(req, setup_opts, Some(centre))
                     .map_err(|e| e.to_string())
-                    .and_then(crate::centre::support);
+                    .and_then(|p| crate::centre::support(p, req.machine));
                 if held.is_ok() {
                     return held;
                 }
