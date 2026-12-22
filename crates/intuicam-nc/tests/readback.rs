@@ -906,6 +906,65 @@ fn stepped_drilling_reads_back() {
     }
 }
 
+// Reference: closed form, `t = 60·revs/n` seconds for whole turns at `n` rpm. LinuxCNC's
+// G-code reference, "G4 Dwell": `P` is in seconds. Fanuc's `P` is in whole milliseconds
+// (**unverified**: no control here).
+#[test]
+fn a_dwell_lasts_the_turns_it_was_planned_for() {
+    for machine in [
+        MachineProfile::generic_fanuc(),
+        MachineProfile::modulathe_v2(),
+    ] {
+        let p = plan_of(&collar_shaft_mesh(), None, &machine);
+        for (dialect, posted) in [
+            (Dialect::Fanuc, intuicam_post::Dialect::Fanuc),
+            (Dialect::LinuxCnc, intuicam_post::Dialect::LinuxCnc),
+        ] {
+            let prog = post(&p, &machine, posted, &PostOptions::default());
+            let lines: Vec<&str> = prog.text.lines().collect();
+            // the drill turns at a fixed speed (G97 S…), so its dwell is known exactly
+            let (at, rpm) = lines
+                .iter()
+                .enumerate()
+                .find_map(|(i, l)| {
+                    let s = l
+                        .strip_prefix("G97 ")?
+                        .split_whitespace()
+                        .find(|w| w.starts_with('S'))?;
+                    Some((i, s[1..].parse::<f64>().unwrap()))
+                })
+                .expect("G97");
+            let word = lines[at..]
+                .iter()
+                .find_map(|l| l.strip_prefix("G04 P"))
+                .expect("dwell");
+            let mut seconds: f64 = word.parse().unwrap();
+            if dialect == Dialect::Fanuc {
+                assert!(!word.contains('.'), "{word}");
+                seconds /= 1000.0;
+            }
+            let revs = seconds * rpm / 60.0;
+            // rounded up to a whole millisecond
+            assert!(
+                (2.0..=2.0 + rpm / 60.0 * 1e-3 + 1e-3).contains(&revs),
+                "{revs}"
+            );
+            let back = read(&prog.text, dialect).unwrap();
+            let planned = p
+                .operations
+                .iter()
+                .flat_map(|o| &o.path.moves)
+                .filter(|m| matches!(m.kind, intuicam_cam::MoveKind::Dwell { .. }))
+                .count();
+            assert_eq!(back.dwells.len(), planned);
+            assert!(back
+                .dwells
+                .iter()
+                .any(|d| (d.seconds - seconds).abs() < 1e-9));
+        }
+    }
+}
+
 // Reference: LinuxCNC's interpreter (differential) and the LinuxCNC documentation, G-code
 // overview, "Comments" (issue #348). The posted program with `;` comments on their own
 // lines, after the words, and inside a parenthesis comment must read as LinuxCNC reads it.

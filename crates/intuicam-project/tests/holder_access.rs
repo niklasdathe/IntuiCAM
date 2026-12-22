@@ -39,9 +39,13 @@ fn finishing_behind_the_collar_stays_at_its_depth_of_cut() {
         .position(|&k| k == OperationKind::FinishTurning)
         .unwrap();
     let fin = &p.operations[k];
-    // a rest roughing pass by the finishing tool comes first
-    assert_eq!(kinds[k - 1], OperationKind::RoughTurning, "{kinds:?}");
-    assert_eq!(p.operations[k - 1].tool_id, fin.tool_id);
+    // a rest roughing pass by the finishing tool comes first (the face is finished between)
+    let rest = kinds[..k]
+        .iter()
+        .rposition(|&k| k != OperationKind::FinishFacing)
+        .unwrap();
+    assert_eq!(kinds[rest], OperationKind::RoughTurning, "{kinds:?}");
+    assert_eq!(p.operations[rest].tool_id, fin.tool_id);
     assert!(
         p.verification.holder_collision_depth < 1e-3,
         "{:?}",
