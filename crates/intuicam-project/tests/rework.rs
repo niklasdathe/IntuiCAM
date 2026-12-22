@@ -487,6 +487,11 @@ fn facing_takes_a_disc_and_moves_the_zero() {
             end: End::Front,
         };
         let r = change(&part, &[face, edge]);
+        let corner = r.contour[0];
+        assert!(
+            (corner.r - 9.0).abs() < 1e-9,
+            "no point is left where the edge was"
+        );
         // the envelope stands 1 µm over the surface the chamfer starts on
         let ring = pi * w * w * (10.0 - w / 3.0);
         assert!((r.removed_mm3 - disc - ring).abs() < 0.1, "{t}");
@@ -517,6 +522,72 @@ fn facing_takes_a_disc_and_moves_the_zero() {
         refused(&[face(49.9)]),
         ReworkError::InChuck { .. }
     ));
+}
+
+// Reference: closed form (Pappus). A quarter circle of radius q on an edge of radius R takes
+// the square less the quarter disc: A = q²(1 − π/4), its centroid q·(10 − 3π)/(12 − 3π) under
+// the edge. In front of a shoulder, on the front face, and on the new face of a shorter part.
+#[test]
+fn a_radius_takes_the_square_less_the_quarter_disc() {
+    let p = profile(60, |z| Some(if z > -20.05 { 10.0 } else { 15.0 }));
+    let part = ScannedPart::from_profile(&p).unwrap();
+    let pi = std::f64::consts::PI;
+    for (feature, edge, q, faced) in [
+        (0, 10.0, 0.5, 0.0),
+        (0, 10.0, 3.0, 0.0),
+        (1, 15.0, 2.0, 0.0),
+        (0, 10.0, 2.0, 4.0),
+    ] {
+        let mut edits = vec![Edit::Round {
+            feature,
+            radius: q,
+            end: End::Front,
+        }];
+        let mut want = 0.0;
+        if faced > 0.0 {
+            edits.push(Edit::Face { depth: faced });
+            want += pi * 10.001_f64.powi(2) * faced;
+        }
+        let r = change(&part, &edits);
+        // the scan's edge is broken no finer than its bins: 1 µm of envelope over q
+        let area = q * q * (1.0 - pi / 4.0);
+        want += 2.0 * pi * area * (edge - q * (10.0 - 3.0 * pi) / (12.0 - 3.0 * pi));
+        let slack = 2.0 * pi * edge * q * 3e-3;
+        assert!(
+            (r.removed_mm3 - want).abs() < slack,
+            "R{q}: {} mm³, {want}",
+            r.removed_mm3
+        );
+        assert!(r.plan.verification.gouge_area < 1e-6, "R{q}");
+        // every point of the new contour beside the edge lies on the arc
+        let shoulder = if feature == 0 { 0.0 } else { -20.05 } - faced;
+        let on: Vec<f64> = r
+            .contour
+            .iter()
+            .filter(|p| p.z <= shoulder + 1e-9 && p.z > shoulder - q && p.r > edge - q)
+            .map(|p| (p.z - (shoulder - q)).hypot(p.r - (edge - q)))
+            .collect();
+        assert!(on.len() > 5, "R{q}: {on:?}");
+        assert!(on.iter().all(|d| (d - q).abs() < 2e-3), "R{q}: {on:?}");
+        r.post(&Settings::default()).unwrap();
+    }
+    let refused = |feature, radius, end| {
+        let e = Edit::Round {
+            feature,
+            radius,
+            end,
+        };
+        plan(&Settings::default(), &part, HELD, &[e]).unwrap_err()
+    };
+    assert!(matches!(
+        refused(1, 6.0, End::Front),
+        ReworkError::ChamferTooLarge { .. }
+    ));
+    assert!(matches!(
+        refused(0, 1.0, End::Back),
+        ReworkError::NoEdge(..)
+    ));
+    assert!(matches!(refused(0, 0.0, End::Front), ReworkError::Size(_)));
 }
 
 // Reference: closed form, as for the front edge; whether a tool gets there is its geometry
@@ -889,12 +960,17 @@ fn shoulders_and_chamfers_are_round() {
     assert_eq!(part.features.len(), 5, "{:?}", part.features);
 }
 
-/// Four changes on a part shortened by 2 mm, more than its old chamfer.
-fn five_changes() -> Rework {
+/// Five changes on a part shortened by 2 mm, more than its old chamfer.
+fn six_changes() -> Rework {
     change(
         &collar_shaft(),
         &[
             Edit::Face { depth: 2.0 },
+            Edit::Round {
+                feature: 1,
+                radius: 1.5,
+                end: End::Front,
+            },
             Edit::Diameter {
                 feature: 1,
                 diameter: 19.6,
@@ -921,7 +997,7 @@ fn five_changes() -> Rework {
 #[test]
 fn the_program_passes_the_usual_gate_and_says_it_comes_from_a_simulation() {
     let settings = Settings::default();
-    let r = five_changes();
+    let r = six_changes();
     let (program, readback) = r.post(&settings).unwrap();
     assert!(program.text.contains("SIMULATED"));
     let job = r.manifest(&settings, "part.ngc", &program, &readback);
@@ -945,7 +1021,7 @@ fn the_change_is_cut_in_virtual_linuxcnc() {
         return;
     };
     let settings = Settings::default();
-    let r = five_changes();
+    let r = six_changes();
     let (program, _) = r.post(&settings).unwrap();
     let g54 = Zr::new(
         intuicam_nc::MachineKinematics::MODULATHE_V2_SIM.jaw_face_z_mm
