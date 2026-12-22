@@ -183,6 +183,33 @@ fn collar_shaft_exact_profile_volume_is_the_closed_form() {
     );
 }
 
+// Reference: the same closed form, without the bore (Pappus): turned end for end, the bore
+// opens at the chuck and this setup leaves it full. A surface of revolution about the
+// spindle is turned (ISO 14649-12), so the bore is no "flat, cross hole or keyway" (#433).
+#[test]
+fn turned_end_for_end_the_exact_section_stands_and_the_back_bore_is_named_once() {
+    for exact in [true, false] {
+        let mut j = step_job("collar_shaft_fits_occt.step");
+        if !exact {
+            let mesh = j.part().unwrap().clone();
+            j.set_part("mesh only", mesh);
+        }
+        j.settings.analysis.flip = true;
+        let a = j.analysis().unwrap().clone();
+        assert_eq!(a.exact.is_some(), exact, "{:?}", a.warnings);
+        assert_eq!(a.warnings.len(), 1, "{:?}", a.warnings);
+        assert!(a.warnings[0].starts_with("a bore opens at the back"));
+        assert!(a.profile.inner.is_empty() && !a.profile.through_bore);
+        // the back face ends at the rim of the Ø12 bore
+        let rim = a.profile.outer.last().unwrap();
+        assert!((rim.z + 60.0).abs() < 1e-6 && (rim.r - 6.0).abs() < 1e-3);
+        let full = std::f64::consts::PI * (271.0 / 3.0 + 2600.0 + 3.0 * 8.5 * 8.5 + 6750.0);
+        let v = revolved_volume(&a.profile.section());
+        let tol = if exact { 1e-9 } else { 1e-3 };
+        assert!((v - full).abs() / full < tol, "{v} vs closed form {full}");
+    }
+}
+
 // Reference: no outside reference for the file format itself (our own JSON); a regression
 // test that exact faces and PMI callouts survive a round trip and that a format-1 project,
 // written before they existed (literal below), still opens.
