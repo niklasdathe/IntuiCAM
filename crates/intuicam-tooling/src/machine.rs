@@ -521,6 +521,94 @@ impl MachineProfile {
         }
     }
 
+    /// Rated power (kW) of the Intui lathe's spindle motor, StepperOnline
+    /// A6M100-1500H2A1-M17 (maker's datasheet, drawing A5981).
+    pub const INTUI_MOTOR_KW: f64 = 1.5;
+    /// Rated torque (N·m) of that motor, held up to its rated 3000 rpm (same datasheet).
+    pub const INTUI_MOTOR_NM: f64 = 4.78;
+    /// Belt reduction, motor turns per spindle turn: 30 and 45 teeth (IntuiLATHE design).
+    pub const INTUI_BELT_RATIO: f64 = 1.5;
+    /// Efficiency of belt and spindle bearings: assumed, **unverified**.
+    pub const INTUI_BELT_EFFICIENCY: f64 = 0.95;
+
+    /// The Intui lathe, the owner's own design (`github.com/niklasdathe/IntuiLATHE`): a
+    /// slant-bed lathe with a 100 mm chuck, an eight-station turret and a 1.5 kW servo
+    /// spindle on a belt. It is not built yet: every value is a design value.
+    ///
+    /// Spindle: the motor's rated (continuous) figures through the belt, 6.81 N·m up to
+    /// 2000 rpm and 1.425 kW from there on. Constant power above the motor's rated speed
+    /// is assumed, the datasheet has no torque curve (**unverified**). Its 14.34 N·m peak
+    /// is not used: the datasheet gives no time for it, and its 15.65 A peak current at the
+    /// rated torque per ampere makes only 8.5 N·m.
+    #[must_use]
+    pub fn intui_lathe() -> Self {
+        Self {
+            id: "intui-lathe".into(),
+            name: "Intui lathe (1.5 kW servo spindle)".into(),
+            // the chuck's limit (seller's figure); the motor then turns 5250 of 6000 rpm
+            max_rpm: 3500.0,
+            spindle_power_kw: Self::INTUI_MOTOR_KW,
+            // IntuiLATHE requirement R10: Ø100 x 100 in the chuck, Ø40 x 160 with a centre
+            max_turning_diameter: 100.0,
+            max_turning_length: 160.0,
+            // the spindle passes Ø27; the chuck's own bore is not published: Ø22, usual for
+            // this size, **unverified**
+            spindle_bore: 22.0,
+            // 5 mm lead screws at 1200 rpm: assumed, the axis motors are not sized yet
+            rapid_rate: 6000.0,
+            max_feed_rate: 3000.0,
+            // assumed, **unverified**
+            tool_change_time: 2.0,
+            tool_changer: ToolChanger::Turret {
+                stations: 8,
+                index_axis: IndexAxis::ParallelToZ,
+            },
+            // IntuiLATHE layout of 2026-12-22, provisional: tool tip X -27 .. 65, tool plane
+            // 82 .. 352 mm from the spindle nose. Machine zero lies 100 mm in front of the
+            // jaw face (linuxcnc-lathe-sim configs/intui_lathe), so the jaw face is at
+            // Z -100.
+            travel: Some(Travel::from_limits(
+                AxisLimits::new(-27.0, 65.0),
+                AxisLimits::new(-102.0, 168.0),
+            )),
+            // Paulimot 4031, Ø100 three-jaw chuck: clamps 2-90 mm, 3500 rpm (seller's page).
+            // Depth 62 mm and jaws 22 mm proud are assumed in IntuiLATHE; grip length and
+            // jaw clearance as on the ModuLathe: **unverified**.
+            chuck: Chuck {
+                min_grip_diameter: 2.0,
+                max_grip_diameter: 90.0,
+                grip_length: 12.0,
+                jaw_clearance: 3.0,
+                body: poly(&[(-84.0, 0.0), (-22.0, 0.0), (-22.0, 50.0), (-84.0, 50.0)]),
+                bore_radius: None,
+                jaw: Vec::new(),
+                workholding: None,
+            },
+            chuck_max_rpm: Some(3500.0),
+            tool_change_position: None,
+            turret_envelope: None,
+            spindle_envelope: Some(SpindleEnvelope::from_max_torque(
+                Self::INTUI_MOTOR_KW,
+                Self::INTUI_MOTOR_NM * Self::INTUI_BELT_RATIO,
+                Self::INTUI_BELT_EFFICIENCY,
+            )),
+            // accelerations and the 2500 rpm/s spindle ramp are assumed. At 6.81 N·m the
+            // chuck, shaft, pulley and rotor (0.0068 kg·m², IntuiLATHE) with a Ø100 x 100
+            // steel bar (0.0077) would reach about 4500 rpm/s.
+            dynamics: Some(MachineDynamics {
+                x_max_vel_mm_s: 100.0,
+                z_max_vel_mm_s: 100.0,
+                traj_max_vel_mm_s: 100.0,
+                x_max_accel_mm_s2: 500.0,
+                z_max_accel_mm_s2: 500.0,
+                traj_max_accel_mm_s2: Some(500.0),
+                spindle_accel_rpm_s: Some(2500.0),
+            }),
+            post: "linuxcnc".into(),
+            coolant: true,
+        }
+    }
+
     /// The Haas Desktop Lathe, a benchtop teaching lathe for plastics, wax and soft
     /// metals, with a six-station drum turret (three OD, three ID stations).
     ///
@@ -783,6 +871,7 @@ impl MachineProfile {
     pub fn builtin() -> Vec<Self> {
         vec![
             Self::modulathe_v2(),
+            Self::intui_lathe(),
             Self::generic_fanuc(),
             Self::bench_linuxcnc(),
             Self::haas_desktop_lathe(),
@@ -949,6 +1038,28 @@ mod tests {
         let decoded: MachineProfile = serde_json::from_value(json).unwrap();
         assert_eq!(decoded.spindle_envelope, None);
         assert_eq!(decoded.dynamics, None);
+    }
+
+    // Reference: StepperOnline datasheet A6M100-1500H2A1-M17 (drawing A5981): 1500 W,
+    // 4.78 N·m, 3000 rpm rated, 6000 rpm peak. ISO 80000-4 (`P = 2π·n·M`) and the ideal
+    // reduction (torque times ratio, speed over ratio) carry them to the spindle.
+    #[test]
+    fn intui_lathe_carries_its_motor_to_the_spindle() {
+        let m = MachineProfile::intui_lathe();
+        let ratio = MachineProfile::INTUI_BELT_RATIO;
+        let eta = MachineProfile::INTUI_BELT_EFFICIENCY;
+        let e = m.spindle_envelope.unwrap();
+        // rated power and torque meet at the motor's rated speed
+        assert!((e.base_rpm * ratio - 3000.0).abs() < 5.0, "{}", e.base_rpm);
+        for rpm in [100.0, 1000.0, 1900.0] {
+            assert!((m.available_torque_nm(rpm) - 4.78 * ratio * eta).abs() < 1e-9);
+        }
+        for rpm in [2100.0, 3500.0] {
+            assert!((m.available_power_kw(rpm) - 1.5 * eta).abs() < 1e-9);
+        }
+        assert!(m.effective_max_rpm() * ratio <= 6000.0, "motor's top speed");
+        // no fallback to a share of the rated power at low speed: 100 rpm gives 71 W
+        assert!(m.available_power_kw(100.0) < 0.072);
     }
 
     // Reference: Hare & Forbes Machineryhouse product sheet, code C202 (Ø125 three-jaw

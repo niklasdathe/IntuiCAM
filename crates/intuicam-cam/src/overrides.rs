@@ -9,7 +9,7 @@
 //! [`intuicam_tooling::cutting::theoretical_ra_um`]).
 
 use intuicam_tooling::cutting::theoretical_ra_um;
-use intuicam_tooling::CuttingData;
+use intuicam_tooling::{CuttingData, MachineProfile};
 use serde::{Deserialize, Serialize};
 
 use crate::finding::Finding;
@@ -271,7 +271,7 @@ impl OperationOverride {
 /// Findings about edited cutting data `c` of a `kind` operation on `diameter` (mm) with
 /// the nose radius `nose` (mm): the roughness against `ra_target_um` for finishing, the
 /// feed against the nose radius ([`MAX_FEED_PER_NOSE_RADIUS`]), and the spindle speed
-/// against `max_rpm`.
+/// and the power (`P = 2π·n·M`, ISO 80000-4) against what `machine` gives.
 #[must_use]
 pub fn data_findings(
     o: &OperationOverride,
@@ -279,8 +279,9 @@ pub fn data_findings(
     nose: Option<f64>,
     diameter: f64,
     ra_target_um: f64,
-    max_rpm: f64,
+    machine: &MachineProfile,
 ) -> Vec<Finding> {
+    let max_rpm = machine.effective_max_rpm();
     let label = o.kind.label();
     let mut out = Vec::new();
     let turning = matches!(
@@ -325,6 +326,17 @@ pub fn data_findings(
             )));
         }
     }
+    if diameter > 0.0 {
+        let rpm = machine.rpm_for(c.cutting_speed, diameter);
+        let available = machine.available_power_kw(rpm);
+        if c.power_kw > available * (1.0 + 1e-6) {
+            out.push(Finding::quality(format!(
+                "{label}: this cut on Ø{diameter:.1} needs {:.2} kW at {rpm:.0} rpm, the spindle \
+                 gives {available:.2} kW there without overloading its motor",
+                c.power_kw
+            )));
+        }
+    }
     out
 }
 
@@ -341,6 +353,27 @@ mod tests {
             power_kw: 1.0,
             expected_ra_um: Some(1.0),
         }
+    }
+
+    // Reference: P = 2π·n·M (ISO 80000-4) with the Intui lathe's motor (datasheet
+    // A6M100-1500H2A1-M17): 200 m/min on Ø80 is 796 rpm, where 6.81 N·m give 0.57 kW, so
+    // an edited cut of 1 kW is reported; on Ø30 (2122 rpm, 1.425 kW) it is not.
+    #[test]
+    fn an_edited_cut_above_the_motors_power_is_reported() {
+        let o = OperationOverride {
+            kind: OperationKind::RoughTurning,
+            depth_of_cut: Some(2.0),
+            ..OperationOverride::default()
+        };
+        let m = MachineProfile::intui_lathe();
+        let overload = |d: f64| {
+            data_findings(&o, &base(), None, d, 1.6, &m)
+                .iter()
+                .any(|f| f.message.contains("0.57 kW") && f.message.contains("796 rpm"))
+        };
+        assert!(overload(80.0));
+        assert!(!overload(30.0));
+        assert!(data_findings(&o, &base(), None, 30.0, 1.6, &m).is_empty());
     }
 
     // Reference: Sandvik Coromant net power Pc = vc·ap·fn·kc/60000: doubling fn at fixed

@@ -166,6 +166,18 @@ pub fn cutting_power_kw(vc: f64, ap: f64, feed: f64, kc: f64) -> f64 {
     vc * ap * feed * kc / 60_000.0
 }
 
+/// Net power of a two-lipped drill `Pc = fn · vc · D · kc / 240 000` (kW) with `vc` in m/min
+/// at the drill's edge, `D` in mm and `kc` at the chip thickness of one lip,
+/// `fn/2 · sin κr`. A quarter of a turning cut of width `D`: the lips span the radius and
+/// their force acts halfway out.
+///
+/// Reference: Sandvik Coromant drilling formulas ("net power", solid drills), equal to
+/// `Mc = fn · D² · kc / 8000` (N·m) with `P = 2π·n·M`.
+#[must_use]
+pub fn drilling_power_kw(vc: f64, diameter: f64, feed: f64, kc: f64) -> f64 {
+    feed * vc * diameter * kc / 240_000.0
+}
+
 /// Theoretical roughness (µm Ra) of a turned surface: `f² / (32 r)`.
 ///
 /// Reference: the kinematic roughness of a round nose, `Rt ≈ f²/(8 r)` (Sandvik
@@ -232,6 +244,12 @@ pub fn recommend(req: &CuttingRequest<'_>) -> CuttingData {
         .as_ref()
         .map_or(90.0, |g| g.entering_angle_deg.clamp(1.0, 179.0));
     let power = |ap: f64, feed: f64| -> f64 {
+        if let ToolKind::Drill { diameter, .. } = req.tool.kind {
+            // `req.diameter` is the drill's own: the speed at its edge
+            let h = chip_thickness(feed / 2.0, kappa);
+            let kc = req.material.specific_cutting_force(h);
+            return drilling_power_kw(effective_vc, diameter, feed, kc);
+        }
         let kc = req
             .material
             .specific_cutting_force(chip_thickness(feed, kappa));
@@ -305,6 +323,57 @@ mod tests {
         assert!((cutting_power_kw(200.0, 3.0, 0.3, 2000.0) - 6.0).abs() < 1e-12);
         assert!((chip_thickness(0.3, 90.0) - 0.3).abs() < 1e-12);
         assert!((chip_thickness(0.3, 45.0) - 0.3 * std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-12);
+    }
+
+    // Reference: Sandvik Coromant drilling formulas, Pc = fn·vc·D·kc/240 000 and
+    // Mc = Pc·30 000/(π·n), which give Mc = fn·D²·kc/8000: D 10 mm, fn 0.15 mm/rev,
+    // kc 2700 N/mm² need 5.0625 N·m.
+    #[test]
+    fn drilling_power_is_torque_times_speed() {
+        let (vc, d, f, kc) = (90.0, 10.0, 0.15, 2700.0);
+        let n = 1000.0 * vc / (std::f64::consts::PI * d);
+        let torque = drilling_power_kw(vc, d, f, kc) * 30_000.0 / (std::f64::consts::PI * n);
+        assert!((torque - 5.0625).abs() < 1e-9, "{torque}");
+    }
+
+    // Reference: the same formula with the torque of the Intui lathe's motor (datasheet,
+    // see `MachineProfile::intui_lathe`): every drill of the set stays within the
+    // continuous torque at its speed, and one that needs less keeps its table feed.
+    #[test]
+    fn drills_stay_within_the_intui_lathes_torque() {
+        let m = builtin_material("c45").unwrap();
+        let mc = MachineProfile::intui_lathe();
+        let lib = ToolLibrary::builtin()
+            .into_iter()
+            .find(|l| {
+                l.tools
+                    .iter()
+                    .any(|t| matches!(t.kind, ToolKind::Drill { .. }))
+            })
+            .unwrap();
+        for t in &lib.tools {
+            let ToolKind::Drill {
+                diameter: d,
+                point_angle_deg,
+                ..
+            } = t.kind
+            else {
+                continue;
+            };
+            let c = recommend(&CuttingRequest {
+                diameter: d,
+                ..req(OperationClass::Drilling, &m, t, &mc, Quality::default())
+            });
+            let f = c.feed_per_rev;
+            let kc = m.specific_cutting_force(f / 2.0 * (point_angle_deg / 2.0).to_radians().sin());
+            let torque = f * d * d * kc / 8000.0;
+            let available = mc.available_torque_nm(mc.rpm_for(c.cutting_speed, d));
+            assert!(torque <= available * (1.0 + 1e-9), "Ø{d}: {torque} N·m");
+            assert!(
+                torque > 0.85 * available || (f - 0.015 * d).abs() < 1e-9,
+                "Ø{d}: f {f}"
+            );
+        }
     }
 
     // Behavioural (no outside reference): the recommendation honours the roughness bound

@@ -571,6 +571,13 @@ Two real machines anchor the machine model until the user's own lathe is describ
   0.5 %, centroid to 0.05 mm and box to 6 µm. The chuck body and stepped jaws in the
   machine profile hold the model's radial projection. Published figures could not be
   read from here and are marked unverified.
+- **Intui lathe** (`intui-lathe`, the owner's own design in `IntuiLATHE`, not built yet):
+  100 mm chuck, eight-station turret, StepperOnline A6 servo (1500 W, 4.78 N·m at
+  3000 rpm, maker's datasheet) on a 1.5:1 belt: 6.81 N·m at the spindle up to 2000 rpm,
+  1.425 kW from there to the chuck's 3500 rpm
+  ([chart](images/machines/intui-lathe-spindle.png), `scripts/physics/spindle_motor.py`).
+  Assumed: 5 % belt loss, constant power above 2000 rpm, rapids and accelerations.
+  Travel is provisional. The motor's 14.34 N·m peak is left out: no time is given for it.
 - **ModuLathe v2** (MIT): 125 mm chuck, MT5 spindle, 136 mm cross slide, a tool block
   holding one tool, changed by hand. Its README figures are checked against its own
   FreeCAD assembly (MT5 bore Ø44.40 against DIN 228-1's 44.399; 38 mm through hole).
