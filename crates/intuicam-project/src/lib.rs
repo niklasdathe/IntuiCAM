@@ -31,10 +31,10 @@ use intuicam_cam::{
     PlanRequest, SetupPlanOptions,
 };
 pub use intuicam_cam::{
-    AxialDatum, DatumTransfer, Decision, DimensionCheck, DimensionKind, DimensionOptions,
-    DimensionalReport, FitRequest, MultiSetupOptions, MultiSetupPlan, OperationOverride,
-    PlanOverrides, SetupPlan, SetupStrategy, StepNcProject, ThreadRequest, ToleranceSource,
-    ToleranceZone, WorkOffset,
+    AxialDatum, Characteristic, DatumTransfer, Decision, DimensionCheck, DimensionKind,
+    DimensionOptions, DimensionalReport, FitRequest, MultiSetupOptions, MultiSetupPlan,
+    OperationOverride, PlanOverrides, SetupPlan, SetupStrategy, StepNcProject, ThreadRequest,
+    ToleranceSource, ToleranceZone, WorkOffset,
 };
 use intuicam_geom::exact::{ExactFace, ToleranceCallout};
 use intuicam_geom::mesh::TriMesh;
@@ -925,12 +925,12 @@ impl Job {
     ///
     /// # Errors
     ///
-    /// Those of [`Job::plan`].
+    /// Those of [`Job::analysis`].
     pub fn compare_scan(
         &mut self,
         measured: &scan::MeasuredProfile,
     ) -> Result<scan::ScanReport, JobError> {
-        let thread_zones = self.plan()?.thread_zones.clone();
+        let thread_zones: Vec<_> = self.thread_zones()?.into_iter().flatten().collect();
         let planned = self.finished()?.profile;
         let a = self.analysis()?.clone();
         let fits = resolve_fits(&self.settings.fits, &a);
@@ -938,6 +938,53 @@ impl Job {
             measured,
             &planned,
             &a.features,
+            &fits,
+            &thread_zones,
+            self.settings.quality,
+        ))
+    }
+
+    /// Where each of the requested threads is on the finished part, as `[z_back, z_front,
+    /// r_min, r_max]`; `None` when the part has no cylinder for it. Unlike
+    /// [`Plan::thread_zones`] it does not depend on whether the thread could be planned: a
+    /// drawing's thread stays one when no tool cuts it.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Job::analysis`].
+    pub fn thread_zones(&mut self) -> Result<Vec<Option<[f64; 4]>>, JobError> {
+        let threads = self.settings.threads.clone();
+        let features = &self.analysis()?.features;
+        Ok(threads
+            .iter()
+            .map(|t| {
+                let p = intuicam_cam::thread::place(t, features).ok()?;
+                let (crest, root) = t.thread.cut_diameters();
+                let r = [0.5 * crest, 0.5 * root, p.model_radius];
+                let back = t.length.map_or(p.back, |l| p.back.max(p.front - l));
+                Some([
+                    back,
+                    p.front,
+                    r.into_iter().fold(f64::INFINITY, f64::min),
+                    r.into_iter().fold(0.0, f64::max),
+                ])
+            })
+            .collect())
+    }
+
+    /// The part's sizes with their limits: what an inspection of the
+    /// finished part has to look at ([`intuicam_cam::dimension_characteristics`]).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Job::analysis`].
+    pub fn characteristics(&mut self) -> Result<Vec<Characteristic>, JobError> {
+        let thread_zones: Vec<_> = self.thread_zones()?.into_iter().flatten().collect();
+        let a = self.analysis()?.clone();
+        let fits = resolve_fits(&self.settings.fits, &a);
+        Ok(intuicam_cam::dimension_characteristics(
+            &a.features,
+            a.profile.length,
             &fits,
             &thread_zones,
             self.settings.quality,
