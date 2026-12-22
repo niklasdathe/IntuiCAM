@@ -28,17 +28,44 @@ pub fn sweep(outline: &[Zr], from: Zr, to: Zr) -> Polygon<f64> {
 /// Regions swept by the feed moves and by the rapid moves of a toolpath.
 #[must_use]
 pub fn swept(outline: &[Zr], path: &Toolpath) -> (MultiPolygon<f64>, MultiPolygon<f64>) {
-    let mut feeds = Vec::new();
-    let mut rapids = Vec::new();
-    for (a, m) in path.segments() {
-        let s = sweep(outline, a, m.to);
-        if m.kind.cuts() {
-            feeds.push(s);
-        } else {
-            rapids.push(s);
-        }
+    let rapids = path
+        .segments()
+        .filter(|(_, m)| !m.kind.cuts())
+        .map(|(a, m)| sweep(outline, a, m.to))
+        .collect();
+    (swept_feeds(outline, path), union_run(rapids))
+}
+
+/// Region swept by the feed moves of a toolpath: what it cuts.
+fn swept_feeds(outline: &[Zr], path: &Toolpath) -> MultiPolygon<f64> {
+    union_run(
+        path.segments()
+            .filter(|(_, m)| m.kind.cuts())
+            .map(|(a, m)| sweep(outline, a, m.to))
+            .collect(),
+    )
+}
+
+/// Consecutive sweeps united at a time by [`union_run`].
+const RUN_CHUNK: usize = 16;
+
+/// Union of the sweeps of consecutive moves: neighbours first, then their unions.
+///
+/// Several passes along one contour leave hundreds of almost parallel edges a few grid
+/// steps apart. United in one pass, the snapping of `i_overlay` splits them again and
+/// again (each split makes new near-crossings): 64 boring sweeps took 7 s where 32 took
+/// 3 ms (issue #422). Neighbouring sweeps share their outline, so most edges are gone
+/// before the passes meet.
+fn union_run(sweeps: Vec<Polygon<f64>>) -> MultiPolygon<f64> {
+    if sweeps.len() <= RUN_CHUNK {
+        return union_all(sweeps);
     }
-    (union_all(feeds), union_all(rapids))
+    union_all(
+        sweeps
+            .chunks(RUN_CHUNK)
+            .flat_map(|c| union_all(c.to_vec()).0)
+            .collect(),
+    )
 }
 
 /// Outcome of simulating toolpaths against a workpiece.
@@ -368,8 +395,7 @@ pub fn material_plunges(
 pub fn remove(stock: &MultiPolygon<f64>, cuts: &[(Vec<Zr>, Toolpath)]) -> MultiPolygon<f64> {
     let mut wp = stock.clone();
     for (outline, path) in cuts {
-        let (feeds, _) = swept(outline, path);
-        wp = wp.difference(&feeds);
+        wp = wp.difference(&swept_feeds(outline, path));
     }
     wp
 }
