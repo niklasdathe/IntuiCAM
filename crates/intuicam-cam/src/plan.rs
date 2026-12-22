@@ -208,6 +208,10 @@ pub struct Operation {
     /// frame). Empty when the work is held in the chuck only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub centre: Vec<Vec<Zr>>,
+    /// Cuts of a finishing pass heavier than its depth of cut tells: into a shoulder the
+    /// edge cuts the allowance over most of its height at once ([`crate::load`], #465).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peak_cuts: Vec<crate::load::PeakCut>,
 }
 
 /// The result of planning.
@@ -1524,8 +1528,11 @@ fn plan_setup_with_relief(
             edited: false,
             roughing: None,
             centre: Vec::new(),
+            peak_cuts: Vec::new(),
         })
     };
+    // the peak cuts of the contour pass pushed next
+    let peak_cuts = std::cell::Cell::new(Vec::new());
     // what each operation cuts so far (blade or insert outline and path), for a later
     // operation to plan against the material actually left (parting, #394)
     let cut_log: std::cell::RefCell<Vec<(Vec<Zr>, Toolpath)>> = std::cell::RefCell::new(Vec::new());
@@ -1538,7 +1545,7 @@ fn plan_setup_with_relief(
                     outline: Vec<Zr>,
                     nose_radius: f64,
                     reason: String| {
-        if let Some(op) = make(
+        if let Some(mut op) = make(
             kind,
             tool,
             internal,
@@ -1549,6 +1556,7 @@ fn plan_setup_with_relief(
             nose_radius,
             reason,
         ) {
+            op.peak_cuts = peak_cuts.take();
             cut_log
                 .borrow_mut()
                 .push((op.outline.clone(), op.path.clone()));
@@ -2589,16 +2597,20 @@ fn plan_setup_with_relief(
     let fhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
     let mut finishing = ops::contour_pass(&cs_f, &chain, finish_data.feed_per_rev, fhome);
     slow_down_on_fits(&mut finishing, gf.nose_radius, false, &outer_zones);
-    let finishing = Load {
-        edges: &cutting_outline(gf),
+    let edges = cutting_outline(gf);
+    let load = Load {
+        edges: &edges,
         material: req.material,
         machine: req.machine,
         spindle: constant_speed(&finish_data),
-    }
-    .limit(
+    };
+    let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
+    let finishing = load.limit(&finishing, &standing);
+    peak_cuts.set(load.peaks(
         &finishing,
-        &crate::simulate::remove(&wp.stock(), &cut_log.borrow()),
-    );
+        &standing,
+        kienzle_force(req.material, &finish_data),
+    ));
     push(
         OperationKind::FinishTurning,
         finish.tool,
@@ -2668,16 +2680,16 @@ fn plan_setup_with_relief(
                 let c = data_for(OperationKind::FinishBoring, tool, d_bore);
                 let mut path = mirror_path(&path);
                 slow_down_on_fits(&mut path, g.nose_radius, true, &inner_zones);
-                let path = Load {
-                    edges: &mirror_outline(&cutting_outline(&g)),
+                let edges = mirror_outline(&cutting_outline(&g));
+                let load = Load {
+                    edges: &edges,
                     material: req.material,
                     machine: req.machine,
                     spindle: constant_speed(&c),
-                }
-                .limit(
-                    &path,
-                    &crate::simulate::remove(&wp.stock(), &cut_log.borrow()),
-                );
+                };
+                let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
+                let path = load.limit(&path, &standing);
+                peak_cuts.set(load.peaks(&path, &standing, kienzle_force(req.material, &c)));
                 push(
                     OperationKind::FinishBoring,
                     tool,
@@ -4024,7 +4036,8 @@ impl ClampingCheck {
 /// and that spindle speed. The feed force is `0.35·F_c` (shop estimate, **unverified**)
 /// and the passive force `0.4·F_c` (the ratio in both worked examples of the guideline).
 /// A grooving or parting blade cuts over its whole width and feeds radially; a drill
-/// loads the jaws with its torque and thrust ([`drilling_load`]).
+/// loads the jaws with its torque and thrust ([`drilling_load`]). A finishing pass adds
+/// its [`Operation::peak_cuts`], the turns into its shoulders.
 #[must_use]
 pub fn clamping_check(
     wp: &Workpiece,
@@ -4097,7 +4110,7 @@ pub fn clamping_check(
             (Some(cycle), _) => thread_force(material, cycle),
             // fed radially, the whole edge cuts chips as thick as the feed
             (None, Some(width)) => width * chip_force(material, op.cutting.feed_per_rev),
-            (None, None) => kienzle_force(material, op),
+            (None, None) => kienzle_force(material, &op.cutting),
         };
         if f_c <= 0.0 && drill.is_none() {
             continue;
@@ -4106,14 +4119,21 @@ pub fn clamping_check(
             .path
             .segments()
             .filter(|(_, m)| m.kind.cuts())
-            .flat_map(|(from, m)| [from, m.to]);
-        for at in ends {
-            let r = (at.r.abs() + op.cutting.depth_of_cut).min(wp.stock_radius);
-            // a blade's far corner stands its width in front of the reference point
-            let z = (at.z + blade.unwrap_or(0.0)).min(wp.stock_front);
+            .flat_map(|(from, m)| [from, m.to])
+            .map(|at| {
+                let r = (at.r.abs() + op.cutting.depth_of_cut).min(wp.stock_radius);
+                // a blade's far corner stands its width in front of the reference point
+                let z = (at.z + blade.unwrap_or(0.0)).min(wp.stock_front);
+                (f_c, r, z, op.spindle.rpm_at(at.r))
+            });
+        let peaks = op
+            .peak_cuts
+            .iter()
+            .map(|c| (c.force_n, c.at.r, c.at.z, op.spindle.rpm_at(c.at.r)));
+        for (f_c, r, z, rpm) in ends.chain(peaks) {
             let cut = ClampingLoad {
                 overhang_length_mm: (z - wp.chuck_face).max(0.0),
-                spindle_rpm: op.spindle.rpm_at(at.r).min(top),
+                spindle_rpm: rpm.min(top),
                 supported: !op.centre.is_empty(),
                 ..idle
             };
@@ -4317,9 +4337,9 @@ fn thread_force(material: &Material, cycle: &crate::thread::ThreadCycle) -> f64 
 
 /// Kienzle cutting force `F_c = kc(h)·ap·f` (N) of an operation, as
 /// [`clamping_check`] takes it (`h ≈ f`, `κr` near 90°); 0 for plunging tools.
-fn kienzle_force(material: &Material, op: &Operation) -> f64 {
-    let ap = op.cutting.depth_of_cut.max(0.0);
-    let f = op.cutting.feed_per_rev.max(0.0);
+fn kienzle_force(material: &Material, cutting: &CuttingData) -> f64 {
+    let ap = cutting.depth_of_cut.max(0.0);
+    let f = cutting.feed_per_rev.max(0.0);
     if ap <= 1e-6 || f <= 1e-6 {
         return 0.0;
     }
@@ -4332,7 +4352,9 @@ fn kienzle_force(material: &Material, op: &Operation) -> f64 {
 /// - The cut: every finishing operation that runs once both sides of the wall are
 ///   being cut presses on the finished wall with its Kienzle force; a wall whose bending
 ///   stress under it reaches the material's strength is critical (the wall yields or
-///   breaks, the part cannot be made), with the thinnest wall that cut allows.
+///   breaks, the part cannot be made), with the thinnest wall that cut allows. The
+///   heavier cut at a shoulder ([`Operation::peak_cuts`]) is left out: its thrust runs
+///   along the wall, which carries it as compression instead of bending (#465).
 /// - The jaws: a tube gripped on its outside is a ring under the jaws. The clamping
 ///   force VDI 3106 asks for with its safety factors, up to the most the chuck gives,
 ///   must not yield it (critical); the chuck's full static force yielding it is a
@@ -4383,7 +4405,7 @@ pub fn wall_findings(
                         | OperationKind::BackTurning
                 ) && other.is_some_and(|j| j < *i)
             })
-            .map(|(_, o)| (kienzle_force(material, o), o))
+            .map(|(_, o)| (kienzle_force(material, &o.cutting), o))
             .filter(|(w, _)| *w > 0.0)
             .max_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((w, op)) = worst {

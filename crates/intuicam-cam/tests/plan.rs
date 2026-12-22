@@ -12,9 +12,10 @@
 use std::f64::consts::PI;
 
 use intuicam_analysis::{analyze, AnalysisOptions};
+use intuicam_cam::plan::clamping_check;
 use intuicam_cam::shape::ARC_TOLERANCE;
 use intuicam_cam::{plan, OperationKind, Plan, PlanRequest};
-use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary};
+use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary, WorkholdingSpec};
 
 fn corner_leftover(r: f64, alpha_deg: f64) -> f64 {
     let a = alpha_deg.to_radians();
@@ -639,4 +640,45 @@ fn a_roughness_no_feed_reaches_is_reported_and_one_that_is_not_a_roughness_refus
             "{bad}"
         );
     }
+}
+
+// Reference: closed form of the drawing and Kienzle's law `Fc = kc1.1·b·h^(1−mc)`. The
+// collar's shoulder runs from Ø20 to Ø30, so an edge at κr 93° cuts the allowance on it
+// over b = 5/cos 3° mm at once, `h = f·cos 3°`, with its middle at r 12.5. The corner radii
+// and the chamfer leave that within 10 %. The clamping check asks for the force of that cut,
+// not for that of the 0.4 mm cut along the shaft.
+#[test]
+fn the_clamping_check_sees_the_finishing_cut_at_the_shoulder() {
+    let p = sample_plan(Quality::default());
+    let op = p
+        .operations
+        .iter()
+        .find(|o| o.kind == OperationKind::FinishTurning)
+        .unwrap();
+    let material = builtin_material("c45").unwrap();
+    let cos = 3.0_f64.to_radians().cos();
+    let force =
+        |b: f64| material.kc11 * b / cos * (op.cutting.feed_per_rev * cos).powf(1.0 - material.mc);
+    let cut = op
+        .peak_cuts
+        .iter()
+        .max_by(|a, b| a.force_n.total_cmp(&b.force_n))
+        .expect("a peak at the shoulder");
+    assert!(
+        (cut.force_n - force(5.0)).abs() < 0.1 * force(5.0),
+        "{cut:?}, closed form {}",
+        force(5.0)
+    );
+    assert!((cut.at.r - 12.5).abs() < 0.3, "{cut:?}");
+    let check = clamping_check(
+        &p.workpiece,
+        &material,
+        &MachineProfile::generic_fanuc(),
+        &ToolLibrary::default_lathe(),
+        &WorkholdingSpec::default(),
+        std::slice::from_ref(op),
+        32.0,
+    );
+    let asked = check.guideline.0.cutting_force_tangential_n;
+    assert!((asked - force(5.0)).abs() < 0.1 * force(5.0), "{asked}");
 }
