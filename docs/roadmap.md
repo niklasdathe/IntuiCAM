@@ -328,8 +328,8 @@ In order; each item names its reference, as in the phase tables above.
    a diameter can be made smaller or brought to a fit, a groove or a chamfer added and a
    shoulder moved, cutting only the difference; new edges are broken. The bore has to be
    stated and the wall over it is checked; flats, hexagons and keyways are recognised and
-   left alone. Verified on a simulated scan and on LinuxCNC. Still open (#494): arcs, new
-   radii and threads, the front face. The plan: the planning
+   left alone. Verified on a simulated scan and on LinuxCNC. Radii are read as arcs. Still
+   open (#494): new radii and threads, the front face. The plan: the planning
    side of "scan, edit, machine" (IntuiGUI backlog 8, IntuiGUI #67, its
    [`docs/roadmap.md`](https://github.com/niklasdathe/IntuiGUI/blob/main/docs/roadmap.md)):
    an existing part is clamped, scanned by IntuiSCAN, its real features are edited in

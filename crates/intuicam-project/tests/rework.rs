@@ -644,6 +644,64 @@ fn shaft_with(h: &dyn Fn(f64) -> f64, flagged: bool) -> MeasuredProfile {
     p
 }
 
+// Reference: closed form: a Ø20 shaft with an R5 front edge (centre z −5, r 5), an R3
+// fillet (centre z −27, r 13) up to a Ø40 collar, sampled every 0.1 mm; the scanner flags
+// what changes by more than 20 µm a sample (its `shoulder_um`).
+#[test]
+fn radii_are_read_as_arcs() {
+    let h = |z: f64| {
+        if z > -5.0 {
+            5.0 + (25.0 - (z + 5.0).powi(2)).max(0.0).sqrt()
+        } else if z > -27.0 {
+            10.0
+        } else if z > -30.0 {
+            13.0 - (9.0 - (z + 27.0).powi(2)).max(0.0).sqrt()
+        } else {
+            20.0
+        }
+    };
+    let mut p = profile(60, |z| Some(h(z)));
+    for (i, s) in p.samples.iter_mut().enumerate() {
+        let z = s.z.unwrap();
+        // noise within the uncertainty of the radius, 1 µm
+        s.r_mean = s
+            .r_mean
+            .map(|r| r + [0.0, 4e-4, -3e-4, 5e-4, -5e-4][i * i % 5]);
+        s.flags = u32::from((h(z + 0.1) - h(z)).abs().max((h(z) - h(z - 0.1)).abs()) > 0.020);
+    }
+    let part = ScannedPart::from_profile(&p).unwrap();
+    let kinds: Vec<_> = part.features.iter().map(|f| f.kind).collect();
+    use FeatureKind::{Diameter, Round};
+    assert_eq!(
+        kinds,
+        [Round, Diameter, Round, Diameter],
+        "{:?}",
+        part.features
+    );
+    for (i, radius, front, back) in [(0, 5.0, 0.0, -5.0), (2, 3.0, -27.0, -30.0)] {
+        let f = &part.features[i];
+        assert!((f.radius - radius).abs() < 0.02 * radius, "{f:?}");
+        assert!((f.z_front - front).abs() < 0.15, "{f:?}");
+        assert!((f.z_back - back).abs() < 0.25, "{f:?}");
+        assert!(f.measured.is_none());
+    }
+    // the shaft made smaller goes out over the rounded edge and stops at the fillet
+    let r = change(
+        &part,
+        &[Edit::Diameter {
+            feature: 1,
+            diameter: 19.0,
+        }],
+    );
+    let (before, after) = (r.plan.workpiece.stock(), r.plan.remaining_material());
+    let gone = between(&before, -75.0, -27.2)
+        .difference(&between(&after, -75.0, -27.2))
+        .unsigned_area();
+    assert!(gone < 1e-6, "{gone} mm² of the fillet gone");
+    let front = between(&after, -4.0, -3.0).unsigned_area();
+    assert!(front < 9.5 + 0.01, "Ø{} over the rounded edge", 2.0 * front);
+}
+
 // Reference: closed form. The silhouette of a convex section is its support function: a
 // hexagon of width s across flats reads between s/2 (on a flat) and its corner s/√3, and
 // R·cos φ at φ from a corner; a flat at a distance reads that distance; a keyway of width b
@@ -751,6 +809,11 @@ fn flats_hexagons_and_keyways_are_not_round_and_stay() {
 #[test]
 fn shoulders_and_chamfers_are_round() {
     assert_eq!(collar_shaft().not_round, []);
+    // the same shaft scanned with stops: one diameter stays one feature
+    let scan = include_str!("../../../tests/reference/scan/collar_shaft_gdt_profile.json");
+    let part = ScannedPart::from_profile(&MeasuredProfile::from_json(scan).unwrap()).unwrap();
+    assert_eq!(part.not_round, []);
+    assert_eq!(part.features.len(), 5, "{:?}", part.features);
 }
 
 fn four_changes() -> Rework {
