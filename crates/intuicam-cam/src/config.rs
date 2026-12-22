@@ -73,19 +73,26 @@ fn minkowski_pieces(material: &MultiPolygon<f64>, outline: &[Zr]) -> Vec<Polygon
         .iter()
         .map(|p| translate_poly(p, shift))
         .collect();
+    pieces.extend(edge_hulls(material, &neg));
+    pieces
+}
+
+/// The convex hull of each edge of `material` swept by the convex outline `neg`.
+fn edge_hulls(material: &MultiPolygon<f64>, neg: &[Coord<f64>]) -> Vec<Polygon<f64>> {
+    let mut hulls = Vec::new();
     for poly in &material.0 {
         for ring in std::iter::once(poly.exterior()).chain(poly.interiors()) {
             for w in ring.0.windows(2) {
                 let mut pts: Vec<Point<f64>> = Vec::with_capacity(neg.len() * 2);
-                for k in &neg {
+                for k in neg {
                     pts.push(Point::from(w[0] + *k));
                     pts.push(Point::from(w[1] + *k));
                 }
-                pieces.push(MultiPoint::from(pts).convex_hull());
+                hulls.push(MultiPoint::from(pts).convex_hull());
             }
         }
     }
-    pieces
+    hulls
 }
 
 /// The steepest descent towards −z (degrees below `−z`) along which a holder's parts
@@ -319,6 +326,125 @@ impl ConfigSpace {
     }
 }
 
+/// Where the tool's reference point may move in a straight line.
+pub trait FreeSpace {
+    /// `true` when the straight move `a → b` stays outside the obstacle.
+    fn segment_is_free(&self, a: Zr, b: Zr) -> bool;
+}
+
+impl FreeSpace for ConfigSpace {
+    fn segment_is_free(&self, a: Zr, b: Zr) -> bool {
+        Self::segment_is_free(self, a, b)
+    }
+}
+
+/// How deep (mm) a line runs inside a convex piece before it counts as in it: touching
+/// does not, as in [`ConfigSpace::segment_is_free`].
+const TOUCH: f64 = 1e-9;
+
+/// A forbidden region as the pieces it is the union of, never merged. Merging thousands
+/// of pieces costs far more than testing a few lines against each of them, so this is for
+/// regions that change with every pass (#472). It has no boundary to follow; that takes a
+/// [`ConfigSpace`].
+#[derive(Debug, Clone)]
+pub struct PieceSpace<'a> {
+    base: &'a ConfigSpace,
+    solids: Vec<ConfigSpace>,
+    hulls: Vec<Vec<Zr>>,
+}
+
+impl<'a> PieceSpace<'a> {
+    /// `base` and the Minkowski obstacles `material ⊕ (−part)` of the convex `parts`.
+    #[must_use]
+    pub fn new(base: &'a ConfigSpace, material: &MultiPolygon<f64>, parts: &[Vec<Zr>]) -> Self {
+        let (mut solids, mut hulls) = (Vec::new(), Vec::new());
+        for part in parts.iter().filter(|p| p.len() >= 3) {
+            let neg: Vec<Coord<f64>> = part.iter().map(|p| Coord { x: -p.z, y: -p.r }).collect();
+            // The material shifted by any point of the outline fills what its edges'
+            // hulls leave. A middle point keeps its boundary inside the hulls, so that no
+            // line can run between the two.
+            #[allow(clippy::cast_precision_loss)]
+            let middle =
+                neg.iter().fold(Coord { x: 0.0, y: 0.0 }, |s, c| s + *c) / neg.len() as f64;
+            let shifted = material.0.iter().map(|p| translate_poly(p, middle));
+            solids.push(ConfigSpace::from_obstacle(MultiPolygon(shifted.collect())));
+            hulls.extend(edge_hulls(material, &neg).iter().map(|h| {
+                let mut ring: Vec<Zr> = h.exterior().0.iter().map(|c| zr(*c)).collect();
+                ring.pop();
+                ring
+            }));
+        }
+        Self {
+            base,
+            solids,
+            hulls,
+        }
+    }
+
+    /// As [`ConfigSpace::free_intervals_at_r`].
+    #[must_use]
+    pub fn free_intervals_at_r(&self, r: f64, z_lo: f64, z_hi: f64) -> Vec<(f64, f64)> {
+        let (a, b) = (Zr::new(z_lo, r), Zr::new(z_hi, r));
+        let mut inside: Vec<(f64, f64)> = std::iter::once(self.base)
+            .chain(&self.solids)
+            .flat_map(|s| {
+                let zs = s.crossings_at_r(r);
+                zs.chunks_exact(2).map(|c| (c[0], c[1])).collect::<Vec<_>>()
+            })
+            .chain(self.hulls.iter().filter_map(|h| {
+                let (t0, t1) = clip_convex(h, a, b)?;
+                Some((a.lerp(b, t0).z, a.lerp(b, t1).z))
+            }))
+            .collect();
+        inside.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let mut merged: Vec<(f64, f64)> = Vec::new();
+        for (lo, hi) in inside {
+            match merged.last_mut() {
+                // pieces that touch leave a gap of TOUCH over the sine of their angle
+                Some(last) if lo <= last.1 + 100.0 * TOUCH => last.1 = last.1.max(hi),
+                _ => merged.push((lo, hi)),
+            }
+        }
+        let crossings: Vec<f64> = merged.iter().flat_map(|&(lo, hi)| [lo, hi]).collect();
+        free_intervals(&crossings, z_lo, z_hi)
+    }
+}
+
+impl FreeSpace for PieceSpace<'_> {
+    fn segment_is_free(&self, a: Zr, b: Zr) -> bool {
+        self.base.segment_is_free(a, b)
+            && self.solids.iter().all(|s| s.segment_is_free(a, b))
+            && !self.hulls.iter().any(|h| clip_convex(h, a, b).is_some())
+    }
+}
+
+/// The part `(t0, t1)` of the segment `a → b` more than [`TOUCH`] inside a convex,
+/// counter-clockwise ring (Cyrus–Beck clipping).
+fn clip_convex(ring: &[Zr], a: Zr, b: Zr) -> Option<(f64, f64)> {
+    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+    for i in 0..ring.len() {
+        let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
+        let len = p.distance(q);
+        if len < 1e-12 {
+            continue;
+        }
+        let depth = |x: Zr| (q - p).cross(x - p) / len - TOUCH;
+        let (da, db) = (depth(a), depth(b));
+        if da <= 0.0 && db <= 0.0 {
+            return None;
+        }
+        if da < 0.0 {
+            t0 = t0.max(da / (da - db));
+        } else if db < 0.0 {
+            t1 = t1.min(da / (da - db));
+        }
+        if t0 >= t1 {
+            return None;
+        }
+    }
+    (ring.len() >= 3).then_some((t0, t1))
+}
+
 /// Complement of the even–odd inside intervals given by sorted crossings, clipped to
 /// `[lo, hi]` and listed from `hi` down.
 fn free_intervals(crossings: &[f64], lo: f64, hi: f64) -> Vec<(f64, f64)> {
@@ -360,6 +486,7 @@ fn segments_cross(a: Zr, b: Zr, p: Zr, q: Zr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::GridOps;
     use geo::{Area, Contains};
 
     // Reference: closed form — a point on the minor cutting edge's tangent line (the line
@@ -467,5 +594,62 @@ mod tests {
         let cs = ConfigSpace::from_obstacle(s);
         assert!(cs.contains(Zr::new(-9.0, -5.0)));
         assert!(!cs.contains(Zr::new(2.0, 1.0)));
+    }
+
+    // Reference: the merged obstacle ([`minkowski`], tested against closed forms above) is
+    // the same set of points, so both must answer alike. The material has a notch the
+    // holder fits into and a hole it does not.
+    #[test]
+    fn unmerged_pieces_answer_like_the_merged_obstacle() {
+        let mut m = MultiPolygon(vec![rect(-30.0, 0.0, 0.0, 10.0)]);
+        m = m.difference(&rect(-20.0, -12.0, 6.0, 20.0));
+        m = m.difference(&rect(-9.0, -7.0, 3.0, 5.0));
+        let wedge = vec![Zr::new(0.0, 0.0), Zr::new(4.0, 1.0), Zr::new(1.0, 7.0)];
+        let block = vec![
+            Zr::new(1.0, 5.0),
+            Zr::new(6.0, 5.0),
+            Zr::new(6.0, 30.0),
+            Zr::new(1.0, 30.0),
+        ];
+        let base = MultiPolygon(vec![rect(-40.0, -32.0, 0.0, 12.0)]);
+        let merged = ConfigSpace::from_obstacle(
+            base.union(&minkowski(&m, &wedge))
+                .union(&minkowski(&m, &block)),
+        );
+        let base = ConfigSpace::from_obstacle(base);
+        let pieces = PieceSpace::new(&base, &m, &[wedge, block]);
+        let (mut free, mut blocked) = (0, 0);
+        for i in 0..60 {
+            let r = 0.05 + 0.27 * f64::from(i);
+            let (a, b) = (
+                merged.free_intervals_at_r(r, -45.0, 8.0),
+                pieces.free_intervals_at_r(r, -45.0, 8.0),
+            );
+            assert_eq!(a.len(), b.len(), "r {r}: {a:?} {b:?}");
+            for (x, y) in a.iter().zip(&b) {
+                assert!((x.0 - y.0).abs() < 1e-7 && (x.1 - y.1).abs() < 1e-7);
+            }
+            for j in 0..60 {
+                let p = Zr::new(-44.0 + 0.83 * f64::from(j), r);
+                for q in [
+                    Zr::new(p.z, 18.0),
+                    Zr::new(p.z + 2.3, r),
+                    Zr::new(-3.0, 16.5),
+                ] {
+                    let want = merged.segment_is_free(p, q);
+                    assert_eq!(pieces.segment_is_free(p, q), want, "{p:?} {q:?}");
+                    if want {
+                        free += 1;
+                    } else {
+                        blocked += 1;
+                    }
+                }
+            }
+        }
+        assert!(free > 1000 && blocked > 1000, "{free} {blocked}");
+        // the wedge's tip slides along the material's top, r 10, but not below it
+        let (a, b) = (Zr::new(-10.0, 10.0), Zr::new(-2.0, 10.0));
+        assert!(pieces.segment_is_free(a, b));
+        assert!(!pieces.segment_is_free(a - Zr::new(0.0, 1e-3), b));
     }
 }
