@@ -40,6 +40,18 @@
       ]
     },
     {
+      "name": "fits-ci",
+      "description": "CI subset: ISO 286 classes on half of the cylinders and through bores (IT6 and coarser)",
+      "tools": "generic-25mm",
+      "seed_start": 200,
+      "count": 30,
+      "ci": true,
+      "generator": {
+        "fit_probability": 0.5
+      },
+      "known_failures": []
+    },
+    {
       "name": "unmakeable-ci",
       "description": "CI subset: deliberately unmakeable parts, all five kinds by seed; the workflow must refuse each",
       "tools": "generic-25mm",
