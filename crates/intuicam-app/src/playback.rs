@@ -395,6 +395,7 @@ impl Playback {
         let state = match pose.waiting {
             Some(WaitKind::ToolChange) => "tool change".to_string(),
             Some(WaitKind::SpindleAtSpeed) => "spindle to speed".to_string(),
+            Some(WaitKind::Dwell) => "dwell".to_string(),
             Some(WaitKind::Standstill) => "standstill".to_string(),
             None if pose.cutting => format!("feed {:.1} mm/s", pose.speed_mm_s),
             None => format!("rapid {:.0} mm/s", pose.speed_mm_s),

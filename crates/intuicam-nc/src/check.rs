@@ -246,6 +246,7 @@ pub fn check(
                     let q = to_ref(mv.to);
                     match mv.kind {
                         intuicam_cam::MoveKind::Rapid => path.rapid(q),
+                        intuicam_cam::MoveKind::Dwell { revs } => path.dwell(revs),
                         intuicam_cam::MoveKind::Feed { feed } => path.feed(q, feed),
                         intuicam_cam::MoveKind::Thread { lead } => path.thread(q, lead),
                     }
