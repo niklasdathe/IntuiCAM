@@ -5,6 +5,7 @@
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2};
 use intuicam_geom::lathe::Zr;
+use intuicam_project::gdt::GeometryCheck;
 use intuicam_project::scan::{DiameterCheck, MeasuredProfile, ScanReport, Station, Use};
 use intuicam_project::{Decision, Job, Settings};
 
@@ -162,7 +163,7 @@ pub fn show(ui: &mut Ui, c: &Compared) {
                 .size(16.0)
                 .color(decision_colour(d, &t)),
         )
-        .on_hover_text(decision_hint(d));
+        .on_hover_text("The worst decision in the tables below decides (ISO 14253-1).");
         ui.label(counts(r));
     });
     match r.source.as_deref() {
@@ -187,7 +188,13 @@ pub fn show(ui: &mut Ui, c: &Compared) {
     egui::ScrollArea::both()
         .id_salt("scan diameters")
         .max_height((ui.available_height() * 0.4).max(80.0))
-        .show(ui, |ui| table(ui, r, &t));
+        .show(ui, |ui| {
+            table(ui, r, &t);
+            if !r.geometry.is_empty() {
+                ui.add_space(6.0);
+                geometry_table(ui, r, &t);
+            }
+        });
     let mut note = String::from("A scan is only shown: it changes no offset, plan or program.");
     if r.inside_not_seen > 0 {
         note += &format!(
@@ -275,6 +282,56 @@ fn table(ui: &mut Ui, r: &ScanReport, t: &intuicam_theme::Theme) {
         });
 }
 
+/// The geometrical tolerances of the model (ISO 1101), which count in the verdict too.
+fn geometry_table(ui: &mut Ui, r: &ScanReport, t: &intuicam_theme::Theme) {
+    egui::Grid::new("scan geometry")
+        .striped(true)
+        .spacing([12.0, 4.0])
+        .show(ui, |ui| {
+            for (head, hint) in [
+                ("Geometrical tolerance", "As the model gives it (ISO 1101)"),
+                ("On", "The cylinder it applies to"),
+                (
+                    "Measured (µm)",
+                    "One value, or the bounds the scan can prove for it",
+                ),
+                ("± U (µm)", "Expanded uncertainty (k = 2)"),
+                ("Decision", "ISO 14253-1"),
+            ] {
+                ui.label(RichText::new(head).strong()).on_hover_text(hint);
+            }
+            ui.end_row();
+            for c in &r.geometry {
+                ui.label(c.label());
+                ui.label(c.on.map_or_else(String::new, |[front, back, radius]| {
+                    format!("Ø{:.3}, z {front:.2} to {back:.2}", 2.0 * radius)
+                }));
+                ui.label(geometry_value(c));
+                ui.label(
+                    c.uncertainty_mm
+                        .map_or_else(String::new, |u| format!("{:.1}", u * 1e3)),
+                );
+                ui.horizontal(|ui| {
+                    ui.colored_label(decision_colour(c.decision, t), decision_text(c.decision));
+                    if let Some(why) = &c.note {
+                        ui.label(RichText::new("why?").weak().underline())
+                            .on_hover_text(why);
+                    }
+                });
+                ui.end_row();
+            }
+        });
+}
+
+/// The measured value of a geometrical tolerance (µm): its bounds where it has them.
+fn geometry_value(c: &GeometryCheck) -> String {
+    match (c.bounds_mm, c.value_mm) {
+        (Some([lo, hi]), _) => format!("{:.1} to {:.1}", lo * 1e3, hi * 1e3),
+        (None, Some(v)) => format!("{:.1}", v * 1e3),
+        (None, None) => "none".into(),
+    }
+}
+
 /// A step of 1, 2 or 5 × 10ⁿ that divides `span` into at most `most` parts.
 fn nice_step(span: f64, most: f64) -> f64 {
     let raw = span / most;
@@ -360,7 +417,7 @@ fn plot(ui: &mut Ui, c: &Compared, t: &intuicam_theme::Theme) {
     }
     let step = nice_step(
         2.0 * reach,
-        f64::from((dev_bottom - dev_top) / 28.0).max(2.0),
+        f64::from((dev_bottom - dev_top) / 28.0).max(4.0),
     );
     let n = (reach / step).floor() as i32;
     for i in -n..=n {
@@ -550,6 +607,29 @@ mod tests {
         );
         job.settings.fits.clear();
         assert_eq!(front(scan.compared(&mut job).unwrap()), Decision::Conform);
+    }
+
+    // Reference: the 5 µm eccentricity put into the simulated part
+    // (tests/reference/scan/scan_collar_shaft_gdt.py); ISO 1101:2017: a coaxiality is twice
+    // the distance of the axes, so 10 µm, beyond the model's Ø0.008.
+    #[test]
+    fn a_coaxiality_that_decides_is_shown_with_its_value() {
+        let step = include_bytes!("../../../tests/reference/step/collar_shaft_gdt_occt.step");
+        let text = include_bytes!("../../../tests/reference/scan/collar_shaft_gdt_profile.json");
+        let mut job = Job::new(Settings::default());
+        crate::app::load_bytes(&mut job, "collar_shaft.step", step).unwrap();
+        let mut scan = Scan::parse("profile.json", text).unwrap();
+        let r = &scan.compared(&mut job).unwrap().report;
+        assert_eq!(r.decision(), Decision::NonConform);
+        assert!(r.diameters.iter().all(|c| c.decision == Decision::Conform));
+        let c = r
+            .geometry
+            .iter()
+            .find(|c| c.decision == Decision::NonConform)
+            .unwrap();
+        assert!(c.label().starts_with("coaxiality Ø0.008"), "{}", c.label());
+        let shown: f64 = geometry_value(c).parse().unwrap();
+        assert!((shown - 10.0).abs() < 1.0, "{shown}");
     }
 
     // No outside reference: every sample of the file is counted once in the summary line.

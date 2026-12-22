@@ -2492,7 +2492,7 @@ impl FileKind {
 ///
 /// A new CAD part clears part-specific selections (chamfers and threads) and adopts any
 /// semantic PMI fits from the file; a `.intuicam` project restores everything it saved.
-fn load_bytes(job: &mut Job, name: &str, bytes: &[u8]) -> Result<Vec<String>, String> {
+pub(crate) fn load_bytes(job: &mut Job, name: &str, bytes: &[u8]) -> Result<Vec<String>, String> {
     if name.to_ascii_lowercase().ends_with(".intuicam") {
         return std::str::from_utf8(bytes)
             .map_err(|e| e.to_string())
