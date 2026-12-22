@@ -230,6 +230,7 @@ pub(crate) fn findings(
     plan: &Plan,
     s: &Settings,
     grip_radius: f64,
+    faced: f64,
 ) -> Vec<Finding> {
     if inside.bores().is_empty() {
         return vec![Finding::info(
@@ -285,8 +286,9 @@ pub(crate) fn findings(
     // the jaws on the hollow part: the planner's check of a tube, at the radius they grip
     let mut held = plan.workpiece.clone();
     held.stock_radius = grip_radius;
-    held.stock_inner_radius =
-        inside.widest(held.chuck_face, held.stock_back(), held.stock_back() - 1.0);
+    // the bores count from the scanned face, the plan from the new one
+    let back = held.stock_back() - faced;
+    held.stock_inner_radius = inside.widest(held.chuck_face - faced, back, back - 1.0);
     if held.stock_inner_radius > 0.0 {
         let spec = s.machine.chuck.workholding_or_default();
         let clamping = intuicam_cam::plan::clamping_check(

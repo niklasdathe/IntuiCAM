@@ -446,6 +446,79 @@ fn a_shoulder_moves_by_its_ring_and_takes_the_step_along() {
     assert!(matches!(refused(1, 29.5), ReworkError::InChuck { .. }));
 }
 
+// Reference: closed form. Facing t off a shaft takes the disc π/4·D²·t (Pappus); the part is
+// t shorter; a 45° chamfer on the new edge takes its ring, π·w²·(R − w/3).
+#[test]
+fn facing_takes_a_disc_and_moves_the_zero() {
+    let p = profile(60, |z| Some(if z > -20.05 { 10.0 } else { 15.0 }));
+    let part = ScannedPart::from_profile(&p).unwrap();
+    let pi = std::f64::consts::PI;
+    for t in [0.1, 3.0] {
+        let face = Edit::Face { depth: t };
+        let r = change(&part, std::slice::from_ref(&face));
+        let disc = pi * 10.001_f64.powi(2) * t;
+        assert!((r.removed_mm3 - disc).abs() < 1e-6 * disc, "{t}");
+        assert!((r.faced - t).abs() < 1e-12);
+        assert!((r.contour[0].z + t).abs() < 1e-9, "{:?}", r.contour[0]);
+        // nothing stands in front of the program's zero, and the jaws moved with the part
+        let left = r.plan.remaining_material();
+        assert!(between(&left, 1e-3, 100.0).unsigned_area() < 1e-6, "{t}");
+        assert!((r.plan.workpiece.chuck_face - (HELD.chuck_face_z + t)).abs() < 1e-12);
+        // the shoulder and both surfaces stay
+        let length = between(&left, -20.0 + t, 0.0).unsigned_area() / 10.001;
+        assert!((length - (20.0 - t)).abs() < 1e-3, "{t}: {length}");
+        assert!(r.plan.verification.gouge_area < 1e-6);
+        let kinds: Vec<_> = r.plan.operations.iter().map(|o| o.kind).collect();
+        use OperationKind::{Facing, FinishFacing};
+        assert!(
+            kinds.iter().all(|k| matches!(k, Facing | FinishFacing)),
+            "{kinds:?}"
+        );
+        let (program, _) = r.post(&Settings::default()).unwrap();
+        let said = format!("{t:.2} mm behind its scanned front face");
+        // the header is wrapped into lines of comment
+        let header = program.text.replace(")\n(", " ");
+        assert!(header.contains(&said), "{t}");
+
+        let w = 1.0;
+        let edge = Edit::Chamfer {
+            feature: 0,
+            width: w,
+            end: End::Front,
+        };
+        let r = change(&part, &[face, edge]);
+        // the envelope stands 1 µm over the surface the chamfer starts on
+        let ring = pi * w * w * (10.0 - w / 3.0);
+        assert!((r.removed_mm3 - disc - ring).abs() < 0.1, "{t}");
+        assert!(r.plan.verification.gouge_area < 1e-6);
+    }
+    let refused = |edits: &[Edit]| plan(&Settings::default(), &part, HELD, edits).unwrap_err();
+    let face = |depth| Edit::Face { depth };
+    let turn = Edit::Diameter {
+        feature: 0,
+        diameter: 19.0,
+    };
+    let groove = Edit::Groove {
+        z_front: -4.0,
+        z_back: -8.0,
+        diameter: 16.0,
+    };
+    assert!(matches!(refused(&[face(0.05)]), ReworkError::Face(_)));
+    assert!(matches!(
+        refused(&[face(1.0), face(1.0)]),
+        ReworkError::Face(_)
+    ));
+    assert!(matches!(refused(&[face(20.5), turn]), ReworkError::Face(_)));
+    assert!(matches!(
+        refused(&[face(5.0), groove]),
+        ReworkError::Face(_)
+    ));
+    assert!(matches!(
+        refused(&[face(49.9)]),
+        ReworkError::InChuck { .. }
+    ));
+}
+
 // Reference: closed form, as for the front edge; whether a tool gets there is its geometry
 // (ISO 3002-1): behind a tool of κr 93° an insert of εr trails at κr' = 87° − εr, 32° for
 // the set's 55° DCMT (ISO 1832) and 52° for a 35° VBMT, so only the second one cuts 45°.
@@ -816,10 +889,12 @@ fn shoulders_and_chamfers_are_round() {
     assert_eq!(part.features.len(), 5, "{:?}", part.features);
 }
 
-fn four_changes() -> Rework {
+/// Four changes on a part shortened by 2 mm, more than its old chamfer.
+fn five_changes() -> Rework {
     change(
         &collar_shaft(),
         &[
+            Edit::Face { depth: 2.0 },
             Edit::Diameter {
                 feature: 1,
                 diameter: 19.6,
@@ -846,7 +921,7 @@ fn four_changes() -> Rework {
 #[test]
 fn the_program_passes_the_usual_gate_and_says_it_comes_from_a_simulation() {
     let settings = Settings::default();
-    let r = four_changes();
+    let r = five_changes();
     let (program, readback) = r.post(&settings).unwrap();
     assert!(program.text.contains("SIMULATED"));
     let job = r.manifest(&settings, "part.ngc", &program, &readback);
@@ -870,10 +945,11 @@ fn the_change_is_cut_in_virtual_linuxcnc() {
         return;
     };
     let settings = Settings::default();
-    let r = four_changes();
+    let r = five_changes();
     let (program, _) = r.post(&settings).unwrap();
     let g54 = Zr::new(
-        intuicam_nc::MachineKinematics::MODULATHE_V2_SIM.jaw_face_z_mm - HELD.chuck_face_z,
+        intuicam_nc::MachineKinematics::MODULATHE_V2_SIM.jaw_face_z_mm
+            - (HELD.chuck_face_z + r.faced),
         0.0,
     );
     let dir = std::env::temp_dir().join(format!("intuicam-rework-{}", std::process::id()));
@@ -958,7 +1034,7 @@ fn the_change_is_cut_in_virtual_linuxcnc() {
         (-27.0, 18.9935),
         (collar.z_front - 0.5, collar.d_front - 1.0),
     ] {
-        let slice = between(&left, z - 0.05, z + 0.05);
+        let slice = between(&left, z + r.faced - 0.05, z + r.faced + 0.05);
         let got = 2.0 * slice.unsigned_area() / 0.1;
         assert!(
             (got - d).abs() <= 2.0 * allowed,

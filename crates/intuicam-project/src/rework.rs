@@ -90,6 +90,13 @@ pub enum Edit {
         /// How far (mm).
         depth: f64,
     },
+    /// Face the front end down to the spindle axis, which shortens the part. The program's
+    /// zero moves to the new face ([`Rework::faced`]); every other edit keeps counting from
+    /// the scanned one.
+    Face {
+        /// How much comes off (mm).
+        depth: f64,
+    },
 }
 
 /// An end of a surface.
@@ -205,6 +212,9 @@ pub enum ReworkError {
     /// The shoulder cannot be moved.
     #[error("the shoulder in front of {0} cannot be moved: {1}")]
     Shoulder(String, String),
+    /// The front face cannot be cut like this.
+    #[error("the front face cannot be cut: {0}")]
+    Face(String),
     /// What was said about the inside is not possible.
     #[error("the inside of the part: {0}")]
     Inside(String),
@@ -329,6 +339,25 @@ impl Window {
         stands < UNCUT_SHARE * over.unsigned_area()
     }
 
+    /// What of it lies behind `z`.
+    fn behind(&self, z: f64) -> Option<Self> {
+        let z_front = self.z_front.min(z);
+        (z_front - self.z_back > MIN_WIDTH).then(|| Self {
+            z_front,
+            r_front: self.at(z_front),
+            ..*self
+        })
+    }
+
+    /// It `by` further from the chuck.
+    fn moved(&self, by: f64) -> Self {
+        Self {
+            z_front: self.z_front + by,
+            z_back: self.z_back + by,
+            ..*self
+        }
+    }
+
     fn covers(&self, z: f64) -> bool {
         z < self.z_front && z > self.z_back
     }
@@ -355,6 +384,27 @@ struct Piece {
     edited: bool,
 }
 
+impl Piece {
+    /// What of it lies behind `z`.
+    fn behind(&self, z: f64) -> Option<Self> {
+        let line = Window::cone(self.z_front, self.z_back, self.r_front, self.r_back);
+        line.behind(z).map(|w| Self {
+            z_front: w.z_front,
+            r_front: w.r_front,
+            ..*self
+        })
+    }
+
+    /// It `by` further from the chuck.
+    fn moved(&self, by: f64) -> Self {
+        Self {
+            z_front: self.z_front + by,
+            z_back: self.z_back + by,
+            ..*self
+        }
+    }
+}
+
 impl From<&Level> for Piece {
     fn from(l: &Level) -> Self {
         Self {
@@ -370,8 +420,12 @@ impl From<&Level> for Piece {
 /// A planned change.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rework {
-    /// The plan: its stock is the scanned part, its part the wanted one.
+    /// The plan: its stock is the scanned part, its part the wanted one. Its zero is the new
+    /// front face, [`Rework::faced`] behind the scanned one.
     pub plan: Plan,
+    /// What comes off the front face (mm): z in the plan is z in the scan plus this. The
+    /// other fields and the findings' z count from the scanned face.
+    pub faced: f64,
     /// The wanted outside contour, front to back.
     pub contour: Vec<Zr>,
     /// Material the edits ask to remove (mm³, Pappus), from the envelope.
@@ -426,13 +480,18 @@ fn plan_but(
         )));
     }
     let limit = chuck_face_z + settings.machine.chuck.jaw_clearance.max(0.0);
-    let asked = windows(part, limit, edits)?;
+    let faced = faced(part, limit, edits)?;
+    let asked = windows(part, limit, edits, faced)?;
     let breaks = if settings.edges.deburr {
-        edge_breaks(part, limit, &asked, settings.edges.break_size, sharp)
+        edge_breaks(part, limit, &asked, faced, settings.edges.break_size, sharp)
     } else {
         Vec::new()
     };
-    let windows: Vec<Window> = asked.iter().chain(&breaks).copied().collect();
+    let windows: Vec<Window> = asked
+        .iter()
+        .chain(&breaks)
+        .filter_map(|w| w.behind(-faced))
+        .collect();
 
     let stock_back = chuck_face_z - gripped_mm;
     let mut stock = part.envelope.clone();
@@ -460,7 +519,26 @@ fn plan_but(
         }
         walls.push((wall, w.groove));
     }
-    let wanted = lowered(&stock, &windows);
+    let contour = behind(&wanted_contour(part, &windows), -faced);
+
+    // from here on z counts from the new front face
+    let chuck_face_z = chuck_face_z + faced;
+    let stock_back = stock_back + faced;
+    let moved = |z: f64| z + faced;
+    let rings: Vec<Vec<Zr>> = rings
+        .into_iter()
+        .map(|ring| ring.iter().map(|p| Zr::new(moved(p.z), p.r)).collect())
+        .collect();
+    let solid_stock: Vec<Zr> = solid_stock
+        .iter()
+        .map(|p| Zr::new(moved(p.z), p.r))
+        .collect();
+    let stock: Vec<Piece> = stock.iter().map(|p| p.moved(faced)).collect();
+    let windows: Vec<Window> = windows.iter().map(|w| w.moved(faced)).collect();
+    let wanted: Vec<Piece> = lowered(&stock, &windows)
+        .iter()
+        .filter_map(|p| p.behind(0.0))
+        .collect();
     let target = cones_in_air(&in_air(&wanted, chuck_face_z), &stock, &windows);
     let top = stock.iter().map(|l| l.r_front).fold(0.0, f64::max);
     let profile = turn_profile(&steps(&target), stock_back);
@@ -478,7 +556,7 @@ fn plan_but(
         .filter(|l| l.z_back < chuck_face_z)
         .map(|l| l.r_front)
         .fold(0.0, f64::max);
-    let blank = format!(
+    let mut blank = format!(
         "Blank: scanned part{}, {}, held on D{:.2} x {gripped_mm:.1}",
         if part.simulated() {
             " (SIMULATED scan)"
@@ -488,11 +566,14 @@ fn plan_but(
         inside.note(),
         2.0 * grip_radius
     );
+    if faced > 0.0 {
+        let _ = write!(blank, ", Z0 is {faced:.2} mm behind its scanned front face");
+    }
     let bar = StockSpec {
         form: intuicam_tooling::workholding::StockForm::RoundBar,
         diameter: 2.0 * (top + AIR),
         length: -stock_back,
-        front_allowance: 0.0,
+        front_allowance: faced,
         chuck_face_z,
         parting_z: stock_back,
         fits_chuck: true,
@@ -531,7 +612,10 @@ fn plan_but(
         return Err(ReworkError::NothingCut(why.join("; ")));
     }
     let left = plan.remaining_material();
-    let uncut = |w: &&Window| !w.is_cut(&left);
+    let uncut = |w: &&Window| {
+        w.behind(-faced)
+            .is_some_and(|w| !w.moved(faced).is_cut(&left))
+    };
     if let Some(w) = asked.iter().filter(|w| w.slope() != 0.0).find(uncut) {
         return Err(ReworkError::ChamferNotCut((w.z_front + w.z_back) / 2.0));
     }
@@ -554,6 +638,13 @@ fn plan_but(
     };
     plan.warnings
         .extend(notes(part, clamping, edits.len(), &edges));
+    if faced > 0.0 {
+        plan.warnings.push(Finding::quality(format!(
+            "{faced:.2} mm come off the front face, and the program's zero is the new one: set \
+             the work offset {faced:.2} mm further towards the chuck than the scanned face; z in \
+             these notes still counts from the scanned face"
+        )));
+    }
     if asked.iter().any(|w| w.ridge) {
         plan.warnings.push(Finding::quality(format!(
             "a step {SHOULDER_GAP} mm long stays in front of the shoulder beside a new diameter, \
@@ -567,6 +658,7 @@ fn plan_but(
         &plan,
         settings,
         grip_radius,
+        faced,
     ));
 
     let solid = |ring: &[Zr]| geo::MultiPolygon(vec![polygon(ring)]);
@@ -574,7 +666,8 @@ fn plan_but(
     let after = before.intersection(&solid(&section(&steps(&wanted), stock_back)));
     Ok(Rework {
         plan,
-        contour: wanted_contour(part, &windows),
+        faced,
+        contour,
         removed_mm3: pappus_volume_mm3(&before) - pappus_volume_mm3(&after),
         blank,
         inside: inside.clone(),
@@ -696,14 +789,19 @@ struct Edges {
 const MAX_UNSEEN: f64 = 1.0;
 
 /// Checks the edits and gives the stretches they turn down.
-fn windows(part: &ScannedPart, limit: f64, edits: &[Edit]) -> Result<Vec<Window>, ReworkError> {
+fn windows(
+    part: &ScannedPart,
+    limit: f64,
+    edits: &[Edit],
+    faced: f64,
+) -> Result<Vec<Window>, ReworkError> {
     if edits.is_empty() {
         return Err(ReworkError::NoEdits);
     }
     let mut out: Vec<Window> = Vec::new();
     for e in edits {
         let (feature, diameter, groove) = match e {
-            Edit::Chamfer { .. } | Edit::Shoulder { .. } => continue,
+            Edit::Chamfer { .. } | Edit::Shoulder { .. } | Edit::Face { .. } => continue,
             Edit::Diameter { feature, diameter } => (*feature, *diameter, None),
             Edit::Fit { feature, fit } => (
                 *feature,
@@ -757,11 +855,15 @@ fn windows(part: &ScannedPart, limit: f64, edits: &[Edit]) -> Result<Vec<Window>
             return Err(ReworkError::Size(f.label()));
         }
         allowed(part, limit, &w)?;
+        // a groove cut open by the new face is no groove
+        if w.z_back > -faced - MIN_WIDTH || (w.groove && w.z_front > -faced) {
+            return Err(gone(&f.label(), faced));
+        }
         out.push(w);
     }
     for e in edits {
         if let Edit::Shoulder { feature, depth } = e {
-            let w = shoulder(part, &out, *feature, *depth)?;
+            let w = shoulder(part, &out, *feature, *depth, faced)?;
             allowed(part, limit, &w)?;
             // the step in front of it goes with it
             for near in out
@@ -781,13 +883,55 @@ fn windows(part: &ScannedPart, limit: f64, edits: &[Edit]) -> Result<Vec<Window>
             end,
         } = e
         {
-            for w in chamfer(part, &turned, edits, *feature, *width, *end)? {
+            for w in chamfer(part, &turned, edits, (*feature, *end), *width, faced)? {
                 allowed(part, limit, &w)?;
                 out.push(w);
             }
         }
     }
     Ok(out)
+}
+
+/// What the edits take off the front face (mm).
+fn faced(part: &ScannedPart, limit: f64, edits: &[Edit]) -> Result<f64, ReworkError> {
+    let mut depths = edits.iter().filter_map(|e| match e {
+        Edit::Face { depth } => Some(*depth),
+        _ => None,
+    });
+    let Some(depth) = depths.next() else {
+        return Ok(0.0);
+    };
+    if depths.next().is_some() {
+        return Err(ReworkError::Face("it is asked for twice".into()));
+    }
+    if !(depth.is_finite() && depth >= SHOULDER_GAP - 1e-9) {
+        return Err(ReworkError::Face(format!(
+            "at least {SHOULDER_GAP} mm have to come off, because the scan does not say how \
+             square it is"
+        )));
+    }
+    allowed(part, limit, &Window::cylinder(0.0, -depth, 0.0, false))?;
+    Ok(depth)
+}
+
+/// The error for an edit of something the new front face takes away.
+fn gone(what: &str, faced: f64) -> ReworkError {
+    ReworkError::Face(format!(
+        "{faced:.2} mm off it would take away {what}, which is to be changed too"
+    ))
+}
+
+/// The front-to-back contour `line` from `z` on.
+fn behind(line: &[Zr], z: f64) -> Vec<Zr> {
+    let first = line.partition_point(|p| p.z > z + 1e-9);
+    let mut out = Vec::new();
+    if let (Some(a), Some(b)) = (first.checked_sub(1).map(|i| line[i]), line.get(first)) {
+        if z - b.z > 1e-9 {
+            out.push(a.lerp(*b, (a.z - z) / (a.z - b.z)));
+        }
+    }
+    out.extend_from_slice(&line[first..]);
+    out
 }
 
 /// Whether the tools may go where `w` is: not into the chuck, nor where the scan is blind or
@@ -858,6 +1002,7 @@ fn shoulder(
     turned: &[Window],
     index: usize,
     depth: f64,
+    faced: f64,
 ) -> Result<Window, ReworkError> {
     let f = part
         .features
@@ -875,9 +1020,10 @@ fn shoulder(
     }
     let edge = edge_of(part, f, End::Front);
     if edge > -1e-6 {
-        return Err(not(
-            "it is the front face, which is the zero of the scan and of the program".into(),
-        ));
+        return Err(not("it is the front face, which is faced instead".into()));
+    }
+    if edge > -faced - 1e-6 {
+        return Err(gone(&f.label(), faced));
     }
     if edge - depth <= f.z_back {
         return Err(not(format!(
@@ -968,9 +1114,9 @@ fn chamfer(
     part: &ScannedPart,
     turned: &[Window],
     edits: &[Edit],
-    index: usize,
+    (index, end): (usize, End),
     width: f64,
-    end: End,
+    faced: f64,
 ) -> Result<Vec<Window>, ReworkError> {
     let f = part
         .features
@@ -996,8 +1142,11 @@ fn chamfer(
         Edit::Shoulder { feature, depth } if *feature == index && end == End::Front => Some(*depth),
         _ => None,
     });
-    let edge = edge_of(part, f, end) - moved.unwrap_or(0.0);
-    let beside = if edge > -1e-6 {
+    if f.z_back > -faced - MIN_WIDTH {
+        return Err(gone(&f.label(), faced));
+    }
+    let edge = (edge_of(part, f, end) - moved.unwrap_or(0.0)).min(-faced);
+    let beside = if edge > -faced - 1e-6 {
         0.0
     } else {
         left_at(part, turned, edge + s * 1e-3)
@@ -1022,7 +1171,7 @@ fn chamfer(
         .fold(
             match end {
                 End::Front => edge - f.z_back,
-                End::Back => f.z_front - edge,
+                End::Back => f.z_front.min(-faced) - edge,
             },
             f64::min,
         );
@@ -1057,14 +1206,15 @@ fn edge_breaks(
     part: &ScannedPart,
     limit: f64,
     asked: &[Window],
+    faced: f64,
     size: f64,
     but: &[f64],
 ) -> Vec<Window> {
     if !(size.is_finite() && size > 0.0) {
         return Vec::new();
     }
-    let mut contour = vec![Zr::new(0.0, 0.0)];
-    contour.extend(wanted_contour(part, asked));
+    let mut contour = vec![Zr::new(-faced, 0.0)];
+    contour.extend(behind(&wanted_contour(part, asked), -faced));
     let mut out = Vec::new();
     for w in contour.windows(3) {
         let (a, b, c) = (w[0], w[1], w[2]);

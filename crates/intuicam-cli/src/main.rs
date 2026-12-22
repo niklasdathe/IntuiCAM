@@ -86,7 +86,7 @@ enum Command {
     /// Change an existing part from its scan: turn a diameter smaller, bring it to an ISO 286
     /// fit or cut a groove. Only the changed stretches are cut; every other surface is left
     /// alone, and the program goes through the same simulation and release gate as any other.
-    Rework(rework_cmd::ReworkArgs),
+    Rework(Box<rework_cmd::ReworkArgs>),
     /// Write the measurement report (PDF) of a turned part from its IntuiSCAN profile: the
     /// part drawn with its numbered sizes, and every characteristic with its limits, result
     /// and ISO 14253-1 decision. With `--watch`, one for every scan that arrives in a

@@ -62,6 +62,7 @@ intuicam rework profile.json --chuck-face -50 --gripped 25 --bore d10 \
 | `--groove z-8:z-12:d16` | cuts a new groove |
 | `--chamfer N=W`, `--chamfer N:back=W` | 45° chamfer on the front edge of diameter N, or on the one towards the chuck |
 | `--shoulder N=T` | takes T off the shoulder in front of diameter N: cleans its face, or moves it |
+| `--face T` | takes T off the front face: the part gets shorter |
 | `--edge-break W` | breaks new edges by W (default 0.2 mm, ISO 13715), 0 for none |
 
 - **The stock is the part**: the largest radius seen at each place, uncertainty included,
@@ -82,6 +83,13 @@ intuicam rework profile.json --chuck-face -50 --gripped 25 --bore d10 \
 - **A new diameter stops 0.1 mm before a shoulder that stays**, because the scan gives
   shoulder positions without an uncertainty. The program says so. Where another part has to
   seat, `--shoulder N=0.1` takes the step away together with 0.1 mm of the face.
+- **Facing moves the program's zero** to the new face, as in any other program. The scan's
+  zero is the old face, so the work offset has to be set that much further towards the chuck:
+  the program's header, its notes and the picture say by how much. Feature numbers, grooves
+  and bores keep counting from the scanned face.
+
+![A part shortened by 6 mm, with new chamfers](images/rework/shortened.png)
+
 - **New edges are broken** where a turning tool reaches them, old edges stay as they are. An
   edge towards the chuck needs a slim insert: the 55° insert of the 12 mm set trails at 32°
   and cannot cut a 45° slope there, a 35° one can. The program names the edges that stay
@@ -102,7 +110,7 @@ positions:
 
 ## What it does not do yet
 
-- A radius is recognised but cannot be changed. New radii and threads cannot be added, and
-  the front face cannot be cut, so a part cannot be shortened (#494).
+- A radius is recognised but cannot be changed. New radii and threads cannot be added
+  (#494).
 - Sizes hold only as well as the tool offsets agree with the scanner. The program says so:
   turn a test cut, scan it, correct the offset, then take the last pass.
