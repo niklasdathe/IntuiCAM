@@ -760,8 +760,10 @@ fn compares_a_simulated_scan_with_the_part() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(4), "{stdout}");
     assert_eq!(stdout.matches("OUT OF TOLERANCE").count(), 1, "{stdout}");
+    assert!(stdout.contains("SIMULATED"), "{stdout}");
     assert!(stdout.contains("21 flagged by the scanner"), "{stdout}");
-    assert!(std::fs::read_to_string(&svg).unwrap().ends_with("</svg>"));
+    let picture = std::fs::read_to_string(&svg).unwrap();
+    assert!(picture.ends_with("</svg>") && picture.contains("SIMULATED"));
     let report: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&json).unwrap()).unwrap();
     assert_eq!(report["diameters"][0]["decision"], "NonConform");

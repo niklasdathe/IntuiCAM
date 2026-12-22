@@ -69,7 +69,7 @@ No single standard fixes a measurement report. These govern its parts:
 | Part | Standard | State |
 |---|---|---|
 | contents | ISO/IEC 17025:2017 §7.8 | followed; this is not an accreditation |
-| decision rule | ISO 14253-1:2017 §5.2–5.4 | followed, but the scanner's uncertainty is not complete ([IntuiSCAN#83](https://github.com/niklasdathe/IntuiSCAN/issues/83)) |
+| decision rule | ISO 14253-1:2017 §5.2–5.4 | followed, but the scanner's uncertainty is not complete; the report lists what it leaves out ([scan-profile.md](scan-profile.md)) |
 | meaning of a size | ISO 14405-1, ISO 8015 | two-point sizes, bounded from the measured radii ([IntuiSCAN#87](https://github.com/niklasdathe/IntuiSCAN/issues/87)) |
 | limits | ISO 286-1/-2, ISO 2768-1 | followed |
 | title block | ISO 7200:2004 | all mandatory fields, 180 mm wide |

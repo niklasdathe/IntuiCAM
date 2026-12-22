@@ -12,7 +12,7 @@
 use intuicam_analysis::TurnProfile;
 use intuicam_cam::samples::collar_shaft_mesh;
 use intuicam_geom::Zr;
-use intuicam_project::scan::{compare, MeasuredProfile, ProfileError, Sample, Use};
+use intuicam_project::scan::{compare, MeasuredProfile, ProfileError, Sample, Surface, Use};
 use intuicam_project::{Decision, FitRequest, Job, Settings, ThreadRequest, ToleranceSource};
 use intuicam_tooling::{MetricThread, Quality, ToolKind};
 
@@ -48,11 +48,64 @@ fn profile(samples: Vec<Sample>) -> MeasuredProfile {
         dz: Some(0.1),
         samples,
         warnings: Vec::new(),
+        u95_excludes: None,
+        surface: None,
     }
 }
 
+// Reference: edges-v1.md: `source` absent is unknown, not real; files without
+// `u95_excludes` contain none of the known error sources.
+#[test]
+fn a_profile_says_what_it_is_and_what_its_uncertainty_leaves_out() {
+    let mut p = profile(vec![sample(-10.0, 19.993, 2.0)]);
+    let r = collar_shaft().compare_scan(&p).unwrap();
+    assert_eq!((r.source.as_deref(), r.simulated()), (None, false));
+    assert_eq!(
+        r.uncertainty_excludes,
+        ["guideway", "datum-drift", "surface"]
+    );
+    p.source = Some("sim".into());
+    p.u95_excludes = Some(vec!["surface".into()]);
+    let text = serde_json::to_string(&p).unwrap();
+    let r = collar_shaft()
+        .compare_scan(&MeasuredProfile::from_json(&text).unwrap())
+        .unwrap();
+    assert!(r.simulated());
+    assert_eq!(r.uncertainty_excludes, ["surface"]);
+}
+
+// Reference: edges-v1.md `surface` (add the offset to the diameter; u_um is k = 1) and GUM
+// (JCGM 100:2008) 5.1.2, 6.2.1: U = 2·√((u95/2)² + u²) = √(3² + 4²) = 5 µm.
+#[test]
+fn the_surface_offset_moves_the_size_and_widens_its_uncertainty() {
+    let mut p = profile(vec![sample(-10.0, 19.994, 3.0)]);
+    let bare = collar_shaft().compare_scan(&p).unwrap();
+    assert_eq!(bare.diameters[0].decision, Decision::Conform);
+    p.surface = Some(Surface {
+        ra_um: 1.6,
+        contact_minus_optical_um: 8.3,
+        u_um: 2.0,
+    });
+    let r = collar_shaft().compare_scan(&p).unwrap();
+    let s = r.stations[0];
+    assert!((s.measured_mm.unwrap() - 20.0023).abs() < 1e-9);
+    assert!((s.uncertainty_mm.unwrap() - 0.005).abs() < 1e-9);
+    let [lo, hi] = s.local_mm.unwrap();
+    assert!((lo - 20.0023).abs() < 1e-9 && (hi - 20.0023).abs() < 1e-9);
+    // 2.3 µm over h6, within 5 µm: neither proved good nor bad
+    assert_eq!(r.diameters[0].decision, Decision::Indeterminate);
+    assert_eq!(r.uncertainty_excludes, ["guideway", "datum-drift"]);
+
+    let bad = serde_json::to_string(&p).unwrap().replace("8.3", "-8.3");
+    assert!(matches!(
+        MeasuredProfile::from_json(&bad),
+        Err(ProfileError::Json(_))
+    ));
+}
+
 // Reference: the errors in scan_collar_shaft.py (+12, −30, −7, 0 µm; 4 µm off centre) and
-// the limits of h6 and ISO 2768-m: +12 µm breaks h6, the others keep their tolerance.
+// the limits of h6 and ISO 2768-m: +12 µm breaks h6; −7 µm lies in it, but closer to its
+// lower limit than the uncertainty there, so it is not proved; the others keep theirs.
 #[test]
 fn a_simulated_scan_shows_the_errors_put_into_the_part() {
     let measured = MeasuredProfile::from_json(SIMULATED).unwrap();
@@ -105,6 +158,8 @@ fn a_simulated_scan_shows_the_errors_put_into_the_part() {
     );
     // every sample is accounted for
     assert_eq!(r.stations.len(), measured.samples.len());
+    assert!(r.simulated());
+    assert_eq!(r.uncertainty_excludes, ["datum-drift", "surface"]);
     // the Ø12 bore is out of sight
     assert_eq!(r.inside_not_seen, 1);
 }
