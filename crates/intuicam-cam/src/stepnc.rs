@@ -691,7 +691,7 @@ fn workingstep_from_op(
     wp: &Workpiece,
 ) -> StepNcWorkingstep {
     let feature_entity = match op.kind {
-        OperationKind::Facing => "face",
+        OperationKind::Facing | OperationKind::FinishFacing => "face",
         OperationKind::Drilling => "bore_hole",
         OperationKind::RoughTurning | OperationKind::FinishTurning | OperationKind::BackTurning => {
             "outer_diameter"
