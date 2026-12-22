@@ -454,7 +454,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   `INTUICAM_KEEP_C3_TRACES=<dir>` (then `gzip -9 -n`). `chamfered_shaft_twin_setup`
   re-recorded the same way at sim dfb1a81 on 2026-12-13, after the planner's Boolean
   operations moved to a fixed grid (issue #322) changed its program by a few µm, and again at sim f45808c on 2026-12-14, after its
-  header lost the manual toolpost's reload finding (issue #380).
+  header lost the manual toolpost's reload finding (issue #380), and
+  re-recorded at sim 7ae2f8d on 2026-12-22, after the clamping finding changed the program's header (#443).
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM test input and output (proprietary, see `LICENSE`).
 - **Regenerate** when the corpus or the planner changes a program (the replay test says
@@ -489,7 +490,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), feed override 100 (`--feed-override 100`) (feed moves capped at the axes' 50 mm/s, so not valid for timing; issue #376), 2026-12-13
   (re-recorded after the planner's Boolean operations moved to a fixed grid, issue #322),
   saved by the live tests `collar_shaft_runs_live` and `fillet_head_runs_live` with
-  `INTUICAM_KEEP_C4_TRACES=<dir>` (gzip level 9).
+  `INTUICAM_KEEP_C4_TRACES=<dir>` (gzip level 9). `c4_fillet_head`
+  re-recorded at sim 7ae2f8d on 2026-12-22, after the clamping finding changed the program's header (#443).
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the planner or post changes either program (the replay test says
@@ -504,7 +506,7 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **Source:** `intuicam verify assets/models/showcase_sleeve.intuicam --linuxcnc <lcnc>
   --lathe-sim <sim> --out <dir>` (its `program.ngc`, `tool.tbl`, `trace.csv`, then
   `gzip -9 -n`), `niklasdathe/linuxcnc-lathe-sim` at f45808c on LinuxCNC
-  `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-14. A run of 58.4 s.
+  `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-14; re-recorded at sim 7ae2f8d on 2026-12-22, after the clamping finding changed the program's header (#443).
 - **Licence:** LinuxCNC is GPL-2.0; the trace is program *output* for our input. The
   program is IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the sleeve or the post changes its program (the test says so).
@@ -536,7 +538,7 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   `niklasdathe/linuxcnc-lathe-sim` at 0e8a39a on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-14, recorded again after the
   parting fix (#394), after the header change of #380 (then `gzip -9 -n`).
-  Runs of 128.0 s and 64.8 s.
+  Both re-recorded at sim 7ae2f8d on 2026-12-22, after the clamping finding changed the program's header (#443), with `--timeout 240`.
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the planner or post changes the programs: the test reads the
