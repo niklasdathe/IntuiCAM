@@ -866,7 +866,7 @@ impl MachineProfile {
         ])
     }
 
-    /// The built-in profiles; the first, ModuLathe v2, is the default machine.
+    /// The built-in profiles. New parts start on [`Self::intui_lathe`].
     #[must_use]
     pub fn builtin() -> Vec<Self> {
         vec![

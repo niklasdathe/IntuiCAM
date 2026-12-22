@@ -607,7 +607,7 @@ fn build_job(a: &PlanArgs) -> Result<Job, String> {
         for w in &model.warnings {
             eprintln!("warning: {w}");
         }
-        let mut job = Job::new(Settings::default());
+        let mut job = Job::new(Settings::for_new_part());
         // ISO 286 classes the file's semantic PMI gives; --fit can replace them
         let (fits, left_out, notes) =
             FitRequest::from_linked_callouts(&model.callouts, &model.faces);

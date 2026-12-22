@@ -46,8 +46,8 @@ Windows, macOS, Linux and in the browser (WebAssembly).
 
 ## Screenshots
 
-All screenshots use the default machine, the ModuLathe v2 (its Ø125 three-jaw chuck,
-1-position toolpost), with the Paulimot 12 mm set plus MK2/ER drills.
+The default machine is the Intui lathe with its 1.5 kW spindle; the screenshots below use
+the ModuLathe v2 (its Ø125 three-jaw chuck, 1-position toolpost), with the Paulimot 12 mm set plus MK2/ER drills.
 
 **The machine as a native B-rep.** The complete ModuLathe v2, every part of the MIT
 FreeCAD assembly, the 32 parts it leaves out (X stepper, display and electronics, head-to-bed
@@ -142,7 +142,7 @@ Try the hosted web preview directly in your browser at **[niklasdathe.github.io/
 ```bash
 cargo run --release -p intuicam-app                                          # desktop app
 cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step -o part.nc
-cargo run --release -p intuicam-cli -- verify part.step --lathe-sim ../linuxcnc-lathe-sim --linuxcnc ../linuxcnc  # run it on the ModuLathe in LinuxCNC, one verdict
+cargo run --release -p intuicam-cli -- verify part.step --machine modulathe-v2 --lathe-sim ../linuxcnc-lathe-sim --linuxcnc ../linuxcnc  # run it on the ModuLathe in LinuxCNC, one verdict
 cargo run --release -p intuicam-cli -- compare-scan part.step --profile profile.json --svg scan.svg  # a profile measured by IntuiSCAN beside the plan (docs/scan-profile.md)
 cargo run --release -p intuicam-cli -- scan-stops part.step  # where that scan has to stop for form and run-out
 cargo run --release -p intuicam-cli -- measurement-report part.step --watch scans/ --header report.toml  # a PDF measurement report for every scanned part (docs/measurement-report.md)

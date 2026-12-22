@@ -57,7 +57,7 @@
                 "bench-linuxcnc",
                 "haas-desktop-lathe"
               ],
-              "default": "modulathe-v2"
+              "default": "intui-lathe"
             },
             "tools": {
               "type": "string",
@@ -167,7 +167,7 @@
                 "bench-linuxcnc",
                 "haas-desktop-lathe"
               ],
-              "default": "modulathe-v2"
+              "default": "intui-lathe"
             },
             "tools": {
               "type": "string",

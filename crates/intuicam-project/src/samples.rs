@@ -26,7 +26,7 @@ fn edge(z: f64, d: f64) -> Zr {
     Zr::new(z, d / 2.0)
 }
 
-/// The Paulimot 12 mm set with its MK2/ER drills, on the default machine.
+/// The Paulimot 12 mm set with its MK2/ER drills, on the ModuLathe v2.
 fn base() -> Settings {
     Settings {
         tools: ToolLibrary::builtin()
