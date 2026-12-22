@@ -124,27 +124,62 @@ pub struct MeasuredProfile {
     pub units: String,
     /// The axes in words; starts with `ISO 841`.
     pub axes: String,
-    /// Where the frames came from: `sim` for simulated ones (niklasdathe/IntuiSCAN#84).
-    /// `None` when the file does not say.
-    #[serde(default)]
-    pub source: Option<String>,
     /// Identifier of the calibration used, `none` without one.
     pub calibration: String,
     /// Axial spacing of the samples (mm), when the writer names it.
     #[serde(default)]
     pub dz: Option<f64>,
-    /// Error sources `u95_um` does not contain (niklasdathe/IntuiSCAN#83); `None` in older
-    /// files, which contain none of them.
-    #[serde(default)]
-    pub u95_excludes: Option<Vec<String>>,
     /// The samples.
     pub samples: Vec<Sample>,
     /// What the scanner warns about.
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// Where the frames came from: `sim` (simulated, not a measurement) or `sensor`;
+    /// absent when unknown.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// Known error sources that `u95_um` does not contain. Absent in older files, which
+    /// contain none of them ([`MeasuredProfile::excluded`]).
+    #[serde(default)]
+    pub u95_excludes: Option<Vec<String>>,
+    /// What a contact measurement of this surface would read more, when the scanner was
+    /// told its roughness. The samples do not contain it.
+    #[serde(default)]
+    pub surface: Option<Surface>,
 }
 
+/// The expected difference between a contact measurement (a micrometer on the peaks) and
+/// the scan (the mean line of the feed marks) on a turned surface.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Surface {
+    /// Roughness Ra (µm, ISO 21920-2) given to the scanner.
+    pub ra_um: f64,
+    /// To add to a scanned diameter (µm).
+    pub contact_minus_optical_um: f64,
+    /// Standard uncertainty (k = 1) of that offset (µm).
+    pub u_um: f64,
+}
+
+/// The error sources the format names for `u95_excludes`.
+const ERROR_SOURCES: [&str; 3] = ["guideway", "datum-drift", "surface"];
+
 impl MeasuredProfile {
+    /// The error sources a comparison with it leaves out: those its uncertainty does not
+    /// contain, less the surface when the file gives its offset (then [`compare`] applies
+    /// it); all the known ones when the file does
+    /// not say.
+    #[must_use]
+    pub fn excluded(&self) -> Vec<String> {
+        let mut left_out = self
+            .u95_excludes
+            .clone()
+            .unwrap_or_else(|| ERROR_SOURCES.map(String::from).to_vec());
+        if self.surface.is_some() {
+            left_out.retain(|e| e != "surface");
+        }
+        left_out
+    }
+
     /// Reads a `profile-v1.json`.
     ///
     /// # Errors
@@ -167,6 +202,14 @@ impl MeasuredProfile {
         }
         if !p.axes.starts_with("ISO 841") {
             return Err(ProfileError::Axes(p.axes));
+        }
+        if let Some(s) = p.surface {
+            let numbers = [s.ra_um, s.contact_minus_optical_um, s.u_um];
+            if !numbers.iter().all(|v| v.is_finite() && *v >= 0.0) {
+                return Err(ProfileError::Json(
+                    "its surface values must not be negative".into(),
+                ));
+            }
         }
         Ok(p)
     }
@@ -229,7 +272,7 @@ pub enum Use {
 pub struct Station {
     /// Position along the spindle (mm).
     pub z: f64,
-    /// Measured diameter (mm).
+    /// Measured diameter (mm), with the offset of [`ScanReport::surface`] added.
     pub measured_mm: Option<f64>,
     /// Planned diameter (mm), where the plan has one.
     pub planned_mm: Option<f64>,
@@ -311,16 +354,45 @@ pub struct ScanReport {
     /// The model's datums.
     #[serde(default)]
     pub datums: Vec<DatumPlace>,
-    /// Error sources the scanner's uncertainty leaves out ([`MeasuredProfile::u95_excludes`]).
-    #[serde(default)]
-    pub u95_excludes: Option<Vec<String>>,
     /// Bores and internal grooves of the part: out of the scanner's sight, not judged.
     pub inside_not_seen: usize,
     /// The scanner's own warnings.
     pub warnings: Vec<String>,
+    /// [`MeasuredProfile::source`].
+    pub source: Option<String>,
+    /// [`MeasuredProfile::excluded`]: the decisions do not allow for these.
+    pub uncertainty_excludes: Vec<String>,
+    /// The surface offset added to every diameter; its uncertainty is combined with each
+    /// sample's (GUM, JCGM 100:2008, 5.1.2 and 6.2.1).
+    pub surface: Option<Surface>,
 }
 
 impl ScanReport {
+    /// What the uncertainty leaves out, in words; a name this build does not know stays as
+    /// written. Empty when nothing is.
+    #[must_use]
+    pub fn excluded_text(&self) -> String {
+        let words: Vec<&str> = self
+            .uncertainty_excludes
+            .iter()
+            .map(|e| match e.as_str() {
+                "guideway" => "straightness of the Z slide",
+                "datum-drift" => "drift since the datum was measured",
+                "surface" => {
+                    "surface finish (turned surfaces scan smaller than a micrometer reads)"
+                }
+                other => other,
+            })
+            .collect();
+        words.join(", ")
+    }
+
+    /// Whether the profile was simulated, and so says nothing about a real part.
+    #[must_use]
+    pub fn simulated(&self) -> bool {
+        self.source.as_deref() == Some("sim")
+    }
+
     /// Number of samples with this outcome.
     #[must_use]
     pub fn count(&self, used: Use) -> usize {
@@ -382,7 +454,10 @@ fn station(
     dz: f64,
     planned: &TurnProfile,
     thread_zones: &[[f64; 4]],
+    surface: Option<Surface>,
 ) -> Station {
+    let (offset_um, u_offset_um) =
+        surface.map_or((0.0, 0.0), |s| (s.contact_minus_optical_um, s.u_um));
     let on_part = z <= 0.0 && z >= -planned.length;
     // the outermost radius: what a silhouette shows
     let radius = on_part
@@ -428,18 +503,20 @@ fn station(
     };
     Station {
         z,
-        measured_mm: measured.map(|r| 2.0 * r),
+        measured_mm: measured.map(|r| 2.0 * r + offset_um * 1e-3),
         planned_mm: radius.map(|r| 2.0 * r),
         // a local diameter is r(θ) + r(θ + 180°): the eccentricity cancels in it, the form
         // counts at most twice
         local_mm: match (measured, form) {
-            (Some(r), Some(f)) => Some([2.0 * (r + f.form_min), 2.0 * (r + f.form_max)]),
+            (Some(r), Some(f)) => Some([r + f.form_min, r + f.form_max]),
             _ => finite(s.r_min)
                 .zip(finite(s.r_max))
                 .filter(|(lo, hi)| *lo > 0.0 && lo <= hi)
-                .map(|(lo, hi)| [2.0 * lo, 2.0 * hi]),
-        },
-        uncertainty_mm: u.map(|u| u * 1e-3),
+                .map(|(lo, hi)| [lo, hi]),
+        }
+        .map(|r| r.map(|r| 2.0 * r + offset_um * 1e-3)),
+        // both expanded with k = 2
+        uncertainty_mm: u.map(|u| u.hypot(2.0 * u_offset_um) * 1e-3),
         runout_mm: finite(s.runout),
         centre_mm: runout
             .zip(finite(s.ecc_phase))
@@ -533,7 +610,10 @@ pub fn compare(
     let mut stations: Vec<Station> = measured
         .samples
         .iter()
-        .filter_map(|s| Some(station(s, finite(s.z)?, dz, planned, thread_zones)))
+        .filter_map(|s| {
+            let z = finite(s.z)?;
+            Some(station(s, z, dz, planned, thread_zones, measured.surface))
+        })
         .collect();
     stations.sort_by(|a, b| b.z.total_cmp(&a.z));
     let mut diameters: Vec<DiameterCheck> = features
@@ -553,7 +633,6 @@ pub fn compare(
         diameters,
         geometry: Vec::new(),
         datums: Vec::new(),
-        u95_excludes: measured.u95_excludes.clone(),
         inside_not_seen: features
             .iter()
             .filter(|f| {
@@ -562,5 +641,8 @@ pub fn compare(
             })
             .count(),
         warnings: measured.warnings.clone(),
+        source: measured.source.clone(),
+        uncertainty_excludes: measured.excluded(),
+        surface: measured.surface,
     }
 }

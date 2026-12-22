@@ -93,7 +93,13 @@ fn every_characteristic_is_listed_and_none_is_claimed_unmeasured() {
         assert_eq!(i.value.is_some(), i.decision != Unmeasured, "{i:?}");
     }
     assert_eq!(r.decision(), NonConform);
-    // the file does not say where it comes from
+    // the file says that it was simulated; one that does not is not taken for a measurement
+    assert_eq!(r.simulated, Some(true));
+    let unknown = MeasuredProfile {
+        source: None,
+        ..scan
+    };
+    let r = Report::new(&mut collar_shaft(), &unknown, Header::default(), &[]).unwrap();
     assert_eq!(r.simulated, None);
 }
 
@@ -423,7 +429,7 @@ fn geometrical_tolerances_of_the_model_are_reported() {
         "Ø0,008",
         "≤ 0,0150",
         "A is the cylinder Ø30 from 30 to 60 mm",
-        "straightness of the lathe's Z slide",
+        "straightness of the Z slide",
     ] {
         assert!(text.contains(s), "{s}: {text}");
     }

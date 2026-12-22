@@ -924,6 +924,9 @@ impl<'a> Book<'a> {
             scan.push_str(&format!(" Left out: {left_out}."));
         }
         self.paragraph(&scan, true);
+        if let Some(f) = r.scan.surface {
+            self.paragraph(&shown(&format!("Surface: {:.1} µm (U = {:.1} µm) were added to every scanned diameter, because a micrometer touches the peaks of the feed marks (Ra {} µm given) and the scan reads their mean line.", f.contact_minus_optical_um, 2.0 * f.u_um, trimmed(f.ra_um, 3))), true);
+        }
         for w in &r.scan.warnings {
             self.paragraph(&format!("The scanner warns: {w}"), true);
         }
@@ -951,9 +954,8 @@ impl<'a> Book<'a> {
                 true,
             );
         }
-        let not_covered = not_covered(r.scan.u95_excludes.as_deref());
-        if !not_covered.is_empty() {
-            self.paragraph(&format!("The uncertainty of the scan covers noise and calibration, but not {}. Decisions within a few µm of a limit are less certain than stated, so the uncertainty does not yet meet ISO 14253-1.", not_covered.join(", nor ")), true);
+        if !r.scan.uncertainty_excludes.is_empty() {
+            self.paragraph(&format!("The uncertainty of the scan leaves out: {}. Decisions within a few µm of a limit are less certain than stated, so the uncertainty does not yet meet ISO 14253-1.", r.scan.excluded_text()), true);
         }
         self.paragraph(if r.scan.geometry.is_empty() {
             "Not listed, and not checked: chamfers, radii, cones, edge breaks, and form, orientation, location and run-out tolerances (the imported model has none)."
@@ -1095,23 +1097,6 @@ fn datum_words(d: &DatumPlace) -> String {
         ),
         (None, _) => format!("{} is not a cylinder of the part", d.letter),
     }
-}
-
-/// What the scanner's uncertainty leaves out, in words (`u95_excludes` of IntuiSCAN's
-/// `docs/formats/edges-v1.md`). Files without the entry left all of it out.
-fn not_covered(excludes: Option<&[String]>) -> Vec<&str> {
-    let Some(excludes) = excludes else {
-        return vec!["the straightness of the lathe's Z slide"];
-    };
-    excludes
-        .iter()
-        .map(|e| match e.as_str() {
-            "guideway" => "the straightness of the lathe's Z slide",
-            "datum-drift" => "the drift since the reference was measured",
-            "surface" => "the roughness of the surface",
-            other => other,
-        })
-        .collect()
 }
 
 fn join(a: &str, b: &str) -> String {

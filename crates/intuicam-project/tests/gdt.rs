@@ -105,6 +105,7 @@ fn scan(gap: f64, front: impl Fn(f64) -> (f64, [f64; 2], f64)) -> MeasuredProfil
         calibration: "test".into(),
         dz: Some(2.0),
         u95_excludes: Some(Vec::new()),
+        surface: None,
         samples,
         warnings: Vec::new(),
     }

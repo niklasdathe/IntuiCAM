@@ -43,6 +43,13 @@ fn decision_text(d: Decision) -> &'static str {
     }
 }
 
+/// Text for an SVG: names from the file may hold markup.
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 fn check_line(c: &DiameterCheck) -> String {
     let mut s = format!(
         "  {:<16} z {:>7.2}…{:<7.2} {}",
@@ -102,6 +109,15 @@ pub fn text(r: &ScanReport) -> String {
         r.spacing_mm,
         r.calibration
     );
+    let _ = writeln!(
+        s,
+        "source    {}",
+        match r.source.as_deref() {
+            Some("sim") => "SIMULATED, not a measurement",
+            Some("sensor") => "scanner",
+            _ => "unknown: the file does not say whether it was simulated",
+        }
+    );
     let _ = writeln!(s, "compared  {}", r.count(Use::Compared));
     for (n, why) in [
         (r.count(Use::Flagged), "flagged by the scanner"),
@@ -120,9 +136,25 @@ pub fn text(r: &ScanReport) -> String {
     for w in &r.warnings {
         let _ = writeln!(s, "scanner   {w}");
     }
+    if let Some(f) = r.surface {
+        let _ = writeln!(
+            s,
+            "surface   +{:.1} µm on every diameter for the peaks of Ra {} (U {:.1} µm), as a micrometer reads",
+            f.contact_minus_optical_um,
+            f.ra_um,
+            2.0 * f.u_um
+        );
+    }
     let _ = writeln!(s, "outside diameters (ISO 14253-1):");
     for c in &r.diameters {
         let _ = writeln!(s, "{}", check_line(c));
+    }
+    if !r.uncertainty_excludes.is_empty() {
+        let _ = writeln!(
+            s,
+            "note      the scanner's uncertainty U leaves out: {}; sizes close to a limit are less certain than stated",
+            r.excluded_text()
+        );
     }
     if r.inside_not_seen > 0 {
         let _ = writeln!(
@@ -204,14 +236,24 @@ pub fn svg(r: &ScanReport, outer: &[Zr]) -> String {
         .collect();
     let reach = dev.iter().map(|(_, d, u)| d.abs() + u).fold(5.0, f64::max) * 1.15;
     let (dev_top, dev_h) = (sec_top + sec_h + 62.0, 260.0);
-    let height = dev_top + dev_h + 78.0;
+    let height = dev_top + dev_h + 100.0;
     let e = |um: f64| dev_top + dev_h * (0.5 - um.clamp(-reach, reach) / (2.0 * reach));
 
     let mut s = String::new();
     let _ = write!(
         s,
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.0} {height:.0}" font-family="sans-serif" font-size="13" fill="#222"><rect width="100%" height="100%" fill="#fff"/><text x="{left}" y="24" font-size="17" font-weight="bold">Measured profile beside the planned part: {}</text><text x="{left}" y="46" fill="#555">Planned outer contour with the measured samples</text>"##,
-        decision_text(r.decision())
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.0} {height:.0}" font-family="sans-serif" font-size="13" fill="#222"><rect width="100%" height="100%" fill="#fff"/><text x="{left}" y="24" font-size="17" font-weight="bold">{} profile beside the planned part: {}</text><text x="{left}" y="46" fill="#555">Planned outer contour with the scan's samples{}</text>"##,
+        if r.simulated() {
+            "SIMULATED"
+        } else {
+            "Measured"
+        },
+        decision_text(r.decision()),
+        match r.source.as_deref() {
+            Some("sim") => " (simulated scan, not a measurement)",
+            Some("sensor") => "",
+            _ => " (source of the scan unknown)",
+        }
     );
     // planned part
     let mut d = format!("M{:.2},{:.2}", x(0.0), y(0.0));
@@ -250,7 +292,7 @@ pub fn svg(r: &ScanReport, outer: &[Zr]) -> String {
     // deviation plot
     let _ = write!(
         s,
-        r##"<text x="{left}" y="{:.1}" fill="#555">Diameter, measured minus nominal (µm). Bars: expanded uncertainty, k = 2. Bands: tolerance.</text>"##,
+        r##"<text x="{left}" y="{:.1}" fill="#555">Diameter, scan minus nominal (µm). Bars: expanded uncertainty, k = 2. Bands: tolerance.</text>"##,
         dev_top - 14.0
     );
     for c in &r.diameters {
@@ -333,6 +375,27 @@ pub fn svg(r: &ScanReport, outer: &[Zr]) -> String {
         z -= step;
     }
     let ly = bottom + 58.0;
+    let mut notes = Vec::new();
+    if let Some(f) = r.surface {
+        notes.push(format!(
+            "Diameters include +{:.1} µm for the peaks of Ra {}, as a micrometer reads.",
+            f.contact_minus_optical_um, f.ra_um
+        ));
+    }
+    if !r.uncertainty_excludes.is_empty() {
+        notes.push(format!(
+            "The uncertainty leaves out: {}.",
+            r.excluded_text()
+        ));
+    }
+    if !notes.is_empty() {
+        let _ = write!(
+            s,
+            r##"<text x="{left}" y="{:.1}" fill="#7a5b00">{}</text>"##,
+            ly + 22.0,
+            esc(&notes.join(" "))
+        );
+    }
     let _ = write!(
         s,
         r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" fill="#555">z (mm), 0 on the front face</text><circle cx="{}" cy="{:.1}" r="3" fill="{BLUE}"/><text x="{}" y="{ly:.1}">compared</text><circle cx="{}" cy="{:.1}" r="3" fill="{RED}"/><text x="{}" y="{ly:.1}">proved out of tolerance</text><path d="M{},{:.1}l6,6m0,-6l-6,6" stroke="{GREY}" stroke-width="1.4"/><text x="{}" y="{ly:.1}">left out (flagged by the scanner, or next to a step)</text></svg>"##,
