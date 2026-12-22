@@ -69,6 +69,7 @@ pub use thread::MetricThread;
 pub use tolerance::GeneralTolerance;
 pub use tool::{CuttingGeometry, Tool, ToolKind};
 pub use workholding::{
-    evaluate_clamping, soft_jaw_profile, ClampingEvaluation, ClampingLoad, ClampingMode, JawType,
-    StockForm, WorkholdingSpec,
+    evaluate_clamping, material_friction_factor, required_clamping, soft_jaw_profile,
+    ClampingEvaluation, ClampingLoad, ClampingMode, GrippedSurface, JawFriction, JawType,
+    RequiredClamping, StockForm, WorkholdingSpec,
 };
