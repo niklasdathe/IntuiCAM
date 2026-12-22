@@ -539,7 +539,7 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **Source:** `cargo run -p intuicam-project --example playback_programs -- <dir>`, then
   `runner/run_sim.py --ini configs/modulathe_v2/modulathe_v2_headless.ini --ngc <part>.ngc
   --tool-table <part>.tbl --g54-z <z> --g54-x 0 --feed-override 1 --trace <part>.csv` of
-  `niklasdathe/linuxcnc-lathe-sim` at e83179d on LinuxCNC
+  `niklasdathe/linuxcnc-lathe-sim` at 7ae2f8d on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-22, recorded again after
   the finishing moves of issues #445 to #448 and #450 (then `gzip -9 -n`); `collar_shaft` once more
   after the shoulder cuts of issue #465.
