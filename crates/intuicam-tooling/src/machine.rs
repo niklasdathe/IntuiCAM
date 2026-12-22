@@ -287,7 +287,7 @@ pub struct Chuck {
     /// when unknown.
     #[serde(default)]
     pub jaw: Vec<Zr>,
-    /// Clamping force, jaw mass, friction, and EN 1550 safety-factor parameters.
+    /// Clamping force, jaw mass, and friction (EN 1550, VDI 3106).
     /// `None` uses conservative defaults scaled to `max_grip_diameter`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workholding: Option<crate::workholding::WorkholdingSpec>,
@@ -347,8 +347,8 @@ impl Chuck {
                 static_clamping_force_n: 4_500.0,
                 jaw_mass_kg: 0.06,
                 jaw_cg_radial_offset_mm: 10.0,
+                gripped_surface: crate::workholding::GrippedSurface::default(),
                 friction_coeff: None,
-                min_safety_factor: 2.5,
             }
         } else if self.max_grip_diameter <= 130.0 {
             WorkholdingSpec {
@@ -358,8 +358,8 @@ impl Chuck {
                 static_clamping_force_n: 14_000.0,
                 jaw_mass_kg: 0.18,
                 jaw_cg_radial_offset_mm: 16.0,
+                gripped_surface: crate::workholding::GrippedSurface::default(),
                 friction_coeff: None,
-                min_safety_factor: 2.5,
             }
         } else {
             WorkholdingSpec {
@@ -369,8 +369,8 @@ impl Chuck {
                 static_clamping_force_n: 36_000.0,
                 jaw_mass_kg: 0.45,
                 jaw_cg_radial_offset_mm: 24.0,
+                gripped_surface: crate::workholding::GrippedSurface::default(),
                 friction_coeff: None,
-                min_safety_factor: 2.5,
             }
         }
     }
@@ -471,8 +471,8 @@ impl MachineProfile {
                     static_clamping_force_n: 58_000.0,
                     jaw_mass_kg: 0.45,
                     jaw_cg_radial_offset_mm: 28.0,
+                    gripped_surface: crate::workholding::GrippedSurface::default(),
                     friction_coeff: None,
-                    min_safety_factor: 2.5,
                 }),
             },
             chuck_max_rpm: None,

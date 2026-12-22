@@ -456,7 +456,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   re-recorded the same way at sim dfb1a81 on 2026-12-13, after the planner's Boolean
   operations moved to a fixed grid (issue #322) changed its program by a few µm, and again at sim f45808c on 2026-12-14, after its
   header lost the manual toolpost's reload finding (issue #380), and at sim 7ae2f8d on
-  2026-12-22, after the finishing moves of issues #445 to #448 and #450.
+  2026-12-22, after the finishing moves of issues #445 to #448 and #450 and the
+  clamping finding in the header (#443).
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM test input and output (proprietary, see `LICENSE`).
 - **Regenerate** when the corpus or the planner changes a program (the replay test says
@@ -538,7 +539,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   --tool-table <part>.tbl --g54-z <z> --g54-x 0 --feed-override 1 --trace <part>.csv` of
   `niklasdathe/linuxcnc-lathe-sim` at 7ae2f8d on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-22, recorded again after
-  the finishing moves of issues #445 to #448 and #450 (then `gzip -9 -n`).
+  the finishing moves of issues #445 to #448 and #450 (then `gzip -9 -n`); `collar_shaft` once more
+  after the shoulder cuts of issue #465.
   Runs of 134.7 s and 72.0 s.
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM output (proprietary, see `LICENSE`).

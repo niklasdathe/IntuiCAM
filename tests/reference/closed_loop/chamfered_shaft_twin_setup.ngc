@@ -9,6 +9,9 @@
 (all risk.)
 (NOTE: 1-position toolpost <manual change> stops the program 3 times for)
 (the operator to change tools)
+(QUALITY: workholding: VDI 3106 asks for 27613 N of clamping force with)
+(its safety factors, the chuck gives 14000 N <373 N cut on D22.0, 49.0 mm)
+(in front of the jaws>)
 G7 G18 G21 G40 G80 G90 G95
 G64 P0.001
 (OP1 Facing - facing_rough - 1.00 mm face allowance in passes of <= 0.64)
