@@ -1,0 +1,362 @@
+//! The measurement report.
+//!
+//! References:
+//! - ISO 14253-1:2017 §5.2–5.4 (decisions), ISO 14405-1 (two-point size), ISO 2768-1
+//!   Table 1 class m, DIN EN ISO 286-2:2019-09 Table 22 (Ø20 h6: 0/−13 µm),
+//! - the errors put into IntuiSCAN's simulation (`tests/reference/scan`),
+//! - the contents ISO/IEC 17025:2017 §7.8.2.1 and ISO 7200:2004 Tables 1–3 require,
+//! - Poppler (`pdftotext`, `pdfinfo`) as the independent reader of the PDF.
+
+use std::process::Command;
+
+use intuicam_cam::samples::{collar_shaft_mesh, threaded_sleeve_mesh};
+use intuicam_project::scan::{MeasuredProfile, Sample};
+use intuicam_project::{Decision, FitRequest, Job, Settings, ThreadRequest};
+use intuicam_report::{HandMeasurement, Header, Kind, Report, ReportError};
+use intuicam_tooling::MetricThread;
+
+const SIMULATED: &str = include_str!("../../../tests/reference/scan/collar_shaft_profile.json");
+
+fn collar_shaft() -> Job {
+    let mut job = Job::new(Settings::default());
+    job.set_part("collar shaft", collar_shaft_mesh());
+    job.settings.fits = vec![FitRequest::parse("Ø20 h6").unwrap()];
+    job
+}
+
+fn hand(characteristic: usize, nominal: f64, readings: &[f64]) -> HandMeasurement {
+    HandMeasurement {
+        characteristic,
+        nominal,
+        readings: readings.to_vec(),
+        uncertainty: 0.03,
+        gauge_passed: None,
+        instrument: "caliper 7".into(),
+    }
+}
+
+/// A scan of the collar shaft in the middle of every tolerance.
+fn good_scan() -> MeasuredProfile {
+    let mut p = MeasuredProfile::from_json(SIMULATED).unwrap();
+    p.source = Some("capture".into());
+    p.samples = (0..600)
+        .map(|i| {
+            let z = -0.1 * f64::from(i) - 0.05;
+            let r = match z {
+                z if z > -21.0 => 9.997,
+                z if z > -24.0 => 8.5,
+                z if z > -30.0 => 9.997,
+                _ => 15.0,
+            };
+            Sample {
+                z: Some(z),
+                r_mean: Some(r),
+                r_min: Some(r - 0.0005),
+                r_max: Some(r + 0.0005),
+                runout: Some(0.001),
+                n: 100,
+                u95_um: Some(2.0),
+                flags: 0,
+            }
+        })
+        .collect();
+    p.dz = Some(0.1);
+    p
+}
+
+#[test]
+fn every_characteristic_is_listed_and_none_is_claimed_unmeasured() {
+    let scan = MeasuredProfile::from_json(SIMULATED).unwrap();
+    let r = Report::new(&mut collar_shaft(), &scan, Header::default(), &[]).unwrap();
+    use Decision::{Conform, Indeterminate, NonConform, Unmeasured};
+    let expected = [
+        ("Ø12 ±0.2", Unmeasured), // a bore: out of the scanner's sight
+        ("Ø20 h6", NonConform),   // made 12 µm too large
+        ("Ø17 ±0.2", Conform),
+        ("Ø20 h6", Indeterminate), // inside, but only bounded with its run-out
+        ("Ø30 ±0.2", Conform),
+        ("10 ±0.2", Unmeasured),
+        ("21 ±0.2", Unmeasured),
+        ("24 ±0.2", Unmeasured),
+        ("30 ±0.2", Unmeasured),
+        ("60 ±0.3", Unmeasured),
+        ("Ra 1.6", Unmeasured),
+    ];
+    let is: Vec<_> = r
+        .items
+        .iter()
+        .map(|i| (i.label.as_str(), i.decision))
+        .collect();
+    assert_eq!(is, expected);
+    for (n, i) in r.items.iter().enumerate() {
+        assert_eq!(i.no, n + 1);
+        assert_eq!(i.value.is_some(), i.decision != Unmeasured, "{i:?}");
+    }
+    assert_eq!(r.decision(), NonConform);
+    // the file says that it was simulated; one that does not is not taken for a measurement
+    assert_eq!(r.simulated, Some(true));
+    let unknown = MeasuredProfile {
+        source: None,
+        ..scan
+    };
+    let r = Report::new(&mut collar_shaft(), &unknown, Header::default(), &[]).unwrap();
+    assert_eq!(r.simulated, None);
+}
+
+#[test]
+fn a_part_conforms_only_when_everything_was_measured() {
+    let scan = good_scan();
+    let mut all = vec![
+        hand(1, 12.0, &[12.05, 12.06]),
+        hand(6, 10.0, &[10.0]),
+        hand(7, 21.0, &[21.1]),
+        hand(8, 24.0, &[24.1]),
+        hand(9, 30.0, &[30.0]),
+        hand(10, 60.0, &[59.9]),
+    ];
+    let mut job = collar_shaft();
+    let mut decide = |m: &[HandMeasurement]| {
+        Report::new(&mut job, &scan, Header::default(), m)
+            .unwrap()
+            .decision()
+    };
+    assert_eq!(decide(&all), Decision::Unmeasured);
+    let mut ra = hand(11, 1.6, &[1.2]);
+    ra.uncertainty = 0.1;
+    all.push(ra);
+    assert_eq!(decide(&all), Decision::Conform);
+    // 30.2 − 0.03 = 30.17 is the last value proved inside
+    all[4].readings = vec![30.0, 30.18];
+    assert_eq!(decide(&all), Decision::Indeterminate);
+    // 30.2 + 0.03 = 30.23 is the last value not proved outside
+    all[4].readings = vec![30.0, 30.24];
+    assert_eq!(decide(&all), Decision::NonConform);
+    all[4].readings = vec![30.0];
+    // a roughness has no lower limit
+    all[6].readings = vec![0.05];
+    assert_eq!(decide(&all), Decision::Conform);
+}
+
+#[test]
+fn a_hand_measurement_that_does_not_fit_is_refused() {
+    let scan = good_scan();
+    let mut job = collar_shaft();
+    let mut with = |m: &[HandMeasurement]| Report::new(&mut job, &scan, Header::default(), m);
+    let err = |r: Result<Report, ReportError>| r.unwrap_err();
+    assert!(matches!(
+        err(with(&[hand(0, 12.0, &[12.0])])),
+        ReportError::NoSuchCharacteristic(0)
+    ));
+    assert!(matches!(
+        err(with(&[hand(12, 12.0, &[12.0])])),
+        ReportError::NoSuchCharacteristic(12)
+    ));
+    assert!(matches!(
+        err(with(&[hand(6, 12.0, &[12.0])])),
+        ReportError::OtherNominal { no: 6, .. }
+    ));
+    let twice = [hand(6, 10.0, &[10.0]), hand(6, 10.0, &[10.0])];
+    assert!(matches!(err(with(&twice)), ReportError::Twice(6)));
+    for broken in [
+        hand(6, 10.0, &[]),
+        hand(6, 10.0, &[f64::NAN]),
+        HandMeasurement {
+            uncertainty: 0.0,
+            ..hand(6, 10.0, &[10.0])
+        },
+        HandMeasurement {
+            instrument: " ".into(),
+            ..hand(6, 10.0, &[10.0])
+        },
+    ] {
+        assert!(matches!(err(with(&[broken])), ReportError::Incomplete(6)));
+    }
+    // a second opinion on a scanned diameter leaves the scan's result on the line
+    let r = with(&[hand(2, 20.0, &[19.9])]).unwrap();
+    assert_eq!(r.items[1].decision, Decision::NonConform);
+    assert!(
+        r.items[1]
+            .method
+            .contains("replaces the scan (19.9940, conforms)"),
+        "{:?}",
+        r.items[1]
+    );
+}
+
+// Reference: ISO 965-1: a thread is accepted by its gauges, not by a diameter.
+#[test]
+fn a_thread_needs_its_gauges() {
+    let mut job = Job::new(Settings::default());
+    job.set_part("threaded sleeve", threaded_sleeve_mesh());
+    job.settings.threads = vec![ThreadRequest {
+        thread: MetricThread::parse("M24x1.5-6H", true).unwrap(),
+        length: None,
+    }];
+    let scan = good_scan();
+    let r = Report::new(&mut job, &scan, Header::default(), &[]).unwrap();
+    let t = r.items.iter().find(|i| i.kind == Kind::Thread).unwrap();
+    assert_eq!(t.decision, Decision::Unmeasured);
+    // the tapped bore is not a size of its own
+    assert!(!r.items.iter().any(|i| i.label.contains("22.376")));
+    let mut m = hand(t.no, 24.0, &[]);
+    m.gauge_passed = Some(true);
+    let decide = |job: &mut Job, m: &HandMeasurement| {
+        Report::new(job, &scan, Header::default(), std::slice::from_ref(m))
+            .map(|r| r.items[t.no - 1].decision)
+    };
+    assert_eq!(decide(&mut job, &m).unwrap(), Decision::Conform);
+    m.gauge_passed = Some(false);
+    assert_eq!(decide(&mut job, &m).unwrap(), Decision::NonConform);
+    m.gauge_passed = None;
+    assert!(matches!(
+        decide(&mut job, &m),
+        Err(ReportError::NeedsGauge(_))
+    ));
+}
+
+/// The output of a Poppler tool on `pdf`. `None` where Poppler is not installed; the Linux
+/// CI installs it.
+fn poppler(tool: &str, name: &str, pdf: &[u8]) -> Option<String> {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::write(&path, pdf).unwrap();
+    let mut c = Command::new(tool);
+    if tool == "pdftotext" {
+        c.args(["-layout", "-enc", "UTF-8"]).arg(&path).arg("-");
+    } else {
+        c.arg(&path);
+    }
+    let Ok(out) = c.output() else {
+        assert!(
+            !(cfg!(target_os = "linux") && std::env::var_os("CI").is_some()),
+            "{tool} is missing in CI"
+        );
+        eprintln!("skipped: {tool} is not installed");
+        return None;
+    };
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Some(String::from_utf8(out.stdout).unwrap())
+}
+
+#[test]
+fn the_pdf_says_what_the_standards_ask_for() {
+    let scan = MeasuredProfile::from_json(SIMULATED).unwrap();
+    let header = Header {
+        number: "MR-0001".into(),
+        issued: "2026-12-21".into(),
+        measured_on: "2026-12-20".into(),
+        owner: "Workshop, Street 1".into(),
+        customer: "Łukasz Müller".into(),
+        serial: "SN-7".into(),
+        creator: "C. Reator".into(),
+        approved_by: "A. Pprover".into(),
+        simulated: true,
+        ..Header::default()
+    };
+    let r = Report::new(&mut collar_shaft(), &scan, header, &[]).unwrap();
+    assert_eq!(r.missing(), ["serial number of the scanner"]);
+    let pdf = r.to_pdf();
+    let Some(info) = poppler("pdfinfo", "report.pdf", &pdf) else {
+        return;
+    };
+    assert!(info.contains("(A4)"), "{info}");
+    assert!(info.contains("MR-0001"), "{info}");
+    let text = poppler("pdftotext", "report.pdf", &pdf).unwrap();
+    let pages: Vec<&str> = text
+        .split('\u{c}')
+        .filter(|p| !p.trim().is_empty())
+        .collect();
+    for (n, p) in pages.iter().enumerate() {
+        // ISO 7200: the mandatory fields on every sheet
+        for s in [
+            "Workshop, Street 1",
+            "MR-0001",
+            "2026-12-21",
+            "C. Reator",
+            "A. Pprover",
+            "collar shaft",
+        ] {
+            assert!(p.contains(s), "{s} is not on page {}", n + 1);
+        }
+        let packed: String = p.split_whitespace().collect();
+        assert!(packed.contains(&format!("{}/{}", n + 1, pages.len())));
+        assert!(p.contains("SIMULATED DATA"));
+    }
+    // ISO/IEC 17025 §7.8.2.1, §7.8.6
+    for s in [
+        "Measurement report",
+        "Łukasz Müller",
+        "SN-7",
+        "2026-12-20",
+        "The part does not conform",
+        "ISO 14253-1:2017",
+        "relate only to the part",
+        "End of report MR-0001",
+    ] {
+        assert!(text.contains(s), "{s}");
+    }
+    for i in &r.items {
+        assert!(text.matches(&i.label).count() >= 1, "{}", i.label);
+    }
+    assert!(
+        text.contains("20.0117") && text.contains("19.9870"),
+        "{text}"
+    );
+}
+
+// A simulated scan is marked by its file alone, a real one is not marked.
+#[test]
+fn simulated_data_is_marked() {
+    let mut scan = good_scan();
+    let mut job = collar_shaft();
+    let mut simulated = |scan: &MeasuredProfile| {
+        Report::new(&mut job, scan, Header::default(), &[])
+            .unwrap()
+            .simulated
+    };
+    assert_eq!(simulated(&scan), Some(false));
+    scan.source = Some("sim".into());
+    assert_eq!(simulated(&scan), Some(true));
+}
+
+// Regression test: many sizes, an empty scan and long texts neither panic nor lose a line.
+#[test]
+fn a_long_report_keeps_every_line() {
+    use intuicam_geom::Zr;
+    let mut section = vec![Zr::new(-150.0, 0.0)];
+    for i in 0..30 {
+        let r = 10.0 + f64::from((i * 7) % 11);
+        section.push(Zr::new(-150.0 + 5.0 * f64::from(i), r));
+        section.push(Zr::new(-145.0 + 5.0 * f64::from(i), r));
+    }
+    section.push(Zr::new(0.0, 0.0));
+    let frame = intuicam_geom::Frame::from_z(
+        intuicam_geom::DVec3::ZERO,
+        intuicam_geom::DVec3::Z,
+        intuicam_geom::DVec3::X,
+    );
+    let mut job = Job::new(Settings::default());
+    job.set_part(
+        "thirty steps",
+        intuicam_geom::mesh::revolve(&section, 160, &frame),
+    );
+    let mut scan = good_scan();
+    scan.samples.clear();
+    let header = Header {
+        remarks: "word ".repeat(600) + &"x".repeat(900),
+        ..Header::default()
+    };
+    let r = Report::new(&mut job, &scan, header, &[]).unwrap();
+    assert_eq!(r.decision(), Decision::Unmeasured);
+    let sizes = r.items.iter().filter(|i| i.kind == Kind::Diameter).count();
+    assert!(sizes >= 20, "{sizes}");
+    if let Some(text) = poppler("pdftotext", "long.pdf", &r.to_pdf()) {
+        assert_eq!(text.matches("not measured:").count(), r.items.len());
+        assert_eq!(text.matches("word").count(), 600);
+        assert!(text.contains("End of report"));
+    }
+}

@@ -42,21 +42,6 @@ fn decision_text(d: Decision) -> &'static str {
     }
 }
 
-/// What the uncertainty leaves out, in words; a name this build does not know as written.
-fn excluded_text(r: &ScanReport) -> String {
-    let words: Vec<&str> = r
-        .uncertainty_excludes
-        .iter()
-        .map(|e| match e.as_str() {
-            "guideway" => "straightness of the Z slide",
-            "datum-drift" => "drift since the datum was measured",
-            "surface" => "surface finish (turned surfaces scan smaller than a micrometer reads)",
-            other => other,
-        })
-        .collect();
-    words.join(", ")
-}
-
 /// Text for an SVG: names from the file may hold markup.
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -89,6 +74,9 @@ fn check_line(c: &DiameterCheck) -> String {
             c.compared,
             c.covered * 100.0
         );
+        if let Some([lo, hi]) = c.local_mm {
+            let _ = write!(s, ", local diameters within Ø{lo:.4}…Ø{hi:.4}");
+        }
         if let Some(r) = c.runout_mm {
             let _ = write!(s, ", run-out up to {:.1} µm", r * 1e3);
         }
@@ -149,7 +137,7 @@ pub fn text(r: &ScanReport) -> String {
         let _ = writeln!(
             s,
             "note      the scanner's uncertainty U leaves out: {}; sizes close to a limit are less certain than stated",
-            excluded_text(r)
+            r.excluded_text()
         );
     }
     if r.inside_not_seen > 0 {
@@ -373,7 +361,10 @@ pub fn svg(r: &ScanReport, outer: &[Zr]) -> String {
         ));
     }
     if !r.uncertainty_excludes.is_empty() {
-        notes.push(format!("The uncertainty leaves out: {}.", excluded_text(r)));
+        notes.push(format!(
+            "The uncertainty leaves out: {}.",
+            r.excluded_text()
+        ));
     }
     if !notes.is_empty() {
         let _ = write!(

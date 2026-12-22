@@ -1,0 +1,23 @@
+[package]
+name = "intuicam-report"
+description = "The measurement report of a turned part: every characteristic with its limits, result and ISO 14253-1 decision, and a dimensioned drawing, as PDF."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+intuicam-geom.workspace = true
+intuicam-analysis.workspace = true
+intuicam-project.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+flate2 = "1"
+ttf-parser = "0.25"
+
+[dev-dependencies]
+intuicam-cam.workspace = true
+intuicam-tooling.workspace = true
+serde_json.workspace = true

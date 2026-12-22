@@ -18,6 +18,18 @@
 //! ([`ToleranceZone::evaluate`]) with the sample's own expanded uncertainty. The scanner
 //! sees the outside only, so bores are never judged.
 //!
+//! A size without a modifier is a **two-point size** (ISO 14405-1, the ISO default
+//! specification operator for linear size): every local diameter has to lie within the
+//! limits. The file has no local diameters, only the mean, smallest and largest *radius* of
+//! a section about the spindle axis. A local diameter is `r(θ) + r(θ + 180°)`, so
+//!
+//! * their mean over the section is `2·r_mean`: a mean proved outside a limit proves that
+//!   local diameters are outside it, and
+//! * none is below `2·r_min` or above `2·r_max`: the size is proved when both are inside.
+//!
+//! Anything between is not proved. The radii include the run-out, which a local diameter
+//! does not, so a good part clamped off centre may stay unproved (niklasdathe/IntuiSCAN#87).
+//!
 //! **No machine correction is made or proposed.** The format keeps automatic corrections
 //! off during the scanner's prototype validation, and forbids them from flagged samples.
 
@@ -231,6 +243,9 @@ pub struct Station {
     pub measured_mm: Option<f64>,
     /// Planned diameter (mm), where the plan has one.
     pub planned_mm: Option<f64>,
+    /// Bounds of the section's local (two-point) diameters (mm): twice its smallest and
+    /// largest radius.
+    pub local_mm: Option<[f64; 2]>,
     /// Expanded uncertainty (k = 2) of the measured diameter (mm).
     pub uncertainty_mm: Option<f64>,
     /// Run-out (mm).
@@ -263,12 +278,15 @@ pub struct DiameterCheck {
     pub compared: usize,
     /// Share (0–1) of its length these samples stand for.
     pub covered: f64,
-    /// Smallest measured diameter (mm).
+    /// Smallest mean diameter of a section (mm).
     pub min_mm: Option<f64>,
     /// Mean measured diameter (mm).
     pub mean_mm: Option<f64>,
-    /// Largest measured diameter (mm).
+    /// Largest mean diameter of a section (mm).
     pub max_mm: Option<f64>,
+    /// Bounds of the local (two-point) diameters over all samples (mm). `None` when a
+    /// sample does not give them.
+    pub local_mm: Option<[f64; 2]>,
     /// Largest expanded uncertainty (k = 2) of the samples (mm).
     pub uncertainty_mm: Option<f64>,
     /// Largest run-out of the samples (mm).
@@ -305,6 +323,25 @@ pub struct ScanReport {
 }
 
 impl ScanReport {
+    /// What the uncertainty leaves out, in words; a name this build does not know stays as
+    /// written. Empty when nothing is.
+    #[must_use]
+    pub fn excluded_text(&self) -> String {
+        let words: Vec<&str> = self
+            .uncertainty_excludes
+            .iter()
+            .map(|e| match e.as_str() {
+                "guideway" => "straightness of the Z slide",
+                "datum-drift" => "drift since the datum was measured",
+                "surface" => {
+                    "surface finish (turned surfaces scan smaller than a micrometer reads)"
+                }
+                other => other,
+            })
+            .collect();
+        words.join(", ")
+    }
+
     /// Whether the profile was simulated, and so says nothing about a real part.
     #[must_use]
     pub fn simulated(&self) -> bool {
@@ -411,10 +448,26 @@ fn station(
         z,
         measured_mm: measured.map(|r| 2.0 * r + offset_um * 1e-3),
         planned_mm: radius.map(|r| 2.0 * r),
+        local_mm: finite(s.r_min)
+            .zip(finite(s.r_max))
+            .filter(|(lo, hi)| *lo > 0.0 && lo <= hi)
+            .map(|(lo, hi)| [2.0 * lo, 2.0 * hi].map(|d| d + offset_um * 1e-3)),
         // both expanded with k = 2
         uncertainty_mm: u.map(|u| u.hypot(2.0 * u_offset_um) * 1e-3),
         runout_mm: finite(s.runout),
         used,
+    }
+}
+
+/// The decision on one section: `d` its mean diameter, `local` the bounds of its two-point
+/// diameters, `u` the expanded uncertainty (module docs).
+fn judge(zone: &ToleranceZone, d: f64, local: Option<[f64; 2]>, u: f64) -> Decision {
+    if zone.evaluate(d, d, u) == Decision::NonConform {
+        return Decision::NonConform;
+    }
+    match local.map(|[lo, hi]| zone.evaluate(lo.min(d), hi.max(d), u)) {
+        Some(Decision::Conform) => Decision::Conform,
+        _ => Decision::Indeterminate,
     }
 }
 
@@ -424,6 +477,7 @@ fn check(feat: &Feature, zone: ToleranceZone, stations: &[Station], dz: f64) -> 
     let mut sizes = Vec::new();
     let mut largest_u: Option<f64> = None;
     let mut runout: Option<f64> = None;
+    let mut local = Some([f64::INFINITY, f64::NEG_INFINITY]);
     for s in stations {
         if s.used != Use::Compared || s.z > feat.z_front || s.z < feat.z_back {
             continue;
@@ -432,12 +486,15 @@ fn check(feat: &Feature, zone: ToleranceZone, stations: &[Station], dz: f64) -> 
             continue;
         };
         sizes.push(d);
+        local = local
+            .zip(s.local_mm)
+            .map(|(a, b)| [a[0].min(b[0]), a[1].max(b[1])]);
         largest_u = Some(largest_u.map_or(u, |v| v.max(u)));
         if let Some(r) = s.runout_mm {
             runout = Some(runout.map_or(r, |v| v.max(r)));
         }
         // each sample with its own uncertainty; the worst decision stands
-        decision = match (decision, zone.evaluate(d, d, u)) {
+        decision = match (decision, judge(&zone, d, s.local_mm, u)) {
             (Decision::NonConform, _) | (_, Decision::NonConform) => Decision::NonConform,
             (Decision::Conform, Decision::Conform) => Decision::Conform,
             _ => Decision::Indeterminate,
@@ -463,6 +520,7 @@ fn check(feat: &Feature, zone: ToleranceZone, stations: &[Station], dz: f64) -> 
         min_mm: measured.then(|| sizes.iter().copied().fold(f64::INFINITY, f64::min)),
         mean_mm: measured.then(|| sizes.iter().sum::<f64>() / n),
         max_mm: measured.then(|| sizes.iter().copied().fold(f64::NEG_INFINITY, f64::max)),
+        local_mm: local.filter(|_| measured),
         uncertainty_mm: largest_u,
         runout_mm: runout,
         zone,

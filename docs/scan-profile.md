@@ -28,6 +28,16 @@ JSON. From code: `Job::compare_scan` (`intuicam-project::scan`).
   *not measured*. The worst sample decides. The report says how much of the length was
   measured, because the decision covers only that.
 
+A size on a drawing means every local (two-point) diameter, unless a modifier says otherwise
+(ISO 14405-1). The profile has only the mean, smallest and largest radius of each section.
+So a diameter is *out of tolerance* when a section's mean is proved outside, and *in
+tolerance* only when twice the smallest and twice the largest radius are proved inside.
+Those radii include the run-out in the chuck, so a good diameter with a tight tolerance can
+stay *not proved* until the scanner gives two-point diameters
+([IntuiSCAN#87](https://github.com/niklasdathe/IntuiSCAN/issues/87)).
+
+For a printable report of the whole part, see [measurement-report.md](measurement-report.md).
+
 Exit status: 0 when every outside diameter is in tolerance, 3 when one is not proved or not
 measured, 4 when one is out of tolerance, 1 on an error.
 
