@@ -15,6 +15,7 @@ pub mod dimension;
 pub mod finding;
 pub mod fit;
 pub mod grid;
+pub mod load;
 pub mod multi_setup;
 pub mod ops;
 pub mod overrides;
@@ -39,10 +40,10 @@ pub use deviation::{
     face_deviations, polygon_section, DeviationOptions, DeviationReport, FaceDeviation,
 };
 pub use dimension::{
-    apply_drilling_capability, dimension_characteristics, drilled_bores, outside_diameter_zone,
-    verify_dimensions, verify_plan_dimensions, Characteristic, Decision, DimensionCheck,
-    DimensionKind, DimensionOptions, DimensionalReport, DrilledBore, ToleranceSource,
-    ToleranceZone,
+    apply_drilling_capability, apply_feed_marks, dimension_characteristics, drilled_bores,
+    outside_diameter_zone, verify_dimensions, verify_plan_dimensions, Characteristic, Decision,
+    DimensionCheck, DimensionKind, DimensionOptions, DimensionalReport, DrilledBore,
+    ToleranceSource, ToleranceZone,
 };
 pub use finding::{Finding, Severity};
 pub use fit::FitRequest;

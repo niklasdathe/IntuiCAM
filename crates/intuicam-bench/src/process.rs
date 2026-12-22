@@ -176,6 +176,8 @@ pub enum Motion {
     Feed(f64),
     /// A threading cycle.
     Thread(G76),
+    /// Standing still for so many revolutions.
+    Dwell(f64),
 }
 
 /// One straight move of a tool's reference point.
@@ -224,8 +226,19 @@ pub fn steps_of(
     tools: &[ProcessTool],
     machine: &MachineProfile,
 ) -> Vec<ProcessStep> {
-    let mut steps = Vec::new();
-    for m in &nc.motions {
+    let mut steps: Vec<ProcessStep> = Vec::new();
+    let mut dwells = nc.dwells.iter().peekable();
+    for (mi, m) in nc.motions.iter().enumerate() {
+        while let Some(d) = dwells.next_if(|d| d.after_motions <= mi) {
+            if let Some(&s) = steps.last() {
+                steps.push(ProcessStep {
+                    line: d.line,
+                    from: s.to,
+                    motion: Motion::Dwell(d.seconds * s.rpm(s.to, machine) / 60.0),
+                    ..s
+                });
+            }
+        }
         let Some(n) = m.tool else { continue };
         let (Some(tool), Some(d)) = (
             tools.iter().position(|t| t.number == n),
@@ -674,9 +687,19 @@ pub fn profile_over(
     // revolutions run on from one feed move into the next
     let mut phase = 0.0;
     for (k, s) in steps.iter().enumerate() {
-        let Motion::Feed(per_rev) = s.motion else {
-            phase = 0.0;
-            continue;
+        let per_rev = match s.motion {
+            Motion::Feed(per_rev) => per_rev,
+            Motion::Dwell(revs) => {
+                // a whole turn at this depth: the outline stands here all round
+                if revs >= 1.0 {
+                    stamp(s.tool, k, s.to);
+                }
+                continue;
+            }
+            Motion::Rapid | Motion::Thread(_) => {
+                phase = 0.0;
+                continue;
+            }
         };
         let f = per_rev / tools[s.tool].lips();
         let (len, mut x) = (s.from.distance(s.to), phase * f);
@@ -841,7 +864,7 @@ fn forces(
     for (k, s) in steps.iter().enumerate() {
         let tool = &tools[s.tool];
         let f = match s.motion {
-            Motion::Rapid => continue,
+            Motion::Rapid | Motion::Dwell(_) => continue,
             Motion::Thread(c) => {
                 let r = s.from.r.abs();
                 for cut in thread_cuts(&c, r, setup.material) {
