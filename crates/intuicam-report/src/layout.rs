@@ -1,8 +1,10 @@
 //! The pages of the report.
 
 use intuicam_analysis::features::Side;
+use intuicam_project::gdt::DatumPlace;
 use intuicam_project::Decision;
 
+use crate::frame;
 use crate::pdf::{self, Anchor, Colour, Fonts, Page};
 use crate::{trimmed, Item, Kind, Report};
 
@@ -23,7 +25,7 @@ const LARGE: f64 = 5.0;
 
 /// Line widths (mm, ISO 128-2:2022 Table D.3, line group 0.5).
 const WIDE: f64 = 0.5;
-const NARROW: f64 = 0.25;
+pub(crate) const NARROW: f64 = 0.25;
 /// Height of dimensions and tolerances in the drawing: one for all of them (ISO 129-1:2018
 /// §4.1.7), ten times the narrow line (§5.7.1 note).
 const DIM: f64 = NORMAL;
@@ -32,7 +34,7 @@ const PAST: f64 = 8.0 * NARROW;
 /// Gap between a dimension line and its value: at least two line widths (§5.7.2).
 const GAP: f64 = 0.75;
 
-const BLACK: Colour = [20, 22, 25];
+pub(crate) const BLACK: Colour = [20, 22, 25];
 const GREY: Colour = [95, 102, 112];
 const RULE: Colour = [190, 195, 202];
 const PALE: Colour = [240, 242, 245];
@@ -120,7 +122,7 @@ fn arrow(p: &mut Page<'_>, tip: (f64, f64), dx: f64, dy: f64) {
 
 /// Numbers as a drawing writes them: decimal comma (ISO 129-1:2018 §4.1.1), a minus sign
 /// and not a hyphen before a negative one (§4.1.7), `×` in a thread's designation.
-fn shown(s: &str) -> String {
+pub(crate) fn shown(s: &str) -> String {
     let c: Vec<char> = s.chars().collect();
     let digit = |i: Option<usize>| i.and_then(|i| c.get(i)).is_some_and(char::is_ascii_digit);
     (0..c.len())
@@ -427,17 +429,30 @@ impl<'a> Book<'a> {
         let fonts = self.fonts;
         let usable = WIDTH - 8.0;
         let result = |i: &Item| {
-            i.value
-                .as_ref()
-                .map_or_else(|| word(i.decision).to_string(), |v| number(i, v.mean))
+            i.value.as_ref().map_or_else(
+                || word(i.decision).to_string(),
+                |v| {
+                    let most = i.kind == Kind::Geometry && v.range.is_some();
+                    format!("{}{}", if most { "≤ " } else { "" }, number(i, v.mean))
+                },
+            )
         };
+        // a datum hangs from the right end of the reference line
+        const DATUM: f64 = 2.0 * DIM + 1.0;
         let box_w = above
             .iter()
             .map(|i| {
-                let size = dimension_width(fonts, &i.label);
-                5.4 + size.max(fonts.width(false, DIM, &result(i))) + 1.5
+                let result = fonts.width(false, DIM, &result(i));
+                let size = match &i.geometry {
+                    // the leader, the frame, the number
+                    Some(c) => frame::width(fonts, DIM, &c.tolerance) + 1.5,
+                    None => dimension_width(fonts, &i.label),
+                };
+                let datum = if i.datum.is_some() { DATUM } else { 0.0 };
+                5.4 + size.max(result + datum) + 1.5
             })
             .fold(0.0, f64::max);
+        let datums = above.iter().any(|i| i.datum.is_some());
         let stacked = above.iter().any(|i| split(&i.label).1.is_some());
         #[allow(clippy::cast_precision_loss)]
         let needs = |rows: usize| {
@@ -451,7 +466,11 @@ impl<'a> Book<'a> {
         let rows = written.unwrap_or(1);
         // width, and heights over and under the reference line
         let (box_w, over, under) = match written {
-            Some(_) => (box_w, if stacked { 7.0 } else { 5.0 }, 4.0),
+            Some(_) => (
+                box_w,
+                if stacked { 7.0 } else { 5.0 },
+                if datums { 3.0 * DIM + 0.5 } else { 4.0 },
+            ),
             None => (4.4, 4.4, 0.0),
         };
         // the labels and their leaders for a scale: left edges, feet on the part, and the
@@ -620,7 +639,10 @@ impl<'a> Book<'a> {
                     i.side == Side::Inner,
                 ))
             } else {
-                up(0.5 * i.nominal)
+                up(i.geometry
+                    .as_ref()
+                    .and_then(|c| c.on)
+                    .map_or(0.5 * i.nominal, |on| on[2]))
             };
             let mut leader = vec![(sx, line), (sx, slope_top), (tx, part_top - 3.5), (tx, ty)];
             if written.is_none() {
@@ -629,11 +651,23 @@ impl<'a> Book<'a> {
                 balloon(p, sx, line - 2.1, i.no);
                 continue;
             }
-            leader.insert(0, (sx + box_w, line));
+            if let Some(c) = &i.geometry {
+                // the leader starts at the middle of the frame's side
+                leader[0].1 = line - DIM;
+                leader.insert(0, (sx + 1.5, line - DIM));
+                frame::tolerance_frame(p, sx + 1.5, line, DIM, &c.tolerance);
+                let w = frame::width(fonts, DIM, &c.tolerance);
+                balloon(p, sx + 1.5 + w + 2.6, line - DIM, i.no);
+            } else {
+                leader.insert(0, (sx + box_w, line));
+                balloon(p, sx + 2.4, line - 2.6, i.no);
+                dimension(p, sx + 5.4, line - GAP, &i.label);
+            }
             p.line(&leader, NARROW, BLACK, &[]);
             arrow(p, (tx, ty), 0.0, 1.0);
-            balloon(p, sx + 2.4, line - 2.6, i.no);
-            dimension(p, sx + 5.4, line - GAP, &i.label);
+            if let Some(letter) = &i.datum {
+                frame::datum(p, sx + box_w - DIM - 0.3, line, DIM, letter);
+            }
             mark(p, sx + 2.4, line + 2.2, i.decision);
             p.text(
                 sx + 5.4,
@@ -787,7 +821,7 @@ impl<'a> Book<'a> {
         };
         self.heading("Results");
         self.paragraph(
-            "Values in mm, roughness in µm. Measured: mean. Smallest and largest: local diameters (for a scan, their bounds), or the single readings taken by hand. U: expanded uncertainty, k = 2.",
+            "Values in mm, roughness in µm. Measured: mean. Smallest and largest: local diameters (for a scan, their bounds), or the single readings taken by hand. Geometrical tolerances: the deviation; where the scan gives only bounds of it, both, and the upper one as measured. U: expanded uncertainty, k = 2.",
             false,
         );
         header(self);
@@ -817,7 +851,12 @@ impl<'a> Book<'a> {
             let name = self.fonts.fit(true, SMALL, &name, 29.5);
             let p = self.page();
             balloon(p, LEFT + 6.4, y - 0.7, i.no);
-            p.text(LEFT + 12.0, y, SMALL, true, Anchor::Start, BLACK, &name);
+            if let Some(c) = &i.geometry {
+                let h = 0.85 * SMALL;
+                frame::tolerance_frame(p, LEFT + 12.0, y + 0.5 * h, h, &c.tolerance);
+            } else {
+                p.text(LEFT + 12.0, y, SMALL, true, Anchor::Start, BLACK, &name);
+            }
             let v = i.value.as_ref();
             let cells = [
                 i.limits[0],
@@ -885,11 +924,23 @@ impl<'a> Book<'a> {
             scan.push_str(&format!(" Left out: {left_out}."));
         }
         self.paragraph(&scan, true);
+        if let Some(f) = r.scan.surface {
+            self.paragraph(&shown(&format!("Surface: {:.1} µm (U = {:.1} µm) were added to every scanned diameter, because a micrometer touches the peaks of the feed marks (Ra {} µm given) and the scan reads their mean line.", f.contact_minus_optical_um, 2.0 * f.u_um, trimmed(f.ra_um, 3))), true);
+        }
         for w in &r.scan.warnings {
             self.paragraph(&format!("The scanner warns: {w}"), true);
         }
         self.paragraph("Decision rule (ISO 14253-1:2017 §5.2 to 5.4): a characteristic conforms when its values lie inside the limits by at least U, and does not conform when they lie outside by more than U. In between, neither is proved.", true);
-        self.paragraph("Size (ISO 14405-1, ISO 8015): the drawing names no other operator, so every local two-point diameter has to be inside the limits. The scan gives the mean, smallest and largest radius of each section. The mean proves a size outside its limits; twice the smallest and largest radius bound the local diameters and prove it inside. These bounds include the run-out in the chuck, so a good diameter can stay not proved.", true);
+        self.paragraph(&format!("Size (ISO 14405-1, ISO 8015): the drawing names no other operator, so every local two-point diameter has to be inside the limits. The scan gives the mean, smallest and largest radius of each section. The mean proves a size outside its limits; twice the smallest and largest radius bound the local diameters and prove it inside. {}", if r.scan.stations.iter().any(|s| s.form.is_some()) { "They are taken about the centre of the section, without its run-out." } else { "These bounds include the run-out in the chuck, so a good diameter can stay not proved." }), true);
+        if !r.scan.geometry.is_empty() {
+            let datums: Vec<String> = r.scan.datums.iter().map(datum_words).collect();
+            let datums = if datums.is_empty() {
+                "none".into()
+            } else {
+                datums.join("; ")
+            };
+            self.paragraph(&format!("Geometrical tolerances (ISO 1101) and datums are those of the imported model. Datums: {datums}. A datum axis is the least-squares line through the centres of the measured sections, not the axis of the associated cylinder of ISO 5459. The points are not filtered, and the error motion of the spindle is part of every value. Form and run-out conform only where sections were seen from at least 105 angles."), true);
+        }
         self.paragraph(&format!("Limits: ISO 286-2 for tolerance classes, the drawing's own limits where given, otherwise the general tolerance {}. Lengths are taken from the front face, because the model does not say how the drawing dimensions them.", r.general_tolerance), true);
 
         self.paragraph("Drawing: ISO 128-2, 128-3 and 129-1, but lettered in Roboto, not in ISO 3098 type B. Numbers in circles, measured values and marks are additional information (ISO 129-1 §5.10).", true);
@@ -903,8 +954,14 @@ impl<'a> Book<'a> {
                 true,
             );
         }
-        self.paragraph("The uncertainty of the scan covers noise and calibration, but not the straightness of the lathe's Z slide. Decisions within a few µm of a limit are less certain than stated, so the uncertainty does not yet meet ISO 14253-1.", true);
-        self.paragraph("Not listed, and not checked: chamfers, radii, cones, edge breaks, and form, orientation, location and run-out tolerances.", true);
+        if !r.scan.uncertainty_excludes.is_empty() {
+            self.paragraph(&format!("The uncertainty of the scan leaves out: {}. Decisions within a few µm of a limit are less certain than stated, so the uncertainty does not yet meet ISO 14253-1.", r.scan.excluded_text()), true);
+        }
+        self.paragraph(if r.scan.geometry.is_empty() {
+            "Not listed, and not checked: chamfers, radii, cones, edge breaks, and form, orientation, location and run-out tolerances (the imported model has none)."
+        } else {
+            "Not listed, and not checked: chamfers, radii, cones, edge breaks, and tolerances the imported model does not have."
+        }, true);
         if r.header.temperature_c.is_none() {
             self.paragraph("The part temperature is not given. Sizes hold at 20 °C (ISO 1), and nothing was corrected.", true);
         } else {
@@ -1023,6 +1080,25 @@ impl<'a> Book<'a> {
     }
 }
 
+/// Where a datum is, in words.
+fn datum_words(d: &DatumPlace) -> String {
+    match (d.on, d.side) {
+        (Some([front, back, r]), side) => format!(
+            "{} is the {} Ø{} from {} to {} mm behind the front face",
+            d.letter,
+            if side == Side::Inner {
+                "bore"
+            } else {
+                "cylinder"
+            },
+            shown(&trimmed(2.0 * r, 3)),
+            shown(&trimmed(-front, 3)),
+            shown(&trimmed(-back, 3)),
+        ),
+        (None, _) => format!("{} is not a cylinder of the part", d.letter),
+    }
+}
+
 fn join(a: &str, b: &str) -> String {
     match (a.trim(), b.trim()) {
         (a, "") => a.to_string(),
@@ -1068,16 +1144,27 @@ fn slots(items: &[&Item], rows: usize, w: f64, step: f64, x: &dyn Fn(f64) -> f64
 /// Where each leader meets its feature: right under the label where the feature reaches
 /// that far, in the order of the labels, so that no leader crosses another (ISO 128-2 §9.1).
 fn feet(items: &[&Item], slots: &[f64], x: &dyn Fn(f64) -> f64) -> Vec<f64> {
-    let mut out: Vec<f64> = Vec::new();
-    for (i, s) in items.iter().zip(slots) {
+    const APART: f64 = 1.5;
+    let ends = |i: &Item| {
         let [f, b] = i.at.unwrap_or_default().map(x);
         let inset = (0.25 * (f - b)).min(2.0);
-        let least = out.last().map_or(f64::NEG_INFINITY, |p| p + 1.5);
-        let foot = s.clamp(b + inset, f - inset).max(least);
-        if foot > f - inset + 1e-9 {
+        [b + inset, f - inset]
+    };
+    // how far right each may go and leave room for those after it
+    let mut most = vec![f64::INFINITY; items.len()];
+    let mut limit = f64::INFINITY;
+    for (n, i) in items.iter().enumerate().rev() {
+        most[n] = ends(i)[1].min(limit);
+        limit = most[n] - APART;
+    }
+    let mut out: Vec<f64> = Vec::new();
+    for ((i, s), most) in items.iter().zip(slots).zip(most) {
+        let least = out.last().map_or(f64::NEG_INFINITY, |p| p + APART);
+        let least = least.max(ends(i)[0]);
+        if least > most + 1e-9 {
             return items.iter().map(|i| x(target(i))).collect();
         }
-        out.push(foot);
+        out.push(s.min(most).max(least));
     }
     out
 }
@@ -1252,6 +1339,8 @@ mod tests {
             value: None,
             method: String::new(),
             decision: Decision::Unmeasured,
+            geometry: None,
+            datum: None,
         };
         let items = [
             item(-30.0, -60.0, Side::Outer),

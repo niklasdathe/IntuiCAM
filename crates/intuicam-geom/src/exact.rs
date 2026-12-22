@@ -732,6 +732,109 @@ impl ToleranceCallout {
     }
 }
 
+/// A geometrical characteristic (ISO 1101:2017 Table 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[allow(missing_docs)] // named as in the standard
+pub enum GeometricCharacteristic {
+    Straightness,
+    Flatness,
+    Roundness,
+    Cylindricity,
+    LineProfile,
+    SurfaceProfile,
+    Parallelism,
+    Perpendicularity,
+    Angularity,
+    Position,
+    Concentricity,
+    Coaxiality,
+    Symmetry,
+    CircularRunout,
+    TotalRunout,
+}
+
+impl GeometricCharacteristic {
+    /// Its name.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Straightness => "straightness",
+            Self::Flatness => "flatness",
+            Self::Roundness => "roundness",
+            Self::Cylindricity => "cylindricity",
+            Self::LineProfile => "line profile",
+            Self::SurfaceProfile => "surface profile",
+            Self::Parallelism => "parallelism",
+            Self::Perpendicularity => "perpendicularity",
+            Self::Angularity => "angularity",
+            Self::Position => "position",
+            Self::Concentricity => "concentricity",
+            Self::Coaxiality => "coaxiality",
+            Self::Symmetry => "symmetry",
+            Self::CircularRunout => "circular run-out",
+            Self::TotalRunout => "total run-out",
+        }
+    }
+}
+
+/// A geometrical tolerance from a model's PMI, such as `run-out 0.02 A` on a cylinder.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GeometricTolerance {
+    /// What it limits.
+    pub characteristic: GeometricCharacteristic,
+    /// Width or diameter of the tolerance zone (mm).
+    pub value: f64,
+    /// Whether the zone is a cylinder or circle (`Ø` before the value).
+    #[serde(default)]
+    pub diametral: bool,
+    /// The compartments of its datum system, primary first; a common datum is `A-B`.
+    #[serde(default)]
+    pub datums: Vec<String>,
+    /// Modifiers on the tolerance or on a datum, as the file names them
+    /// (`MAXIMUM_MATERIAL_REQUIREMENT`).
+    #[serde(default)]
+    pub modifiers: Vec<String>,
+    /// STEP ids of the `ADVANCED_FACE`s it applies to.
+    #[serde(default)]
+    pub faces: Vec<u64>,
+    /// `face_index` of those found in the model, as in [`ToleranceCallout`].
+    #[serde(default)]
+    pub face_indices: Vec<usize>,
+}
+
+/// A datum feature of a model's PMI (ISO 5459).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DatumFeature {
+    /// Its letter.
+    pub letter: String,
+    /// STEP ids of its `ADVANCED_FACE`s.
+    #[serde(default)]
+    pub faces: Vec<u64>,
+    /// `face_index` of those found in the model.
+    #[serde(default)]
+    pub face_indices: Vec<usize>,
+}
+
+/// The geometrical tolerances of a part and the datums they refer to.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GeometricSpecification {
+    /// The tolerances, in file order.
+    #[serde(default)]
+    pub tolerances: Vec<GeometricTolerance>,
+    /// The datum features.
+    #[serde(default)]
+    pub datums: Vec<DatumFeature>,
+}
+
+impl GeometricSpecification {
+    /// Whether it says nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.tolerances.is_empty() && self.datums.is_empty()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

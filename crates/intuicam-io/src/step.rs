@@ -147,6 +147,8 @@ pub struct StepModel {
     pub failures: Vec<String>,
     /// ISO 286 classes on the file's sizes ([`crate::pmi`]).
     pub callouts: Vec<crate::pmi::ToleranceCallout>,
+    /// The geometrical tolerances and datums of its semantic PMI.
+    pub gdt: crate::pmi::GeometricSpecification,
 }
 
 /// The kernel's own pcurves for edge uses the file gives none of (SMLib's trims, through
@@ -676,7 +678,16 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
         .collect();
     let placements = placements(&ex, &mut failures);
     let mut callouts = crate::pmi::tolerance_callouts(&ex);
-    let wanted: Vec<u64> = callouts.iter().flat_map(|c| c.faces.clone()).collect();
+    let mut gdt = crate::pmi::geometric_specification(&ex);
+    let mut wanted: Vec<u64> = callouts
+        .iter()
+        .flat_map(|c| &c.faces)
+        .chain(gdt.tolerances.iter().flat_map(|t| &t.faces))
+        .chain(gdt.datums.iter().flat_map(|d| &d.faces))
+        .copied()
+        .collect();
+    wanted.sort_unstable();
+    wanted.dedup();
     // per body: the STEP face ids found in its B-rep, with every local face index that
     // matches
     let mut links: Vec<Vec<(u64, Vec<usize>)>> = Vec::new();
@@ -797,18 +808,17 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
     // face indices as `exact_faces` numbers them: each body's after the faces of the
     // bodies before it; a face of a body placed twice is linked in both places
     let offsets = face_offsets(&bodies);
-    for c in &mut callouts {
+    let resolve = |faces: &[u64]| {
         let mut indices: Vec<usize> = Vec::new();
         for (l, off) in links.iter().zip(&offsets) {
-            for id in &c.faces {
+            for id in faces {
                 let Some((_, hits)) = l.iter().find(|x| x.0 == *id) else {
                     continue;
                 };
                 // faces with the same vertices (the two halves of a split cylinder) cannot
                 // be told apart: they are linked only when the callout names as many such
                 // faces as there are, so it names them all
-                let alike = c
-                    .faces
+                let alike = faces
                     .iter()
                     .filter(|o| l.iter().any(|x| x.0 == **o && x.1 == *hits))
                     .count();
@@ -821,12 +831,22 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
                 }
             }
         }
-        c.face_indices = indices;
+        indices
+    };
+    for c in &mut callouts {
+        c.face_indices = resolve(&c.faces);
+    }
+    for t in &mut gdt.tolerances {
+        t.face_indices = resolve(&t.faces);
+    }
+    for d in &mut gdt.datums {
+        d.face_indices = resolve(&d.faces);
     }
     Ok(StepModel {
         bodies,
         failures,
         callouts,
+        gdt,
     })
 }
 
