@@ -578,12 +578,13 @@ Two real machines anchor the machine model until the user's own lathe is describ
   ([chart](images/machines/intui-lathe-spindle.png), `scripts/physics/spindle_motor.py`).
   Assumed: 5 % belt loss, constant power above 2000 rpm, rapids and accelerations.
   Travel is provisional. The motor's 14.34 N·m peak is left out: no time is given for it.
+  New parts start on this machine in the app, the command line and the plugin.
 - **ModuLathe v2** (MIT): 125 mm chuck, MT5 spindle, 136 mm cross slide, a tool block
   holding one tool, changed by hand. Its README figures are checked against its own
   FreeCAD assembly (MT5 bore Ø44.40 against DIN 228-1's 44.399; 38 mm through hole).
   The chuck is the Ø125 K11-type three-jaw chuck of Machineryhouse sheet C202 (H1 58,
   H 84, bore 30, 3000 rpm, clamping 2.5-40 / 38-110), so the largest bar through the
-  spindle is Ø30. ModuLathe v2 is the default machine. Unverified: the start pose (Z 60,
+  spindle is Ø30. It was the default machine until 2026-12-22. Unverified: the start pose (Z 60,
   X 30 in the part frame), 2000 rpm, feeds, the 400 mm Z stroke (at most 440 mm from the 600 mm rails and the
   160 mm carriage).
 

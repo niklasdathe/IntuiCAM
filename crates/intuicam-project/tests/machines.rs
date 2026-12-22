@@ -199,3 +199,13 @@ MAX_LIMIT = 20.0
         other => panic!("expected NotReleased, got {other:?}"),
     }
 }
+
+// Reference: the maker's datasheet of the spindle motor A6M100-1500H2A1-M17 (1500 W,
+// 4.78 N·m) behind the owner's belt (1.5:1, 5 % loss assumed): 1.425 kW, 6.81 N·m.
+#[test]
+fn a_new_part_starts_on_the_lathe_with_the_owners_motor() {
+    let machine = intuicam_project::Settings::for_new_part().machine;
+    assert_eq!(machine.id, "intui-lathe");
+    assert!((machine.available_power_kw(3000.0) - 1.5 * 0.95).abs() < 1e-9);
+    assert!((machine.available_torque_nm(1000.0) - 4.78 * 1.5 * 0.95).abs() < 0.01);
+}
