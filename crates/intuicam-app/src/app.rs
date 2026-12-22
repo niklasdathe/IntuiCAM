@@ -1,6 +1,6 @@
 //! The window: settings on the left, the part and the plan in the middle, operations on
-//! the right. Every change re-plans what it affects (`intuicam_project::Job`), as a
-//! slicer re-slices. In the Part view the user picks faces and edges of the part to
+//! the right. Every change re-plans what it affects (`intuicam_project::Job`) off the
+//! window's thread ([`crate::planning`]), as a slicer re-slices. In the Part view the user picks faces and edges of the part to
 //! thread or chamfer them ([`intuicam_view::select`]).
 
 use std::sync::{Arc, Mutex};
@@ -21,6 +21,7 @@ use intuicam_tooling::fits::{
 use intuicam_tooling::tolerance::GeneralTolerance;
 use intuicam_tooling::{builtin_materials, MachineProfile, ToolLibrary};
 
+use crate::planning::{self, Planning};
 use intuicam_view::lathe::{self as lathe_view, MaterialCache, Scene, View2};
 use intuicam_view::playback::{self as playback_view, Action};
 use intuicam_view::select::{self, FaceKind, Pick};
@@ -30,6 +31,11 @@ use intuicam_view::view3d::{self, MeshView, Orbit, Overlay};
 fn th(ui: &Ui) -> intuicam_theme::Theme {
     intuicam_theme::current(ui.ctx())
 }
+
+/// How long planning may take before the window says so (s): below it an edit feels
+/// immediate and a note would only flicker. Reference: Nielsen, Usability Engineering,
+/// ch. 5 (0.1 s response-time limit); **unverified**, as in `docs/perf/budgets.md`.
+const PLANNING_NOTE_AFTER_S: f64 = 0.1;
 
 /// How close (screen points) the pointer must come to an edge to pick it.
 const EDGE_PICK_PX: f64 = 7.0;
@@ -100,7 +106,14 @@ enum Tab {
 
 /// The application state.
 pub struct IntuiCamApp {
+    /// The part with the results shown, and the settings those are of: never edited here,
+    /// so that no stage runs on the window's thread.
     job: Job,
+    /// The settings the user edits; [`crate::planning`] brings `job` up to them.
+    settings: Settings,
+    planning: Planning,
+    /// Since when (egui's time, s) what is shown is out of date.
+    outdated_since: Option<f64>,
     picked: Picked,
     tab: Tab,
     selected: Option<usize>,
@@ -200,6 +213,9 @@ impl IntuiCamApp {
             #[cfg(not(target_arch = "wasm32"))]
             theme,
             job: Job::new(Settings::default()),
+            settings: Settings::default(),
+            planning: Planning::default(),
+            outdated_since: None,
             picked: Arc::default(),
             tab: Tab::Plan,
             selected: None,
@@ -355,16 +371,20 @@ impl IntuiCamApp {
             return;
         }
         #[cfg(target_arch = "wasm32")]
-        let loaded = load_project(&mut self.job, bytes);
+        let loaded = load_project(bytes);
         #[cfg(not(target_arch = "wasm32"))]
-        let loaded = load_bytes(&mut self.job, name, bytes);
+        let loaded = load_bytes(&self.settings, name, bytes);
         self.show_loaded(name, loaded);
     }
 
-    /// Shows the part just loaded into the job, or why it was not.
-    fn show_loaded(&mut self, name: &str, loaded: Result<Vec<String>, String>) {
+    /// Shows the job just loaded, which is planned if it has no results yet, or why it
+    /// was not loaded.
+    fn show_loaded(&mut self, name: &str, loaded: Result<Loaded, String>) {
         match loaded {
-            Ok(warnings) => {
+            Ok(Loaded { job, warnings }) => {
+                self.settings = job.settings.clone();
+                self.job = job;
+                self.planning.new_part();
                 self.part_view = None;
                 self.selection = None;
                 self.hovered = None;
@@ -388,8 +408,9 @@ impl IntuiCamApp {
     /// gave.
     #[cfg(not(target_arch = "wasm32"))]
     fn load_sample(&mut self, sample: &Sample) {
-        self.load(sample.file, sample.step);
-        apply_sample(&mut self.job, sample);
+        let loaded =
+            load_bytes(&self.settings, sample.file, sample.step).map(|l| apply_sample(l, sample));
+        self.show_loaded(sample.file, loaded);
     }
 
     /// Fetches a solved sample; [`Self::take_arrived`] opens it.
@@ -407,9 +428,9 @@ impl IntuiCamApp {
 
     #[cfg(target_arch = "wasm32")]
     fn take_sample(&mut self, solved: Result<intuicam_project::SolvedJob, String>) {
-        let loaded = solved.map(|s| {
-            self.job = Job::from_solved(s);
-            Vec::new()
+        let loaded = solved.map(|s| Loaded {
+            job: Job::from_solved(s),
+            warnings: Vec::new(),
         });
         self.show_loaded("Sample part", loaded);
     }
@@ -427,7 +448,7 @@ impl IntuiCamApp {
             .and_then(|(name, reply)| Some((name.clone(), reply.take()?)));
         if let Some((name, model)) = read {
             self.importing = None;
-            let loaded = model.map(|m| load_model(&mut self.job, &name, m));
+            let loaded = model.map(|m| load_model(&self.settings, &name, m));
             self.show_loaded(&name, loaded);
         }
     }
@@ -495,6 +516,7 @@ impl IntuiCamApp {
     }
 
     fn settings_panel(&mut self, ui: &mut Ui) {
+        let analysed = !self.job.is_pending();
         let length = self.job.analysis().ok().map(|a| a.profile.length);
         ui.heading("Job");
         ui.label(RichText::new(self.job.part_name()).strong());
@@ -520,7 +542,7 @@ impl IntuiCamApp {
         });
         ui.separator();
 
-        let s = &mut self.job.settings;
+        let s = &mut self.settings;
         ui.label("Material");
         egui::ComboBox::from_id_salt("material")
             .selected_text(s.material.name.clone())
@@ -585,7 +607,6 @@ impl IntuiCamApp {
             SetupStrategy::SingleSetup => "One setup (back turning)",
             SetupStrategy::TwoSetup => "Two setups (G54 + G55)",
         };
-        let prev_strategy = s.setup_strategy;
         ui.label("Setup strategy");
         egui::ComboBox::from_id_salt("setup_strategy")
             .selected_text(strategy_label(s.setup_strategy))
@@ -605,9 +626,12 @@ impl IntuiCamApp {
                  One setup: keeps one setup and uses a left-hand tool (back turning). \
                  Two setups: always plans G54 + flipped G55.",
             );
-        let strategy_changed = s.setup_strategy != prev_strategy;
+        // not before the part's length is known: its chamfers are mirrored with it
         if ui
-            .checkbox(&mut s.analysis.flip, "Turn the part end for end")
+            .add_enabled(
+                analysed,
+                egui::Checkbox::new(&mut s.analysis.flip, "Turn the part end for end"),
+            )
             .changed()
         {
             // the chamfers stay on their edges
@@ -617,7 +641,7 @@ impl IntuiCamApp {
             self.selection = None;
             self.hovered = None;
         }
-        let s = &mut self.job.settings;
+        let s = &mut self.settings;
         let mut fixed = s.analysis.stock.diameter.is_some();
         ui.horizontal(|ui| {
             ui.checkbox(&mut fixed, "Bar Ø");
@@ -634,21 +658,13 @@ impl IntuiCamApp {
                 ui.label("next EN 10060 size");
             }
         });
-        if strategy_changed {
-            self.selected = None;
-            self.view2.fitted = false;
-            self.machine3d = None;
-            if !self.job.has_second_setup() {
-                self.setup2 = false;
-            }
-        }
         ui.separator();
         self.threads_section(ui);
         ui.separator();
         self.edges_section(ui);
         ui.separator();
         self.fits_section(ui);
-        let s = &mut self.job.settings;
+        let s = &mut self.settings;
         ui.separator();
         ui.label("G-code");
         let current = s.dialect();
@@ -699,7 +715,7 @@ impl IntuiCamApp {
             .analysis()
             .map(|a| intuicam_cam::thread::suggest(&a.features))
             .unwrap_or_default();
-        let threads = &mut self.job.settings.threads;
+        let threads = &mut self.settings.threads;
         let mut remove = None;
         for (i, t) in threads.iter().enumerate() {
             ui.horizontal(|ui| {
@@ -759,7 +775,7 @@ impl IntuiCamApp {
     /// its size), and the chamfers and roundovers picked on single edges.
     fn edges_section(&mut self, ui: &mut Ui) {
         ui.label("Edges (ISO 13715)");
-        let e = &mut self.job.settings.edges;
+        let e = &mut self.settings.edges;
         ui.horizontal(|ui| {
             ui.checkbox(&mut e.deburr, "Break sharp edges")
                 .on_hover_text(
@@ -841,7 +857,7 @@ impl IntuiCamApp {
                 .cmp(&(b.0 == Side::Inner))
                 .then(b.1.total_cmp(&a.1))
         });
-        let fits = &mut self.job.settings.fits;
+        let fits = &mut self.settings.fits;
         // callouts from a project that no cylinder of this part has
         let mut remove = None;
         for (i, f) in fits.iter().enumerate() {
@@ -1054,6 +1070,12 @@ impl IntuiCamApp {
             .map(|a| a.warnings.clone())
             .unwrap_or_default();
         let warn = th(ui).ui.warning.c();
+        if self.job.is_pending() {
+            ui.weak("Being planned…");
+            // the panel keeps its width for the plan to come
+            ui.take_available_width();
+            return;
+        }
         self.setup_switch(ui);
         let plan = match self.shown_plan() {
             Ok(p) => p,
@@ -1062,6 +1084,7 @@ impl IntuiCamApp {
                 for w in &part_warnings {
                     ui.colored_label(warn, w);
                 }
+                ui.take_available_width();
                 return;
             }
         };
@@ -1148,18 +1171,17 @@ impl IntuiCamApp {
     }
 
     /// Edit section of the selected operation: writes `settings.overrides` (or
-    /// `settings.op2_overrides` for the second setup), which is part
-    /// of the job's plan cache key, so the plan and the stages after it recompute on the
-    /// next frame like for any other settings edit.
+    /// `settings.op2_overrides` for the second setup), planned like any other settings
+    /// edit.
     fn edit_section(&mut self, ui: &mut Ui, plan: &intuicam_cam::Plan) {
         egui::CollapsingHeader::new("Edit")
             .default_open(true)
             .show(ui, |ui| {
                 // plan-wide: radial allowance roughing leaves for the finishing cut
                 let ov = if self.setup2 {
-                    &mut self.job.settings.op2_overrides
+                    &mut self.settings.op2_overrides
                 } else {
-                    &mut self.job.settings.overrides
+                    &mut self.settings.overrides
                 };
                 let r = ui
                     .horizontal(|ui| {
@@ -1188,7 +1210,7 @@ impl IntuiCamApp {
                     );
                     return;
                 }
-                let tools = &self.job.settings.tools;
+                let tools = &self.settings.tools;
                 let fits_kind = |t: &intuicam_tooling::Tool| match kind {
                     OperationKind::Facing
                     | OperationKind::RoughTurning
@@ -1203,9 +1225,9 @@ impl IntuiCamApp {
                     OperationKind::RestBoring | OperationKind::BackTurning => false,
                 };
                 let edits = if self.setup2 {
-                    &self.job.settings.op2_overrides
+                    &self.settings.op2_overrides
                 } else {
-                    &self.job.settings.overrides
+                    &self.settings.overrides
                 };
                 let current = edits.for_kind(kind).cloned().unwrap_or(OperationOverride {
                     kind,
@@ -1295,9 +1317,9 @@ impl IntuiCamApp {
                 if kind == OperationKind::RoughTurning && op.roughing.is_some() {
                     // plan-wide: the direction the passes of the main roughing run in
                     let roughing = if self.setup2 {
-                        &mut self.job.settings.op2_overrides.roughing
+                        &mut self.settings.op2_overrides.roughing
                     } else {
-                        &mut self.job.settings.overrides.roughing
+                        &mut self.settings.overrides.roughing
                     };
                     let shown = roughing.or(op.roughing).unwrap_or_default();
                     let tips = &mut self.tips;
@@ -1324,9 +1346,9 @@ impl IntuiCamApp {
                 }
                 if o != current {
                     let list = if self.setup2 {
-                        &mut self.job.settings.op2_overrides.operations
+                        &mut self.settings.op2_overrides.operations
                     } else {
-                        &mut self.job.settings.overrides.operations
+                        &mut self.settings.overrides.operations
                     };
                     let blank = OperationOverride {
                         kind,
@@ -1341,7 +1363,7 @@ impl IntuiCamApp {
     }
 
     fn request_export(&mut self) {
-        if !self.safety_acknowledged {
+        if !self.safety_acknowledged || self.outdated() {
             return;
         }
         if let Err(e) = self.export_programs() {
@@ -1358,6 +1380,13 @@ impl IntuiCamApp {
     /// (issue #353). The files are named after the name the user picks for the first
     /// program and written beside it, so the job file names them as written.
     fn perform_export(&mut self) {
+        if self.outdated() {
+            self.message = Some((
+                "Not exported: the change is still being planned".into(),
+                true,
+            ));
+            return;
+        }
         let name = self.job.part_name().to_string();
         let ext = match self.job.settings.dialect() {
             Dialect::Fanuc => "nc",
@@ -1390,7 +1419,9 @@ impl IntuiCamApp {
 
     fn save_project(&mut self) {
         let file = format!("{}.intuicam", self.job.part_name());
-        save_text(&file, &self.job.to_project().to_json());
+        let mut project = self.job.to_project();
+        project.settings = self.settings.clone();
+        save_text(&file, &project.to_json());
     }
 
     fn central(&mut self, ui: &mut Ui) {
@@ -1409,12 +1440,22 @@ impl IntuiCamApp {
                 if ui.button("Save project").clicked() {
                     self.save_project();
                 }
-                if ui.button(RichText::new("Export G-code").strong()).clicked() {
+                let export = egui::Button::new(RichText::new("Export G-code").strong());
+                if ui
+                    .add_enabled(!self.outdated(), export)
+                    .on_disabled_hover_text("The change is still being planned")
+                    .clicked()
+                {
                     self.request_export();
                 }
+                self.planning_note(ui);
             });
         });
         ui.separator();
+        if self.job.is_pending() {
+            ui.weak("The part shows here as soon as it is planned.");
+            return;
+        }
         if matches!(self.tab, Tab::Plan | Tab::GCode) {
             self.playback_clock(ui);
         }
@@ -1431,6 +1472,12 @@ impl IntuiCamApp {
                     .strong()
                     .color(th(ui).ui.warning.c()),
                 );
+                if self.outdated() {
+                    ui.colored_label(
+                        th(ui).ui.warning.c(),
+                        "This is the program from before the last change.",
+                    );
+                }
                 ui.separator();
                 let (program, readback) = self.shown_program();
                 let text = match program {
@@ -1499,6 +1546,52 @@ impl IntuiCamApp {
                     }
                 }
             }
+        }
+    }
+
+    /// Whether what is shown is not yet of the settings.
+    fn outdated(&self) -> bool {
+        planning::outdated(&self.job, &self.settings)
+    }
+
+    /// Whether the part will stand differently once the settings are planned: its faces
+    /// and edges cannot be picked until then.
+    fn part_changes(&self) -> bool {
+        let (shown, next) = (&self.job.settings, &self.settings);
+        shown.analysis != next.analysis || shown.machine.chuck != next.machine.chuck
+    }
+
+    /// Says that the part is being planned, once that takes long enough to notice.
+    fn planning_note(&mut self, ui: &mut Ui) {
+        if !self.outdated() {
+            self.outdated_since = None;
+            return;
+        }
+        let now = ui.input(|i| i.time);
+        let wait = *self.outdated_since.get_or_insert(now) + PLANNING_NOTE_AFTER_S - now;
+        if wait > 0.0 {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(wait));
+            return;
+        }
+        ui.spinner();
+        if self.job.is_pending() {
+            ui.label("Planning the part…");
+        } else {
+            ui.label("Planning the change…")
+                .on_hover_text("What is shown is from before the change");
+        }
+    }
+
+    /// Shows the results that arrived since the last frame.
+    fn take_results(&mut self) {
+        let before = self.job.settings.setup_strategy;
+        if self.planning.take(&mut self.job, &self.settings)
+            && self.job.settings.setup_strategy != before
+        {
+            self.selected = None;
+            self.view2.fitted = false;
+            self.machine3d = None;
         }
     }
 
@@ -1605,7 +1698,6 @@ impl IntuiCamApp {
         }
         // the threaded cylinders, the picked face and the one under the pointer
         let threaded: Vec<Pick> = self
-            .job
             .settings
             .threads
             .iter()
@@ -1644,6 +1736,9 @@ impl IntuiCamApp {
             }
         });
         let resp = view3d::show(ui, v, &mut self.orbit, &overlays);
+        if self.part_changes() {
+            return;
+        }
         let tol = EDGE_PICK_PX / resp.scale.max(1e-9);
         let hovered = resp
             .hover
@@ -1739,7 +1834,7 @@ impl IntuiCamApp {
             (p.model_radius - a.r).abs() < 1e-3 && p.back <= mid && p.front >= mid
         };
         let internal = side == Side::Inner;
-        let threads = &mut self.job.settings.threads;
+        let threads = &mut self.settings.threads;
         let carried = threads.iter().position(|t| {
             t.thread.internal == internal
                 && intuicam_cam::thread::place(t, &analysis.features).is_ok_and(|p| on_this(&p))
@@ -1803,7 +1898,7 @@ impl IntuiCamApp {
     /// (`" instead"` on a conical face).
     fn edge_tools(&mut self, ui: &mut Ui, corner: Zr, suffix: &str) {
         let tol = intuicam_analysis::edges::MATCH_TOL;
-        let e = &self.job.settings.edges;
+        let e = &self.settings.edges;
         let chamfered = e.chamfers.iter().any(|c| c.corner.distance(corner) <= tol);
         let rounded = e.rounds.iter().any(|c| c.corner.distance(corner) <= tol);
         if chamfered || !rounded {
@@ -1819,7 +1914,7 @@ impl IntuiCamApp {
 
     /// A roundover on the edge at `corner`: its radius, and add, change or remove it.
     fn round_tools(&mut self, ui: &mut Ui, corner: Zr, verb: &str) {
-        let rounds = &mut self.job.settings.edges.rounds;
+        let rounds = &mut self.settings.edges.rounds;
         let at = rounds
             .iter()
             .position(|c| c.corner.distance(corner) <= intuicam_analysis::edges::MATCH_TOL);
@@ -1864,7 +1959,7 @@ impl IntuiCamApp {
 
     /// A chamfer on the edge at `corner`: its size, and add, change or remove it.
     fn chamfer_tools(&mut self, ui: &mut Ui, corner: Zr, verb: &str) {
-        let chamfers = &mut self.job.settings.edges.chamfers;
+        let chamfers = &mut self.settings.edges.chamfers;
         let at = chamfers
             .iter()
             .position(|c| c.corner.distance(corner) <= intuicam_analysis::edges::MATCH_TOL);
@@ -2267,13 +2362,12 @@ impl IntuiCamApp {
         match program {
             Ok(p) => {
                 let machine = self.job.settings.machine.clone();
-                let findings = readback.map(|r| r.findings).unwrap_or_default();
                 match crate::playback::Playback::new(
                     &p,
                     plan,
                     &machine,
                     self.setup2,
-                    &findings,
+                    readback.as_ref(),
                     theme,
                     self.recorded.as_ref(),
                 ) {
@@ -2505,6 +2599,7 @@ impl eframe::App for IntuiCamApp {
             }
         }
         self.take_dropped(ui.ctx());
+        self.take_results();
         #[cfg(not(target_arch = "wasm32"))]
         self.theme.poll(ui.ctx());
         egui::Panel::top("top").show(ui, |ui| {
@@ -2548,8 +2643,11 @@ impl eframe::App for IntuiCamApp {
             .default_size(270.0)
             .show(ui, |ui| self.operations_panel(ui));
         egui::CentralPanel::default().show(ui, |ui| self.central(ui));
-        self.tips.frame(ui.ctx(), &self.job.settings);
+        self.tips.frame(ui.ctx(), &self.settings);
         self.show_safety_modals(ui);
+        let dragging = ui.input(|i| i.pointer.any_down());
+        self.planning
+            .ask(ui.ctx(), &self.job, &self.settings, dragging);
     }
 }
 
@@ -2667,33 +2765,45 @@ impl FileKind {
     }
 }
 
-/// Loads a STEP/STL model or a saved `.intuicam` project into `job`.
+/// A part opened from a file, and what to tell the user about it.
+pub(crate) struct Loaded {
+    pub(crate) job: Job,
+    warnings: Vec<String>,
+}
+
+/// Reads a STEP/STL model, to be planned with `settings`, or a saved `.intuicam` project.
 ///
-/// A new CAD part clears part-specific selections (chamfers and threads) and adopts any
+/// A new CAD part clears what was chosen for the part before (chamfers, threads, how it
+/// stands, its bar, edits of its operations) and adopts any
 /// semantic PMI fits from the file; a `.intuicam` project restores everything it saved.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn load_bytes(job: &mut Job, name: &str, bytes: &[u8]) -> Result<Vec<String>, String> {
+pub(crate) fn load_bytes(settings: &Settings, name: &str, bytes: &[u8]) -> Result<Loaded, String> {
     if is_project(name) {
-        return load_project(job, bytes);
+        return load_project(bytes);
     }
     let m = intuicam_io::read_model(name, bytes).map_err(|e| e.to_string())?;
-    Ok(load_model(job, name, m))
+    Ok(load_model(settings, name, m))
 }
 
 fn is_project(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".intuicam")
 }
 
-fn load_project(job: &mut Job, bytes: &[u8]) -> Result<Vec<String>, String> {
+fn load_project(bytes: &[u8]) -> Result<Loaded, String> {
     let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
-    *job = Job::from_project(Project::from_json(text).map_err(|e| e.to_string())?);
-    Ok(Vec::new())
+    let mut job = Job::from_project(Project::from_json(text).map_err(|e| e.to_string())?);
+    job.set_pending();
+    Ok(Loaded {
+        job,
+        warnings: Vec::new(),
+    })
 }
 
-/// Puts a model read from the file `name` into the job; returns what to tell the user.
-fn load_model(job: &mut Job, name: &str, m: intuicam_io::Model) -> Vec<String> {
+/// A job of the model read from the file `name`, with `settings`.
+fn load_model(settings: &Settings, name: &str, m: intuicam_io::Model) -> Loaded {
     let stem = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s).to_string();
+    let mut job = Job::new(settings.clone());
     job.set_part_with_faces(stem, m.merged(), m.faces.clone());
     job.set_callouts(m.callouts.clone());
     job.set_gdt(m.gdt.clone());
@@ -2701,9 +2811,17 @@ fn load_model(job: &mut Job, name: &str, m: intuicam_io::Model) -> Vec<String> {
     job.settings.edges.chamfers.clear();
     job.settings.edges.rounds.clear();
     job.settings.threads.clear();
+    // nor does it stand, or is cut, as the other was told to (issue #434)
+    job.settings.analysis.axis_direction = None;
+    job.settings.analysis.flip = false;
+    job.settings.analysis.stock.diameter = None;
+    job.settings.analysis.stock.length = None;
+    job.settings.overrides = Default::default();
+    job.settings.op2_overrides = Default::default();
     // the part's own ISO 286 classes (STEP semantic PMI)
     let (fits, left_out, notes) = FitRequest::from_linked_callouts(&m.callouts, &m.faces);
     job.settings.fits = fits;
+    job.set_pending();
     let mut warnings = m.warnings;
     warnings.extend(notes);
     warnings.extend(
@@ -2711,18 +2829,21 @@ fn load_model(job: &mut Job, name: &str, m: intuicam_io::Model) -> Vec<String> {
             .into_iter()
             .map(|w| format!("tolerance class in the file not used: {w}")),
     );
-    warnings
+    Loaded { job, warnings }
 }
 
-/// Applies a sample's setup to the job its STEP file was just loaded into: everything
-/// but the ISO 286 classes, which the file's PMI gave.
+/// The part of a sample's STEP file with the sample's setup: everything but the ISO 286
+/// classes, which the file's PMI gave.
 #[cfg(not(target_arch = "wasm32"))]
-fn apply_sample(job: &mut Job, sample: &Sample) {
+fn apply_sample(mut loaded: Loaded, sample: &Sample) -> Loaded {
+    let job = &mut loaded.job;
     let fits = std::mem::take(&mut job.settings.fits);
     job.settings = Settings {
         fits,
         ..(sample.settings)()
     };
+    job.set_pending();
+    loaded
 }
 
 /// A drag value for an optional override: shows `default` (the planner's value) while
@@ -2798,13 +2919,14 @@ mod tests {
 
     // Reference: GitHub issue #185 — threads are picked on one part's cylinders, so
     // loading a new STEP/STL part must clear them just as it clears chamfers, while
-    // loading an .intuicam project restores the project's saved threads.
+    // loading an .intuicam project restores the project's saved threads. Issue #434: the
+    // same for the turn end for end, the bar and the edits of operations; the material stays.
     #[test]
     fn loading_new_part_clears_previous_threads_and_project_restores_them() {
         let shaft = include_bytes!("../../../assets/models/collar_shaft.step");
         let sleeve = include_bytes!("../../../assets/models/threaded_sleeve.step");
-        let mut job = Job::new(Settings::default());
-        load_bytes(&mut job, "collar_shaft.step", shaft).unwrap();
+        let loaded = load_bytes(&Settings::default(), "collar_shaft.step", shaft).unwrap();
+        let mut job = loaded.job;
         job.settings.threads.push(ThreadRequest {
             thread: MetricThread::parse("M30x1.5-6g", false).unwrap(),
             length: None,
@@ -2813,12 +2935,27 @@ mod tests {
             corner: Zr::new(-30.0, 15.0),
             size: 0.5,
         });
+        job.settings.analysis.flip = true;
+        job.settings.analysis.stock.diameter = Some(45.0);
+        job.settings.overrides.finish_allowance = Some(0.5);
+        job.settings.op2_overrides.finish_allowance = Some(0.5);
+        job.settings.material = intuicam_tooling::builtin_material("42crmo4").unwrap();
 
-        load_bytes(&mut job, "threaded_sleeve.step", sleeve).unwrap();
+        let loaded = load_bytes(&job.settings, "threaded_sleeve.step", sleeve).unwrap();
+        let mut job = loaded.job;
         assert!(job.settings.threads.is_empty());
         assert!(job.settings.edges.chamfers.is_empty());
         assert!(job.settings.edges.rounds.is_empty());
-        let plan = job.plan().unwrap();
+        assert_eq!(job.settings.analysis, Settings::default().analysis);
+        assert_eq!(job.settings.overrides, Settings::default().overrides);
+        assert_eq!(
+            job.settings.op2_overrides,
+            Settings::default().op2_overrides
+        );
+        assert_eq!(job.settings.material.id, "42crmo4");
+        // as the planner's thread plans it
+        let mut planned = Job::from_project(job.to_project());
+        let plan = planned.plan().unwrap();
         assert!(
             plan.warnings
                 .iter()
@@ -2831,10 +2968,12 @@ mod tests {
             thread: MetricThread::parse("M24x1.5-6H", true).unwrap(),
             length: None,
         });
+        job.settings.analysis.flip = true;
         let saved = job.to_project().to_json();
-        job.settings.threads.clear();
-        load_bytes(&mut job, "sleeve.intuicam", saved.as_bytes()).unwrap();
+        let loaded = load_bytes(&Settings::default(), "sleeve.intuicam", saved.as_bytes());
+        let job = loaded.unwrap().job;
         assert_eq!(job.settings.threads.len(), 1);
+        assert!(job.settings.analysis.flip);
         assert_eq!(job.settings.threads[0].thread.designation(), "M24x1.5-6H");
     }
 }

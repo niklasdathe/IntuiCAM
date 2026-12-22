@@ -616,8 +616,10 @@ mod tests {
     fn a_coaxiality_that_decides_is_shown_with_its_value() {
         let step = include_bytes!("../../../tests/reference/step/collar_shaft_gdt_occt.step");
         let text = include_bytes!("../../../tests/reference/scan/collar_shaft_gdt_profile.json");
-        let mut job = Job::new(Settings::default());
-        crate::app::load_bytes(&mut job, "collar_shaft.step", step).unwrap();
+        let loaded =
+            crate::app::load_bytes(&Settings::default(), "collar_shaft.step", step).unwrap();
+        // computed here, not by the planner's thread
+        let mut job = Job::from_project(loaded.job.to_project());
         let mut scan = Scan::parse("profile.json", text).unwrap();
         let r = &scan.compared(&mut job).unwrap().report;
         assert_eq!(r.decision(), Decision::NonConform);
