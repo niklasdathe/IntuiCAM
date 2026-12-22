@@ -1,0 +1,416 @@
+{
+ "id": "intui-standard",
+ "name": "Intui standard set (8 tools)",
+ "tools": [
+  {
+   "id": "is-rough",
+   "name": "SCLCR1212F09 facing and roughing",
+   "number": 1,
+   "kind": {
+    "type": "turning",
+    "insert": "CCMT09T304",
+    "holder": "SCLCR1212F09",
+    "internal": false,
+    "min_bore_diameter": 0.0,
+    "body": {
+     "h": 12,
+     "b": 12,
+     "f": 16,
+     "l1": 64,
+     "l2": 13,
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.1.0: read",
+     "plan": [
+      [
+       -0.055,
+       -0.05,
+       -0.05
+      ],
+      [
+       1.315,
+       0.069,
+       15.6
+      ],
+      [
+       9.35,
+       0.766,
+       15.6
+      ],
+      [
+       11.6,
+       2.728,
+       15.6
+      ],
+      [
+       12.6,
+       3.6,
+       15.6
+      ],
+      [
+       63.6,
+       3.6,
+       15.6
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "id": "is-finish",
+   "name": "SDJCR1212F07 finishing and profiles",
+   "number": 2,
+   "kind": {
+    "type": "turning",
+    "insert": "DCMT070204",
+    "holder": "SDJCR1212F07",
+    "internal": false,
+    "min_bore_diameter": 0.0,
+    "body": {
+     "h": 12,
+     "b": 12,
+     "f": 16,
+     "l1": 64,
+     "l2": 17,
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.1.0: read",
+     "plan": [
+      [
+       -0.09,
+       -0.05,
+       -0.05
+      ],
+      [
+       9.689,
+       0.458,
+       15.6
+      ],
+      [
+       12.35,
+       0.597,
+       15.6
+      ],
+      [
+       15.6,
+       2.893,
+       15.6
+      ],
+      [
+       16.6,
+       3.6,
+       15.6
+      ],
+      [
+       63.6,
+       3.6,
+       15.6
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "id": "is-part",
+   "name": "MGEHR1212-2 grooving and parting",
+   "number": 3,
+   "kind": {
+    "type": "parting",
+    "width": 2.0,
+    "max_depth": 14.0,
+    "body": {
+     "h": 12,
+     "b": 12,
+     "f": 14.25,
+     "l1": 64,
+     "l2": 36,
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.1.0: read: f 14.25 and reach 14 (Haas; other sellers say 14.5, 15 and 16 for the same code, the smallest is used), head 36 (64 of 100 mm can be clamped); insert_l, insert_h, corner_r, blade_t, head_up, head_down assumed",
+     "plan": [
+      [
+       0.5,
+       0.1,
+       1.7
+      ],
+      [
+       13.9,
+       0.1,
+       1.7
+      ],
+      [
+       13.9,
+       0.1,
+       14.15
+      ],
+      [
+       14.9,
+       0.1,
+       14.15
+      ],
+      [
+       34.9,
+       0.1,
+       14.15
+      ],
+      [
+       35.9,
+       0.1,
+       14.15
+      ],
+      [
+       35.9,
+       2.15,
+       14.15
+      ],
+      [
+       63.9,
+       2.15,
+       14.15
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "id": "is-thread-out",
+   "name": "SER1212F16 outside threads, 16ER AG60",
+   "number": 4,
+   "kind": {
+    "type": "threading",
+    "profile_angle_deg": 60.0,
+    "min_pitch": 0.5,
+    "max_pitch": 3.0,
+    "internal": false,
+    "min_bore_diameter": 0.0,
+    "body": {
+     "h": 12,
+     "b": 12,
+     "f": 16,
+     "l1": 64,
+     "l2": 22,
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.1.0: read: shank, f, head and length; pitch range as read for the 16ER A60 insert; edge_x, edge_y, insert_s assumed (usual 16ER AG60 values)",
+     "plan": [
+      [
+       2.894,
+       -1.75,
+       2.972
+      ],
+      [
+       8.417,
+       -1.75,
+       12.537
+      ],
+      [
+       8.817,
+       -1.75,
+       11.845
+      ],
+      [
+       10.61,
+       -1.75,
+       14.95
+      ],
+      [
+       11.61,
+       -1.75,
+       15.95
+      ],
+      [
+       16.378,
+       -1.75,
+       15.95
+      ],
+      [
+       16.666,
+       -1.75,
+       15.95
+      ],
+      [
+       16.666,
+       -1.25,
+       15.95
+      ],
+      [
+       16.75,
+       -1.25,
+       15.95
+      ],
+      [
+       20.95,
+       2.95,
+       15.95
+      ],
+      [
+       21.95,
+       3.95,
+       15.95
+      ],
+      [
+       63.95,
+       3.95,
+       15.95
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "id": "is-centre",
+   "name": "Centre drill DIN 333 A3.15 x 8",
+   "number": 5,
+   "kind": {
+    "type": "centre_drill",
+    "hole": {
+     "pilot_diameter": 3.15,
+     "diameter": 6.7,
+     "depth": 5.9
+    },
+    "shank_diameter": 8.0,
+    "stickout": 20.0,
+    "holder": {
+     "kind": {
+      "type": "custom",
+      "segments": [
+       {
+        "z0": 0.0,
+        "z1": 5.0,
+        "r0": 13.0,
+        "r1": 13.0
+       }
+      ]
+     },
+     "stickout": 20.0,
+     "mount": "turret_axial",
+     "source": "read except slit; tail cut from 50 to 30 (https://www.protool-ltd.co.uk/products/om20202)"
+    }
+   }
+  },
+  {
+   "id": "is-drill",
+   "name": "Drill 10.2 mm DIN 1897, ER20 chuck",
+   "number": 6,
+   "kind": {
+    "type": "drill",
+    "diameter": 10.2,
+    "point_angle_deg": 130.0,
+    "flute_length": 43.0,
+    "material": "hss",
+    "holder": {
+     "kind": {
+      "type": "er_collet_chuck",
+      "collet": "Er20",
+      "nut": "SlimA",
+      "body_diameter": 34.0,
+      "body_length": 16.4,
+      "adapter": null
+     },
+     "stickout": 47.0,
+     "mount": "turret_axial",
+     "source": "read: shank, body D34, 111.4 - 75 = 36.4 in front of the shank; nut length assumed; shank cut from 75 to 30 (https://www.haastooling.com/p/04-1486)"
+    }
+   }
+  },
+  {
+   "id": "is-bore",
+   "name": "A08H-SCLCR06 boring bar 8 mm",
+   "number": 7,
+   "kind": {
+    "type": "turning",
+    "insert": "CCMT060204",
+    "holder": "A08H-SCLCR06",
+    "internal": true,
+    "min_bore_diameter": 10.0,
+    "body": {
+     "h": 8,
+     "b": 8,
+     "f": 5,
+     "l1": 37,
+     "l2": 16,
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.1.0: read: D8, smallest bore 10 (Sandvik and Garant), f 5 (S08K-SCLCR 06 of the same size), head 16, flat 7; stick-out 4 x D chosen; tilt (radial rake) and head stub assumed so that the insert clears a 10 mm bore",
+     "plan": [
+      [
+       0.5,
+       0.1,
+       8.6
+      ],
+      [
+       9.1,
+       0.1,
+       8.6
+      ],
+      [
+       9.1,
+       0.6,
+       8.6
+      ],
+      [
+       31.6,
+       0.6,
+       8.6
+      ],
+      [
+       31.6,
+       -8.4,
+       17.6
+      ],
+      [
+       36.6,
+       -8.4,
+       17.6
+      ]
+     ],
+     "round": true
+    }
+   }
+  },
+  {
+   "id": "is-thread-in",
+   "name": "MIR 8 L22 A60 inside threads, solid carbide",
+   "number": 8,
+   "kind": {
+    "type": "threading",
+    "profile_angle_deg": 60.0,
+    "min_pitch": 1.0,
+    "max_pitch": 2.0,
+    "internal": true,
+    "min_bore_diameter": 8.0,
+    "body": {
+     "h": 8,
+     "b": 8,
+     "f": 3.6,
+     "l1": 32.4,
+     "l2": 20.4,
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.1.0: read: D8, f 3.6, L 22, L1 64, smallest bore 8, pitch 1 to 2; tooth height, edge_y (tip behind the front end), relief and stick-out assumed",
+     "plan": [
+      [
+       -1.65,
+       1.65,
+       7.55
+      ],
+      [
+       20.35,
+       1.65,
+       7.55
+      ],
+      [
+       22.35,
+       -0.45,
+       7.55
+      ],
+      [
+       27.35,
+       -0.45,
+       7.55
+      ],
+      [
+       27.35,
+       -9.45,
+       16.55
+      ],
+      [
+       32.35,
+       -9.45,
+       16.55
+      ]
+     ],
+     "round": true
+    }
+   }
+  }
+ ]
+}

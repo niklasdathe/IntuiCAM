@@ -51,7 +51,24 @@ impl ToolLibrary {
             Self::paulimot_12mm(),
             Self::default_lathe(),
             Self::paulimot_12mm_with_drills(),
+            Self::intui_standard(),
         ]
+    }
+
+    /// The Intui lathe's standard set: eight purchasable tools for its eight turret
+    /// stations (outside: rough, finish, groove and part, thread; in the 20 mm bores:
+    /// centre drill, Ø10.2 drill, Ø8 boring bar, Ø8 inside thread bar). Generated from
+    /// IntuiLATHE's `mechanics/params/tools.yaml`, which names the source of every
+    /// dimension (makers' data, some assumed, none measured); see
+    /// `assets/tools/standard/README.md`.
+    ///
+    /// # Panics
+    ///
+    /// Never: the built-in file is read by a test.
+    #[must_use]
+    pub fn intui_standard() -> Self {
+        serde_json::from_str(include_str!("../../../assets/tools/standard/library.json"))
+            .expect("the built-in standard library")
     }
 
     /// The built-in library with this id.
@@ -96,6 +113,7 @@ impl ToolLibrary {
             l2,
             source: PHOTO.into(),
             plan: plan.to_vec(),
+            round: false,
         };
         let turning =
             |id: &str, name: &str, number, insert: &str, holder: &str, body: HolderBody| Tool {
@@ -276,6 +294,7 @@ impl ToolLibrary {
                                 [13.0, 3.45, 15.45],
                                 [105.8, 3.45, 15.45],
                             ],
+                            round: false,
                         }),
                     },
                 },
@@ -383,6 +402,7 @@ impl ToolLibrary {
                                 [48.23, 5.73, 20.63],
                                 [107.98, 5.73, 20.63],
                             ],
+                            round: false,
                         }),
                     },
                 },
@@ -836,6 +856,70 @@ mod tests {
         }
         assert_eq!(ToolLibrary::builtin()[0].id, "paulimot-12mm");
         assert!(ToolLibrary::builtin_by_id("generic-25mm").is_some());
+    }
+
+    // References: ISO 5608 holder codes (12 x 12 shank, κr 95° and 93°), ISO 1832 insert
+    // codes, DIN 1897:2006-11 Table 1 (43 mm flute for Ø10.2), ISO 724 minor diameters
+    // (M12: 10.106 mm) and closed form for the round bar: with the tip at the wall of the
+    // smallest bore, Ø10, a point of a circle of radius a about e lies at most |e| + a
+    // from the axis, so the 8 mm bar and its head stay inside. The set is IntuiLATHE's
+    // `mechanics/params/tools.yaml`.
+    #[test]
+    fn intui_standard_set() {
+        let lib = ToolLibrary::builtin_by_id("intui-standard").unwrap();
+        let numbers: Vec<_> = lib.tools.iter().map(|t| t.number).collect();
+        assert_eq!(numbers, (1..=8).collect::<Vec<_>>());
+        for t in &lib.tools {
+            let g = t.geometry().unwrap();
+            assert!(g.nose_radius >= 0.0);
+        }
+        for (id, kapr) in [("is-rough", 95.0), ("is-finish", 93.0)] {
+            let t = lib.get(id).unwrap();
+            assert!((t.geometry().unwrap().entering_angle_deg - kapr).abs() < 1e-9);
+            let ToolKind::Turning { holder, .. } = &t.kind else {
+                panic!("{id}")
+            };
+            assert_eq!(
+                crate::iso::HolderSpec::parse(holder).unwrap().shank,
+                Some((12.0, 12.0))
+            );
+            assert!(!t.holder_parts().is_empty());
+        }
+        let ToolKind::Drill {
+            diameter,
+            flute_length,
+            ..
+        } = lib.get("is-drill").unwrap().kind
+        else {
+            panic!("drill")
+        };
+        assert_eq!((diameter, flute_length), (10.2, 43.0));
+        let bore = lib.get("is-bore").unwrap();
+        let ToolKind::Turning {
+            min_bore_diameter, ..
+        } = bore.kind
+        else {
+            panic!("bar")
+        };
+        assert!(min_bore_diameter <= diameter);
+        let r_tip = min_bore_diameter / 2.0 - 0.4;
+        // the head and the bar; the sleeve's collar stays outside
+        let parts = bore.boring_bar_parts(r_tip);
+        for p in parts.iter().filter(|p| p.iter().all(|q| q.z < 31.7)) {
+            let far = p.iter().map(|q| q.r).fold(f64::MIN, f64::max) + r_tip;
+            assert!(far < min_bore_diameter / 2.0, "{far}");
+        }
+        let ToolKind::Threading {
+            min_bore_diameter,
+            min_pitch,
+            max_pitch,
+            internal: true,
+            ..
+        } = lib.get("is-thread-in").unwrap().kind
+        else {
+            panic!("thread bar")
+        };
+        assert!(min_bore_diameter < 10.106 && min_pitch <= 1.0 && max_pitch >= 1.75);
     }
 
     // References: Paulimot 2285 (Ø17 minimum bore), 11038 (Ø17–18 collet),
