@@ -40,6 +40,8 @@ const AIR: f64 = 0.3;
 const SHOULDER_GAP: f64 = 0.1;
 /// Share of a chamfer that may still stand when it counts as cut. Regression value.
 const UNCUT_SHARE: f64 = 0.1;
+/// Thickness (mm) that may stand on it in any case. Regression value.
+const UNCUT_SKIN: f64 = 2e-3;
 /// Narrowest stretch (mm) that is planned.
 const MIN_WIDTH: f64 = 1e-6;
 
@@ -77,6 +79,17 @@ pub enum Edit {
         feature: usize,
         /// Width along z and height in radius (mm).
         width: f64,
+        /// Which of its two edges.
+        #[serde(default)]
+        end: End,
+    },
+    /// Round an edge of a diameter with a quarter circle (`R1`, ISO 129-1), the size it has
+    /// after the other edits.
+    Round {
+        /// Index into [`ScannedPart::features`].
+        feature: usize,
+        /// Its radius (mm).
+        radius: f64,
         /// Which of its two edges.
         #[serde(default)]
         end: End,
@@ -187,7 +200,7 @@ pub enum ReworkError {
     NoEdge(String, End),
     /// Bigger than the edge.
     #[error(
-        "a chamfer of {asked:.2} mm does not fit on the {end} edge of {what}: {largest:.2} mm is \
+        "a chamfer or radius of {asked:.2} mm does not fit on the {end} edge of {what}: {largest:.2} mm is \
          the largest there"
     )]
     ChamferTooLarge {
@@ -201,11 +214,11 @@ pub enum ReworkError {
         largest: f64,
     },
     /// The part already has it.
-    #[error("the {1} edge of {0} already has a chamfer this large")]
+    #[error("the {1} edge of {0} already has a chamfer or radius this large")]
     ChamferThere(String, End),
     /// No tool of the set gets to it.
     #[error(
-        "no turning tool of the set reaches the chamfer at z {0:.2}: its insert or holder would \
+        "no turning tool of the set reaches the chamfer or radius at z {0:.2}: its insert or holder would \
          touch the part"
     )]
     ChamferNotCut(f64),
@@ -336,7 +349,9 @@ impl Window {
         };
         let over = geo::MultiPolygon(vec![polygon(&[back, front, corner])]);
         let stands = over.intersection(left).unsigned_area();
-        stands < UNCUT_SHARE * over.unsigned_area()
+        // the first pieces of a radius lie too flat for a share to say anything
+        let skin = UNCUT_SKIN * front.distance(back);
+        stands < (UNCUT_SHARE * over.unsigned_area()).max(skin)
     }
 
     /// What of it lies behind `z`.
@@ -801,7 +816,10 @@ fn windows(
     let mut out: Vec<Window> = Vec::new();
     for e in edits {
         let (feature, diameter, groove) = match e {
-            Edit::Chamfer { .. } | Edit::Shoulder { .. } | Edit::Face { .. } => continue,
+            Edit::Chamfer { .. }
+            | Edit::Round { .. }
+            | Edit::Shoulder { .. }
+            | Edit::Face { .. } => continue,
             Edit::Diameter { feature, diameter } => (*feature, *diameter, None),
             Edit::Fit { feature, fit } => (
                 *feature,
@@ -877,16 +895,22 @@ fn windows(
     }
     let turned = out.clone();
     for e in edits {
-        if let Edit::Chamfer {
-            feature,
-            width,
-            end,
-        } = e
-        {
-            for w in chamfer(part, &turned, edits, (*feature, *end), *width, faced)? {
-                allowed(part, limit, &w)?;
-                out.push(w);
-            }
+        let (feature, end, size, round) = match e {
+            Edit::Chamfer {
+                feature,
+                width,
+                end,
+            } => (*feature, *end, *width, false),
+            Edit::Round {
+                feature,
+                radius,
+                end,
+            } => (*feature, *end, *radius, true),
+            _ => continue,
+        };
+        for w in broken(part, &turned, edits, (feature, end), (size, round), faced)? {
+            allowed(part, limit, &w)?;
+            out.push(w);
         }
     }
     Ok(out)
@@ -923,7 +947,10 @@ fn gone(what: &str, faced: f64) -> ReworkError {
 
 /// The front-to-back contour `line` from `z` on.
 fn behind(line: &[Zr], z: f64) -> Vec<Zr> {
-    let first = line.partition_point(|p| p.z > z + 1e-9);
+    // of a wall at z only the end where the surface behind it begins
+    let first = line.partition_point(|p| p.z > z - 1e-9);
+    let at = |p: &&Zr| (p.z - z).abs() <= 1e-9;
+    let first = first - usize::from(first.checked_sub(1).map(|i| &line[i]).filter(at).is_some());
     let mut out = Vec::new();
     if let (Some(a), Some(b)) = (first.checked_sub(1).map(|i| line[i]), line.get(first)) {
         if z - b.z > 1e-9 {
@@ -1108,14 +1135,46 @@ fn chamfer_at(
         .collect()
 }
 
-/// The chamfer of `width` on the edge `end` of feature `index`, on the part as the edits
-/// `turned` leave it.
-fn chamfer(
+/// Farthest (mm) the straight pieces a radius is planned in lie inside its arc. Regression
+/// value, under the scanner's own uncertainty.
+const ARC_SAG: f64 = 1e-3;
+
+/// The quarter circle of `radius` in place of the chamfer `w` as wide: tangent to the surface
+/// at its high end and to the shoulder at its low one, in straight pieces.
+fn quarter_circle(w: &Window, radius: f64) -> Vec<Window> {
+    let to_front = w.r_front < w.r_back;
+    let centre = if to_front {
+        Zr::new(w.z_back, w.r_front)
+    } else {
+        Zr::new(w.z_front, w.r_back)
+    };
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let step = 2.0 * (1.0 - ARC_SAG / radius).clamp(0.0, 1.0).acos();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let n = (quarter / step).ceil().max(2.0) as u32;
+    // from the shoulder up to the surface
+    let on = |i: u32| {
+        let (sin, cos) = (quarter * f64::from(i) / f64::from(n)).sin_cos();
+        let out = if to_front { cos } else { -cos };
+        Zr::new(centre.z + radius * out, centre.r + radius * sin)
+    };
+    (0..n)
+        .map(|i| {
+            let (low, high) = (on(i), on(i + 1));
+            let (front, back) = if to_front { (low, high) } else { (high, low) };
+            Window::cone(front.z, back.z, front.r, back.r)
+        })
+        .collect()
+}
+
+/// The chamfer or, if `round`, the radius of size `width` on the edge `end` of feature
+/// `index`, on the part as the edits `turned` leave it.
+fn broken(
     part: &ScannedPart,
     turned: &[Window],
     edits: &[Edit],
     (index, end): (usize, End),
-    width: f64,
+    (width, round): (f64, bool),
     faced: f64,
 ) -> Result<Vec<Window>, ReworkError> {
     let f = part
@@ -1129,7 +1188,11 @@ fn chamfer(
         .measured
         .ok_or_else(|| ReworkError::NotMeasured(f.label()))?;
     if !(width.is_finite() && width > 0.0) {
-        return Err(ReworkError::Size(format!("{width} × 45°")));
+        return Err(ReworkError::Size(if round {
+            format!("R{width}")
+        } else {
+            format!("{width} × 45°")
+        }));
     }
     let s = end.sign();
     let new = edits.iter().find_map(|e| match e {
@@ -1184,15 +1247,21 @@ fn chamfer(
             largest: (largest * 100.0).floor() / 100.0,
         });
     }
-    let windows = chamfer_at(part, turned, (edge, r), width, s);
-    let w = windows[windows.len() - 1];
+    let mut windows = chamfer_at(part, turned, (edge, r), width, s);
+    let shape = match windows.pop() {
+        Some(w) if round => quarter_circle(&w, width),
+        w => w.into_iter().collect(),
+    };
     // the farthest a corner of the part stands over it
-    let inside = [w.z_front - 1e-6, w.z_back + 1e-6];
-    let corners = part.contour.iter().map(|p| p.z).filter(|z| w.covers(*z));
-    let cuts = inside
-        .into_iter()
-        .chain(corners)
-        .any(|z| left_at(part, turned, z) > w.at(z) + 1e-2);
+    let cuts = shape.iter().any(|w| {
+        let inside = [w.z_front - 1e-6, w.z_back + 1e-6];
+        let corners = part.contour.iter().map(|p| p.z).filter(|z| w.covers(*z));
+        inside
+            .into_iter()
+            .chain(corners)
+            .any(|z| left_at(part, turned, z) > w.at(z) + 1e-2)
+    });
+    windows.extend(shape);
     if !cuts {
         return Err(ReworkError::ChamferThere(f.label(), end));
     }
@@ -1340,7 +1409,10 @@ fn breaks(p: &Piece, windows: &[Window]) -> Vec<f64> {
             let d = a.slope() - b.slope();
             if d.abs() > 1e-9 {
                 // r grows by the slope per mm towards the back
-                at.push(p.z_front + (a.at(p.z_front) - b.at(p.z_front)) / d);
+                let z = p.z_front + (a.at(p.z_front) - b.at(p.z_front)) / d;
+                if [a, b].iter().all(|w| w.covers(z)) {
+                    at.push(z);
+                }
             }
         }
     }

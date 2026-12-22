@@ -61,6 +61,7 @@ intuicam rework profile.json --chuck-face -50 --gripped 25 --bore d10 \
 | `--set N=SIZE` | turns feature N to a diameter, or to the middle of an ISO 286 zone |
 | `--groove z-8:z-12:d16` | cuts a new groove |
 | `--chamfer N=W`, `--chamfer N:back=W` | 45° chamfer on the front edge of diameter N, or on the one towards the chuck |
+| `--round N=R`, `--round N:back=R` | radius on the same edges |
 | `--shoulder N=T` | takes T off the shoulder in front of diameter N: cleans its face, or moves it |
 | `--face T` | takes T off the front face: the part gets shorter |
 | `--edge-break W` | breaks new edges by W (default 0.2 mm, ISO 13715), 0 for none |
@@ -88,7 +89,7 @@ intuicam rework profile.json --chuck-face -50 --gripped 25 --bore d10 \
   the program's header, its notes and the picture say by how much. Feature numbers, grooves
   and bores keep counting from the scanned face.
 
-![A part shortened by 6 mm, with new chamfers](images/rework/shortened.png)
+![A part shortened by 2 mm, with a radius on two edges](images/rework/shortened.png)
 
 - **New edges are broken** where a turning tool reaches them, old edges stay as they are. An
   edge towards the chuck needs a slim insert: the 55° insert of the 12 mm set trails at 32°
@@ -110,7 +111,7 @@ positions:
 
 ## What it does not do yet
 
-- A radius is recognised but cannot be changed. New radii and threads cannot be added
-  (#494).
+- A fillet in a corner cannot be added or changed, only an outside edge can be rounded. New
+  threads cannot be added (#494).
 - Sizes hold only as well as the tool offsets agree with the scanner. The program says so:
   turn a test cut, scan it, correct the offset, then take the last pass.

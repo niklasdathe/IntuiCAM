@@ -62,6 +62,10 @@ pub struct ReworkArgs {
     /// chuck, `2:back=0.5` (repeat for more).
     #[arg(long = "chamfer", value_name = "N[:back]=WIDTH")]
     pub chamfers: Vec<String>,
+    /// Round the front edge of diameter N, `5=1`, or its edge towards the chuck, `2:back=0.5`
+    /// (repeat for more).
+    #[arg(long = "round", value_name = "N[:back]=RADIUS")]
+    pub rounds: Vec<String>,
     /// Take this much off the shoulder in front of diameter N, `5=0.1`: cleans its face, or
     /// moves it towards the chuck (repeat for more).
     #[arg(long = "shoulder", value_name = "N=DEPTH")]
@@ -285,6 +289,15 @@ pub fn run(a: &ReworkArgs) -> Result<(), String> {
         edits.push(Edit::Chamfer {
             feature,
             width,
+            end,
+        });
+    }
+    for t in &a.rounds {
+        let (feature, end, radius) =
+            parse_at_edge(t).ok_or_else(|| format!("--round {t}: expected 5=1 or 2:back=0.5"))?;
+        edits.push(Edit::Round {
+            feature,
+            radius,
             end,
         });
     }
