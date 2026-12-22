@@ -62,6 +62,7 @@ fn job_for(name: &str, input: &Input) -> Result<Job, String> {
             job.settings.fits = fits;
             job.set_part_with_faces(name, model.merged(), model.faces.clone());
             job.set_callouts(model.callouts.clone());
+            job.set_gdt(model.gdt.clone());
         }
     }
     Ok(job)

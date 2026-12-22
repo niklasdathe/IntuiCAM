@@ -71,6 +71,25 @@ records where it came from and its licence.
   and explicit limits 0/+0.022 mm, which is H8 by ISO 286-2 Table 6: the grade is the
   IT number.
 
+## `step/collar_shaft_gdt_occt.step`, `step/write_gdt.py`
+
+- **What:** the collar shaft (`assets/models/collar_shaft.step`) as an AP242 file with seven
+  geometrical tolerances and datum A (the Ø30 cylinder) as semantic PMI.
+- **Source:** Open CASCADE 8.0's STEP translator (as `collar_shaft_fits_occt.step`), with
+  `write_gdt.py`, written for IntuiCAM:
+  `python write_gdt.py assets/models/collar_shaft.step collar_shaft_gdt_occt.step`.
+- **Licence:** output of Open CASCADE for our input (proprietary, see `LICENSE`).
+- **Note:** Open CASCADE writes the values in millimetres with the unit metre, and reads its
+  own file back 1000 times too large. The script corrects the unit in the file.
+
+## `step/collar_shaft_gdt_solidcraft.step`, `step/solidcraft_gdt.json`
+
+- **What:** the same part with five of these tolerances and datum A, as SolidCraft writes them.
+- **Source:** SolidCraft CLI 0.68.0 (https://github.com/tangency-labs/solidcraft, release
+  binary), which ran the commands in `solidcraft_gdt.json`, written for IntuiCAM. It refuses
+  a coaxiality on a face without a diameter dimension, so the two coaxialities are missing.
+- **Licence:** output of SolidCraft for our input (proprietary, see `LICENSE`).
+
 ## NIST MBE PMI STEP files (not in the repository)
 
 - **Source:** NIST, "NIST PMI STEP files",
@@ -538,3 +557,15 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **Regenerate:** in an IntuiSCAN checkout, `cargo build --release`, then
   `PYTHONPATH=. python3 <IntuiCAM>/tests/reference/scan/scan_collar_shaft.py out.json`
   (about 3 minutes on 4 cores; needs numpy, scipy, matplotlib and pyyaml).
+
+## `scan/collar_shaft_gdt_profile.json`, `scan/scan_collar_shaft_gdt.py`
+
+- **What:** a `profile-v1.json` of the same shaft with the carriage stopped at ten places, to
+  see the form of the sections. Put in: the axis of the Ø20 in front of the collar 5 µm off
+  that of the Ø30 (coaxiality 10 µm) and three lobes of 2 µm amplitude on it (roundness
+  4 µm). **Simulated, not measured: no scanner has been built.**
+- **Source, licence:** as `collar_shaft_profile.json`, with the runtime of IntuiSCAN's pull
+  request 96, which adds the form of a section. `scan_collar_shaft_gdt.py` holds the errors.
+- **Regenerate:** in an IntuiSCAN checkout, `cargo build --release`, then
+  `PYTHONPATH=.:<IntuiCAM>/tests/reference/scan python3
+  <IntuiCAM>/tests/reference/scan/scan_collar_shaft_gdt.py out.json` (about 3 minutes).

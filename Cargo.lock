@@ -2156,6 +2156,7 @@ dependencies = [
  "intuicam-analysis",
  "intuicam-cam",
  "intuicam-geom",
+ "intuicam-io",
  "intuicam-project",
  "intuicam-tooling",
  "serde",
