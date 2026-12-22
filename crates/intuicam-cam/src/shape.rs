@@ -51,9 +51,20 @@ fn circumscribed_arc(c: Zr, r: f64, a0: f64, a1: f64) -> Vec<Zr> {
 /// cutting edges, opened by [`EDGE_CLEARANCE_DEG`] on each side.
 #[must_use]
 pub fn turning_outline(g: &CuttingGeometry) -> Vec<Zr> {
+    insert_outline(g, EDGE_CLEARANCE_DEG)
+}
+
+/// [`turning_outline`] with the cutting edges at their real angles: what stands in the
+/// chip, for the cutting force.
+#[must_use]
+pub fn cutting_outline(g: &CuttingGeometry) -> Vec<Zr> {
+    insert_outline(g, 0.0)
+}
+
+fn insert_outline(g: &CuttingGeometry, clearance_deg: f64) -> Vec<Zr> {
     let rn = g.nose_radius.max(0.0);
-    let lead = g.lead_direction_deg() + EDGE_CLEARANCE_DEG;
-    let trail = g.trail_direction_deg() - EDGE_CLEARANCE_DEG;
+    let lead = g.lead_direction_deg() + clearance_deg;
+    let trail = g.trail_direction_deg() - clearance_deg;
     let len = g.edge_length.max(2.0 * rn + 1.0);
     // The nose arc runs between the outward normals of the two edges, through −r.
     let n_lead = lead + 90.0;
