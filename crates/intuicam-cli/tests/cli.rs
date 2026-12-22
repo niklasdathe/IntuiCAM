@@ -240,7 +240,9 @@ fn arcs_can_be_turned_off() {
 #[test]
 fn toleranced_diameters_are_finished_to_the_middle_of_their_zone() {
     // Reference: DIN EN ISO 286-2:2019-09 Table 22: Ø20 h6 = 0/−0.013 mm, so the
-    // finishing pass aims at Ø19.9935; the plan itself is checked in
+    // middle is Ø19.9935. The feed marks may take a third of the zone (4.33 µm on the
+    // diameter), so the pass runs half of that below the middle: Ø19.9913 (#448). The
+    // plan itself is checked in
     // intuicam-cam/tests/plan.rs
     let step = root().join("assets/models/collar_shaft.step");
     let run = |extra: &[&str], out: &str| {
@@ -263,7 +265,7 @@ fn toleranced_diameters_are_finished_to_the_middle_of_their_zone() {
         stdout.contains("Ø25 h7: no Ø25.000 cylinder outside"),
         "{stdout}"
     );
-    assert!(fit.contains("ISO 286> TO D19.9935"), "{fit}");
+    assert!(fit.contains("ISO 286> TO D19.9913"), "{fit}");
     let (_, plain) = run(&[], "nofit.nc");
     assert_ne!(fit, plain);
     let (o, _) = run(&["--fit", "Ø20 x6"], "badfit.nc");
@@ -275,7 +277,8 @@ fn toleranced_diameters_are_finished_to_the_middle_of_their_zone() {
 fn tolerance_classes_in_the_file_are_used() {
     // Reference: tests/reference/step/collar_shaft_fits_occt.step, Ø20 h6 and Ø12 H7
     // written by Open CASCADE's AP242 GD&T writer; ISO 286-2 Tables 22, 6 and 21 (g6 at
-    // Ø20: −0.020/−0.007, so Ø19.9865)
+    // Ø20: −0.020/−0.007, middle Ø19.9865). The passes run a sixth of the zone off the
+    // middle, half the height the feed marks may have: Ø19.9913, Ø12.0120, Ø19.9843 (#448)
     let step = root().join("tests/reference/step/collar_shaft_fits_occt.step");
     let run = |extra: &[&str], out: &str| {
         let nc = out_dir().join(out);
@@ -304,16 +307,16 @@ fn tolerance_classes_in_the_file_are_used() {
         "{stdout}"
     );
     assert!(
-        nc.contains("TO D19.9935") && nc.contains("TO D12.0090"),
+        nc.contains("TO D19.9913") && nc.contains("TO D12.0120"),
         "{nc}"
     );
     // a class on the command line replaces the file's on that diameter
     let (_, nc) = run(&["--fit", "Ø20 g6"], "pmi_g6.nc");
     assert!(
-        nc.contains("TO D19.9865") && !nc.contains("TO D19.9935"),
+        nc.contains("TO D19.9843") && !nc.contains("TO D19.9913"),
         "{nc}"
     );
-    assert!(nc.contains("TO D12.0090"));
+    assert!(nc.contains("TO D12.0120"));
 }
 
 #[test]
