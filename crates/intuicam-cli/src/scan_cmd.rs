@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use intuicam_geom::lathe::Zr;
 use intuicam_project::gdt::GeometryCheck;
 use intuicam_project::scan::{DiameterCheck, MeasuredProfile, ScanReport, Station, Use};
+use intuicam_project::scan_stops::{ScanStops, StopOptions};
 use intuicam_project::{Decision, Job};
 
 /// Exit status for each decision, as `intuicam verify` numbers its verdicts.
@@ -190,6 +191,62 @@ pub fn run(mut job: Job, a: &ScanArgs) -> Result<Decision, String> {
         println!("wrote {}", p.display());
     }
     Ok(r.decision())
+}
+
+/// The options of `intuicam scan-stops` beyond those of `plan`.
+#[derive(clap::Args)]
+pub struct StopsArgs {
+    /// Wanted spindle speed, 1/min; the planned one is close to it.
+    #[arg(long, default_value_t = StopOptions::default().rpm)]
+    pub scan_rpm: f64,
+    /// Frames per second of the scanner.
+    #[arg(long, default_value_t = StopOptions::default().frame_rate_hz)]
+    pub frame_rate: f64,
+    /// The scanner sees nothing behind this z (mm, 0 on the front face), such as the chuck.
+    #[arg(long, value_name = "Z", allow_hyphen_values = true)]
+    pub back_limit: Option<f64>,
+    /// Write the stops here (JSON).
+    #[arg(long, value_name = "FILE")]
+    pub report: Option<PathBuf>,
+}
+
+fn stops_text(s: &ScanStops) -> String {
+    let mut t = if s.stops.is_empty() {
+        "no stops: no form or run-out tolerance the scanner can judge\n".to_owned()
+    } else {
+        format!(
+            "{} stops of {} frames ({:.2} s) at {:.2} /min; go on when no gap between angles is over {:.2}°\n",
+            s.stops.len(),
+            s.frames,
+            s.dwell_s,
+            s.rpm,
+            s.max_gap_rad.to_degrees()
+        )
+    };
+    for p in &s.stops {
+        let _ = writeln!(t, "  z {:>8.2}  on Ø{:.3}", p.z, p.diameter);
+    }
+    for n in &s.not_served {
+        let _ = writeln!(t, "not served  {}: {}", n.tolerance, n.why);
+    }
+    t
+}
+
+pub fn run_stops(mut job: Job, a: &StopsArgs) -> Result<(), String> {
+    let s = job
+        .scan_stops(StopOptions {
+            frame_rate_hz: a.frame_rate,
+            rpm: a.scan_rpm,
+            back_limit: a.back_limit,
+        })
+        .map_err(|e| e.to_string())?;
+    print!("{}", stops_text(&s));
+    if let Some(p) = &a.report {
+        let json = serde_json::to_string_pretty(&s).map_err(|e| e.to_string())?;
+        std::fs::write(p, json).map_err(|e| format!("{}: {e}", p.display()))?;
+        println!("wrote {}", p.display());
+    }
+    Ok(())
 }
 
 const BLUE: &str = "#1f5fbf";
