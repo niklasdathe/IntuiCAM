@@ -14,6 +14,12 @@ intuicam compare-scan part.step --profile profile.json --fit "Ø20 h6" --svg sca
 *Simulated scan, no scanner has been built: the Ø20 in front of the groove was made 12 µm
 too large on purpose.*
 
+In the app, open the file in the **Scan** tab or drop it on the window: the same comparison,
+with every sample readable under the pointer. It follows the settings, so changing a fit
+judges the scan again.
+
+![The Scan tab with the simulated scan](images/scan/app_scan_tab.png)
+
 It takes the options of `plan` that shape the part, and `--report` writes every sample as
 JSON. From code: `Job::compare_scan` (`intuicam-project::scan`).
 
