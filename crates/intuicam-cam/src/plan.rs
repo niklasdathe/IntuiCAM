@@ -400,6 +400,76 @@ fn pick_finish<'a, 'b>(c: &'b [Turning<'a>]) -> Option<&'b Turning<'a>> {
     })
 }
 
+/// Largest share of a tolerance zone the feed marks may take, crest to valley on the
+/// diameter: the finishing feed is lowered on a cylinder where they would take more. The
+/// rest is for size, tool wear and measuring. A planning choice, no standard.
+const MARK_SHARE: f64 = 1.0 / 3.0;
+
+/// Height (mm, on the radius) of the marks a nose of radius `nose` leaves at `feed`
+/// mm/rev, from the valleys on the tool path to the crests: a circle set down once per
+/// turn, `rε − √(rε² − (f/2)²)` ≈ `f²/(8·rε)`.
+#[must_use]
+pub fn feed_mark_height(feed: f64, nose: f64) -> f64 {
+    let half = (feed / 2.0).min(nose);
+    nose - (nose * nose - half * half).max(0.0).sqrt()
+}
+
+/// The feed (mm/rev) that leaves marks of `height` (the inverse of [`feed_mark_height`]).
+fn feed_for_mark_height(height: f64, nose: f64) -> f64 {
+    2.0 * (nose * nose - (nose - height.min(nose)).powi(2)).sqrt()
+}
+
+/// [`feed_mark_height`] of finishing with `kind`, by the tool the plan is expected to take
+/// (for a bore the bar is only chosen once the hole is drilled, so one that enters the
+/// finished `bore`); 0 without one.
+fn finishing_mark_height(
+    tools: &ToolLibrary,
+    ov: &PlanOverrides,
+    kind: OperationKind,
+    bore: Option<f64>,
+    feed: impl Fn(&Tool) -> f64,
+) -> f64 {
+    let mut able = turning_tools(tools, bore.is_some());
+    able.retain(|t| bore.is_none_or(|d| t.min_bore <= d));
+    let wanted = ov.for_kind(kind).and_then(|o| o.tool_id.as_deref());
+    wanted
+        .and_then(|id| able.iter().find(|e| e.tool.id == id))
+        .or_else(|| pick_finish(&able))
+        .map_or(0.0, |t| {
+            feed_mark_height(feed(t.tool), t.geometry.nose_radius)
+        })
+}
+
+/// A cylinder with a tolerance zone of its own, as finishing cuts it (#448).
+struct FitCylinder {
+    /// Radius of the tool path's valleys (mm).
+    radius: f64,
+    /// Ends (setup z, mm).
+    z: (f64, f64),
+    /// Highest feed marks allowed on the radius (mm).
+    marks: f64,
+}
+
+/// Lowers the feed of the moves of a finishing `path` (real half-plane) along the
+/// `cylinders`, so that the marks of the nose stay as low as the fit wants them.
+fn slow_down_on_fits(path: &mut Toolpath, nose: f64, inside: bool, cylinders: &[FitCylinder]) {
+    let mut from = path.start;
+    for m in &mut path.moves {
+        if let MoveKind::Feed { feed } = &mut m.kind {
+            let along = (from.r - m.to.r).abs() < 1e-6 && (from.z - m.to.z).abs() > 1e-6;
+            let cut = m.to.r.abs() + if inside { nose } else { -nose };
+            let mid = 0.5 * (from.z + m.to.z);
+            for c in cylinders {
+                if along && (cut - c.radius).abs() < 2e-3 && mid <= c.z.0 && mid >= c.z.1 {
+                    *feed =
+                        feed.min(feed_for_mark_height(c.marks, nose).max(crate::load::MIN_FEED));
+                }
+            }
+        }
+        from = m.to;
+    }
+}
+
 /// Mirrors an outline about the axis, keeping it counter-clockwise.
 fn mirror_outline(k: &[Zr]) -> Vec<Zr> {
     k.iter().rev().map(|q| Zr::new(q.z, -q.r)).collect()
@@ -1079,8 +1149,25 @@ fn plan_setup_with_relief(
         }
     }
     // toleranced cylinders are machined to the middle of their zone (ISO 286 class or
-    // explicit limits)
+    // explicit limits), so that the feed marks stand centred in it, from their valleys
+    // on the path to their crests, which a gauge touches (#448)
+    let marks = |hole: bool, diameter: f64| {
+        let kind = if hole {
+            OperationKind::FinishBoring
+        } else {
+            OperationKind::FinishTurning
+        };
+        finishing_mark_height(req.tools, ov, kind, hole.then_some(diameter), |t| {
+            let d = if hole {
+                diameter
+            } else {
+                2.0 * req.profile.max_radius
+            };
+            data_over(kind, t, d, false).feed_per_rev
+        })
+    };
     let (mut outer_fits, mut inner_fits) = (Vec::new(), Vec::new());
+    let (mut outer_zones, mut inner_zones) = (Vec::new(), Vec::new());
     for fit in req.fits {
         let (Some((lo, hi)), Some(target)) = (fit.limits(), fit.target()) else {
             continue;
@@ -1101,6 +1188,11 @@ fn plan_setup_with_relief(
             continue;
         }
         let (mut moved_outer, mut moved_inner) = (false, false);
+        // the diameter's shift is the marks' height on the radius: half their height on
+        // the diameter
+        let highest = 0.5 * MARK_SHARE * (hi - lo);
+        let shift = |hole: bool| marks(hole, target).min(highest);
+        let (wider, below) = (shift(true), shift(false));
         for f in &cylinders {
             let hole = f.side == Side::Inner;
             let threaded = placed.iter().any(|(t, p)| {
@@ -1125,13 +1217,24 @@ fn plan_setup_with_relief(
             for q in side.iter_mut() {
                 let on = q.z <= f.z_front + 1e-3 && q.z >= f.z_back - 1e-3;
                 if on && (q.r - model_r).abs() < 1e-3 {
-                    q.r = target / 2.0;
+                    q.r = if hole {
+                        (target + wider) / 2.0
+                    } else {
+                        (target - below) / 2.0
+                    };
                 }
             }
+            let zone = |radius: f64| FitCylinder {
+                radius,
+                z: (f.z_front, f.z_back),
+                marks: highest,
+            };
             if hole {
                 moved_inner = true;
+                inner_zones.push(zone((target + wider) / 2.0));
             } else {
                 moved_outer = true;
+                outer_zones.push(zone((target - below) / 2.0));
             }
         }
         if !(moved_outer || moved_inner) {
@@ -1166,12 +1269,12 @@ fn plan_setup_with_relief(
         } else {
             "drawing limits"
         };
-        let note = format!("{fit} ({:+.3}/{:+.3}, {source}) to Ø{target:.4}", lo, hi);
+        let note = |d: f64| format!("{fit} ({lo:+.3}/{hi:+.3}, {source}) to Ø{d:.4}");
         if moved_inner {
-            inner_fits.push(note.clone());
+            inner_fits.push(note(target + wider));
         }
         if moved_outer {
-            outer_fits.push(note);
+            outer_fits.push(note(target - below));
         }
     }
     let with_fits = |reason: String, fits: &[String]| {
@@ -2331,7 +2434,8 @@ fn plan_setup_with_relief(
     let chain = ops::contour_chain(&cs_f, r_start, wp.remnant_start() + 1.0)
         .ok_or_else(|| PlanError::NoContour("finishing".into()))?;
     let fhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
-    let finishing = ops::contour_pass(&cs_f, &chain, finish_data.feed_per_rev, fhome);
+    let mut finishing = ops::contour_pass(&cs_f, &chain, finish_data.feed_per_rev, fhome);
+    slow_down_on_fits(&mut finishing, gf.nose_radius, false, &outer_zones);
     let finishing = Load {
         edges: &cutting_outline(gf),
         material: req.material,
@@ -2409,6 +2513,8 @@ fn plan_setup_with_relief(
             if let Some(path) = finish_bore_path.filter(|p| !p.moves.is_empty()) {
                 let d_bore = 2.0 * min_bore_radius(req.profile).unwrap_or(r0);
                 let c = data_for(OperationKind::FinishBoring, tool, d_bore);
+                let mut path = mirror_path(&path);
+                slow_down_on_fits(&mut path, g.nose_radius, true, &inner_zones);
                 let path = Load {
                     edges: &mirror_outline(&cutting_outline(&g)),
                     material: req.material,
@@ -2416,7 +2522,7 @@ fn plan_setup_with_relief(
                     spindle: constant_speed(&c),
                 }
                 .limit(
-                    &mirror_path(&path),
+                    &path,
                     &crate::simulate::remove(&wp.stock(), &cut_log.borrow()),
                 );
                 push(

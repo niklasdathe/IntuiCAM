@@ -108,7 +108,7 @@ fn c4(job: &mut Job, csv: &str, g54: Zr) -> C4 {
         .iter()
         .map(|f| f.resolved(Some(&section)))
         .collect();
-    let sizes = intuicam_cam::verify_dimensions(
+    let mut sizes = intuicam_cam::verify_dimensions(
         &material,
         &p.workpiece,
         &a.features,
@@ -120,6 +120,7 @@ fn c4(job: &mut Job, csv: &str, g54: Zr) -> C4 {
             ..DimensionOptions::default()
         },
     );
+    intuicam_cam::apply_feed_marks(&mut sizes, &p.operations);
     C4 {
         material,
         faces,

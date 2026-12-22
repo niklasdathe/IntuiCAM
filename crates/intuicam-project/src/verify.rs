@@ -36,9 +36,9 @@ use intuicam_cam::config::{polygon, rect};
 use intuicam_cam::deviation::Station;
 use intuicam_cam::multi_setup::{flip_material_op1_to_op2, multipolygon_to_rings};
 use intuicam_cam::{
-    face_deviations, polygon_section, verify_dimensions, verify_plan_dimensions, Decision,
-    DeviationOptions, DeviationReport, DimensionOptions, DimensionalReport, FaceDeviation, Finding,
-    FitRequest, MultiSetupPlan, Plan, Severity,
+    apply_feed_marks, face_deviations, polygon_section, verify_dimensions, verify_plan_dimensions,
+    Decision, DeviationOptions, DeviationReport, DimensionOptions, DimensionalReport,
+    FaceDeviation, Finding, FitRequest, MultiSetupPlan, Plan, Severity,
 };
 use intuicam_geom::lathe::Zr;
 use intuicam_nc::trace::TRACE_SIMPLIFY_MM;
@@ -675,7 +675,7 @@ fn verify_plan(
         uncertainty_mm: trace_uncertainty(),
         ..DimensionOptions::default()
     };
-    let sizes = verify_dimensions(
+    let mut sizes = verify_dimensions(
         &material,
         &plan.workpiece,
         &features,
@@ -684,6 +684,7 @@ fn verify_plan(
         quality,
         size_opts,
     );
+    apply_feed_marks(&mut sizes, &plan.operations);
     // the same decisions on the plan's own simulation: a size the plan already fails (a
     // bore it cannot open, a part left on the bar) is the plan's finding, not the run's
     let planned = Some(verify_plan_dimensions(
@@ -1237,7 +1238,12 @@ pub fn verify_multi_setup(
         })
         .collect();
 
-    let sizes = verify_dimensions(
+    // the finishing passes of both setups, whose feed marks stand on the toleranced sizes
+    let both: Vec<_> = [&multi.op1.plan, &s2.plan]
+        .into_iter()
+        .flat_map(|p| p.operations.iter().cloned())
+        .collect();
+    let mut sizes = verify_dimensions(
         &final_material,
         &multi.op1.plan.workpiece,
         &features,
@@ -1246,8 +1252,9 @@ pub fn verify_multi_setup(
         quality,
         size_opts,
     );
+    apply_feed_marks(&mut sizes, &both);
     let planned_mat = flip_material_op1_to_op2(&s2.plan.remaining_material(), part_l);
-    let planned = Some(verify_dimensions(
+    let mut planned = verify_dimensions(
         &planned_mat,
         &multi.op1.plan.workpiece,
         &features,
@@ -1255,7 +1262,9 @@ pub fn verify_multi_setup(
         &thread_zones,
         quality,
         size_opts,
-    ));
+    );
+    apply_feed_marks(&mut planned, &both);
+    let planned = Some(planned);
     let planned_faces = face_deviations(&planned_mat, &section, &nominal, &opts.deviation);
 
     type LocatedSample<'a> = (
