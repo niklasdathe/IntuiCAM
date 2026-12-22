@@ -212,8 +212,8 @@ In order; each item names its reference, as in the phase tables above.
    torque and bending **done** (`chips`, `power`, `chuck-torque`, `deflection`,
    `intuicam-bench render --process`). Their findings are `known_gaps` of the corpus:
    front face never finished (#445), groove floors (#446), shoulder load of the
-   finishing pass (#447), fits (#448), slenderness against fits (#449), bored cone
-   (#450). Then P5/P6 real-part corpus and operation order.
+   finishing pass (#447), fits (#448), bored cone (#450). Then P5/P6 real-part corpus
+   and operation order.
 7. **Releases**: a native build offered for download (Windows, macOS, Linux) beside
    the web build; CI green on every push (`fmt`, `clippy -D warnings`, tests, wasm
    build).
