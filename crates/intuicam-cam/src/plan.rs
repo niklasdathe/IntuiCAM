@@ -208,6 +208,10 @@ pub struct Operation {
     /// frame). Empty when the work is held in the chuck only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub centre: Vec<Vec<Zr>>,
+    /// Cuts of a finishing pass heavier than its depth of cut tells: into a shoulder the
+    /// edge cuts the allowance over most of its height at once ([`crate::load`], #465).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peak_cuts: Vec<crate::load::PeakCut>,
 }
 
 /// The result of planning.
@@ -799,6 +803,9 @@ pub struct SetupPlanOptions {
     /// tailstock centre as well. This drills a centre hole into its front face, which
     /// stays there, so it is off unless asked for.
     pub tailstock: bool,
+    /// [`Self::initial_stock`] is a finished part that is changed in places (#411): outside
+    /// turning keeps only what cuts it, and leaves its other surfaces alone.
+    pub rework: bool,
 }
 
 impl Default for SetupPlanOptions {
@@ -815,6 +822,7 @@ impl Default for SetupPlanOptions {
             partial_parting: true,
             next_setup_from: None,
             tailstock: false,
+            rework: false,
         }
     }
 }
@@ -921,11 +929,15 @@ struct CentreUse<'a> {
 
 /// Whether a finding of [`slenderness_findings`] says the chuck alone does not do.
 fn asks_for_support(f: &Finding) -> bool {
-    f.message.starts_with(SLENDER) && f.severity != crate::Severity::Info
+    f.severity != crate::Severity::Info
+        && (f.message.starts_with(SLENDER) || f.message.contains(FIT_BENDS))
 }
 
 /// How [`slenderness_findings`]' findings begin.
 const SLENDER: &str = "slender part: ";
+
+/// What its findings on a [`FitZone`] say.
+const FIT_BENDS: &str = "can bend";
 
 /// [`plan_setup`] with the work in the chuck, and in a tailstock centre when `centre`
 /// says how to make room for one.
@@ -1245,7 +1257,8 @@ fn plan_setup_with_relief(
         })
     };
     let (mut outer_fits, mut inner_fits) = (Vec::new(), Vec::new());
-    let (mut outer_zones, mut inner_zones) = (Vec::new(), Vec::new());
+    let (mut outer_marks, mut inner_marks) = (Vec::new(), Vec::new());
+    let mut outer_zones: Vec<FitZone> = Vec::new();
     for fit in req.fits {
         let (Some((lo, hi)), Some(target)) = (fit.limits(), fit.target()) else {
             continue;
@@ -1309,10 +1322,15 @@ fn plan_setup_with_relief(
             };
             if hole {
                 moved_inner = true;
-                inner_zones.push(zone((target + wider) / 2.0));
+                inner_marks.push(zone((target + wider) / 2.0));
             } else {
                 moved_outer = true;
-                outer_zones.push(zone((target - below) / 2.0));
+                outer_marks.push(zone((target - below) / 2.0));
+                outer_zones.push(FitZone {
+                    name: fit.to_string(),
+                    z_front: f.z_front,
+                    width: hi - lo,
+                });
             }
         }
         if !(moved_outer || moved_inner) {
@@ -1524,8 +1542,11 @@ fn plan_setup_with_relief(
             edited: false,
             roughing: None,
             centre: Vec::new(),
+            peak_cuts: Vec::new(),
         })
     };
+    // the peak cuts of the contour pass pushed next
+    let peak_cuts = std::cell::Cell::new(Vec::new());
     // what each operation cuts so far (blade or insert outline and path), for a later
     // operation to plan against the material actually left (parting, #394)
     let cut_log: std::cell::RefCell<Vec<(Vec<Zr>, Toolpath)>> = std::cell::RefCell::new(Vec::new());
@@ -1538,7 +1559,7 @@ fn plan_setup_with_relief(
                     outline: Vec<Zr>,
                     nose_radius: f64,
                     reason: String| {
-        if let Some(op) = make(
+        if let Some(mut op) = make(
             kind,
             tool,
             internal,
@@ -1549,6 +1570,7 @@ fn plan_setup_with_relief(
             nose_radius,
             reason,
         ) {
+            op.peak_cuts = peak_cuts.take();
             cut_log
                 .borrow_mut()
                 .push((op.outline.clone(), op.path.clone()));
@@ -2163,6 +2185,24 @@ fn plan_setup_with_relief(
         }
     }
 
+    // What outside turning keeps off. Reworking a part, that includes the grooves asked
+    // for, up to their lower rim: they are left whole to their blade. A turning tool would
+    // cut as much of one as its trailing edge lets it, at full depth in one pass.
+    let turned_around = |allowance: f64| {
+        let protected = wp.protected(allowance);
+        if !setup_opts.rework {
+            return protected;
+        }
+        let grooves = req
+            .features
+            .iter()
+            .filter(|f| f.kind == FeatureKind::Groove && f.side == Side::Outer)
+            .map(|f| {
+                let rim = f.d_front.min(f.d_back) / 2.0;
+                crate::config::rect(f.z_back, f.z_front, 0.0, rim + allowance)
+            });
+        crate::config::union_all(protected.0.into_iter().chain(grooves).collect())
+    };
     // the material standing when roughing starts: the bar faced to the finishing allowance
     let faced = wp
         .stock()
@@ -2175,7 +2215,7 @@ fn plan_setup_with_relief(
     // 3. rough turning: G71-style passes, then a contour pass at the allowance
     // (the holder too: a pass stops where its holder would meet the part)
     let cs_r = ConfigSpace::with_holder(
-        &wp.protected(allowance),
+        &turned_around(allowance),
         &kr,
         &rough.tool.holder_parts(),
         gr.nose_radius,
@@ -2202,7 +2242,7 @@ fn plan_setup_with_relief(
             None,
         ),
         RoughingStrategy::Transverse => {
-            let protected = wp.protected(allowance);
+            let protected = turned_around(allowance);
             let holder = rough.tool.holder_parts();
             let cs_face = ConfigSpace::with_holder_obstacle(&protected, &protected, &kr, &holder);
             let (passes, standing) = ops::rough_face_with_holder(
@@ -2228,12 +2268,30 @@ fn plan_setup_with_relief(
     };
     let chain = ops::contour_chain(&cs_r, r_start, wp.remnant_start() + 1.0)
         .ok_or_else(|| PlanError::NoContour("roughing".into()))?;
-    roughing.append(&ops::contour_pass(
-        &cs_r,
-        &chain,
-        rough_data.feed_per_rev,
-        home,
-    ));
+    if setup_opts.rework {
+        let to_turn = faced.difference(&turned_around(allowance));
+        roughing = filter_rough_passes(&roughing, 0.0, |p| {
+            crate::rework::cuts_any(&kr, p, &to_turn)
+        });
+        let excess = crate::simulate::remove(&to_turn, &[(kr.clone(), roughing.clone())]);
+        if let Some(p) = crate::rework::contour_where_it_cuts(
+            &cs_r,
+            &chain,
+            &kr,
+            &excess,
+            rough_data.feed_per_rev,
+            home,
+        ) {
+            roughing.append(&p);
+        }
+    } else {
+        roughing.append(&ops::contour_pass(
+            &cs_r,
+            &chain,
+            rough_data.feed_per_rev,
+            home,
+        ));
+    }
     let after_roughing = crate::simulate::remove(&faced, &[(kr.clone(), roughing.clone())]);
     push(
         OperationKind::RoughTurning,
@@ -2262,7 +2320,7 @@ fn plan_setup_with_relief(
     // collar, under the holder's trailing clearance) and the finishing tool reaches, the
     // finishing tool roughs first, so that its finishing cut stays at the allowance
     let cs_rest = ConfigSpace::with_holder(
-        &wp.protected(allowance),
+        &turned_around(allowance),
         &kf,
         &finish.tool.holder_parts(),
         gf.nose_radius,
@@ -2328,13 +2386,26 @@ fn plan_setup_with_relief(
             rest_data.depth_of_cut,
             rest_data.feed_per_rev,
         );
+        let to_turn = setup_opts
+            .rework
+            .then(|| after_roughing.difference(&turned_around(allowance)));
+        if let Some(m) = &to_turn {
+            rest = filter_rough_passes(&rest, 0.0, |p| crate::rework::cuts_any(&kf, p, m));
+        }
         if let Some(chain) = ops::contour_chain(&cs_rest, r_start, wp.remnant_start() + 1.0) {
-            rest.append(&ops::contour_pass(
-                &cs_rest,
-                &chain,
-                rest_data.feed_per_rev,
-                rhome,
-            ));
+            let feed = rest_data.feed_per_rev;
+            let pass = match &to_turn {
+                Some(m) => {
+                    let excess = crate::simulate::remove(m, &[(kf.clone(), rest.clone())]);
+                    crate::rework::contour_where_it_cuts(
+                        &cs_rest, &chain, &kf, &excess, feed, rhome,
+                    )
+                }
+                None => Some(ops::contour_pass(&cs_rest, &chain, feed, rhome)),
+            };
+            if let Some(pass) = pass {
+                rest.append(&pass);
+            }
         }
         push(
             OperationKind::RoughTurning,
@@ -2589,7 +2660,7 @@ fn plan_setup_with_relief(
 
     // 5. finish turning
     let cs_f = ConfigSpace::with_holder(
-        &wp.protected(0.0),
+        &turned_around(0.0),
         &kf,
         &finish.tool.holder_parts(),
         gf.nose_radius,
@@ -2597,18 +2668,34 @@ fn plan_setup_with_relief(
     let chain = ops::contour_chain(&cs_f, r_start, wp.remnant_start() + 1.0)
         .ok_or_else(|| PlanError::NoContour("finishing".into()))?;
     let fhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
-    let mut finishing = ops::contour_pass(&cs_f, &chain, finish_data.feed_per_rev, fhome);
-    slow_down_on_fits(&mut finishing, gf.nose_radius, false, &outer_zones);
-    let finishing = Load {
-        edges: &cutting_outline(gf),
+    let mut finishing = if setup_opts.rework {
+        crate::rework::contour_where_it_cuts(
+            &cs_f,
+            &chain,
+            &kf,
+            &remaining_excess().difference(&turned_around(0.0)),
+            finish_data.feed_per_rev,
+            fhome,
+        )
+        .unwrap_or_else(|| Toolpath::new(fhome))
+    } else {
+        ops::contour_pass(&cs_f, &chain, finish_data.feed_per_rev, fhome)
+    };
+    slow_down_on_fits(&mut finishing, gf.nose_radius, false, &outer_marks);
+    let edges = cutting_outline(gf);
+    let load = Load {
+        edges: &edges,
         material: req.material,
         machine: req.machine,
         spindle: constant_speed(&finish_data),
-    }
-    .limit(
+    };
+    let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
+    let finishing = load.limit(&finishing, &standing);
+    peak_cuts.set(load.peaks(
         &finishing,
-        &crate::simulate::remove(&wp.stock(), &cut_log.borrow()),
-    );
+        &standing,
+        kienzle_force(req.material, &finish_data),
+    ));
     push(
         OperationKind::FinishTurning,
         finish.tool,
@@ -2677,17 +2764,17 @@ fn plan_setup_with_relief(
                 let d_bore = 2.0 * min_bore_radius(req.profile).unwrap_or(r0);
                 let c = data_for(OperationKind::FinishBoring, tool, d_bore);
                 let mut path = mirror_path(&path);
-                slow_down_on_fits(&mut path, g.nose_radius, true, &inner_zones);
-                let path = Load {
-                    edges: &mirror_outline(&cutting_outline(&g)),
+                slow_down_on_fits(&mut path, g.nose_radius, true, &inner_marks);
+                let edges = mirror_outline(&cutting_outline(&g));
+                let load = Load {
+                    edges: &edges,
                     material: req.material,
                     machine: req.machine,
                     spindle: constant_speed(&c),
-                }
-                .limit(
-                    &path,
-                    &crate::simulate::remove(&wp.stock(), &cut_log.borrow()),
-                );
+                };
+                let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
+                let path = load.limit(&path, &standing);
+                peak_cuts.set(load.peaks(&path, &standing, kienzle_force(req.material, &c)));
                 push(
                     OperationKind::FinishBoring,
                     tool,
@@ -3964,6 +4051,7 @@ fn plan_setup_with_relief(
         &wp,
         req.material,
         &req.quality,
+        &outer_zones,
         &operations,
     ));
     let mut cycle = 0.0;
@@ -4034,7 +4122,8 @@ impl ClampingCheck {
 /// and that spindle speed. The feed force is `0.35·F_c` (shop estimate, **unverified**)
 /// and the passive force `0.4·F_c` (the ratio in both worked examples of the guideline).
 /// A grooving or parting blade cuts over its whole width and feeds radially; a drill
-/// loads the jaws with its torque and thrust ([`drilling_load`]).
+/// loads the jaws with its torque and thrust ([`drilling_load`]). A finishing pass adds
+/// its [`Operation::peak_cuts`], the turns into its shoulders.
 #[must_use]
 pub fn clamping_check(
     wp: &Workpiece,
@@ -4107,7 +4196,7 @@ pub fn clamping_check(
             (Some(cycle), _) => thread_force(material, cycle),
             // fed radially, the whole edge cuts chips as thick as the feed
             (None, Some(width)) => width * chip_force(material, op.cutting.feed_per_rev),
-            (None, None) => kienzle_force(material, op),
+            (None, None) => kienzle_force(material, &op.cutting),
         };
         if f_c <= 0.0 && drill.is_none() {
             continue;
@@ -4116,14 +4205,21 @@ pub fn clamping_check(
             .path
             .segments()
             .filter(|(_, m)| m.kind.cuts())
-            .flat_map(|(from, m)| [from, m.to]);
-        for at in ends {
-            let r = (at.r.abs() + op.cutting.depth_of_cut).min(wp.stock_radius);
-            // a blade's far corner stands its width in front of the reference point
-            let z = (at.z + blade.unwrap_or(0.0)).min(wp.stock_front);
+            .flat_map(|(from, m)| [from, m.to])
+            .map(|at| {
+                let r = (at.r.abs() + op.cutting.depth_of_cut).min(wp.stock_radius);
+                // a blade's far corner stands its width in front of the reference point
+                let z = (at.z + blade.unwrap_or(0.0)).min(wp.stock_front);
+                (f_c, r, z, op.spindle.rpm_at(at.r))
+            });
+        let peaks = op
+            .peak_cuts
+            .iter()
+            .map(|c| (c.force_n, c.at.r, c.at.z, op.spindle.rpm_at(c.at.r)));
+        for (f_c, r, z, rpm) in ends.chain(peaks) {
             let cut = ClampingLoad {
                 overhang_length_mm: (z - wp.chuck_face).max(0.0),
-                spindle_rpm: op.spindle.rpm_at(at.r).min(top),
+                spindle_rpm: rpm.min(top),
                 supported: !op.centre.is_empty(),
                 ..idle
             };
@@ -4327,9 +4423,9 @@ fn thread_force(material: &Material, cycle: &crate::thread::ThreadCycle) -> f64 
 
 /// Kienzle cutting force `F_c = kc(h)·ap·f` (N) of an operation, as
 /// [`clamping_check`] takes it (`h ≈ f`, `κr` near 90°); 0 for plunging tools.
-fn kienzle_force(material: &Material, op: &Operation) -> f64 {
-    let ap = op.cutting.depth_of_cut.max(0.0);
-    let f = op.cutting.feed_per_rev.max(0.0);
+fn kienzle_force(material: &Material, cutting: &CuttingData) -> f64 {
+    let ap = cutting.depth_of_cut.max(0.0);
+    let f = cutting.feed_per_rev.max(0.0);
     if ap <= 1e-6 || f <= 1e-6 {
         return 0.0;
     }
@@ -4342,7 +4438,9 @@ fn kienzle_force(material: &Material, op: &Operation) -> f64 {
 /// - The cut: every finishing operation that runs once both sides of the wall are
 ///   being cut presses on the finished wall with its Kienzle force; a wall whose bending
 ///   stress under it reaches the material's strength is critical (the wall yields or
-///   breaks, the part cannot be made), with the thinnest wall that cut allows.
+///   breaks, the part cannot be made), with the thinnest wall that cut allows. The
+///   heavier cut at a shoulder ([`Operation::peak_cuts`]) is left out: its thrust runs
+///   along the wall, which carries it as compression instead of bending (#465).
 /// - The jaws: a tube gripped on its outside is a ring under the jaws. The clamping
 ///   force VDI 3106 asks for with its safety factors, up to the most the chuck gives,
 ///   must not yield it (critical); the chuck's full static force yielding it is a
@@ -4393,7 +4491,7 @@ pub fn wall_findings(
                         | OperationKind::BackTurning
                 ) && other.is_some_and(|j| j < *i)
             })
-            .map(|(_, o)| (kienzle_force(material, o), o))
+            .map(|(_, o)| (kienzle_force(material, &o.cutting), o))
             .filter(|(w, _)| *w > 0.0)
             .max_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((w, op)) = worst {
@@ -4612,6 +4710,17 @@ fn section_crossings(section: &[Zr], z: f64) -> Vec<f64> {
     rs
 }
 
+/// An outside cylinder with a tolerance zone of its own, for the slenderness guard.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FitZone {
+    /// The fit as shown, such as `Ø8 k6`.
+    pub name: String,
+    /// Front end of the cylinder (setup z, mm), where it bends most.
+    pub z_front: f64,
+    /// Width of the zone on the diameter (mm).
+    pub width: f64,
+}
+
 /// The slenderness guard (issue #210): how far the work stands out of the chuck, and
 /// how far the finishing cut bends it.
 ///
@@ -4622,6 +4731,9 @@ fn section_crossings(section: &[Zr], z: f64) -> Vec<f64> {
 ///   finishing passes it must bend less than half the diameter tolerance (the diameter
 ///   grows by twice the deflection). If it does not, the plan is refused
 ///   ([`Finding::critical`]), naming whether a tailstock centre would hold the tolerance.
+/// - Each cylinder in `fits` must bend less than half its own zone the same way (#449). It
+///   is only reported ([`Finding::quality`]): the load is an upper bound, and a fit is
+///   brought to size by measuring.
 ///
 /// The radial load is taken as the tangential force `Fc = kc·ap·f`: the passive force of
 /// a finishing cut with κr ≥ 45° is smaller (an upper bound, **unverified**: Kienzle
@@ -4631,6 +4743,7 @@ pub fn slenderness_findings(
     wp: &Workpiece,
     material: &Material,
     quality: &Quality,
+    fits: &[FitZone],
     operations: &[Operation],
 ) -> Vec<Finding> {
     let finishing = operations.iter().filter(|o| {
@@ -4647,7 +4760,7 @@ pub fn slenderness_findings(
             force = force.max(material.specific_cutting_force(h) * ap * f);
         }
     }
-    slender_findings_under(wp, material, quality, force)
+    slender_findings_under(wp, material, quality, fits, force)
 }
 
 /// [`slenderness_findings`] for a given peak finishing force `force` (N).
@@ -4655,6 +4768,7 @@ fn slender_findings_under(
     wp: &Workpiece,
     material: &Material,
     quality: &Quality,
+    fits: &[FitZone],
     force: f64,
 ) -> Vec<Finding> {
     let mut out = Vec::new();
@@ -4686,6 +4800,29 @@ fn slender_findings_under(
         .max(0.1);
     let tol = quality.tolerance_at(d_min);
     if force > 0.0 {
+        let bent_fits = |support: Support| {
+            fits.iter()
+                .filter_map(|fit| {
+                    let bend = beam.deflection_at(force, fit.z_front - wp.chuck_face, support);
+                    let z = (fit.z_front * 100.0).round() / 100.0 + 0.0; // never "-0.00"
+                    let advice = match support {
+                        Support::ChuckOnly => "or support the part",
+                        Support::Tailstock => "or finish with a lighter cut",
+                    };
+                    (2.0 * bend > fit.width / 2.0).then(|| {
+                        Finding::quality(format!(
+                            "{}: under the {force:.0} N finishing force the part {FIT_BENDS} \
+                             {bend:.4} mm away from the tool at z {z:.2}, so the diameter grows \
+                             by up to {:.4} mm of its {:.4} mm zone; take a spring pass and \
+                             measure, {advice}",
+                            fit.name,
+                            2.0 * bend,
+                            fit.width
+                        ))
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
         let (free, at) = beam.max_deflection(force, Support::ChuckOnly);
         if let Some(hole) = &wp.centre_hole {
             let (held, at) = beam.max_deflection(force, Support::Tailstock);
@@ -4704,6 +4841,7 @@ fn slender_findings_under(
                     2.0 * held
                 ))
             });
+            out.extend(bent_fits(Support::Tailstock));
             return out;
         }
         if 2.0 * free > tol {
@@ -4729,6 +4867,7 @@ fn slender_findings_under(
             )));
             return out;
         }
+        out.extend(bent_fits(Support::ChuckOnly));
     }
     if wp.centre_hole.is_none() && ratio > MAX_UNSUPPORTED_SLENDERNESS {
         out.push(Finding::quality(format!(
@@ -5169,7 +5308,7 @@ mod tests {
     fn slender_parts_are_refused_or_asked_to_be_supported() {
         let c45 = intuicam_tooling::material::builtin_material("c45").unwrap();
         let q = Quality::default();
-        let long = slender_findings_under(&bar(200.0), &c45, &q, 100.0);
+        let long = slender_findings_under(&bar(200.0), &c45, &q, &[], 100.0);
         assert_eq!(long.len(), 1, "{long:?}");
         assert!(long[0].is_critical());
         assert!(
@@ -5180,17 +5319,57 @@ mod tests {
         assert!(long[0]
             .message
             .contains("a tailstock centre would cut it to 0.005 mm"));
-        let mid = slender_findings_under(&bar(100.0), &c45, &q, 100.0);
+        let mid = slender_findings_under(&bar(100.0), &c45, &q, &[], 100.0);
         assert_eq!(mid.len(), 1, "{mid:?}");
         assert!(!mid[0].is_critical());
         assert!(mid[0].message.contains("4.6 times"), "{}", mid[0].message);
-        assert!(slender_findings_under(&bar(50.0), &c45, &q, 100.0).is_empty());
+        assert!(slender_findings_under(&bar(50.0), &c45, &q, &[], 100.0).is_empty());
         // a tighter tolerance than the bend refuses even the 100 mm part
         let tight = Quality {
             tolerance_mm: Some(0.02),
             ..q
         };
-        assert!(slender_findings_under(&bar(100.0), &c45, &tight, 100.0)[0].is_critical());
+        assert!(slender_findings_under(&bar(100.0), &c45, &tight, &[], 100.0)[0].is_critical());
+    }
+
+    // Reference: δ = F·L³/(3·E·I) (Roark 7th ed. Table 8.1 case 1a) and ISO 286-1 Table 1,
+    // IT6 over 18–30 mm = 13 µm, IT9 = 52 µm. The Ø20 bar 50 mm out under 200 N bends
+    // 0.0051 mm, so the diameter grows by 0.0101 mm: more than half of IT6, less than half
+    // of IT9. At 25 mm from the jaws it is an eighth of that.
+    #[test]
+    fn a_cylinder_that_bends_out_of_its_fit_is_reported() {
+        let c45 = intuicam_tooling::material::builtin_material("c45").unwrap();
+        let q = Quality::default();
+        let findings = |z_front: f64, width: f64| {
+            let fit = FitZone {
+                name: "Ø20 h6".into(),
+                z_front,
+                width,
+            };
+            slender_findings_under(&bar(50.0), &c45, &q, &[fit], 200.0)
+        };
+        let tight = findings(0.0, 0.013);
+        assert_eq!(tight.len(), 1, "{tight:?}");
+        assert!(!tight[0].is_critical());
+        assert!(
+            tight[0].message.starts_with("Ø20 h6: under the 200 N"),
+            "{}",
+            tight[0].message
+        );
+        assert!(findings(0.0, 0.052).is_empty());
+        assert!(findings(-25.0, 0.013).is_empty());
+        // the finding asks for a centre, and a centre at the front end (a propped
+        // cantilever does not move at the prop) takes the bend away
+        assert!(asks_for_support(&tight[0]));
+        let mut held = bar(50.0);
+        held.centre_hole = Some(intuicam_tooling::CentreHole::sizes()[2]);
+        let fit = FitZone {
+            name: "Ø20 h6".into(),
+            z_front: 0.0,
+            width: 0.013,
+        };
+        let held = slender_findings_under(&held, &c45, &q, &[fit], 200.0);
+        assert!(!held.iter().any(asks_for_support), "{held:?}");
     }
 
     // Reference: Roark 7th ed. Table 9.2 case 5: the stress of the ring grows in

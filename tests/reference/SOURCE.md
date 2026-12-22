@@ -539,7 +539,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   --tool-table <part>.tbl --g54-z <z> --g54-x 0 --feed-override 1 --trace <part>.csv` of
   `niklasdathe/linuxcnc-lathe-sim` at 7ae2f8d on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-22, recorded again after
-  the finishing moves of issues #445 to #448 and #450 (then `gzip -9 -n`).
+  the finishing moves of issues #445 to #448 and #450 (then `gzip -9 -n`); `collar_shaft` once more
+  after the shoulder cuts of issue #465.
   Runs of 134.7 s and 72.0 s.
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM output (proprietary, see `LICENSE`).
