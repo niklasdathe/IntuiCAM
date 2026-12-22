@@ -25,6 +25,16 @@ intuicam measurement-report part.step --watch scans/ --header report.toml
 This writes a report beside every profile that arrives in `scans/`, until stopped. The
 profile's file name becomes the serial number. `--once` stops when all have their report.
 
+## Geometrical tolerances
+
+Tolerance frames and datums of the imported STEP AP242 file are in the drawing and in the
+list, each with its result ([scan-profile.md](scan-profile.md#geometrical-tolerances)):
+
+![Report of a part with geometrical tolerances](images/report/gdt-1.png)
+
+*Simulated scan.* `≤` marks an upper bound; the list gives the lower one too. Those on faces
+the scanner does not see are listed as not measured, and `--hand` can fill them in.
+
 ## Who, when and where
 
 `--header` is a TOML file. Everything in it is optional; what is left out reads "not given",
@@ -69,12 +79,13 @@ No single standard fixes a measurement report. These govern its parts:
 | Part | Standard | State |
 |---|---|---|
 | contents | ISO/IEC 17025:2017 §7.8 | followed; this is not an accreditation |
-| decision rule | ISO 14253-1:2017 §5.2–5.4 | followed, but the scanner's uncertainty is not complete ([IntuiSCAN#83](https://github.com/niklasdathe/IntuiSCAN/issues/83)) |
-| meaning of a size | ISO 14405-1, ISO 8015 | two-point sizes, bounded from the measured radii ([IntuiSCAN#87](https://github.com/niklasdathe/IntuiSCAN/issues/87)) |
+| decision rule | ISO 14253-1:2017 §5.2–5.4 | followed, but the scanner's uncertainty is not complete; the report lists what it leaves out ([scan-profile.md](scan-profile.md)) |
+| meaning of a size | ISO 14405-1, ISO 8015 | two-point sizes, bounded from the measured radii |
+| geometrical tolerances, datums | ISO 1101:2017, ISO 5459, ISO 7083 | frames and symbols applied, **unverified** against the texts; the datum axis is a least-squares line |
 | limits | ISO 286-1/-2, ISO 2768-1 | followed |
 | title block | ISO 7200:2004 | all mandatory fields, 180 mm wide |
 | drawing | ISO 128-2:2022, 128-3:2022, 129-1:2018 | applied and checked against the texts (DIN EN ISO editions of 2022 to 2024); lettering is Roboto instead of ISO 3098 type B |
 | sheet, scale, threads | ISO 5457, 5455, 6410-1 | applied, **unverified** against the texts |
 
-Not listed and not checked: chamfers, radii, cones, edge breaks, and form, orientation,
-location and run-out tolerances. The report is not an inspection certificate to EN 10204.
+Not listed and not checked: chamfers, radii, cones, edge breaks, and geometrical tolerances
+the imported model does not have. The report is not an inspection certificate to EN 10204.

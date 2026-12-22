@@ -1,0 +1,157 @@
+{
+ "commands": [
+  {
+   "command": "file.insert_step",
+   "params": {
+    "path": "collar_shaft.step"
+   }
+  },
+  {
+   "command": "annotation.plane.add",
+   "params": {
+    "on": {
+     "plane": "XZ"
+    },
+    "component": 1
+   }
+  },
+  {
+   "command": "annotation.datum.add",
+   "params": {
+    "plane": 4,
+    "controls": {
+     "face": [
+      15,
+      0,
+      -45
+     ]
+    },
+    "at": [
+     30,
+     -50
+    ],
+    "letters": "A"
+   }
+  },
+  {
+   "command": "annotation.frame.add",
+   "params": {
+    "plane": 4,
+    "controls": {
+     "face": [
+      15,
+      0,
+      -45
+     ]
+    },
+    "at": [
+     30,
+     -40
+    ],
+    "characteristic": "cylindricity",
+    "tolerance_mm": 0.01
+   }
+  },
+  {
+   "command": "annotation.frame.add",
+   "params": {
+    "plane": 4,
+    "controls": {
+     "face": [
+      10,
+      0,
+      -10
+     ]
+    },
+    "at": [
+     30,
+     -5
+    ],
+    "characteristic": "circular_runout",
+    "tolerance_mm": 0.02,
+    "datums": [
+     {
+      "letters": "A"
+     }
+    ]
+   }
+  },
+  {
+   "command": "annotation.frame.add",
+   "params": {
+    "plane": 4,
+    "controls": {
+     "face": [
+      10,
+      0,
+      -10
+     ]
+    },
+    "at": [
+     30,
+     -15
+    ],
+    "characteristic": "roundness",
+    "tolerance_mm": 0.008
+   }
+  },
+  {
+   "command": "annotation.frame.add",
+   "params": {
+    "plane": 4,
+    "controls": {
+     "face": [
+      10,
+      0,
+      -27
+     ]
+    },
+    "at": [
+     30,
+     -27
+    ],
+    "characteristic": "total_runout",
+    "tolerance_mm": 0.01,
+    "datums": [
+     {
+      "letters": "A"
+     }
+    ]
+   }
+  },
+  {
+   "command": "annotation.frame.add",
+   "params": {
+    "plane": 4,
+    "controls": {
+     "face": [
+      12.5,
+      0,
+      -30
+     ]
+    },
+    "at": [
+     30,
+     -32
+    ],
+    "characteristic": "perpendicularity",
+    "tolerance_mm": 0.02,
+    "datums": [
+     {
+      "letters": "A"
+     }
+    ]
+   }
+  },
+  {
+   "command": "file.export_step",
+   "params": {
+    "path": "collar_shaft_gdt.step",
+    "pmi": true,
+    "bodies": [
+     "collar shaft"
+    ]
+   }
+  }
+ ]
+}

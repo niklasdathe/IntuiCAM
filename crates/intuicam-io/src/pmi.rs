@@ -29,7 +29,10 @@
 use solidcore_step::p21::{Entity, Exchange, Param};
 use solidcore_step::units::{unit_factor, UnitKind};
 
-pub use intuicam_geom::exact::ToleranceCallout;
+pub use intuicam_geom::exact::{
+    DatumFeature, GeometricCharacteristic, GeometricSpecification, GeometricTolerance,
+    ToleranceCallout,
+};
 
 /// The toleranced sizes of an exchange structure, in file order: those with an ISO 286
 /// class, those with explicit limit deviations only (`Ø20 ±0.02`), and limit dimensions
@@ -229,13 +232,186 @@ fn size_values(ex: &Exchange, dim: u64) -> Option<SizeValues> {
     None
 }
 
-/// STEP ids of the `ADVANCED_FACE`s dimension `dim` applies to, in file order: those that
-/// `geometric_item_specific_usage` attaches to its `applies_to` shape aspect or, for a
-/// composite aspect, to its members.
+/// STEP ids of the `ADVANCED_FACE`s dimension `dim` applies to, in file order.
 fn attached_faces(ex: &Exchange, dim: u64) -> Vec<u64> {
-    let Some((aspect, _)) = ex.get(dim).and_then(size_record) else {
-        return Vec::new();
-    };
+    ex.get(dim)
+        .and_then(size_record)
+        .map_or_else(Vec::new, |(aspect, _)| faces_of_aspect(ex, aspect))
+}
+
+/// The geometrical tolerances of an exchange structure and its datum features (ISO
+/// 10303-242 `geometric_tolerance`, `datum_system`, `datum`; CAx-IF Recommended Practices
+/// for PMI (AP242), 6). Their `face_indices` are left empty.
+#[must_use]
+pub fn geometric_specification(ex: &Exchange) -> GeometricSpecification {
+    use GeometricCharacteristic as G;
+    const KINDS: [(&str, G); 15] = [
+        ("STRAIGHTNESS_TOLERANCE", G::Straightness),
+        ("FLATNESS_TOLERANCE", G::Flatness),
+        ("ROUNDNESS_TOLERANCE", G::Roundness),
+        ("CYLINDRICITY_TOLERANCE", G::Cylindricity),
+        ("LINE_PROFILE_TOLERANCE", G::LineProfile),
+        ("SURFACE_PROFILE_TOLERANCE", G::SurfaceProfile),
+        ("PARALLELISM_TOLERANCE", G::Parallelism),
+        ("PERPENDICULARITY_TOLERANCE", G::Perpendicularity),
+        ("ANGULARITY_TOLERANCE", G::Angularity),
+        ("POSITION_TOLERANCE", G::Position),
+        ("CONCENTRICITY_TOLERANCE", G::Concentricity),
+        ("COAXIALITY_TOLERANCE", G::Coaxiality),
+        ("SYMMETRY_TOLERANCE", G::Symmetry),
+        ("CIRCULAR_RUNOUT_TOLERANCE", G::CircularRunout),
+        ("TOTAL_RUNOUT_TOLERANCE", G::TotalRunout),
+    ];
+    // tolerances whose zone is round
+    let mut round = Vec::new();
+    for e in ex.entities.values() {
+        let Some(z) = e.record("TOLERANCE_ZONE") else {
+            continue;
+        };
+        let form = z
+            .get(5)
+            .and_then(Param::as_ref_id)
+            .and_then(|f| ex.get(f))
+            .and_then(|f| f.record("TOLERANCE_ZONE_FORM"))
+            .and_then(|f| f.first())
+            .and_then(Param::as_str);
+        if form.is_some_and(|f| f.starts_with("cylindrical") || f.starts_with("spherical")) {
+            let of = z.get(4).and_then(Param::as_list).unwrap_or(&[]);
+            round.extend(of.iter().filter_map(Param::as_ref_id));
+        }
+    }
+    let mut out = GeometricSpecification::default();
+    for (id, e) in &ex.entities {
+        if let Some((record, characteristic)) = KINDS.iter().find(|k| e.has(k.0)) {
+            // name, description, magnitude, toleranced aspect; then, on a simple instance,
+            // the datum systems
+            let own = e.record("GEOMETRIC_TOLERANCE").or_else(|| e.record(record));
+            let magnitude = own
+                .and_then(|p| p.get(2))
+                .and_then(Param::as_ref_id)
+                .and_then(|m| measure(ex, ex.get(m)?));
+            let (Some(own), Some(value)) = (own, magnitude.filter(|v| *v >= 0.0)) else {
+                continue;
+            };
+            let aspect = own.get(3).and_then(Param::as_ref_id);
+            // on a dimension: on what that dimension applies to
+            let aspect = aspect.map(|a| {
+                ex.get(a)
+                    .filter(|d| d.has("DIMENSIONAL_SIZE"))
+                    .and_then(size_record)
+                    .map_or(a, |(of, _)| of)
+            });
+            let mut modifiers = Vec::new();
+            if let Some(p) = e.record("GEOMETRIC_TOLERANCE_WITH_MODIFIERS") {
+                enumerations(p, &mut modifiers);
+            }
+            let systems = e
+                .record("GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE")
+                .and_then(|p| p.first())
+                .or_else(|| own.get(4))
+                .and_then(Param::as_list)
+                .unwrap_or(&[]);
+            let mut datums = Vec::new();
+            for s in systems.iter().filter_map(|s| ex.get(s.as_ref_id()?)) {
+                let Some(parts) = s.record("DATUM_SYSTEM").and_then(|p| p.get(4)) else {
+                    continue;
+                };
+                for c in parts.as_list().unwrap_or(&[]) {
+                    let mut letters = Vec::new();
+                    datum_letters(ex, c, &mut letters, &mut modifiers, 0);
+                    datums.push(letters.join("-"));
+                }
+            }
+            out.tolerances.push(GeometricTolerance {
+                characteristic: *characteristic,
+                value,
+                diametral: round.contains(id),
+                datums,
+                modifiers,
+                faces: aspect.map_or_else(Vec::new, |a| faces_of_aspect(ex, a)),
+                face_indices: Vec::new(),
+            });
+        } else if let Some(letter) = datum_letter(e) {
+            // its features: `shape_aspect_relationship` (feature, datum)
+            let mut faces = Vec::new();
+            for r in ex.entities.values() {
+                let Some(r) = r.record("SHAPE_ASPECT_RELATIONSHIP") else {
+                    continue;
+                };
+                if r.get(3).and_then(Param::as_ref_id) == Some(*id) {
+                    if let Some(feature) = r.get(2).and_then(Param::as_ref_id) {
+                        faces.extend(faces_of_aspect(ex, feature));
+                    }
+                }
+            }
+            out.datums.push(DatumFeature {
+                letter: letter.to_string(),
+                faces,
+                face_indices: Vec::new(),
+            });
+        }
+    }
+    out
+}
+
+/// The letter of a `datum`: its own attribute, after the four of `shape_aspect`.
+fn datum_letter(e: &Entity) -> Option<&str> {
+    let p = e.record("DATUM")?;
+    p.get(4).or_else(|| p.first())?.as_str()
+}
+
+/// The letters behind a compartment or element of a datum system (its `base`: a datum, or
+/// the list of a common datum), and the modifiers on the way.
+fn datum_letters(
+    ex: &Exchange,
+    p: &Param,
+    letters: &mut Vec<String>,
+    modifiers: &mut Vec<String>,
+    depth: usize,
+) {
+    if depth > 8 {
+        return;
+    }
+    match p {
+        Param::List(l) | Param::Typed(_, l) => {
+            for i in l {
+                datum_letters(ex, i, letters, modifiers, depth + 1);
+            }
+        }
+        _ => {
+            let Some(e) = p.as_ref_id().and_then(|i| ex.get(i)) else {
+                return;
+            };
+            if let Some(l) = datum_letter(e) {
+                letters.push(l.to_string());
+            } else if let Some(r) = e
+                .record("DATUM_REFERENCE_COMPARTMENT")
+                .or_else(|| e.record("DATUM_REFERENCE_ELEMENT"))
+            {
+                if let Some(base) = r.get(4) {
+                    datum_letters(ex, base, letters, modifiers, depth + 1);
+                }
+                enumerations(r.get(5..).unwrap_or(&[]), modifiers);
+            }
+        }
+    }
+}
+
+/// The enumeration values in `p`, however deep.
+fn enumerations(p: &[Param], out: &mut Vec<String>) {
+    for i in p {
+        match i {
+            Param::List(l) | Param::Typed(_, l) => enumerations(l, out),
+            Param::Enum(e) => out.push(e.trim_matches('.').to_string()),
+            _ => {}
+        }
+    }
+}
+
+/// STEP ids of the `ADVANCED_FACE`s of a shape aspect, in file order: those that
+/// `geometric_item_specific_usage` attaches to it or, for a composite aspect, to its
+/// members.
+fn faces_of_aspect(ex: &Exchange, aspect: u64) -> Vec<u64> {
     let mut aspects = vec![aspect];
     let mut i = 0;
     while i < aspects.len() && aspects.len() < 64 {
