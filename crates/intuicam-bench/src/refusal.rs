@@ -64,6 +64,7 @@ pub fn run(seed: u64, opts: &CaseOptions, part: GeneratedPart) -> CaseRun {
         tilted: opts.tilt && seed % 2 == 1,
         operations: Vec::new(),
         cycle_time_s: None,
+        process: None,
         checks: Vec::new(),
     };
     let mut run = CaseRun {
