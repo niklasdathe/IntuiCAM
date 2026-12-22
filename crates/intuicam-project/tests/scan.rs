@@ -34,7 +34,7 @@ fn sample(z: f64, d: f64, u95_um: f64) -> Sample {
         runout: Some(0.0),
         n: 100,
         u95_um: Some(u95_um),
-        flags: 0,
+        ..Sample::default()
     }
 }
 
@@ -46,6 +46,7 @@ fn profile(samples: Vec<Sample>) -> MeasuredProfile {
         source: None,
         calibration: "test".into(),
         dz: Some(0.1),
+        u95_excludes: None,
         samples,
         warnings: Vec::new(),
     }

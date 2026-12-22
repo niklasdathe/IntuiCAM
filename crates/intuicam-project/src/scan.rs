@@ -28,11 +28,13 @@
 //! * none is below `2·r_min` or above `2·r_max`: the size is proved when both are inside.
 //!
 //! Anything between is not proved. The radii include the run-out, which a local diameter
-//! does not, so a good part clamped off centre may stay unproved (niklasdathe/IntuiSCAN#87).
+//! does not. Newer files give the form of the section without it ([`SectionForm`]); then
+//! the bounds are `2·(r_mean + form_min)` and `2·(r_mean + form_max)`.
 //!
 //! **No machine correction is made or proposed.** The format keeps automatic corrections
 //! off during the scanner's prototype validation, and forbids them from flagged samples.
 
+use crate::gdt::{DatumPlace, GeometryCheck};
 use intuicam_analysis::features::Side;
 use intuicam_analysis::{Feature, FeatureKind, TurnProfile};
 use intuicam_cam::{outside_diameter_zone, Decision, FitRequest, ToleranceZone};
@@ -71,7 +73,7 @@ pub enum ProfileError {
 
 /// One axial position of the measured profile. A value the scanner could not compute is
 /// `null` in the file and `None` here.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Sample {
     /// Position along the spindle (mm, ISO 841, 0 on the finished front face).
     pub z: Option<f64>,
@@ -89,6 +91,28 @@ pub struct Sample {
     pub u95_um: Option<f64>,
     /// 0 for a reliable sample; every other value says why it is not.
     pub flags: u32,
+    /// Angle (rad) of the centre of the section, `runout / 2` off the spindle axis.
+    #[serde(default)]
+    pub ecc_phase: Option<f64>,
+    /// The section's form, where the scanner saw it from enough angles.
+    #[serde(default, flatten, skip_serializing_if = "Option::is_none")]
+    pub form: Option<SectionForm>,
+}
+
+/// What the mean radius and the eccentricity of a section leave over (IntuiSCAN's
+/// `docs/formats/edges-v1.md`, "Form of a section").
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SectionForm {
+    /// Lowest point below the mean circle (mm, not above 0).
+    pub form_min: f64,
+    /// Highest point over it (mm, not below 0).
+    pub form_max: f64,
+    /// Standard uncertainty of the eccentricity (µm).
+    pub u_ecc_um: f64,
+    /// Standard uncertainty of a single point (µm).
+    pub sigma_um: f64,
+    /// Largest gap between the angles it was seen from (rad).
+    pub theta_gap: f64,
 }
 
 /// A `profile-v1.json` file.
@@ -109,6 +133,10 @@ pub struct MeasuredProfile {
     /// Axial spacing of the samples (mm), when the writer names it.
     #[serde(default)]
     pub dz: Option<f64>,
+    /// Error sources `u95_um` does not contain (niklasdathe/IntuiSCAN#83); `None` in older
+    /// files, which contain none of them.
+    #[serde(default)]
+    pub u95_excludes: Option<Vec<String>>,
     /// The samples.
     pub samples: Vec<Sample>,
     /// What the scanner warns about.
@@ -141,6 +169,15 @@ impl MeasuredProfile {
             return Err(ProfileError::Axes(p.axes));
         }
         Ok(p)
+    }
+
+    /// Whether the uncertainty contains the straightness of the Z slide, so that radii at
+    /// different places can be compared with it.
+    #[must_use]
+    pub fn guideway_known(&self) -> bool {
+        self.u95_excludes
+            .as_ref()
+            .is_some_and(|e| !e.iter().any(|s| s == "guideway"))
     }
 
     /// The axial spacing of the samples (mm): the file's, else the smallest one found.
@@ -196,13 +233,19 @@ pub struct Station {
     pub measured_mm: Option<f64>,
     /// Planned diameter (mm), where the plan has one.
     pub planned_mm: Option<f64>,
-    /// Bounds of the section's local (two-point) diameters (mm): twice its smallest and
-    /// largest radius.
+    /// Bounds of the section's local (two-point) diameters (mm): from its form where the
+    /// scanner gives it, else twice its smallest and largest radius.
     pub local_mm: Option<[f64; 2]>,
     /// Expanded uncertainty (k = 2) of the measured diameter (mm).
     pub uncertainty_mm: Option<f64>,
     /// Run-out (mm).
     pub runout_mm: Option<f64>,
+    /// Centre of the section, across the spindle axis (mm).
+    #[serde(default)]
+    pub centre_mm: Option<[f64; 2]>,
+    /// The section's form.
+    #[serde(default)]
+    pub form: Option<SectionForm>,
     /// Whether it was compared.
     pub used: Use,
 }
@@ -262,6 +305,15 @@ pub struct ScanReport {
     pub unplaced: usize,
     /// The outside diameters, front to back.
     pub diameters: Vec<DiameterCheck>,
+    /// The model's geometrical tolerances, in its order.
+    #[serde(default)]
+    pub geometry: Vec<GeometryCheck>,
+    /// The model's datums.
+    #[serde(default)]
+    pub datums: Vec<DatumPlace>,
+    /// Error sources the scanner's uncertainty leaves out ([`MeasuredProfile::u95_excludes`]).
+    #[serde(default)]
+    pub u95_excludes: Option<Vec<String>>,
     /// Bores and internal grooves of the part: out of the scanner's sight, not judged.
     pub inside_not_seen: usize,
     /// The scanner's own warnings.
@@ -275,12 +327,15 @@ impl ScanReport {
         self.stations.iter().filter(|s| s.used == used).count()
     }
 
-    /// The decision on all outside diameters together: non-conforming when one is, else
+    /// The decision on all outside diameters and geometrical tolerances together: non-conforming when one is, else
     /// unmeasured when one was not measured (or there is none), else indeterminate when
     /// one is, else conforming.
     #[must_use]
     pub fn decision(&self) -> Decision {
-        let has = |d| self.diameters.iter().any(|c| c.decision == d);
+        let has = |d| {
+            self.diameters.iter().any(|c| c.decision == d)
+                || self.geometry.iter().any(|c| c.decision == d)
+        };
         if has(Decision::NonConform) {
             Decision::NonConform
         } else if self.diameters.is_empty() || has(Decision::Unmeasured) {
@@ -294,7 +349,7 @@ impl ScanReport {
 }
 
 /// The smallest and largest radius of the contour within `[lo, hi]`.
-fn radius_range(outer: &[Zr], lo: f64, hi: f64) -> Option<(f64, f64)> {
+pub(crate) fn radius_range(outer: &[Zr], lo: f64, hi: f64) -> Option<(f64, f64)> {
     let mut range: Option<(f64, f64)> = None;
     for w in outer.windows(2) {
         let (a, b) = if w[0].z <= w[1].z {
@@ -347,6 +402,15 @@ fn station(
     let stepped = z + dz > 0.0
         || z - dz < -planned.length
         || radius_range(&planned.outer, z - dz, z + dz).is_none_or(|(lo, hi)| hi - lo > STEP_MM);
+    let form = s.form.filter(|f| {
+        f.form_min <= 0.0
+            && f.form_max >= 0.0
+            && [f.form_min, f.form_max].iter().all(|v| v.is_finite())
+            && [f.u_ecc_um, f.sigma_um, f.theta_gap]
+                .iter()
+                .all(|v| v.is_finite() && *v >= 0.0)
+    });
+    let runout = finite(s.runout).filter(|r| *r >= 0.0);
     let used = if s.flags != 0 {
         Use::Flagged
     } else if measured.is_none() || u.is_none() {
@@ -366,12 +430,21 @@ fn station(
         z,
         measured_mm: measured.map(|r| 2.0 * r),
         planned_mm: radius.map(|r| 2.0 * r),
-        local_mm: finite(s.r_min)
-            .zip(finite(s.r_max))
-            .filter(|(lo, hi)| *lo > 0.0 && lo <= hi)
-            .map(|(lo, hi)| [2.0 * lo, 2.0 * hi]),
+        // a local diameter is r(θ) + r(θ + 180°): the eccentricity cancels in it, the form
+        // counts at most twice
+        local_mm: match (measured, form) {
+            (Some(r), Some(f)) => Some([2.0 * (r + f.form_min), 2.0 * (r + f.form_max)]),
+            _ => finite(s.r_min)
+                .zip(finite(s.r_max))
+                .filter(|(lo, hi)| *lo > 0.0 && lo <= hi)
+                .map(|(lo, hi)| [2.0 * lo, 2.0 * hi]),
+        },
         uncertainty_mm: u.map(|u| u * 1e-3),
         runout_mm: finite(s.runout),
+        centre_mm: runout
+            .zip(finite(s.ecc_phase))
+            .map(|(r, a)| [0.5 * r * a.cos(), 0.5 * r * a.sin()]),
+        form,
         used,
     }
 }
@@ -478,6 +551,9 @@ pub fn compare(
         unplaced: measured.samples.len() - stations.len(),
         stations,
         diameters,
+        geometry: Vec::new(),
+        datums: Vec::new(),
+        u95_excludes: measured.u95_excludes.clone(),
         inside_not_seen: features
             .iter()
             .filter(|f| {

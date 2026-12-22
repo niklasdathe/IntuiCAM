@@ -56,7 +56,7 @@ fn good_scan() -> MeasuredProfile {
                 runout: Some(0.001),
                 n: 100,
                 u95_um: Some(2.0),
-                flags: 0,
+                ..Sample::default()
             }
         })
         .collect();
@@ -354,5 +354,77 @@ fn a_long_report_keeps_every_line() {
         assert_eq!(text.matches("not measured:").count(), r.items.len());
         assert_eq!(text.matches("word").count(), 600);
         assert!(text.contains("End of report"));
+    }
+}
+
+// Reference: the tolerances write_gdt.py put into the STEP file, and the errors
+// scan_collar_shaft_gdt.py put into the simulated part: Ø20 front 5 µm off the axis of
+// datum A (coaxiality 10 µm of 8 allowed). A hand measurement (DIN EN ISO 14253-1) can
+// fill in what the scanner does not see.
+#[test]
+fn geometrical_tolerances_of_the_model_are_reported() {
+    let step = include_bytes!("../../../tests/reference/step/collar_shaft_gdt_occt.step");
+    let m = intuicam_io::read_model("collar.step", step).unwrap();
+    let mut job = Job::new(Settings::default());
+    job.set_part_with_faces("collar", m.merged(), m.faces);
+    job.set_gdt(m.gdt);
+    let scan = include_str!("../../../tests/reference/scan/collar_shaft_gdt_profile.json");
+    let scan = MeasuredProfile::from_json(scan).unwrap();
+    let r = Report::new(&mut job, &scan, Header::default(), &[]).unwrap();
+    let geometry: Vec<_> = r
+        .items
+        .iter()
+        .filter(|i| i.kind == Kind::Geometry)
+        .collect();
+    use Decision::{Conform, Indeterminate, NonConform, Unmeasured};
+    let is: Vec<_> = geometry
+        .iter()
+        .map(|i| (i.label.as_str(), i.limits, i.decision))
+        .collect();
+    let expected = [
+        ("cylindricity 0.01", 0.01, Indeterminate),
+        ("circular run-out 0.02 A", 0.02, Conform),
+        ("coaxiality Ø0.008 A", 0.008, NonConform),
+        ("roundness 0.008", 0.008, Conform),
+        ("total run-out 0.01 A", 0.01, Indeterminate),
+        ("perpendicularity 0.02 A", 0.02, Unmeasured),
+        ("coaxiality Ø0.02 A", 0.02, Unmeasured),
+    ]
+    .map(|(l, v, d)| (l, [None, Some(v)], d));
+    assert_eq!(is, expected);
+    assert_eq!(r.decision(), NonConform);
+    // datum A is the Ø30
+    let datums: Vec<_> = r
+        .items
+        .iter()
+        .filter_map(|i| Some((i.label.as_str(), i.datum.as_deref()?)))
+        .collect();
+    assert_eq!(datums, [("Ø30 ±0.2", "A")]);
+
+    // the shoulder's perpendicularity, measured on a plate
+    let no = geometry[5].no;
+    let by_hand = Report::new(
+        &mut job,
+        &scan,
+        Header::default(),
+        &[HandMeasurement {
+            uncertainty: 0.004,
+            ..hand(no, 0.02, &[0.006])
+        }],
+    )
+    .unwrap();
+    assert_eq!(by_hand.items[no - 1].decision, Conform);
+
+    let Some(text) = poppler("pdftotext", "geometry.pdf", &r.to_pdf()) else {
+        return;
+    };
+    for s in [
+        "coaxiality",
+        "Ø0,008",
+        "≤ 0,0150",
+        "A is the cylinder Ø30 from 30 to 60 mm",
+        "straightness of the lathe's Z slide",
+    ] {
+        assert!(text.contains(s), "{s}: {text}");
     }
 }

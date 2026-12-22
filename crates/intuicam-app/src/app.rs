@@ -2371,6 +2371,7 @@ fn load_bytes(job: &mut Job, name: &str, bytes: &[u8]) -> Result<Vec<String>, St
     let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s).to_string();
     job.set_part_with_faces(stem, m.merged(), m.faces.clone());
     job.set_callouts(m.callouts.clone());
+    job.set_gdt(m.gdt.clone());
     // chamfers and threads are picked on one part's edges/cylinders: a new part has none
     job.settings.edges.chamfers.clear();
     job.settings.edges.rounds.clear();

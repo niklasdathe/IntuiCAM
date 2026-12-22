@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use intuicam_geom::lathe::Zr;
+use intuicam_project::gdt::GeometryCheck;
 use intuicam_project::scan::{DiameterCheck, MeasuredProfile, ScanReport, Station, Use};
 use intuicam_project::{Decision, Job};
 
@@ -77,6 +78,21 @@ fn check_line(c: &DiameterCheck) -> String {
     s
 }
 
+fn geometry_line(c: &GeometryCheck) -> String {
+    let mut s = format!("  {:<28} {}", c.label(), decision_text(c.decision));
+    if let (Some(v), Some(u)) = (c.value_mm, c.uncertainty_mm) {
+        let _ = match c.bounds_mm {
+            Some([lo, hi]) => write!(s, "\n    between {:.1} and {:.1} µm", lo * 1e3, hi * 1e3),
+            None => write!(s, "\n    {:.1} µm", v * 1e3),
+        };
+        let _ = write!(s, ", U {:.1} µm, {} sections", u * 1e3, c.sections);
+    }
+    if let Some(n) = &c.note {
+        let _ = write!(s, "\n    {n}");
+    }
+    s
+}
+
 /// The report in words.
 #[must_use]
 pub fn text(r: &ScanReport) -> String {
@@ -114,6 +130,12 @@ pub fn text(r: &ScanReport) -> String {
             "note      {} inside diameter(s) not judged: the scanner sees the outside only",
             r.inside_not_seen
         );
+    }
+    if !r.geometry.is_empty() {
+        let _ = writeln!(s, "geometrical tolerances (ISO 1101, ISO 14253-1):");
+    }
+    for c in &r.geometry {
+        let _ = writeln!(s, "{}", geometry_line(c));
     }
     let _ = writeln!(s, "no machine correction is made from a scan");
     s
