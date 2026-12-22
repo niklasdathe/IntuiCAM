@@ -66,6 +66,10 @@ pub struct ReworkArgs {
     /// moves it towards the chuck (repeat for more).
     #[arg(long = "shoulder", value_name = "N=DEPTH")]
     pub shoulders: Vec<String>,
+    /// Take this much off the front face: the part gets shorter, and the program's zero is
+    /// the new face.
+    #[arg(long = "face", value_name = "DEPTH")]
+    pub face: Option<f64>,
     /// Break new sharp edges by this much in mm (ISO 13715), 0 for none.
     #[arg(long, value_name = "MM", default_value_t = 0.2)]
     pub edge_break: f64,
@@ -290,6 +294,9 @@ pub fn run(a: &ReworkArgs) -> Result<(), String> {
             .ok_or_else(|| format!("--shoulder {t}: expected 5=0.1"))?;
         edits.push(Edit::Shoulder { feature, depth });
     }
+    if let Some(depth) = a.face {
+        edits.push(Edit::Face { depth });
+    }
     let inside = if a.solid {
         Inside::Solid
     } else if a.bores.is_empty() {
@@ -366,7 +373,7 @@ pub fn svg(part: &ScannedPart, rework: Option<&Rework>) -> String {
         + 24.0 * (part.features.len() + part.unknown.len() + part.not_round.len()) as f64
         + 20.0;
     let path = |c: &[Zr]| {
-        let mut d = format!("M{:.2},{:.2}", x(0.0), axis);
+        let mut d = format!("M{:.2},{:.2}", x(c.first().map_or(0.0, |p| p.z)), axis);
         for p in c {
             let _ = write!(d, "L{:.2},{:.2}", x(p.z), y(p.r));
         }
@@ -438,6 +445,18 @@ pub fn svg(part: &ScannedPart, rework: Option<&Rework>) -> String {
         axis + 20.0,
         part.z_back
     );
+    if let Some(r) = rework.filter(|r| r.faced > 0.0) {
+        let _ = write!(
+            s,
+            r##"<path d="M{0:.1},{1:.1}V{2:.1}" stroke="{RED}" stroke-width="1.5"/><text x="{3:.1}" y="{4:.1}" text-anchor="end" fill="{RED}">Program zero: the new face, {5:.2} mm further back</text>"##,
+            x(-r.faced),
+            axis - 6.0,
+            axis + 30.0,
+            x(-r.faced) - 6.0,
+            axis + 36.0,
+            r.faced
+        );
+    }
     for (i, f) in part.features.iter().enumerate() {
         let colour = if f.measured.is_some() {
             BLUE
