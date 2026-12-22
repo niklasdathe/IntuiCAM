@@ -849,7 +849,7 @@ impl IntuiCamApp {
         ui.label("Fits (ISO 286)");
         let mut cylinders: Vec<(Side, f64)> = Vec::new();
         if let Ok(a) = self.job.analysis() {
-            for f in &a.features {
+            for f in &a.all_features() {
                 if f.kind == FeatureKind::Diameter
                     && !cylinders.iter().any(|&(s, d)| {
                         s == f.side && (d - f.d_front).abs() <= intuicam_cam::fit::MATCH
@@ -1071,7 +1071,7 @@ impl IntuiCamApp {
     fn operations_panel(&mut self, ui: &mut Ui) {
         ui.heading("Operations");
         // what the analysis found about the part: details left out, units, an open surface
-        let part_warnings: Vec<String> = self
+        let mut part_warnings: Vec<String> = self
             .job
             .analysis()
             .map(|a| a.warnings.clone())
@@ -1084,6 +1084,9 @@ impl IntuiCamApp {
             return;
         }
         self.setup_switch(ui);
+        if let Ok(m) = self.job.setups() {
+            part_warnings = intuicam_project::setup_notes(m, &part_warnings);
+        }
         let plan = match self.shown_plan() {
             Ok(p) => p,
             Err(e) => {
@@ -1802,10 +1805,8 @@ impl IntuiCamApp {
                         .weak(),
                     );
                 }
-                Pick::Edge(c) if c.parted => {
-                    ui.label(
-                        RichText::new("made by parting off: finish it in a second setup").weak(),
-                    );
+                Pick::Edge(c) if c.parted && !self.job.has_second_setup() => {
+                    ui.label(RichText::new("faces the chuck: finish it in a second setup").weak());
                 }
                 Pick::Edge(c) => {
                     let broken = self.job.finished().ok().and_then(|f| {

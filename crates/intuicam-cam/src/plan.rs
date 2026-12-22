@@ -1102,6 +1102,22 @@ fn plan_setup_with_relief(
             Err(e) => warnings.push(Finding::incomplete(e)),
         }
     }
+    // the only setup from the bar (no second one follows, none came before): a blind bore
+    // that opens at the back is never made (#436)
+    if setup_opts.initial_stock.is_none() && setup_opts.next_setup_from.is_none() {
+        if let (Some(bottom), Some(mouth)) = (
+            req.profile.back_inner.first(),
+            req.profile.back_inner.last(),
+        ) {
+            warnings.push(Finding::incomplete(format!(
+                "the Ø{:.3} bore that opens at the back (z {:.2}…{:.2}) is not machined: it \
+                 faces the chuck; plan two setups to make it from the other end",
+                mouth.diameter(),
+                mouth.z,
+                bottom.z
+            )));
+        }
+    }
     let mut profile = req.profile.clone();
     let centre_hole = centre.and_then(|c| match c.drill.kind {
         ToolKind::CentreDrill { hole, .. } => Some(hole),
@@ -4551,6 +4567,7 @@ mod tests {
             length,
             max_radius: 10.0,
             through_bore: false,
+            back_inner: Vec::new(),
             warnings: Vec::new(),
         };
         let stock = StockSpec {

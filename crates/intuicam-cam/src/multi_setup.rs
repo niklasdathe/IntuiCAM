@@ -10,7 +10,9 @@
 
 use crate::grid::GridOps;
 use geo::{CoordsIter, LineString, MultiPolygon, Polygon};
-use intuicam_analysis::edges::{finish_edges, ChamferRequest, EdgeFinish, RoundRequest};
+use intuicam_analysis::edges::{
+    finish_edges, finish_outer_edges, ChamferRequest, EdgeFinish, FinishedProfile, RoundRequest,
+};
 use intuicam_analysis::features::Side;
 use intuicam_analysis::profile::TurnProfile;
 use intuicam_analysis::setup::{reversed_profile, undercut_area};
@@ -25,9 +27,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::rect;
 use crate::finding::Finding;
+use crate::fit::FitRequest;
 use crate::path::Spindle;
 use crate::plan::{plan_setup, Plan, PlanError, PlanRequest, SetupPlanOptions};
-use crate::thread::{run_in_blocked, ThreadRequest};
+use crate::thread::{place, run_in_blocked, ThreadRequest};
 
 /// User/automatic setup strategy selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -259,9 +262,15 @@ pub struct MultiSetupPlan {
 ///
 /// Narrow OD undercut grooves (`FeatureKind::Groove`) remain single-setup since grooving
 /// blades plunge them directly in Op1; wider back-facing steps behind a larger OD collar
-/// or closed rear bores require a second setup (`G55`).
+/// or a blind bore that opens at the back require a second setup (`G55`).
 #[must_use]
 pub fn needs_second_setup(profile: &TurnProfile, features: &[Feature]) -> Option<String> {
+    if let Some(mouth) = profile.back_inner.last() {
+        return Some(format!(
+            "the bore Ø{:.1} that opens at the back faces the chuck and requires a second setup",
+            mouth.diameter()
+        ));
+    }
     let total_undercut = undercut_area(&profile.outer, profile.length);
     if total_undercut > 1.0 {
         let groove_area: f64 = features
@@ -292,19 +301,19 @@ pub fn needs_second_setup(profile: &TurnProfile, features: &[Feature]) -> Option
 /// orders both outer and inner polylines front-to-back (`z_2 = 0` down to `-length`).
 ///
 /// The inner profile is the bore reachable from the front ([`TurnProfile::inner`]). A
-/// through bore stays one after the flip; a blind bore Op1 made from its front opens at
-/// the back in Op2, out of reach from Op2's front, so Op2 gets none: Op1 has machined it
-/// and the carried stock already holds it. Reversed as it was, its polyline ran from the
-/// hole bottom to the back face, and the section closed it with a chord from the front
-/// face to the hole bottom, a wedge of part Op2 then drilled and bored (issue #196).
+/// through bore stays one after the flip. Blind bores change places: the one Op1 made
+/// from its front opens at the back in Op2, out of reach from Op2's front and already
+/// open in the carried stock (issue #196), and the one that opened at Op1's back is at
+/// Op2's front, where Op2 drills and bores it (issue #436).
 #[must_use]
 pub fn reverse_turn_profile(profile: &TurnProfile) -> TurnProfile {
     let l = profile.length;
     let outer = reversed_profile(&profile.outer, l);
-    let inner = if profile.through_bore {
-        reversed_profile(&profile.inner, l)
+    let turned = reversed_profile(&profile.inner, l);
+    let (inner, back_inner) = if profile.through_bore {
+        (turned, Vec::new())
     } else {
-        Vec::new()
+        (reversed_profile(&profile.back_inner, l), turned)
     };
     TurnProfile {
         outer,
@@ -312,15 +321,23 @@ pub fn reverse_turn_profile(profile: &TurnProfile) -> TurnProfile {
         length: l,
         max_radius: profile.max_radius,
         through_bore: profile.through_bore,
+        back_inner,
         warnings: Vec::new(),
     }
 }
 
 /// The edge finish the second setup still owes: the same break, and the single-edge
-/// requests on the first setup's back face (`z₁ = −L`), which parting off left, moved
-/// to the flipped frame (`z₂ = −L − z₁`, so onto `z₂ = 0`).
-fn op2_edge_finish(e: &EdgeFinish, part_length: f64) -> EdgeFinish {
-    let on_back = |c: Zr| (c.z + part_length).abs() <= 1e-6;
+/// requests on the first setup's back face (`z₁ = −L`), which parting off left, and in
+/// the bore that opens there, moved to the flipped frame (`z₂ = −L − z₁`).
+fn op2_edge_finish(e: &EdgeFinish, profile: &TurnProfile) -> EdgeFinish {
+    let part_length = profile.length;
+    let on_back = |c: Zr| {
+        (c.z + part_length).abs() <= 1e-6
+            || profile
+                .back_inner
+                .iter()
+                .any(|q| q.distance(c) <= intuicam_analysis::edges::MATCH_TOL)
+    };
     let flip = |c: Zr| Zr::new(-part_length - c.z, c.r);
     EdgeFinish {
         deburr: e.deburr,
@@ -344,6 +361,21 @@ fn op2_edge_finish(e: &EdgeFinish, part_length: f64) -> EdgeFinish {
             })
             .collect(),
     }
+}
+
+/// What finishing setup 2's edges did, for its findings.
+fn edge_notes(finished: FinishedProfile) -> Vec<String> {
+    let mut notes = finished.notes;
+    let broken = finished.changes.len();
+    if broken > 0 {
+        let blind_bore = finished.changes.iter().any(|c| c.side == Side::Inner)
+            && !finished.profile.through_bore;
+        notes.push(format!(
+            "setup 2 finishes {broken} edge(s) of the former back face{}",
+            if blind_bore { " and its bore" } else { "" }
+        ));
+    }
+    notes
 }
 
 /// Transforms an in-process `(z, r)` material polygon from Op1 (`z_1`) to Op2 (`z_2 = -L - z_1`),
@@ -883,15 +915,9 @@ pub fn plan_multi_setup_finished(
     let mut op2_profile = reverse_turn_profile(req.profile);
     let mut op2_edge_notes = Vec::new();
     if let Some(e) = edges {
-        let finished = finish_edges(&op2_profile, &op2_edge_finish(e, part_l));
-        op2_profile = finished.profile;
-        op2_edge_notes = finished.notes;
-        let broken = finished.changes.len();
-        if broken > 0 {
-            op2_edge_notes.push(format!(
-                "setup 2 finishes {broken} edge(s) of the former back face"
-            ));
-        }
+        let finished = finish_edges(&op2_profile, &op2_edge_finish(e, req.profile));
+        op2_profile = finished.profile.clone();
+        op2_edge_notes = edge_notes(finished);
     }
     let op2_features = recognize_features(&op2_profile);
     let datum = select_op2_clamping(
@@ -921,15 +947,33 @@ pub fn plan_multi_setup_finished(
 
     // A thread whose run-in Op1's part blocks (a thread on the rear end, behind a wider
     // collar) is cut in Op2, where that end is the front; the rest stay with Op1, which
-    // reports any it still cannot reach.
+    // reports any it still cannot reach. A thread in the bore that opens at the back has
+    // its cylinder in Op2 only (#436).
     let (op2_threads, op1_threads): (Vec<ThreadRequest>, Vec<ThreadRequest>) =
         req.threads.iter().partition(|t| {
-            run_in_blocked(t, req.profile, req.features)
+            let not_in_op1 =
+                place(t, req.features).is_err() || run_in_blocked(t, req.profile, req.features);
+            not_in_op1
+                && place(t, &op2_features).is_ok()
                 && !run_in_blocked(t, &op2_profile, &op2_features)
         });
+    // a fit on a blind bore is held by the setup the bore is in front of: the other has
+    // no such cylinder. One that no setup has a cylinder for stays with Op1, which says so.
+    let op2_fits: Vec<FitRequest> = req.fits.iter().map(|f| f.flipped(part_l)).collect();
+    let in_op1 = |f: &FitRequest| !f.cylinders(req.features).is_empty();
+    let in_op2 = |f: &FitRequest| !f.cylinders(&op2_features).is_empty();
+    let op1_fits: Vec<FitRequest> = req
+        .fits
+        .iter()
+        .zip(&op2_fits)
+        .filter(|(f1, f2)| in_op1(f1) || !in_op2(f2))
+        .map(|(f1, _)| f1.clone())
+        .collect();
+    let op2_fits: Vec<FitRequest> = op2_fits.into_iter().filter(in_op2).collect();
     let op1_req = PlanRequest {
         stock: &op1_stock,
         threads: &op1_threads,
+        fits: &op1_fits,
         ..*req
     };
     let op1_plan = plan_setup(
@@ -986,9 +1030,19 @@ pub fn plan_multi_setup_finished(
         .or(datum.op2_chuck.workholding)
         .unwrap_or_else(|| datum.op2_chuck.workholding_or_default());
 
-    // fits linked to faces name them by their place in setup 1's frame
-    let op2_fits: Vec<crate::fit::FitRequest> =
-        req.fits.iter().map(|f| f.flipped(part_l)).collect();
+    let op2_opts = SetupPlanOptions {
+        skip_parting: true,
+        back_face_allowance: 0.0,
+        initial_stock: Some(carried_rings.clone()),
+        stock_form: StockForm::RoundBar,
+        workholding: Some(op2_wh),
+        custom_chuck: Some(datum.op2_chuck.clone()),
+        grip_radius: Some(datum.radial_datum_diameter_mm * 0.5),
+        overrides: op2.clone(),
+        partial_parting: false, // Op2 does not part off
+        tailstock: opts.tailstock,
+        next_setup_from: None,
+    };
     let op2_req = PlanRequest {
         profile: &op2_profile,
         features: &op2_features,
@@ -1000,23 +1054,27 @@ pub fn plan_multi_setup_finished(
         threads: &op2_threads,
         fits: &op2_fits,
     };
-    let op2_plan = plan_setup(
-        &op2_req,
-        &SetupPlanOptions {
-            skip_parting: true,
-            back_face_allowance: 0.0,
-            initial_stock: Some(carried_rings.clone()),
-            stock_form: StockForm::RoundBar,
-            workholding: Some(op2_wh),
-            custom_chuck: Some(datum.op2_chuck.clone()),
-            grip_radius: Some(datum.radial_datum_diameter_mm * 0.5),
-            overrides: op2.clone(),
-            partial_parting: false, // Op2 does not part off
-            tailstock: opts.tailstock,
-            next_setup_from: None,
-        },
-    )?;
-    let mut op2_plan = op2_plan;
+    let mut op2_plan = plan_setup(&op2_req, &op2_opts)?;
+    // no drill opens the bore: its mouth's edges are not made, so they are not broken
+    // either (issue #213); planned again with the bore as modelled
+    if let (true, Some(e)) = (op2_plan.bore_unmade, edges) {
+        let finished = finish_outer_edges(
+            &reverse_turn_profile(req.profile),
+            &op2_edge_finish(e, req.profile),
+        );
+        if finished.profile.inner != op2_profile.inner {
+            let features = recognize_features(&finished.profile);
+            op2_plan = plan_setup(
+                &PlanRequest {
+                    profile: &finished.profile,
+                    features: &features,
+                    ..op2_req
+                },
+                &op2_opts,
+            )?;
+            op2_edge_notes = edge_notes(finished);
+        }
+    }
     op2_plan
         .warnings
         .extend(op2_edge_notes.into_iter().map(Finding::info));
@@ -1119,6 +1177,7 @@ mod tests {
             length: 50.0,
             max_radius: 18.0,
             through_bore: false,
+            back_inner: Vec::new(),
             warnings: Vec::new(),
         }
     }
@@ -1393,6 +1452,100 @@ mod tests {
         );
     }
 
+    // Reference: closed form. Ø40 × 60 with a Ø16 × 15 bore at the front and a Ø22 × 20 bore
+    // at the back, each with a 118° point: the finished volume is Pappus's
+    // π(20²·60 − 8²·15 − 8²·h₁/3 − 11²·20 − 11²·h₂/3), h = r/tan 59°. Under the rigid flip
+    // (ISO 841, z₂ = −L − z₁) each bore is reachable from its own end only, so setup 1 makes
+    // Ø16 and setup 2 Ø22 (issue #436), each to the middle of its own ISO 286 zone.
+    #[test]
+    fn blind_bores_at_both_ends_are_each_made_from_their_own_end() {
+        let p = Zr::new;
+        let h = |r: f64| r / 59f64.to_radians().tan();
+        let prof = TurnProfile {
+            outer: vec![p(0.0, 8.0), p(0.0, 20.0), p(-60.0, 20.0), p(-60.0, 11.0)],
+            inner: vec![p(0.0, 8.0), p(-15.0, 8.0), p(-15.0 - h(8.0), 0.0)],
+            back_inner: vec![p(-40.0 + h(11.0), 0.0), p(-40.0, 11.0), p(-60.0, 11.0)],
+            length: 60.0,
+            max_radius: 20.0,
+            ..TurnProfile::default()
+        };
+        let back = reverse_turn_profile(&reverse_turn_profile(&prof));
+        for (a, b) in [
+            (&back.outer, &prof.outer),
+            (&back.inner, &prof.inner),
+            (&back.back_inner, &prof.back_inner),
+        ] {
+            assert_eq!(a.len(), b.len());
+            assert!(a.iter().zip(b).all(|(p, q)| p.distance(*q) < 1e-12));
+        }
+        let feats = recognize_features(&prof);
+        assert!(needs_second_setup(&prof, &feats).is_some());
+        let machine = MachineProfile::generic_fanuc();
+        let stock = intuicam_analysis::size_stock(&prof, &machine.chuck, &Default::default());
+        let mat = builtin_material("c45").unwrap();
+        let lib = ToolLibrary::default_lathe();
+        let fits = ["Ø16 H8", "Ø22 H8"].map(|f| FitRequest::parse(f).unwrap());
+        let mut req = PlanRequest {
+            profile: &prof,
+            features: &feats,
+            stock: &stock,
+            material: &mat,
+            machine: &machine,
+            tools: &lib,
+            quality: Quality::default(),
+            threads: &[],
+            fits: &[],
+        };
+        let m = plan_multi_setup(&req, &MultiSetupOptions::default()).expect("plan");
+        let op2 = &m.op2.as_ref().expect("second setup").plan;
+        let deepest = |p: &Plan| {
+            p.operations
+                .iter()
+                .filter(|o| o.kind == OperationKind::Drilling)
+                .flat_map(|o| o.path.moves.iter().map(|m| m.to.z))
+                .fold(0.0, f64::min)
+        };
+        for (plan, depth) in [(&m.op1.plan, 15.0 + h(8.0)), (op2, 20.0 + h(11.0))] {
+            let z = -deepest(plan);
+            assert!(z > 5.0 && z <= depth + 0.01, "drilled {z} of {depth}");
+            assert!(
+                plan.warnings.iter().all(|w| !w.is_critical()),
+                "{:?}",
+                plan.warnings
+            );
+        }
+        let pi = std::f64::consts::PI;
+        let volume =
+            pi * (400.0 * 60.0 - 64.0 * (15.0 + h(8.0) / 3.0) - 121.0 * (20.0 + h(11.0) / 3.0));
+        let made = pappus_volume_mm3(&op2.remaining_material());
+        assert!(m.final_gouge_area < 1e-4, "gouge {}", m.final_gouge_area);
+        assert!(
+            (made - volume).abs() < 0.01 * volume,
+            "made {made:.1} mm³, drawn {volume:.1} mm³"
+        );
+
+        // each fit goes to the setup that has its bore, and neither setup misses one
+        req.fits = &fits;
+        let m = plan_multi_setup(&req, &MultiSetupOptions::default()).expect("plan");
+        assert!(
+            m.warnings.iter().all(|w| !w.message.contains("cylinder")),
+            "{:?}",
+            m.warnings
+        );
+
+        // one setup cannot make the back bore, and says so
+        let one = MultiSetupOptions {
+            strategy: SetupStrategy::SingleSetup,
+            ..MultiSetupOptions::default()
+        };
+        let single = plan_multi_setup(&req, &one).expect("plan");
+        assert!(single
+            .warnings
+            .iter()
+            .any(|w| w.severity == crate::finding::Severity::Incomplete
+                && w.message.contains("Ø22.000 bore that opens at the back")));
+    }
+
     #[test]
     fn overrides_apply_to_their_own_setup_only() {
         use crate::plan::OperationKind;
@@ -1496,6 +1649,7 @@ mod tests {
             length: 30.0,
             max_radius: 18.0,
             through_bore: true,
+            back_inner: Vec::new(),
             warnings: Vec::new(),
         };
         let sleeve_feats = recognize_features(&sleeve);
@@ -1635,6 +1789,7 @@ mod tests {
             length: -z,
             max_radius,
             through_bore: false,
+            back_inner: Vec::new(),
             warnings: Vec::new(),
         }
     }
@@ -1732,6 +1887,7 @@ mod tests {
             length,
             max_radius: 25.0,
             through_bore: false,
+            back_inner: Vec::new(),
             warnings: Vec::new(),
         }
     }
@@ -1902,6 +2058,7 @@ mod tests {
             length: 86.7738,
             max_radius: 26.8321,
             through_bore: false,
+            back_inner: Vec::new(),
             warnings: Vec::new(),
         };
         let machine = MachineProfile::modulathe_v2();
@@ -1945,6 +2102,7 @@ mod tests {
             length: 46.0,
             max_radius: 18.0,
             through_bore: true,
+            back_inner: Vec::new(),
             warnings: Vec::new(),
         };
         let feats = recognize_features(&prof);
@@ -2040,6 +2198,7 @@ mod tests {
             length: 48.0,
             max_radius: 22.0,
             through_bore: true,
+            back_inner: Vec::new(),
             warnings: Vec::new(),
         };
         let feats = recognize_features(&prof);
@@ -2126,6 +2285,7 @@ mod tests {
             length: 48.0,
             max_radius: 20.0,
             through_bore: false,
+            back_inner: Vec::new(),
             warnings: Vec::new(),
         };
         let feats = recognize_features(&prof);
