@@ -73,5 +73,6 @@ fn project(file: &str, mut settings: Settings) -> String {
     let mut job = Job::new(settings);
     job.set_part_with_faces(file, m.merged(), m.faces.clone());
     job.set_callouts(m.callouts.clone());
+    job.set_gdt(m.gdt.clone());
     job.to_project().to_json()
 }
