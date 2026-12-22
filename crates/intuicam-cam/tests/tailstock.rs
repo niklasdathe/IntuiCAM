@@ -304,20 +304,26 @@ fn a_small_end_gets_the_smaller_centre_hole() {
 }
 
 // Reference: Hoffmann Group article 111000 (HSS, DIN 333 A) in steel under 750 N/mm²:
-// 30 m/min, and f 0.03 mm/rev at size 2.5, 0.02 at size 1.6.
+// 30 m/min, and f 0.03 mm/rev at size 2.5, 0.02 at size 1.6. Article 113150 (HSS-E stub
+// drill, DIN 1897) size 13: 30 m/min and f 0.16 mm/rev (#462).
 #[test]
-fn centre_drills_run_at_the_makers_speed_and_feed() {
+fn steel_drills_run_at_the_makers_speed_and_feed() {
     use intuicam_tooling::cutting::{recommend, CuttingRequest, OperationClass};
     let lib = ToolLibrary::paulimot_12mm_with_drills();
     let steel = builtin_material("c45").unwrap();
-    for (id, f) in [("centre-drill-a2.5", 0.03), ("centre-drill-a1.6", 0.02)] {
+    for (id, f) in [
+        ("centre-drill-a2.5", 0.03),
+        ("centre-drill-a1.6", 0.02),
+        ("drill-13-er20", 0.16),
+    ] {
         let tool = lib.tools.iter().find(|t| t.id == id).unwrap();
         let data = recommend(&CuttingRequest {
             material: &steel,
             tool,
             class: OperationClass::Drilling,
             quality: Quality::default(),
-            machine: &MachineProfile::modulathe_v2(),
+            // strong enough for the full feed
+            machine: &MachineProfile::generic_fanuc(),
             diameter: 5.3,
         });
         assert!((data.feed_per_rev / f - 1.0).abs() < 0.05, "{id}: {data:?}");
