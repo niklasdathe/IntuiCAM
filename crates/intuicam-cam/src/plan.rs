@@ -3525,19 +3525,20 @@ fn plan_setup_with_relief(
     let wh_spec = setup_opts
         .workholding
         .unwrap_or_else(|| effective_chuck.workholding_or_default());
-    warnings.extend(workholding_findings(
+    let load = clamping_load(
         &wp,
         req.material,
         req.machine,
-        &wh_spec,
         &operations,
         2.0 * grip_radius,
-    ));
+    );
+    warnings.extend(workholding_findings(&wp, &wh_spec, &load));
     warnings.extend(wall_findings(
         req.profile,
         req.material,
         &wp,
         &wh_spec,
+        &load,
         &operations,
     ));
     warnings.extend(slenderness_findings(
@@ -3575,54 +3576,64 @@ fn plan_setup_with_relief(
     ))
 }
 
-/// Evaluates workholding clamping safety (DIN EN 1550 centrifugal force loss, torque
-/// slip, axial thrust slip, cantilever tipping, and minimum jaw grip length) against
-/// peak Kienzle cutting forces across `operations`.
+/// The peak load `operations` put on the clamped work: the largest Kienzle force, taken
+/// at the stock's diameter and its front end, and the highest speed.
+///
+/// The feed force is `0.35·F_c` (shop estimate, **unverified**) and the passive force
+/// `0.4·F_c` (the ratio in both worked examples of VDI 3106:2004-04). Drilling torque is
+/// not included.
 #[must_use]
-pub fn workholding_findings(
+pub fn clamping_load(
     wp: &Workpiece,
     material: &Material,
     machine: &MachineProfile,
-    spec: &WorkholdingSpec,
     operations: &[Operation],
     grip_diameter_mm: f64,
-) -> Vec<Finding> {
-    let mut out = Vec::new();
-    let mut peak_rpm = 0.0_f64;
-    let mut peak_fc_n = 0.0_f64;
-    let mut peak_cut_dia_mm = 2.0 * wp.stock_radius;
-
-    for op in operations {
-        let rpm = match op.spindle {
-            Spindle::Fixed { rpm } => rpm,
-            Spindle::ConstantSurfaceSpeed { max_rpm, .. } => max_rpm,
-        }
-        .min(machine.effective_max_rpm());
-        peak_rpm = peak_rpm.max(rpm);
-
-        let ap = op.cutting.depth_of_cut.max(0.0);
-        let fn_rev = op.cutting.feed_per_rev.max(0.0);
-        if ap > 1e-6 && fn_rev > 1e-6 {
-            let hm = (fn_rev * 0.996).max(0.02); // conservative κr ≈ 85–95°
-            let kc = material.specific_cutting_force(hm);
-            let fc = kc * ap * fn_rev;
-            if fc > peak_fc_n {
-                peak_fc_n = fc;
-                peak_cut_dia_mm = (2.0 * wp.stock_radius).max(1.0);
+) -> ClampingLoad {
+    let spindle_rpm = operations
+        .iter()
+        .map(|op| {
+            match op.spindle {
+                Spindle::Fixed { rpm } => rpm,
+                Spindle::ConstantSurfaceSpeed { max_rpm, .. } => max_rpm,
             }
-        }
-    }
-
-    let load = ClampingLoad {
+            .min(machine.effective_max_rpm())
+        })
+        .fold(0.0_f64, f64::max);
+    let peak_fc_n = operations
+        .iter()
+        .map(|op| kienzle_force(material, op))
+        .fold(0.0_f64, f64::max);
+    ClampingLoad {
         grip_diameter_mm: grip_diameter_mm.max(1.0),
         grip_length_mm: wp.grip_length.max(0.0),
         overhang_length_mm: (wp.stock_front - wp.chuck_face).max(1.0),
-        spindle_rpm: peak_rpm,
+        spindle_rpm,
         cutting_force_tangential_n: peak_fc_n,
         cutting_force_axial_n: 0.35 * peak_fc_n,
-        cutting_diameter_mm: peak_cut_dia_mm,
-    };
-    let eval = evaluate_clamping(spec, &load);
+        cutting_force_passive_n: 0.4 * peak_fc_n,
+        cutting_diameter_mm: (2.0 * wp.stock_radius).max(1.0),
+        material_friction_factor: intuicam_tooling::material_friction_factor(material),
+    }
+}
+
+/// Evaluates workholding clamping safety against `load` ([`clamping_load`]): DIN EN 1550
+/// centrifugal force loss, the clamping force VDI 3106 asks for against slip and tipping
+/// ([`intuicam_tooling::required_clamping`]), and the minimum jaw grip length.
+///
+/// A part that moves in the jaws even without safety factors is critical; one that is
+/// held but misses the guideline's safety factors is a quality finding.
+#[must_use]
+pub fn workholding_findings(
+    wp: &Workpiece,
+    spec: &WorkholdingSpec,
+    load: &ClampingLoad,
+) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let grip_diameter_mm = load.grip_diameter_mm;
+    let peak_rpm = load.spindle_rpm;
+    let peak_fc_n = load.cutting_force_tangential_n;
+    let eval = evaluate_clamping(spec, load);
 
     if eval.effective_clamping_force_n < spec.static_clamping_force_n / 3.0 - 1e-6 {
         out.push(Finding::critical(format!(
@@ -3633,22 +3644,19 @@ pub fn workholding_findings(
             eval.max_safe_rpm_en1550
         )));
     }
-    if eval.torque_safety_factor < 1.0 {
+    if eval.holding_ratio < 1.0 {
         out.push(Finding::critical(format!(
-            "workholding: slip-torque safety factor {:.2} < 1.0 under {:.0} N peak tangential load \
-             (capacity {:.1} N·m vs {:.1} N·m)",
-            eval.torque_safety_factor, peak_fc_n, eval.torque_capacity_nm, eval.required_torque_nm
+            "workholding: the part slips or tips in the jaws: the {peak_fc_n:.0} N peak cut, \
+             {:.1} mm in front of them, needs {:.0} N of clamping force without any safety \
+             factor (VDI 3106), and {:.0} N are left at {peak_rpm:.0} rpm",
+            load.overhang_length_mm, eval.required.limit_force_n, eval.effective_clamping_force_n
         )));
-    } else if eval.torque_safety_factor < spec.min_safety_factor {
+    } else if eval.guideline_ratio < 1.0 {
         out.push(Finding::quality(format!(
-            "workholding: slip-torque safety factor {:.2} is below target {:.1} (EN 1550 / VDI 3106)",
-            eval.torque_safety_factor, spec.min_safety_factor
-        )));
-    }
-    if eval.axial_safety_factor < 1.0 {
-        out.push(Finding::critical(format!(
-            "workholding: axial slip safety factor {:.2} < 1.0 under feed thrust",
-            eval.axial_safety_factor
+            "workholding: VDI 3106 asks for {:.0} N of clamping force with its safety \
+             factors, the chuck gives {:.0} N (peak cut {peak_fc_n:.0} N, {:.1} mm in front \
+             of the jaws)",
+            eval.required.static_force_n, spec.static_clamping_force_n, load.overhang_length_mm
         )));
     }
     if wp.grip_length > 1e-6 && !eval.grip_length_ok {
@@ -3736,8 +3744,8 @@ fn kienzle_force(material: &Material, op: &Operation) -> f64 {
 ///   stress under it reaches the material's strength is critical (the wall yields or
 ///   breaks, the part cannot be made), with the thinnest wall that cut allows.
 /// - The jaws: a tube gripped on its outside is a ring under the jaws; the least
-///   clamping force that holds the peak cut (`F = S·M_cut/(µ·r_grip)`, VDI 3106) must
-///   not yield it (critical); the chuck's full static force yielding it is a quality
+///   clamping force that holds the peak cut ([`intuicam_tooling::required_clamping`],
+///   VDI 3106) must not yield it (critical); the chuck's full static force yielding it is a quality
 ///   finding (lower the clamping pressure).
 ///
 /// A material without a strength is not checked.
@@ -3747,6 +3755,7 @@ pub fn wall_findings(
     material: &Material,
     wp: &Workpiece,
     spec: &WorkholdingSpec,
+    load: &ClampingLoad,
     operations: &[Operation],
 ) -> Vec<Finding> {
     let mut out = Vec::new();
@@ -3808,17 +3817,7 @@ pub fn wall_findings(
     // a tube held on its outside
     let t_tube = wp.stock_radius - wp.stock_inner_radius;
     if wp.stock_inner_radius > 1e-6 && t_tube > 1e-6 && wp.grip_length > 1e-6 {
-        let peak = operations
-            .iter()
-            .map(|o| kienzle_force(material, o))
-            .fold(0.0_f64, f64::max);
-        let mu = spec
-            .friction_coeff
-            .unwrap_or_else(|| spec.jaw_type.default_friction_coeff())
-            .max(1e-6);
-        let r_grip = wp.stock_radius;
-        // the cut at the stock's diameter, as workholding_findings takes it
-        let f_req = spec.min_safety_factor * peak * wp.stock_radius / (mu * r_grip);
+        let f_req = intuicam_tooling::required_clamping(spec, load).static_force_n;
         let r_mean = wp.stock_radius - 0.5 * t_tube;
         let stress = |f: f64| {
             intuicam_tooling::wall::tube_clamping_stress(
@@ -3830,14 +3829,13 @@ pub fn wall_findings(
             )
         };
         let (s_req, s_full) = (stress(f_req), stress(spec.static_clamping_force_n));
-        if f_req > 0.0 && s_req >= strength {
+        if load.cutting_force_tangential_n > 0.0 && s_req >= strength {
             out.push(Finding::critical(format!(
                 "the {t_tube:.2} mm wall of the Ø{:.1} tube yields in the jaws: the {f_req:.0} N \
-                 needed to hold the cut (safety {:.1}, µ {mu:.2}, VDI 3106) bend it to \
+                 needed to hold the cut (VDI 3106, with its safety factors) bend it to \
                  {s_req:.0} N/mm², above the strength of {}, {strength:.0} N/mm² (Roark \
                  Table 9.2 case 5)",
                 2.0 * wp.stock_radius,
-                spec.min_safety_factor,
                 material.id.to_uppercase()
             )));
         } else if s_full >= strength {

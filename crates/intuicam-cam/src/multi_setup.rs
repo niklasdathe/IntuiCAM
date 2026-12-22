@@ -17,7 +17,7 @@ use intuicam_analysis::setup::{reversed_profile, undercut_area};
 use intuicam_analysis::{recognize_features, Feature, FeatureKind, StockSpec};
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::workholding::{
-    evaluate_clamping, soft_jaw_profile, ClampingEvaluation, ClampingLoad, ClampingMode, JawType,
+    evaluate_clamping, soft_jaw_profile, ClampingEvaluation, ClampingMode, GrippedSurface, JawType,
     StockForm, WorkholdingSpec,
 };
 use intuicam_tooling::Chuck;
@@ -25,7 +25,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::rect;
 use crate::finding::Finding;
-use crate::path::Spindle;
 use crate::plan::{plan_setup, Plan, PlanError, PlanRequest, SetupPlanOptions};
 use crate::thread::{run_in_blocked, ThreadRequest};
 
@@ -703,6 +702,10 @@ pub fn select_op2_clamping(
         workholding: Some(WorkholdingSpec {
             jaw_type,
             clamping_mode: ClampingMode::ExternalOd,
+            // the jaws hold the surface setup 1 turned, and a friction measured on the
+            // chuck's own jaws is not the soft jaws'
+            gripped_surface: GrippedSurface::Turned,
+            friction_coeff: None,
             ..base_wh
         }),
     };
@@ -743,36 +746,14 @@ fn evaluate_plan_clamping(
     spec: &WorkholdingSpec,
     grip_dia: f64,
 ) -> ClampingEvaluation {
-    let mut peak_rpm = 0.0_f64;
-    let mut peak_fc = 0.0_f64;
-    for op in &plan.operations {
-        let rpm = match op.spindle {
-            Spindle::Fixed { rpm } => rpm,
-            Spindle::ConstantSurfaceSpeed { max_rpm, .. } => max_rpm,
-        }
-        .min(req.machine.effective_max_rpm());
-        peak_rpm = peak_rpm.max(rpm);
-        let ap = op.cutting.depth_of_cut.max(0.0);
-        let fn_rev = op.cutting.feed_per_rev.max(0.0);
-        if ap > 1e-6 && fn_rev > 1e-6 {
-            let hm = (fn_rev * 0.996).max(0.02);
-            let fc = req.material.specific_cutting_force(hm) * ap * fn_rev;
-            peak_fc = peak_fc.max(fc);
-        }
-    }
-    let op_d = (2.0 * plan.workpiece.stock_radius).max(1.0);
-    evaluate_clamping(
-        spec,
-        &ClampingLoad {
-            grip_diameter_mm: grip_dia.max(1.0),
-            grip_length_mm: plan.workpiece.grip_length.max(0.0),
-            overhang_length_mm: (plan.workpiece.stock_front - plan.workpiece.chuck_face).max(1.0),
-            spindle_rpm: peak_rpm,
-            cutting_force_tangential_n: peak_fc,
-            cutting_force_axial_n: 0.35 * peak_fc,
-            cutting_diameter_mm: op_d,
-        },
-    )
+    let load = crate::plan::clamping_load(
+        &plan.workpiece,
+        req.material,
+        req.machine,
+        &plan.operations,
+        grip_dia,
+    );
+    evaluate_clamping(spec, &load)
 }
 
 /// Plans either a single setup or a full two-setup turning process with carried in-process
@@ -1202,12 +1183,12 @@ mod tests {
             "Op2 should finish rear step & face; leftover={}",
             multi.final_leftover_area
         );
-        assert!(
-            multi.op1.clamping.clamping_ok,
-            "op1 clamping: {:?}",
-            multi.op1.clamping
-        );
-        assert!(op2.clamping.clamping_ok, "op2 clamping: {:?}", op2.clamping);
+        // held in both setups (VDI 3106 without safety factors); the full guideline force
+        // is more than the generic chuck gives, which is a quality finding
+        for setup in [&multi.op1, op2] {
+            assert!(setup.clamping.holding_ratio >= 1.0, "{:?}", setup.clamping);
+            assert_ne!(setup.clamping_verdict(), ClampingVerdict::Unsafe);
+        }
     }
 
     // Reference: closed form. The shaft's section is analytic (Ø20 × 15, Ø36 × 20, Ø24 ×
@@ -1539,8 +1520,8 @@ mod tests {
         assert!(tube_plan.verification.leftover_area < 0.5);
     }
 
-    // Reference: DIN EN 1550 residual grip floor (F_eff < F_0 / 3) and VDI 3106 slip-torque
-    // safety factor (< 1.0) must emit Critical workholding findings inside `plan_setup`.
+    // Reference: DIN EN 1550 residual grip floor (F_eff < F_0 / 3) and VDI 3106 slip
+    // and tipping (less than the force without safety factors) must emit Critical workholding findings inside `plan_setup`.
     #[test]
     fn weak_clamping_or_overspeed_triggers_critical_workholding_finding() {
         let cs_mesh = crate::samples::collar_shaft_mesh();

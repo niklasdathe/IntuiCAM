@@ -1007,10 +1007,10 @@ fn print_clamping(setup: &SetupPlan) {
         "unlimited".into()
     };
     println!(
-        "clamping  {} — {} (SF_torque {:.2}, n_max_EN1550 {}, grip_len {})",
+        "clamping  {} — {} (force {:.0} % of VDI 3106, n_max_EN1550 {}, grip_len {})",
         setup.work_offset,
         setup.clamping_verdict().label(),
-        c.torque_safety_factor,
+        100.0 * c.guideline_ratio,
         en1550,
         if c.grip_length_ok { "OK" } else { "SHORT" },
     );
@@ -1019,6 +1019,7 @@ fn print_clamping(setup: &SetupPlan) {
 fn print_datum_transfer(dt: &DatumTransfer) {
     let jaw = match dt.jaw_type {
         JawType::HardSerrated => "hard serrated jaws".into(),
+        JawType::HardClawed => "hard clawed jaws".into(),
         JawType::SoftBored {
             bore_diameter_mm,
             depth_mm,
