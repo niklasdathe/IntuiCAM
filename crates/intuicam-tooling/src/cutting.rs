@@ -376,6 +376,9 @@ mod tests {
     fn drills_stay_within_the_intui_lathes_torque() {
         let m = builtin_material("c45").unwrap();
         let mc = MachineProfile::intui_lathe();
+        let mut strong = mc.clone();
+        strong.spindle_power_kw = 1000.0;
+        strong.spindle_envelope = None;
         let lib = ToolLibrary::builtin()
             .into_iter()
             .find(|l| {
@@ -393,17 +396,20 @@ mod tests {
             else {
                 continue;
             };
-            let c = recommend(&CuttingRequest {
-                diameter: d,
-                ..req(OperationClass::Drilling, &m, t, &mc, Quality::default())
-            });
+            let on = |mc: &MachineProfile| {
+                recommend(&CuttingRequest {
+                    diameter: d,
+                    ..req(OperationClass::Drilling, &m, t, mc, Quality::default())
+                })
+            };
+            let c = on(&mc);
             let f = c.feed_per_rev;
             let kc = m.specific_cutting_force(f / 2.0 * (point_angle_deg / 2.0).to_radians().sin());
             let torque = f * d * d * kc / 8000.0;
             let available = mc.available_torque_nm(mc.rpm_for(c.cutting_speed, d));
             assert!(torque <= available * (1.0 + 1e-9), "Ø{d}: {torque} N·m");
             assert!(
-                torque > 0.85 * available || (f - 0.015 * d).abs() < 1e-9,
+                torque > 0.85 * available || (f - on(&strong).feed_per_rev).abs() < 1e-9,
                 "Ø{d}: f {f}"
             );
         }
