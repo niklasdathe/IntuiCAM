@@ -885,6 +885,9 @@ impl<'a> Book<'a> {
             scan.push_str(&format!(" Left out: {left_out}."));
         }
         self.paragraph(&scan, true);
+        if let Some(f) = r.scan.surface {
+            self.paragraph(&shown(&format!("Surface: {:.1} µm (U = {:.1} µm) were added to every scanned diameter, because a micrometer touches the peaks of the feed marks (Ra {} µm given) and the scan reads their mean line.", f.contact_minus_optical_um, 2.0 * f.u_um, trimmed(f.ra_um, 3))), true);
+        }
         for w in &r.scan.warnings {
             self.paragraph(&format!("The scanner warns: {w}"), true);
         }
@@ -903,7 +906,9 @@ impl<'a> Book<'a> {
                 true,
             );
         }
-        self.paragraph("The uncertainty of the scan covers noise and calibration, but not the straightness of the lathe's Z slide. Decisions within a few µm of a limit are less certain than stated, so the uncertainty does not yet meet ISO 14253-1.", true);
+        if !r.scan.uncertainty_excludes.is_empty() {
+            self.paragraph(&format!("The uncertainty of the scan leaves out: {}. Decisions within a few µm of a limit are less certain than stated, so the uncertainty does not yet meet ISO 14253-1.", r.scan.excluded_text()), true);
+        }
         self.paragraph("Not listed, and not checked: chamfers, radii, cones, edge breaks, and form, orientation, location and run-out tolerances.", true);
         if r.header.temperature_c.is_none() {
             self.paragraph("The part temperature is not given. Sizes hold at 20 °C (ISO 1), and nothing was corrected.", true);

@@ -529,8 +529,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   with known diameter errors: +12 µm on the Ø20 in front of the groove, −30 µm on the
   Ø17 groove, −7 µm on the Ø20 behind it, 0 on the Ø30 collar, and the part clamped 4 µm
   off centre. **Simulated, not measured: no scanner has been built.**
-- **Source:** IntuiSCAN (https://github.com/niklasdathe/IntuiSCAN, commit `32e35af`,
-  parameters `params/tls2.yaml` 1.0.0). Its optics and sensor simulation (`sim/e2e`) made
+- **Source:** IntuiSCAN (https://github.com/niklasdathe/IntuiSCAN, frames from
+  commit `32e35af`, runtime of its PR 86; parameters `params/tls2.yaml` 1.0.0). Its optics and sensor simulation (`sim/e2e`) made
   the frames of a scan at 2 mm/s and 600 r/min and of ten calibration pins; its runtime
   (`intuiscan replay`, `calibrate`, `profile`) made the profile without seeing the shape.
   `scan_collar_shaft.py`, written for IntuiCAM, holds the shape and the errors.
