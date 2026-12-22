@@ -18,8 +18,10 @@
 
 pub mod gdt;
 pub mod handoff;
+pub mod rework;
 pub mod samples;
 pub mod scan;
+pub mod scan_part;
 pub mod scan_stops;
 mod solved;
 pub mod verify;

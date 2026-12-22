@@ -12,11 +12,14 @@
 //! intuicam verify part.step --lathe-sim ../linuxcnc-lathe-sim --linuxcnc ../linuxcnc --out verify/
 //! intuicam verify part.step --trace run.csv.gz --lathe-sim ../linuxcnc-lathe-sim
 //! intuicam compare-scan part.step --profile profile.json --svg scan.svg
+//! intuicam scan-features profile.json
+//! intuicam rework profile.json --chuck-face -50 --gripped 25 --set 2=19.6 -o part.ngc
 //! intuicam measurement-report part.step --profile profile.json --header report.toml -o report.pdf
 //! intuicam measurement-report part.step --watch scans/ --header report.toml
 //! ```
 
 mod report_cmd;
+mod rework_cmd;
 mod scan_cmd;
 mod verify_cmd;
 mod verify_render;
@@ -76,6 +79,14 @@ enum Command {
     /// tolerances can be judged, with the spindle speed and frames of each stop. Takes every
     /// option of `plan` that shapes the part.
     ScanStops(Box<ScanStopsArgs>),
+    /// List the features of an existing part that IntuiSCAN measured (`profile-v1.json`):
+    /// diameters, grooves, tapers and chamfers with their sizes and uncertainty. No model or
+    /// drawing is needed.
+    ScanFeatures(rework_cmd::FeaturesArgs),
+    /// Change an existing part from its scan: turn a diameter smaller, bring it to an ISO 286
+    /// fit or cut a groove. Only the changed stretches are cut; every other surface is left
+    /// alone, and the program goes through the same simulation and release gate as any other.
+    Rework(rework_cmd::ReworkArgs),
     /// Write the measurement report (PDF) of a turned part from its IntuiSCAN profile: the
     /// part drawn with its numbered sizes, and every characteristic with its limits, result
     /// and ISO 14253-1 decision. With `--watch`, one for every scan that arrives in a
@@ -357,6 +368,8 @@ fn main() -> ExitCode {
         Command::Verify(_) | Command::CompareScan(_) | Command::MeasurementReport(_) => {
             unreachable!("handled above")
         }
+        Command::ScanFeatures(a) => rework_cmd::features(&a),
+        Command::Rework(a) => rework_cmd::run(&a),
         Command::ScanStops(a) => {
             build_job(&a.plan).and_then(|job| scan_cmd::run_stops(job, &a.stops))
         }
