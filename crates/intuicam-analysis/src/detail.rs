@@ -49,7 +49,7 @@ pub fn off_profile_except(
     profile: &TurnProfile,
     contacts: &[(Zr, Zr)],
 ) -> Option<OffProfile> {
-    let section = profile.section();
+    let section = profile.finished_section();
     if section.len() < 3 || mesh.positions.is_empty() {
         return None;
     }

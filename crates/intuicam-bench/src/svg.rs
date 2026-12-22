@@ -159,7 +159,7 @@ pub fn render(run: &CaseRun) -> String {
         let _ = writeln!(
             s,
             r##"<path d="{}Z" fill="none" stroke="#d62728" stroke-width="1.2" stroke-dasharray="5 3"/>"##,
-            path(&a.profile.section(), true)
+            path(&a.profile.finished_section(), true)
         );
     }
     // toolpaths, upper half

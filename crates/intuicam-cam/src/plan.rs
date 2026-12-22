@@ -20,8 +20,9 @@ use intuicam_tooling::cutting::CuttingRequest;
 use intuicam_tooling::iso::{Hand, HolderSpec};
 use intuicam_tooling::slenderness::{youngs_modulus, Beam, Support, MAX_UNSUPPORTED_SLENDERNESS};
 use intuicam_tooling::{
-    evaluate_clamping, recommend, Chuck, ClampingLoad, CuttingData, MachineProfile, Material,
-    OperationClass, Quality, StockForm, Tool, ToolKind, ToolLibrary, WorkholdingSpec,
+    evaluate_clamping, recommend, Chuck, ClampingEvaluation, ClampingLoad, CuttingData,
+    MachineProfile, Material, OperationClass, Quality, StockForm, Tool, ToolKind, ToolLibrary,
+    WorkholdingSpec,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1031,6 +1032,22 @@ fn plan_setup_with_relief(
                 }
             }
             Err(e) => warnings.push(Finding::incomplete(e)),
+        }
+    }
+    // the only setup from the bar (no second one follows, none came before): a blind bore
+    // that opens at the back is never made (#436)
+    if setup_opts.initial_stock.is_none() && setup_opts.next_setup_from.is_none() {
+        if let (Some(bottom), Some(mouth)) = (
+            req.profile.back_inner.first(),
+            req.profile.back_inner.last(),
+        ) {
+            warnings.push(Finding::incomplete(format!(
+                "the Ø{:.3} bore that opens at the back (z {:.2}…{:.2}) is not machined: it \
+                 faces the chuck; plan two setups to make it from the other end",
+                mouth.diameter(),
+                mouth.z,
+                bottom.z
+            )));
         }
     }
     let mut profile = req.profile.clone();
@@ -3525,20 +3542,21 @@ fn plan_setup_with_relief(
     let wh_spec = setup_opts
         .workholding
         .unwrap_or_else(|| effective_chuck.workholding_or_default());
-    let load = clamping_load(
+    let clamping = clamping_check(
         &wp,
         req.material,
         req.machine,
+        &wh_spec,
         &operations,
         2.0 * grip_radius,
     );
-    warnings.extend(workholding_findings(&wp, &wh_spec, &load));
+    warnings.extend(workholding_findings(&wp, &wh_spec, &clamping));
     warnings.extend(wall_findings(
         req.profile,
         req.material,
         &wp,
         &wh_spec,
-        &load,
+        &clamping,
         &operations,
     ));
     warnings.extend(slenderness_findings(
@@ -3576,50 +3594,121 @@ fn plan_setup_with_relief(
     ))
 }
 
-/// The peak load `operations` put on the clamped work: the largest Kienzle force, taken
-/// at the stock's diameter and its front end, and the highest speed.
+/// How well a setup holds its work: the cuts of its operations against the chuck.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClampingCheck {
+    /// The chuck at the setup's highest speed, without a cutting load (EN 1550).
+    pub at_peak_speed: ClampingEvaluation,
+    /// Highest spindle speed of the setup (rpm).
+    pub peak_rpm: f64,
+    /// The cut nearest to moving the part in the jaws (lowest
+    /// [`ClampingEvaluation::holding_ratio`]).
+    pub slip: (ClampingLoad, ClampingEvaluation),
+    /// The cut that asks for the most clamping force by VDI 3106 (lowest
+    /// [`ClampingEvaluation::guideline_ratio`]).
+    pub guideline: (ClampingLoad, ClampingEvaluation),
+}
+
+impl ClampingCheck {
+    /// The worst of the three as one evaluation: speed values at the peak speed, the
+    /// required force of the cut that asks for the most, and the lowest ratios.
+    #[must_use]
+    pub fn evaluation(&self) -> ClampingEvaluation {
+        ClampingEvaluation {
+            required: self.guideline.1.required,
+            holding_ratio: self.slip.1.holding_ratio,
+            guideline_ratio: self.guideline.1.guideline_ratio,
+            clamping_ok: self.at_peak_speed.clamping_ok && self.guideline.1.clamping_ok,
+            ..self.at_peak_speed
+        }
+    }
+}
+
+/// Checks every cutting move of `operations` against the chuck
+/// ([`intuicam_tooling::required_clamping`], VDI 3106:2004-04).
 ///
-/// The feed force is `0.35·F_c` (shop estimate, **unverified**) and the passive force
-/// `0.4·F_c` (the ratio in both worked examples of VDI 3106:2004-04). Drilling torque is
-/// not included.
+/// Each end of a cutting move is one load: the operation's Kienzle force (a thread's from
+/// its V-shaped chip section) at that diameter
+/// (the uncut one, a depth of cut outside the tool point), that distance from the jaws
+/// and that spindle speed. The feed force is `0.35·F_c` (shop estimate, **unverified**)
+/// and the passive force `0.4·F_c` (the ratio in both worked examples of the guideline).
+/// Drilling, grooving and parting have no depth of cut and are not included.
 #[must_use]
-pub fn clamping_load(
+pub fn clamping_check(
     wp: &Workpiece,
     material: &Material,
     machine: &MachineProfile,
+    spec: &WorkholdingSpec,
     operations: &[Operation],
     grip_diameter_mm: f64,
-) -> ClampingLoad {
-    let spindle_rpm = operations
+) -> ClampingCheck {
+    let top = machine.effective_max_rpm();
+    let peak_rpm = operations
         .iter()
         .map(|op| {
             match op.spindle {
                 Spindle::Fixed { rpm } => rpm,
                 Spindle::ConstantSurfaceSpeed { max_rpm, .. } => max_rpm,
             }
-            .min(machine.effective_max_rpm())
+            .min(top)
         })
         .fold(0.0_f64, f64::max);
-    let peak_fc_n = operations
-        .iter()
-        .map(|op| kienzle_force(material, op))
-        .fold(0.0_f64, f64::max);
-    ClampingLoad {
+    let idle = ClampingLoad {
         grip_diameter_mm: grip_diameter_mm.max(1.0),
         grip_length_mm: wp.grip_length.max(0.0),
-        overhang_length_mm: (wp.stock_front - wp.chuck_face).max(1.0),
-        spindle_rpm,
-        cutting_force_tangential_n: peak_fc_n,
-        cutting_force_axial_n: 0.35 * peak_fc_n,
-        cutting_force_passive_n: 0.4 * peak_fc_n,
-        cutting_diameter_mm: (2.0 * wp.stock_radius).max(1.0),
+        overhang_length_mm: (wp.stock_front - wp.chuck_face).max(0.0),
+        spindle_rpm: peak_rpm,
+        cutting_force_tangential_n: 0.0,
+        cutting_force_axial_n: 0.0,
+        cutting_force_passive_n: 0.0,
+        cutting_diameter_mm: 0.0,
         material_friction_factor: intuicam_tooling::material_friction_factor(material),
+    };
+    let at_peak_speed = evaluate_clamping(spec, &idle);
+    let mut check = ClampingCheck {
+        at_peak_speed,
+        peak_rpm,
+        slip: (idle, at_peak_speed),
+        guideline: (idle, at_peak_speed),
+    };
+    for op in operations {
+        let f_c = op.thread.as_ref().map_or_else(
+            || kienzle_force(material, op),
+            |cycle| thread_force(material, cycle),
+        );
+        if f_c <= 0.0 {
+            continue;
+        }
+        let ends = op
+            .path
+            .segments()
+            .filter(|(_, m)| m.kind.cuts())
+            .flat_map(|(from, m)| [from, m.to]);
+        for at in ends {
+            let r = (at.r.abs() + op.cutting.depth_of_cut).min(wp.stock_radius);
+            let load = ClampingLoad {
+                overhang_length_mm: (at.z.min(wp.stock_front) - wp.chuck_face).max(0.0),
+                spindle_rpm: op.spindle.rpm_at(at.r).min(top),
+                cutting_force_tangential_n: f_c,
+                cutting_force_axial_n: 0.35 * f_c,
+                cutting_force_passive_n: 0.4 * f_c,
+                cutting_diameter_mm: 2.0 * r,
+                ..idle
+            };
+            let eval = evaluate_clamping(spec, &load);
+            if eval.holding_ratio < check.slip.1.holding_ratio {
+                check.slip = (load, eval);
+            }
+            if eval.guideline_ratio < check.guideline.1.guideline_ratio {
+                check.guideline = (load, eval);
+            }
+        }
     }
+    check
 }
 
-/// Evaluates workholding clamping safety against `load` ([`clamping_load`]): DIN EN 1550
-/// centrifugal force loss, the clamping force VDI 3106 asks for against slip and tipping
-/// ([`intuicam_tooling::required_clamping`]), and the minimum jaw grip length.
+/// The findings of a [`clamping_check`]: DIN EN 1550 centrifugal force loss, slip and
+/// tipping by VDI 3106, and the minimum jaw grip length.
 ///
 /// A part that moves in the jaws even without safety factors is critical; one that is
 /// held but misses the guideline's safety factors is a quality finding.
@@ -3627,14 +3716,12 @@ pub fn clamping_load(
 pub fn workholding_findings(
     wp: &Workpiece,
     spec: &WorkholdingSpec,
-    load: &ClampingLoad,
+    check: &ClampingCheck,
 ) -> Vec<Finding> {
     let mut out = Vec::new();
-    let grip_diameter_mm = load.grip_diameter_mm;
-    let peak_rpm = load.spindle_rpm;
-    let peak_fc_n = load.cutting_force_tangential_n;
-    let eval = evaluate_clamping(spec, load);
-
+    let eval = check.at_peak_speed;
+    let peak_rpm = check.peak_rpm;
+    let grip_diameter_mm = check.slip.0.grip_diameter_mm;
     if eval.effective_clamping_force_n < spec.static_clamping_force_n / 3.0 - 1e-6 {
         out.push(Finding::critical(format!(
             "workholding: centrifugal force at {peak_rpm:.0} rpm drops clamping to {:.0} N \
@@ -3644,19 +3731,30 @@ pub fn workholding_findings(
             eval.max_safe_rpm_en1550
         )));
     }
-    if eval.holding_ratio < 1.0 {
+    let (slip_load, slip) = check.slip;
+    let (load, target) = check.guideline;
+    if slip.holding_ratio < 1.0 {
         out.push(Finding::critical(format!(
-            "workholding: the part slips or tips in the jaws: the {peak_fc_n:.0} N peak cut, \
-             {:.1} mm in front of them, needs {:.0} N of clamping force without any safety \
-             factor (VDI 3106), and {:.0} N are left at {peak_rpm:.0} rpm",
-            load.overhang_length_mm, eval.required.limit_force_n, eval.effective_clamping_force_n
+            "workholding: the part slips or tips in the jaws: a {:.0} N cut on Ø{:.1}, \
+             {:.1} mm in front of the jaws, needs {:.0} N of clamping force without any \
+             safety factor (VDI 3106), and {:.0} N are left at {:.0} rpm",
+            slip_load.cutting_force_tangential_n,
+            slip_load.cutting_diameter_mm,
+            slip_load.overhang_length_mm,
+            slip.required.limit_force_n,
+            slip.effective_clamping_force_n,
+            slip_load.spindle_rpm
         )));
-    } else if eval.guideline_ratio < 1.0 {
+    } else if target.guideline_ratio < 1.0 {
         out.push(Finding::quality(format!(
             "workholding: VDI 3106 asks for {:.0} N of clamping force with its safety \
-             factors, the chuck gives {:.0} N (peak cut {peak_fc_n:.0} N, {:.1} mm in front \
-             of the jaws)",
-            eval.required.static_force_n, spec.static_clamping_force_n, load.overhang_length_mm
+             factors, the chuck gives {:.0} N ({:.0} N cut on Ø{:.1}, {:.1} mm in front of \
+             the jaws)",
+            target.required.static_force_n,
+            spec.static_clamping_force_n,
+            load.cutting_force_tangential_n,
+            load.cutting_diameter_mm,
+            load.overhang_length_mm
         )));
     }
     if wp.grip_length > 1e-6 && !eval.grip_length_ok {
@@ -3725,8 +3823,27 @@ pub(crate) fn thinnest_wall(profile: &TurnProfile) -> Option<(f64, f64, f64)> {
         .min_by(|a, b| a.0.total_cmp(&b.0))
 }
 
+/// Largest Kienzle force (N) of the passes of a 60° thread (ISO 68-1).
+///
+/// A V tool at depth `d` has cut the section `A(d) = w·d + d²·tan 30°`, so a pass from
+/// `a` to `b` removes `A(b) − A(a)` with chips `(b − a)·sin 30°` thick on the flanks.
+/// `w = P/4` is the root flat of the basic external profile, the wider of the two.
+fn thread_force(material: &Material, cycle: &crate::thread::ThreadCycle) -> f64 {
+    let area = |d: f64| 0.25 * cycle.pitch * d + d * d / 3.0_f64.sqrt();
+    let mut from = 0.0_f64;
+    let mut peak = 0.0_f64;
+    for to in cycle.depths() {
+        if to > from + 1e-9 {
+            let kc = material.specific_cutting_force((0.5 * (to - from)).max(0.02));
+            peak = peak.max(kc * (area(to) - area(from)));
+            from = to;
+        }
+    }
+    peak
+}
+
 /// Kienzle cutting force `F_c = kc(h)·ap·f` (N) of an operation, as
-/// [`workholding_findings`] takes it (`h ≈ f`, `κr` near 90°); 0 for plunging tools.
+/// [`clamping_check`] takes it (`h ≈ f`, `κr` near 90°); 0 for plunging tools.
 fn kienzle_force(material: &Material, op: &Operation) -> f64 {
     let ap = op.cutting.depth_of_cut.max(0.0);
     let f = op.cutting.feed_per_rev.max(0.0);
@@ -3743,9 +3860,10 @@ fn kienzle_force(material: &Material, op: &Operation) -> f64 {
 ///   being cut presses on the finished wall with its Kienzle force; a wall whose bending
 ///   stress under it reaches the material's strength is critical (the wall yields or
 ///   breaks, the part cannot be made), with the thinnest wall that cut allows.
-/// - The jaws: a tube gripped on its outside is a ring under the jaws; the least
-///   clamping force that holds the peak cut ([`intuicam_tooling::required_clamping`],
-///   VDI 3106) must not yield it (critical); the chuck's full static force yielding it is a quality
+/// - The jaws: a tube gripped on its outside is a ring under the jaws. When even the
+///   force that just holds the cut (VDI 3106 without safety factors,
+///   [`intuicam_tooling::RequiredClamping::limit_force_n`]) yields it, no clamping
+///   pressure works (critical); when the chuck's full static force does, it is a quality
 ///   finding (lower the clamping pressure).
 ///
 /// A material without a strength is not checked.
@@ -3755,7 +3873,7 @@ pub fn wall_findings(
     material: &Material,
     wp: &Workpiece,
     spec: &WorkholdingSpec,
-    load: &ClampingLoad,
+    clamping: &ClampingCheck,
     operations: &[Operation],
 ) -> Vec<Finding> {
     let mut out = Vec::new();
@@ -3817,7 +3935,9 @@ pub fn wall_findings(
     // a tube held on its outside
     let t_tube = wp.stock_radius - wp.stock_inner_radius;
     if wp.stock_inner_radius > 1e-6 && t_tube > 1e-6 && wp.grip_length > 1e-6 {
-        let f_req = intuicam_tooling::required_clamping(spec, load).static_force_n;
+        let (load, slip) = clamping.slip;
+        let f_hold = slip.required.limit_force_n + slip.centrifugal_force_n;
+        let f_vdi = clamping.guideline.1.required.static_force_n;
         let r_mean = wp.stock_radius - 0.5 * t_tube;
         let stress = |f: f64| {
             intuicam_tooling::wall::tube_clamping_stress(
@@ -3828,13 +3948,13 @@ pub fn wall_findings(
                 wp.grip_length,
             )
         };
-        let (s_req, s_full) = (stress(f_req), stress(spec.static_clamping_force_n));
-        if load.cutting_force_tangential_n > 0.0 && s_req >= strength {
+        let (s_hold, s_full) = (stress(f_hold), stress(spec.static_clamping_force_n));
+        if load.cutting_force_tangential_n > 0.0 && s_hold >= strength {
             out.push(Finding::critical(format!(
-                "the {t_tube:.2} mm wall of the Ø{:.1} tube yields in the jaws: the {f_req:.0} N \
-                 needed to hold the cut (VDI 3106, with its safety factors) bend it to \
-                 {s_req:.0} N/mm², above the strength of {}, {strength:.0} N/mm² (Roark \
-                 Table 9.2 case 5)",
+                "the {t_tube:.2} mm wall of the Ø{:.1} tube yields in the jaws: the \
+                 {f_hold:.0} N needed to just hold the cut (VDI 3106 without safety factors) \
+                 bend it to {s_hold:.0} N/mm², above the strength of {}, {strength:.0} N/mm² \
+                 (Roark Table 9.2 case 5)",
                 2.0 * wp.stock_radius,
                 material.id.to_uppercase()
             )));
@@ -3842,7 +3962,8 @@ pub fn wall_findings(
             out.push(Finding::quality(format!(
                 "the chuck's {:.0} N would yield the {t_tube:.2} mm wall of the Ø{:.1} tube \
                  ({s_full:.0} N/mm² against {strength:.0} N/mm², Roark Table 9.2 case 5): clamp \
-                 with no more than about {:.0} N",
+                 with no more than about {:.0} N (VDI 3106 asks for {f_vdi:.0} N with its \
+                 safety factors, {f_hold:.0} N just hold the cut)",
                 spec.static_clamping_force_n,
                 2.0 * wp.stock_radius,
                 spec.static_clamping_force_n * strength / s_full
@@ -4279,6 +4400,30 @@ impl Plan {
 
 #[cfg(test)]
 mod tests {
+    // Reference: closed form. With degression 2 a sharp V would remove the same section in
+    // every pass; with the P/4 root flat of ISO 68-1 the first pass, d = 0.4 mm at
+    // P = 1.5 mm, removes 0.375·0.4 + 0.4²·tan 30° = 0.242376 mm² with a 0.2 mm chip, more
+    // than each later one.
+    #[test]
+    fn thread_force_uses_the_v_shaped_section() {
+        let material = intuicam_tooling::builtin_material("c45").unwrap();
+        let cycle = crate::thread::ThreadCycle {
+            pitch: 1.5,
+            z_start: 3.0,
+            z_end: -10.0,
+            drive_r: 13.0,
+            crest_r: 12.0,
+            depth: 0.92,
+            first_depth: 0.4,
+            degression: 2.0,
+            compound_deg: 0.0,
+            spring_passes: 1,
+        };
+        let want = material.kc11 * 0.2_f64.powf(-material.mc) * 0.242_376;
+        let got = super::thread_force(&material, &cycle);
+        assert!((got - want).abs() < 1e-3 * want, "got {got}, want {want}");
+    }
+
     use super::*;
     use intuicam_analysis::stock::StockForm;
 
@@ -4364,6 +4509,7 @@ mod tests {
             length,
             max_radius: 10.0,
             through_bore: false,
+            back_inner: Vec::new(),
             warnings: Vec::new(),
         };
         let stock = StockSpec {

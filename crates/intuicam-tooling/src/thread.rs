@@ -6,12 +6,11 @@
 //!   ISO 724 follow from it).
 //! - **DIN 13-1** root of the external thread: `h3 = (17/24)·H`, minor diameter
 //!   `d3 = d − 2·h3`, with the root radius `H/6` that clears the nut's crest.
-//! - **ISO 261** coarse and fine pitches, as FreeCAD's PartDesign hole tables hold them
-//!   (`src/Mod/PartDesign/App/FeatureHole.cpp`, commit 8c0b399d), two inconsistent fine rows
-//!   of that table left out. **Unverified** against the text of ISO 261.
+//! - **ISO 261** coarse and fine pitches up to 100 mm, checked against Table 2 of
+//!   DIN ISO 261:1999-11 (ISO 261:1998). The larger sizes, up to 300 mm, are left out.
 //! - **ISO 965-1** designation (`M20×1.5-6g`, `-LH` for left hand) and fundamental
-//!   deviations of positions g and G (Table 1, as FreeCAD reproduces it from a published
-//!   copy), **unverified** against the text of ISO 965-1. Positions h and H have none.
+//!   deviations of positions g and G, checked against Table 1 of DIN ISO 965-1:2026-09.
+//!   Positions h and H have none.
 //!
 //! The tolerance grade (the 6 of 6g) is kept and printed, but the thread is cut to the
 //! basic profile shifted by the fundamental deviation: the grade's tolerances (`Td2`,
@@ -90,8 +89,11 @@ pub const COARSE: [(f64, f64); 40] = [
     (68.0, 6.0),
 ];
 
-/// ISO 261 fine pitches: per nominal diameter (mm), its fine pitches (mm).
-pub const FINE: [(f64, &[f64]); 61] = [
+/// ISO 261 Table 2 fine pitches: per nominal diameter (mm), its fine pitches (mm).
+///
+/// The standard restricts some entries (§5.1): M14×1.25 is for spark plugs and M35×1.5 for
+/// bearing lock nuts only, and pitch 3 is to be avoided on M30 and M33.
+pub const FINE: [(f64, &[f64]); 66] = [
     (1.0, &[0.2]),
     (1.1, &[0.2]),
     (1.2, &[0.2]),
@@ -123,6 +125,7 @@ pub const FINE: [(f64, &[f64]); 61] = [
     (22.0, &[1.0, 1.5, 2.0]),
     (24.0, &[1.0, 1.5, 2.0]),
     (25.0, &[1.0, 1.5, 2.0]),
+    (26.0, &[1.5]),
     (27.0, &[1.0, 1.5, 2.0]),
     (28.0, &[1.0, 1.5, 2.0]),
     (30.0, &[1.0, 1.5, 2.0, 3.0]),
@@ -130,6 +133,7 @@ pub const FINE: [(f64, &[f64]); 61] = [
     (33.0, &[1.5, 2.0, 3.0]),
     (35.0, &[1.5]),
     (36.0, &[1.5, 2.0, 3.0]),
+    (38.0, &[1.5]),
     (39.0, &[1.5, 2.0, 3.0]),
     (40.0, &[1.5, 2.0, 3.0]),
     (42.0, &[1.5, 2.0, 3.0, 4.0]),
@@ -147,12 +151,15 @@ pub const FINE: [(f64, &[f64]); 61] = [
     (68.0, &[1.5, 2.0, 3.0, 4.0]),
     (70.0, &[1.5, 2.0, 3.0, 4.0, 6.0]),
     (72.0, &[1.5, 2.0, 3.0, 4.0, 6.0]),
-    (75.0, &[1.5, 2.0, 3.0, 4.0, 6.0]),
+    (75.0, &[1.5, 2.0, 3.0, 4.0]),
     (76.0, &[1.5, 2.0, 3.0, 4.0, 6.0]),
+    (78.0, &[2.0]),
     (80.0, &[1.5, 2.0, 3.0, 4.0, 6.0]),
+    (82.0, &[2.0]),
     (85.0, &[2.0, 3.0, 4.0, 6.0]),
     (90.0, &[2.0, 3.0, 4.0, 6.0]),
     (95.0, &[2.0, 3.0, 4.0, 6.0]),
+    (100.0, &[2.0, 3.0, 4.0, 6.0]),
 ];
 
 /// ISO 965-1 Table 1: fundamental deviation of positions G (`EI`, internal) and g (`−es`,
@@ -433,11 +440,10 @@ mod tests {
         }
     }
 
-    // Reference: FreeCAD's ISO metric coarse table (PartDesign FeatureHole.cpp, commit
-    // 8c0b399d, "ISO metric regular"), compared value by value; ISO 261 itself not checked.
+    // Reference: ISO 261:1998 Table 2 (DIN ISO 261:1999-11), coarse pitch column.
     #[test]
-    fn coarse_pitches_match_freecad() {
-        let freecad = [
+    fn coarse_pitches_match_iso_261() {
+        let iso_261 = [
             (1.0, 0.25),
             (1.1, 0.25),
             (1.2, 0.25),
@@ -479,7 +485,7 @@ mod tests {
             (64.0, 6.0),
             (68.0, 6.0),
         ];
-        assert_eq!(COARSE, freecad);
+        assert_eq!(COARSE, iso_261);
         // every fine pitch is finer than the size's coarse pitch
         for (d, ps) in FINE {
             if let Some(c) = coarse_pitch(d) {
@@ -488,9 +494,66 @@ mod tests {
         }
     }
 
-    // Reference: ISO 965-1 Table 1 via FreeCAD (FeatureHole.cpp, ThreadClass_ISOmetric_data,
-    // commit 8c0b399d). The table's values are the law EI = 15 + 11·P µm, rounded: every
-    // entry lies within 3 µm of it.
+    // Reference: ISO 261:1998 Table 2 (DIN ISO 261:1999-11), read by column: the diameters up
+    // to 100 mm that carry each fine pitch.
+    #[test]
+    fn fine_pitches_match_iso_261() {
+        let columns: [(f64, &[u32]); 9] = [
+            (6.0, &[70, 72, 76, 80, 85, 90, 95, 100]),
+            (
+                4.0,
+                &[
+                    42, 45, 48, 52, 55, 56, 58, 60, 62, 64, 65, 68, 70, 72, 75, 76, 80, 85, 90, 95,
+                    100,
+                ],
+            ),
+            (
+                3.0,
+                &[
+                    30, 33, 36, 39, 40, 42, 45, 48, 50, 52, 55, 56, 58, 60, 62, 64, 65, 68, 70, 72,
+                    75, 76, 80, 85, 90, 95, 100,
+                ],
+            ),
+            (
+                2.0,
+                &[
+                    18, 20, 22, 24, 25, 27, 28, 30, 32, 33, 36, 39, 40, 42, 45, 48, 50, 52, 55, 56,
+                    58, 60, 62, 64, 65, 68, 70, 72, 75, 76, 78, 80, 82, 85, 90, 95, 100,
+                ],
+            ),
+            (
+                1.5,
+                &[
+                    12, 14, 15, 16, 17, 18, 20, 22, 24, 25, 26, 27, 28, 30, 32, 33, 35, 36, 38, 39,
+                    40, 42, 45, 48, 50, 52, 55, 56, 58, 60, 62, 64, 65, 68, 70, 72, 75, 76, 80,
+                ],
+            ),
+            (1.25, &[10, 12, 14]),
+            (
+                1.0,
+                &[
+                    8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 20, 22, 24, 25, 27, 28, 30,
+                ],
+            ),
+            (0.75, &[6, 7, 8, 9, 10, 11]),
+            (0.5, &[4, 5]), // and the half sizes 4.5 and 5.5
+        ];
+        for (pitch, diameters) in columns {
+            let ours: Vec<f64> = FINE
+                .iter()
+                .filter(|(d, ps)| d.fract() == 0.0 && ps.contains(&pitch))
+                .map(|(d, _)| *d)
+                .collect();
+            let iso: Vec<f64> = diameters.iter().map(|d| f64::from(*d)).collect();
+            assert_eq!(ours, iso, "P {pitch}");
+        }
+        assert!(!MetricThread::new(75.0, 6.0, false).is_standard());
+        assert!(MetricThread::new(26.0, 1.5, false).is_standard());
+    }
+
+    // Reference: ISO 965-1 Table 1 (DIN ISO 965-1:2026-09), positions g and G, compared value
+    // by value. The table's values are the law EI = 15 + 11·P µm, rounded: every entry lies
+    // within 3 µm of it.
     #[test]
     fn deviations_follow_iso_965_1() {
         for (p, um) in DEVIATION_G_UM {

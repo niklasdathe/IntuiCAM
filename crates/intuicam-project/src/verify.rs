@@ -661,7 +661,9 @@ fn verify_plan(
         }
     };
     let (_, material, cuts) = simulate_trace(&plan, &trace, &tools, input.work_zero, first_line);
-    let nominal = analysis.profile.section();
+    // the finished part, a bore that opens at the back included (#436)
+    let nominal = analysis.profile.finished_section();
+    let features = analysis.all_features();
     let section = analysis
         .exact
         .clone()
@@ -676,7 +678,7 @@ fn verify_plan(
     let sizes = verify_dimensions(
         &material,
         &plan.workpiece,
-        &analysis.features,
+        &features,
         &fits,
         &plan.thread_zones,
         quality,
@@ -685,11 +687,7 @@ fn verify_plan(
     // the same decisions on the plan's own simulation: a size the plan already fails (a
     // bore it cannot open, a part left on the bar) is the plan's finding, not the run's
     let planned = Some(verify_plan_dimensions(
-        &plan,
-        &analysis.features,
-        &fits,
-        quality,
-        size_opts,
+        &plan, &features, &fits, quality, size_opts,
     ));
     let planned_mat = plan.remaining_material();
     let planned_faces = face_deviations(&planned_mat, &section, &nominal, &opts.deviation);
@@ -1192,7 +1190,9 @@ pub fn verify_multi_setup(
         t2_run.first_line,
     );
     let final_material = flip_material_op1_to_op2(&mat2, part_l);
-    let nominal = analysis.profile.section();
+    // the finished part, a bore that opens at the back included (#436)
+    let nominal = analysis.profile.finished_section();
+    let features = analysis.all_features();
     let section = analysis
         .exact
         .clone()
@@ -1240,7 +1240,7 @@ pub fn verify_multi_setup(
     let sizes = verify_dimensions(
         &final_material,
         &multi.op1.plan.workpiece,
-        &analysis.features,
+        &features,
         &fits,
         &thread_zones,
         quality,
@@ -1250,7 +1250,7 @@ pub fn verify_multi_setup(
     let planned = Some(verify_dimensions(
         &planned_mat,
         &multi.op1.plan.workpiece,
-        &analysis.features,
+        &features,
         &fits,
         &thread_zones,
         quality,

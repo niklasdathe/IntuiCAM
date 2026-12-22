@@ -218,8 +218,8 @@ impl Drawing {
         let pairs = |v: Vec<intuicam_geom::Zr>| v.iter().map(|p| (p.z, p.r)).collect::<Vec<_>>();
         Self {
             outer: pairs(p.outer.clone()),
-            section: pairs(p.section()),
-            bored: !p.inner.is_empty(),
+            section: pairs(p.finished_section()),
+            bored: !(p.inner.is_empty() && p.back_inner.is_empty()),
             length: p.length,
             radius: p.max_radius,
             threads: Vec::new(),
