@@ -126,12 +126,6 @@
           "at_most": 1.4,
           "reason": "the finishing pass meets the whole axial allowance of a shoulder at once",
           "waits_on": "#447"
-        },
-        {
-          "check": "deflection",
-          "at_most": 2.4,
-          "reason": "the slenderness guard checks the general tolerance only, not the ISO 286 zone",
-          "waits_on": "#449"
         }
       ]
     },

@@ -52,8 +52,8 @@ pub use multi_setup::{
 pub use overrides::{OperationOverride, PlanOverrides, RoughingStrategy};
 pub use path::{Move, MoveKind, Spindle, Toolpath};
 pub use plan::{
-    axis_findings, plan, plan_setup, slenderness_findings, workholding_findings, Operation,
-    OperationKind, Plan, PlanError, PlanRequest, SetupPlanOptions, AXIS_OVERRUN,
+    axis_findings, plan, plan_setup, slenderness_findings, workholding_findings, FitZone,
+    Operation, OperationKind, Plan, PlanError, PlanRequest, SetupPlanOptions, AXIS_OVERRUN,
 };
 pub use stepnc::{StepNcProject, StepNcRawpiece, StepNcSetup, StepNcTechnology, StepNcWorkingstep};
 pub use thread::{ThreadCycle, ThreadRequest};
