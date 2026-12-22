@@ -356,8 +356,8 @@ mod tests {
     }
 
     // Reference: P = 2π·n·M (ISO 80000-4) with the Intui lathe's motor (datasheet
-    // A6M100-1500H2A1-M17): 200 m/min on Ø80 is 796 rpm, where 6.81 N·m give 0.57 kW, so
-    // an edited cut of 1 kW is reported; on Ø30 (2122 rpm, 1.425 kW) it is not.
+    // A6M100-1500H2A1-M17, 10 % less for its oil seal): 200 m/min on Ø80 is 796 rpm, where 6.13 N·m give 0.51 kW, so
+    // an edited cut of 1 kW is reported; on Ø30 (2122 rpm, 1.28 kW) it is not.
     #[test]
     fn an_edited_cut_above_the_motors_power_is_reported() {
         let o = OperationOverride {
@@ -369,7 +369,7 @@ mod tests {
         let overload = |d: f64| {
             data_findings(&o, &base(), None, d, 1.6, &m)
                 .iter()
-                .any(|f| f.message.contains("0.57 kW") && f.message.contains("796 rpm"))
+                .any(|f| f.message.contains("0.51 kW") && f.message.contains("796 rpm"))
         };
         assert!(overload(80.0));
         assert!(!overload(30.0));

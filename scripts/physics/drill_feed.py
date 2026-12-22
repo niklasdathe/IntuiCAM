@@ -10,7 +10,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-M, BASE, TOP, VC = 4.78 * 1.5 * 0.95, 1997.8, 3500.0, 90.0
+M, BASE, TOP, VC = 0.9 * 4.78 * 1.5 * 0.95, 1997.8, 3500.0, 90.0
 S = math.sin(math.radians(59))
 
 def feed(d, turning):
