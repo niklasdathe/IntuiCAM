@@ -167,6 +167,17 @@ pub struct Stop {
     pub optional: bool,
 }
 
+/// A dwell (`G4`): the slides stand still, the spindle turns.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Dwell {
+    /// Line number.
+    pub line: usize,
+    /// Motions before the dwell.
+    pub after_motions: usize,
+    /// Duration (s).
+    pub seconds: f64,
+}
+
 /// A program read back.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct NcProgram {
@@ -174,6 +185,9 @@ pub struct NcProgram {
     pub motions: Vec<Motion>,
     /// Program stops.
     pub stops: Vec<Stop>,
+    /// Dwells.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dwells: Vec<Dwell>,
     /// Every tool the program selects, with its line: the control refuses one that its
     /// tool table lacks (LinuxCNC: "Requested tool not found in the tool table").
     pub selected_tools: Vec<(usize, u32)>,
@@ -392,6 +406,7 @@ struct Block {
     work_offset: Option<u32>,
     path_mode: Option<u32>,
     g50: bool,
+    dwell: bool,
     stop: Option<u32>,
     spindle: Option<u32>,
     coolant: Option<u32>,
@@ -445,6 +460,7 @@ fn block(
                     (32, false) | (33, true) => set(&mut b.motion, MotionMode::Thread, "motion")?,
                     (76, true) => set(&mut b.motion, MotionMode::G76, "motion")?,
                     (80, true) => set(&mut b.motion, MotionMode::Cancelled, "motion")?,
+                    (4, _) => b.dwell = true,
                     (18, _) => set(&mut b.plane, 18, "plane")?,
                     (21, _) => set(&mut b.units, 21, "units")?,
                     (90, true) => set(&mut b.distance, 90, "distance mode")?,
@@ -489,6 +505,8 @@ fn block(
                 }
             }
             'X' | 'Z' | 'I' | 'K' | 'F' | 'S' | 'T' => b.letters.push((letter, v)),
+            // on Fanuc only a dwell's time is read
+            'P' if b.dwell => b.letters.push((letter, v)),
             'D' | 'P' | 'Q' | 'R' | 'J' | 'H' | 'E' | 'L' if linuxcnc => {
                 b.letters.push((letter, v));
             }
@@ -500,6 +518,33 @@ fn block(
                 return Err(format!("the letter {letter} twice in one block"));
             }
         }
+    }
+
+    if b.dwell {
+        // LinuxCNC G-code reference, "G4 Dwell": `G4 P-`, P in seconds. Fanuc: P in
+        // whole milliseconds (unverified). Read only alone in its block, as written.
+        if words.iter().any(|w| !matches!(w.0, 'N' | 'G' | 'P'))
+            || words.iter().filter(|w| w.0 == 'G').count() != 1
+        {
+            return Err("G4 with other words than P".into());
+        }
+        let (_, p, text) = words
+            .iter()
+            .copied()
+            .find(|w| w.0 == 'P')
+            .ok_or("G4 without P")?;
+        if p < 0.0 {
+            return Err("a negative G4 P".into());
+        }
+        if !linuxcnc && text.contains('.') {
+            return Err("G04 P is in whole milliseconds".into());
+        }
+        out.dwells.push(Dwell {
+            line,
+            after_motions: out.motions.len(),
+            seconds: if linuxcnc { p } else { p / 1000.0 },
+        });
+        return Ok(());
     }
 
     // words that belong to a code that is not in the block
@@ -514,7 +559,7 @@ fn block(
                     || (linuxcnc && motion_now == Some(MotionMode::Thread))
             }
             'D' => b.spindle_mode == Some(true),
-            'P' => g76 || b.path_mode == Some(64),
+            'P' => g76 || b.path_mode == Some(64) || b.dwell,
             'Q' | 'R' | 'J' | 'H' | 'E' | 'L' => g76,
             _ => true,
         };
@@ -946,6 +991,29 @@ mod tests {
             assert!(lcnc(bad).is_err(), "{bad}");
         }
         assert!(read("G7 G18 G21 G90 G95\nG0 X1. Z1.\n", Dialect::LinuxCnc).is_err());
+    }
+
+    // Reference: LinuxCNC G-code reference, "G4 Dwell": "G4 P- [dwell time in seconds]";
+    // it moves nothing and leaves the motion mode alone.
+    #[test]
+    fn a_dwell_is_read_and_keeps_the_motion_mode() {
+        let p = lcnc("G0 X20. Z1.\nG1 Z-5. F0.2\nG04 P0.25\nZ-6.\n").unwrap();
+        assert_eq!(p.motions.len(), 3);
+        assert_eq!(p.motions[2].kind, MotionKind::Linear { feed: 0.2 });
+        assert_eq!(p.dwells.len(), 1);
+        assert_eq!((p.dwells[0].after_motions, p.dwells[0].seconds), (2, 0.25));
+        for bad in ["G4\n", "G4 P-1\n", "G4 P1 X3.\n", "G4 G1 P1\n"] {
+            assert!(lcnc(&format!("G0 X20. Z1.\n{bad}")).is_err(), "{bad}");
+        }
+        let fanuc = |b: &str| {
+            read(
+                &format!("G21 G18 G40 G97 G99\nT0101\nG97 S500 M03\nG0 X20. Z1.\n{b}M30\n"),
+                Dialect::Fanuc,
+            )
+        };
+        assert_eq!(fanuc("G04 P250\n").unwrap().dwells[0].seconds, 0.25);
+        assert!(fanuc("G04 P0.25\n").is_err());
+        assert!(fanuc("P250\n").is_err());
     }
 
     #[test]
