@@ -4414,79 +4414,44 @@ pub fn wall_findings(
             }
         }
     }
-    // a tube held on its outside, or a finished bore under the jaws of a second setup
-    let carried = wall_in_jaws(wp, spec);
+    // a bore made in an earlier setup, under the jaws of this one
+    out.extend(carried_wall_finding(wp, spec, clamping, material, strength));
+    // a tube held on its outside
     let t_tube = wp.stock_radius - wp.stock_inner_radius;
-    let tube = (wp.stock_inner_radius > 1e-6 && t_tube > 1e-6 && wp.grip_length > 1e-6).then_some(
-        WallInJaws {
-            outer: wp.stock_radius,
-            inner: wp.stock_inner_radius,
-            bored: wp.grip_length,
-        },
-    );
-    if let Some(wall) = carried.or(tube) {
-        let t = wall.outer - wall.inner;
-        let what = if carried.is_some() {
-            format!(
-                "{t:.2} mm wall of the Ø{:.1} grip over the Ø{:.1} bore",
-                2.0 * wall.outer,
-                2.0 * wall.inner
-            )
-        } else {
-            format!("{t:.2} mm wall of the Ø{:.1} tube", 2.0 * wall.outer)
-        };
-        // jaws bored to the grip diameter press over their width, others along a line
-        let (alpha, model) = match spec.jaw_type {
-            intuicam_tooling::JawType::SoftBored { .. } => (
-                intuicam_tooling::wall::jaw_half_angle(spec.jaw_count, SOFT_JAW_WIDTH, wall.outer),
-                format!(
-                    "Roark Table 9.2 case 5 over jaws {SOFT_JAW_WIDTH:.0} mm wide, the width assumed"
-                ),
-            ),
-            _ => (0.0, "Roark Table 9.2 case 5".to_string()),
-        };
+    if wp.stock_inner_radius > 1e-6 && t_tube > 1e-6 && wp.grip_length > 1e-6 {
         let f_vdi = clamping.guideline.1.required.static_force_n;
         // the jaws never press harder than the chuck can; one too weak for the guideline
         // is a finding of its own ([`workholding_findings`])
         let f_set = f_vdi.min(spec.static_clamping_force_n);
+        let r_mean = wp.stock_radius - 0.5 * t_tube;
         let stress = |f: f64| {
-            intuicam_tooling::wall::tube_clamping_stress_arcs(
+            intuicam_tooling::wall::tube_clamping_stress(
                 spec.jaw_count,
                 f,
-                wall.outer - 0.5 * t,
-                t,
+                r_mean,
+                t_tube,
                 wp.grip_length,
-                alpha,
             )
         };
         let cuts = clamping.guideline.1.required.slip_force_n > 0.0;
         let (s_set, s_full) = (stress(f_set), stress(spec.static_clamping_force_n));
-        // a bore that ends within the grip has its floor to hold the ring round, which the
-        // ring formula leaves out: told, but not refused
-        let ring_alone = wall.bored >= wp.grip_length - 0.5;
         if cuts && s_set >= strength {
-            let message = format!(
-                "the {what} yields in the jaws: {f_set:.0} N \
+            out.push(Finding::critical(format!(
+                "the {t_tube:.2} mm wall of the Ø{:.1} tube yields in the jaws: {f_set:.0} N \
                  bend it to {s_set:.0} N/mm², above the strength of {}, {strength:.0} N/mm² \
-                 ({model}); VDI 3106 asks for {f_vdi:.0} N to hold the cut, \
+                 (Roark Table 9.2 case 5); VDI 3106 asks for {f_vdi:.0} N to hold the cut, \
                  the chuck gives {:.0} N",
+                2.0 * wp.stock_radius,
                 material.id.to_uppercase(),
                 spec.static_clamping_force_n
-            );
-            out.push(if ring_alone {
-                Finding::critical(message)
-            } else {
-                Finding::quality(format!(
-                    "{message}; the bore ends within the grip, and its floor, left out here, \
-                     stiffens the wall"
-                ))
-            });
+            )));
         } else if s_full >= strength {
             out.push(Finding::quality(format!(
-                "the chuck's {:.0} N would yield the {what} \
-                 ({s_full:.0} N/mm² against {strength:.0} N/mm², {model}): clamp \
+                "the chuck's {:.0} N would yield the {t_tube:.2} mm wall of the Ø{:.1} tube \
+                 ({s_full:.0} N/mm² against {strength:.0} N/mm², Roark Table 9.2 case 5): clamp \
                  with no more than about {:.0} N (VDI 3106 asks for {f_vdi:.0} N)",
                 spec.static_clamping_force_n,
+                2.0 * wp.stock_radius,
                 spec.static_clamping_force_n * strength / s_full
             )));
         }
@@ -4494,19 +4459,103 @@ pub fn wall_findings(
     out
 }
 
+/// What bored soft jaws do to the wall over a bore made in an earlier setup (#439): the
+/// ring of [`intuicam_tooling::wall::ring_under_jaw_arcs`] under the force the wall yields at,
+/// against the force the cut needs.
+///
+/// - The wall yields before the jaws hold the cut at all
+///   ([`intuicam_tooling::RequiredClamping::limit_force_n`], no safety factor, plus what the
+///   jaws lose at speed): no clamping force works, a [`Finding::critical`]. Where the bore ends
+///   within the grip its floor, which the ring leaves out, stiffens the wall:
+///   [`Finding::quality`].
+/// - The chuck's full force would yield it: a [`Finding::quality`] with the force to stay under.
+fn carried_wall_finding(
+    wp: &Workpiece,
+    spec: &WorkholdingSpec,
+    clamping: &ClampingCheck,
+    material: &Material,
+    strength: f64,
+) -> Option<Finding> {
+    let wall = wall_in_jaws(wp, spec)?;
+    let t = wall.thickest();
+    let full = spec.static_clamping_force_n;
+    let stress = intuicam_tooling::wall::tube_clamping_stress_arcs(
+        spec.jaw_count,
+        full,
+        wall.outer - 0.5 * t,
+        t,
+        wp.grip_length * wall.fullness(),
+        intuicam_tooling::wall::jaw_half_angle(spec.jaw_count, SOFT_JAW_WIDTH, wall.outer),
+    );
+    if stress < strength {
+        return None;
+    }
+    let most = full * strength / stress;
+    let (_, slip) = &clamping.slip;
+    let least = slip.required.limit_force_n + slip.centrifugal_force_n;
+    let holds = slip.required.limit_force_n <= 0.0 || most >= least;
+    let asked = clamping.guideline.1.required.static_force_n;
+    let what = format!(
+        "the {:.2} mm wall of the Ø{:.1} grip over the Ø{:.1} bore yields in the soft jaws \
+         above about {most:.0} N ({}, {strength:.0} N/mm²; Roark Table 9.2 case 5 over jaws \
+         {SOFT_JAW_WIDTH:.0} mm wide, an assumed width)",
+        wall.outer - wall.inner.1,
+        2.0 * wall.outer,
+        2.0 * wall.inner.1,
+        material.id.to_uppercase(),
+    );
+    Some(if holds {
+        Finding::quality(format!(
+            "{what}: clamp with no more than that; the part starts to move below {least:.0} N, \
+             and VDI 3106 asks for {asked:.0} N"
+        ))
+    } else {
+        let message = format!("{what}, but the part moves below {least:.0} N");
+        if wall.bored >= wp.grip_length - 0.5 {
+            Finding::critical(format!(
+                "{message}: no clamping force holds this cut; take lighter cuts or grip where \
+                 the part is solid"
+            ))
+        } else {
+            Finding::quality(format!(
+                "{message}; the floor of the bore lies within the grip and stiffens the wall, \
+                 which is left out here"
+            ))
+        }
+    })
+}
+
 /// Width (mm) assumed for a bored soft jaw: that of the owner's Ø100 chuck, the only one
 /// measured ([`MachineProfile::MODULATHE_CHUCK_JAW_WIDTH`]).
 const SOFT_JAW_WIDTH: f64 = MachineProfile::MODULATHE_CHUCK_JAW_WIDTH;
 
-/// The thinnest wall between the jaws and a bore they press over.
+/// The wall between the jaws and a bore they press over, as one ring. The jaws bend all of
+/// it alike, so a stretch of wall carries the moment by its stiffness, as `t³`, and a short
+/// recess leans on the thicker wall beside it (Euler–Bernoulli beam of stepped width:
+/// `I = ∫t³/12 dz`, `σ = M·t_max/(2·I)`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct WallInJaws {
     /// Gripped radius (mm).
     outer: f64,
-    /// Largest bore radius within the grip (mm).
-    inner: f64,
+    /// Smallest and largest bore radius within the grip (mm).
+    inner: (f64, f64),
     /// Length of the grip that lies over a bore (mm).
     bored: f64,
+    /// Mean of `t³` over that length (mm³).
+    mean_cube: f64,
+}
+
+impl WallInJaws {
+    /// Wall thickness at the thickest place, where the bending stress is largest (mm).
+    fn thickest(&self) -> f64 {
+        self.outer - self.inner.0
+    }
+
+    /// Length of a wall [`Self::thickest`] all along that is as stiff, per length of grip
+    /// over the bore: 1 for an even wall.
+    fn fullness(&self) -> f64 {
+        self.mean_cube / self.thickest().powi(3)
+    }
 }
 
 /// The wall under bored soft jaws that hold a part made hollow in an earlier setup
@@ -4537,12 +4586,14 @@ fn wall_in_jaws(wp: &Workpiece, spec: &WorkholdingSpec) -> Option<WallInJaws> {
         })
         .filter(|r| *r > 1e-3 && *r < outer - 1e-6)
         .collect();
-    let inner = bores.iter().copied().reduce(f64::max)?;
+    let widest = bores.iter().copied().reduce(f64::max)?;
+    let narrowest = bores.iter().copied().reduce(f64::min)?;
     #[allow(clippy::cast_precision_loss)]
     Some(WallInJaws {
         outer,
-        inner,
+        inner: (narrowest, widest),
         bored: wp.grip_length * bores.len() as f64 / n as f64,
+        mean_cube: bores.iter().map(|r| (outer - r).powi(3)).sum::<f64>() / bores.len() as f64,
     })
 }
 
