@@ -21,6 +21,16 @@ fn corner_leftover(r: f64, alpha_deg: f64) -> f64 {
     r * r * (1.0 / (a / 2.0).tan() - (PI - a) / 2.0)
 }
 
+/// The plan's findings apart from the clamping force: the generic chuck holds these parts
+/// but gives less than VDI 3106 asks for with its safety factors (#443).
+fn findings(p: &Plan) -> Vec<intuicam_cam::Finding> {
+    p.warnings
+        .iter()
+        .filter(|w| w.is_critical() || !w.contains("workholding: VDI 3106 asks for"))
+        .cloned()
+        .collect()
+}
+
 fn sample_plan(quality: Quality) -> Plan {
     plan_of(&intuicam_cam::samples::collar_shaft_mesh(), quality)
 }
@@ -77,7 +87,7 @@ fn sample_part_is_planned_in_shop_order() {
     assert_eq!(tool(OperationKind::FinishTurning), "od-finish"); // VBMT, εr 35°
     assert_eq!(tool(OperationKind::Grooving), "od-groove-3"); // 3 mm groove
     assert_eq!(tool(OperationKind::PartingOff), "parting-3");
-    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    assert!(findings(&p).is_empty(), "{:?}", p.warnings);
 }
 
 #[test]
@@ -135,7 +145,7 @@ fn internal_undercut_is_grooved_from_inside() {
         Quality::default(),
     );
     let v = &p.verification;
-    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    assert!(findings(&p).is_empty(), "{:?}", p.warnings);
     assert!(v.gouge_area < 1e-4, "{v:?}");
     assert!(v.rapid_collision_area < 1e-6, "{v:?}");
     let g = p
@@ -219,9 +229,10 @@ fn toleranced_diameters_are_machined_to_the_middle_of_their_zone() {
         fits: &fits,
     })
     .expect("plan");
-    assert_eq!(p.warnings.len(), 2, "{:?}", p.warnings);
-    assert!(p.warnings[0].contains("Ø25 h7: no Ø25.000 cylinder outside"));
-    assert!(p.warnings[1].contains("Ø30 h5: IT5 is finer"));
+    let found = findings(&p);
+    assert_eq!(found.len(), 2, "{:?}", p.warnings);
+    assert!(found[0].contains("Ø25 h7: no Ø25.000 cylinder outside"));
+    assert!(found[1].contains("Ø30 h5: IT5 is finer"));
     let v = &p.verification;
     // the boring bar's DCMT 07 insert (6.35 mm inscribed circle, ISO 1832 Table A.1)
     // touches the bore along its retract: contact, not a collision
@@ -307,9 +318,10 @@ fn explicit_limits_plan_like_the_class_they_equal() {
         fits: &fits,
     })
     .expect("plan");
-    assert_eq!(p.warnings.len(), 1, "{:?}", p.warnings);
+    let found = findings(&p);
+    assert_eq!(found.len(), 1, "{:?}", p.warnings);
     assert!(
-        p.warnings[0].contains("Ø30 ±0.004: a 0.0080 mm zone is IT4 at Ø30"),
+        found[0].contains("Ø30 ±0.004: a 0.0080 mm zone is IT4 at Ø30"),
         "{:?}",
         p.warnings
     );

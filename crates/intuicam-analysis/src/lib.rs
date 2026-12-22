@@ -33,8 +33,8 @@ pub use axis::{detect_axis, AxisFit};
 pub use edges::{
     finish_edges, finish_outer_edges, ChamferRequest, EdgeFinish, FinishedProfile, RoundRequest,
 };
-pub use features::{recognize_features, Feature, FeatureKind};
-pub use profile::{extract_profile, TurnProfile};
+pub use features::{back_bore_features, recognize_features, Feature, FeatureKind};
+pub use profile::{extract_profile, TurnProfile, BACK_BORE_WARNING};
 pub use setup::{LatheSetup, Orientation};
 pub use stock::{size_stock, StockForm, StockOptions, StockSpec};
 
@@ -166,7 +166,8 @@ pub struct PartAnalysis {
     pub setup: LatheSetup,
     /// Turning profiles in setup coordinates.
     pub profile: TurnProfile,
-    /// Recognised features, front to back.
+    /// Recognised features, front to back: those of this setup (without a bore that opens
+    /// at the back, see [`Self::all_features`]).
     pub features: Vec<Feature>,
     /// Bar stock.
     pub stock: StockSpec,
@@ -176,6 +177,17 @@ pub struct PartAnalysis {
     /// B-rep face each came from); `None` when the profile is the mesh slice.
     #[serde(default)]
     pub exact: Option<ExactSection>,
+}
+
+impl PartAnalysis {
+    /// Every feature of the finished part: [`Self::features`] and those of a bore that
+    /// opens at the back, which a second setup makes.
+    #[must_use]
+    pub fn all_features(&self) -> Vec<Feature> {
+        let mut all = self.features.clone();
+        all.extend(back_bore_features(&self.profile));
+        all
+    }
 }
 
 /// Runs axis detection, orientation, profile extraction, feature recognition and stock
@@ -190,23 +202,6 @@ pub fn analyze(
     options: &AnalysisOptions,
 ) -> Result<PartAnalysis, AnalysisError> {
     analyze_with_faces(mesh, &[], chuck, options)
-}
-
-/// The wall of a blind bore that opens at the back, as segments in setup coordinates: the
-/// front bore of the part turned round. The profile leaves it out (its own warning asks for
-/// a second setup), but its surface is a surface of revolution, not a detail to mill.
-fn back_bore(
-    mesh: &TriMesh,
-    setup: &LatheSetup,
-    profile: &TurnProfile,
-) -> Vec<(intuicam_geom::Zr, intuicam_geom::Zr)> {
-    let opens = profile.outer.last().is_some_and(|p| p.r > 0.0) && !profile.through_bore;
-    if !opens {
-        return Vec::new();
-    }
-    let behind = extract_profile(&mesh.to_local(&setup.reversed(String::new()).frame));
-    let bore = setup::reversed_profile(&behind.inner, profile.length);
-    bore.windows(2).map(|w| (w[0], w[1])).collect()
 }
 
 /// Why a part with alike ends is turned as it is ([`setup::front_first`]).
@@ -333,7 +328,7 @@ pub fn analyze_with_faces(
     if let Some((count, gap)) = axial_gaps(&local, SEPARATE_GAP) {
         return Err(AnalysisError::Separate { count, gap });
     }
-    let mut contacts: Vec<_> = exact_section
+    let contacts: Vec<_> = exact_section
         .iter()
         .flat_map(|s| &s.contacts)
         .filter_map(|c| match *c {
@@ -341,7 +336,6 @@ pub fn analyze_with_faces(
             intuicam_geom::exact::SectionShape::Arc { .. } => None,
         })
         .collect();
-    contacts.extend(back_bore(mesh, &setup, &profile));
     if let Some(off) = detail::off_profile_except(&local, &profile, &contacts) {
         warnings.push(format!(
             "surface between z {:.2} and z {:.2} lies up to {:.2} mm inside the turned outline, \

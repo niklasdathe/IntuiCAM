@@ -37,6 +37,7 @@ use serde::{Deserialize, Serialize};
 use crate::exact::ARC_SAGITTA;
 use crate::features::Side;
 use crate::profile::TurnProfile;
+use crate::setup::reversed_profile;
 
 /// Edge break cut on sharp edges by default (mm): the middle of the `−0.1 / −0.3`
 /// removal range of an ISO 13715 general edge note.
@@ -226,7 +227,8 @@ pub struct Corner {
     /// Angle of the edge in the material (degrees): below 180° convex (an edge that can
     /// be broken), above it concave (an inside corner).
     pub angle_deg: f64,
-    /// On the back face, which parting off makes: not turned in this setup.
+    /// On the back face, which parting off makes, or in the bore that opens there: not
+    /// turned in this setup.
     pub parted: bool,
 }
 
@@ -358,6 +360,25 @@ fn dedup(mut p: Vec<Zr>) -> Vec<Zr> {
 pub fn corners(p: &TurnProfile) -> Vec<Corner> {
     let chain = Chain::of(p);
     let mut out: Vec<Corner> = chain.edges().map(|i| chain.corner(i, p.length)).collect();
+    if p.back_inner.len() >= 2 {
+        // the bore at the back is the front bore of the part turned end for end
+        let turned = Chain::of(&TurnProfile {
+            outer: reversed_profile(&p.outer, p.length),
+            inner: reversed_profile(&p.back_inner, p.length),
+            ..TurnProfile::default()
+        });
+        out.extend(
+            turned
+                .edges()
+                .map(|i| turned.corner(i, p.length))
+                .filter(|c| c.side == Side::Inner)
+                .map(|c| Corner {
+                    at: Zr::new(-p.length - c.at.z, c.at.r),
+                    parted: true,
+                    ..c
+                }),
+        );
+    }
     // outside first, then the bore from its mouth inwards
     out.sort_by(|a, b| {
         (a.side == Side::Inner)
@@ -508,6 +529,20 @@ pub fn finish_edges(p: &TurnProfile, finish: &EdgeFinish) -> FinishedProfile {
     let what = |req: &Asked| format!("{} {}", req.action.noun(), req.designation());
     for slot in &mut asked {
         let Some(req) = *slot else { continue };
+        if p.back_inner
+            .iter()
+            .any(|q| q.distance(req.corner) <= MATCH_TOL)
+        {
+            notes.push(format!(
+                "{} at z {:.3}, Ø{:.3}: the edge is in the bore that opens at the back; \
+                 finish it in a second setup",
+                what(&req),
+                req.corner.z,
+                req.corner.diameter()
+            ));
+            *slot = None;
+            continue;
+        }
         if chain
             .pts
             .iter()
