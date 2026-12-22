@@ -17,12 +17,14 @@ use std::path::PathBuf;
 
 use intuicam_cam::{Decision, FitRequest, Severity, ThreadCycle};
 use intuicam_geom::lathe::Zr;
+use intuicam_geom::mesh::revolve;
+use intuicam_geom::{DVec3, Frame};
 use intuicam_nc::read::{read, Dialect, MotionKind, SpindleSpeed};
 use intuicam_nc::{MachineKinematics, MachineTrace};
 use intuicam_post::Program;
 use intuicam_project::samples::showcase_shaft_settings;
 use intuicam_project::verify::{
-    twin_work_zero, verify_multi_setup, RunInput, StageId, Verdict, VerifyOptions,
+    twin_work_zero, verify, verify_multi_setup, RunInput, StageId, Verdict, VerifyOptions,
 };
 use intuicam_project::{post_setup, Job, MultiSetupOptions, Settings, SetupStrategy};
 use intuicam_tooling::ToolLibrary;
@@ -645,6 +647,75 @@ fn single_setup_part_verifies_with_one_setup() {
     );
 }
 
+// Reference: ISO 14253-1:2017 §5 and ISO 2768-1 class m on a Ø12 × 130 shaft turned in a
+// tailstock centre (#332). The centre hole (ISO 6411-A2.5/5.3) is not in the model; the
+// hole is planned, so it is no deviation of the front face. ISO 6983-1: M00 stops the
+// program for the operator, M05 the spindle first.
+#[test]
+fn a_shaft_turned_in_a_tailstock_centre_verifies() {
+    let length = 130.0;
+    let section = [
+        Zr::new(0.0, 0.0),
+        Zr::new(length, 0.0),
+        Zr::new(length, 6.0),
+        Zr::new(0.0, 6.0),
+    ];
+    let mesh = revolve(
+        &section,
+        256,
+        &Frame::from_z(DVec3::ZERO, DVec3::Z, DVec3::X),
+    );
+    let mut settings = Settings {
+        tools: ToolLibrary::paulimot_12mm_with_drills(),
+        tailstock: true,
+        ..Settings::default()
+    };
+    settings.edges.deburr = false;
+    let mut job = Job::new(settings);
+    job.set_part("slender shaft", mesh);
+    let prog = job.program().unwrap().clone();
+    let run_in = prog.text.find("RUN THE TAILSTOCK CENTRE").expect("run in");
+    let back_off = prog
+        .text
+        .find("BACK THE TAILSTOCK CENTRE OFF")
+        .expect("back off");
+    assert!(run_in < back_off);
+    for at in [run_in, back_off] {
+        let before = prog.text[..at]
+            .rfind("M5")
+            .max(prog.text[..at].rfind("M05"));
+        let after = prog.text[at..].find("M0").unwrap();
+        assert!(before.is_some_and(|b| at - b < 60) && after < 90);
+    }
+
+    let plan = job.plan().unwrap().clone();
+    assert!(plan.workpiece.centre_hole.is_some());
+    let kin = MachineKinematics::MODULATHE_V2_SIM;
+    let g54 = twin_work_zero(&kin, plan.workpiece.chuck_face);
+    let csv = synthetic_trace(&prog, g54);
+    let mut clock = || 0.0;
+    let report = verify(
+        &mut job,
+        &RunInput {
+            program: &prog,
+            trace: Some(&csv),
+            run_errors: &[],
+            work_zero: g54,
+            kinematics: kin,
+            scene: None,
+        },
+        &VerifyOptions::default(),
+        &mut clock,
+    );
+    assert_eq!(
+        report.critical().count(),
+        0,
+        "{:#?}",
+        report.critical().collect::<Vec<_>>()
+    );
+    assert!(!report.stations.is_empty());
+}
+
 // Reference: the drawing (`intuicam_cam::samples::showcase_shaft_section`): Ø12 × 6 opening
 // Ø8.5 to 16 deep with a 118° point, 74 mm long. Turned end for end (ISO 841, z₂ = −L − z₁)
 // the bore opens at the chuck, so setup 2 has to make it (#436). Pappus's second theorem
@@ -670,6 +741,20 @@ fn a_bore_at_the_back_is_made_by_setup_2_and_seen_by_the_closed_loop() {
     };
     assert_eq!(bores(&multi.op1.plan), 0);
     assert!(bores(&s2.plan) >= 2, "{:?}", s2.plan.warnings);
+
+    // the Ø12 drill's 118° point leaves its cone on the step down to Ø8.5 (#438). It touches
+    // the step's 0.2 mm edge break at r 4.45, z −6, so it meets the Ø12 wall at
+    // z = −6 + (6 − 4.45)/tan 59°
+    let cone = -6.0 + (6.0 - 4.45) / 59f64.to_radians().tan();
+    assert!(
+        s2.plan.warnings.iter().any(|w| {
+            w.severity == Severity::Incomplete
+                && w.message.starts_with("the drills leave")
+                && w.message.contains(&format!("at z {cone:.2}…"))
+        }),
+        "{:?}",
+        s2.plan.warnings
+    );
 
     // what is left of the bar on the finished part: the drawing's volume
     let h = 4.25 / 59f64.to_radians().tan();

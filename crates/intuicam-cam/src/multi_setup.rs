@@ -147,6 +147,9 @@ pub struct MultiSetupOptions {
     /// Partial parting off on Op1 when the blade is too short ([`SetupPlanOptions::partial_parting`]).
     #[serde(default = "default_true")]
     pub partial_parting: bool,
+    /// Tailstock centre in each setup whose work is slender ([`SetupPlanOptions::tailstock`]).
+    #[serde(default)]
+    pub tailstock: bool,
 }
 
 fn default_true() -> bool {
@@ -163,6 +166,7 @@ impl Default for MultiSetupOptions {
             op2_workholding: None,
             stock_form: StockForm::RoundBar,
             partial_parting: true,
+            tailstock: false,
         }
     }
 }
@@ -871,6 +875,7 @@ pub fn plan_multi_setup_finished(
                 workholding: opts.workholding,
                 overrides: op1.clone(),
                 partial_parting: opts.partial_parting,
+                tailstock: opts.tailstock,
                 ..SetupPlanOptions::default()
             },
         )?;
@@ -980,6 +985,7 @@ pub fn plan_multi_setup_finished(
             workholding: opts.workholding,
             overrides: op1.clone(),
             partial_parting: opts.partial_parting,
+            tailstock: opts.tailstock,
             next_setup_from: Some(op2_reach_z1),
             ..SetupPlanOptions::default()
         },
@@ -1034,6 +1040,7 @@ pub fn plan_multi_setup_finished(
         grip_radius: Some(datum.radial_datum_diameter_mm * 0.5),
         overrides: op2.clone(),
         partial_parting: false, // Op2 does not part off
+        tailstock: opts.tailstock,
         next_setup_from: None,
     };
     let op2_req = PlanRequest {
@@ -1537,6 +1544,81 @@ mod tests {
             .iter()
             .any(|w| w.severity == crate::finding::Severity::Incomplete
                 && w.message.contains("Ø22.000 bore that opens at the back")));
+    }
+
+    /// Ø30 × 30, Ø36 × 15, Ø24 × 15 with a flat-bottomed blind bore of radius `rb`, 28 deep,
+    /// in the Ø30 end, in two setups.
+    fn cup_plan(rb: f64) -> MultiSetupPlan {
+        let p = Zr::new;
+        let prof = TurnProfile {
+            outer: vec![
+                p(0.0, rb),
+                p(0.0, 15.0),
+                p(-30.0, 15.0),
+                p(-30.0, 18.0),
+                p(-45.0, 18.0),
+                p(-45.0, 12.0),
+                p(-60.0, 12.0),
+                p(-60.0, 0.0),
+            ],
+            inner: vec![p(0.0, rb), p(-28.0, rb), p(-28.0, 0.0)],
+            length: 60.0,
+            max_radius: 18.0,
+            ..TurnProfile::default()
+        };
+        let feats = recognize_features(&prof);
+        let machine = MachineProfile::generic_fanuc();
+        let stock = intuicam_analysis::size_stock(&prof, &machine.chuck, &Default::default());
+        plan_multi_setup(
+            &PlanRequest {
+                profile: &prof,
+                features: &feats,
+                stock: &stock,
+                material: &builtin_material("c45").unwrap(),
+                machine: &machine,
+                tools: &ToolLibrary::default_lathe(),
+                quality: Quality::default(),
+                threads: &[],
+                fits: &[],
+            },
+            &MultiSetupOptions {
+                strategy: SetupStrategy::TwoSetup,
+                ..MultiSetupOptions::default()
+            },
+        )
+        .expect("plan")
+    }
+
+    // Reference: ISO 841 / DIN 66217, X ≥ 0 but for the nose radius that faces the bottom to
+    // the axis; the flat bottom is the drawing's (issue #440: the retract from the bottom
+    // ran on across the axis to X-3.4).
+    #[test]
+    fn a_wide_flat_bottomed_bore_is_bored_to_the_axis_and_no_further() {
+        for rb in [13.0, 14.0] {
+            let op1 = cup_plan(rb).op1.plan;
+            assert!(op1
+                .operations
+                .iter()
+                .any(|o| o.kind == OperationKind::FinishBoring));
+            assert!(
+                op1.warnings.iter().all(|w| !w.is_critical()),
+                "Ø{}: {:?}",
+                2.0 * rb,
+                op1.warnings
+            );
+            let v = &op1.verification;
+            assert!(
+                v.gouge_area < 1e-4 && v.rapid_collision_area < 1e-4,
+                "{v:?}"
+            );
+            // nothing stands on the bottom, from the axis to the corner's nose radius
+            let bottom = MultiPolygon(vec![rect(-27.9, 0.0, 0.0, rb - 1.0)]);
+            let left = op1
+                .remaining_material()
+                .intersection(&bottom)
+                .unsigned_area();
+            assert!(left < 1e-3, "{left} mm² left in the bore");
+        }
     }
 
     #[test]

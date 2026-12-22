@@ -138,14 +138,18 @@ pub fn check(
     }
     let mut cuts: Vec<Cut> = Vec::new();
     let mut current: Option<(u32, Toolpath)> = None;
-    let flush = |current: &mut Option<(u32, Toolpath)>, cuts: &mut Vec<_>| {
+    let mut centre_drilled = false;
+    let mut flush = |current: &mut Option<(u32, Toolpath)>, cuts: &mut Vec<_>| {
         if let Some((n, path)) = current.take() {
             if let Some(p) = planned(n) {
                 if !path.moves.is_empty() {
+                    let centre = plan.centre_for_tool(n, centre_drilled);
+                    centre_drilled |= plan.drills_centre(n);
                     cuts.push(Cut {
                         outline: p.outline.to_vec(),
                         holder: p.holder.to_vec(),
                         path,
+                        centre,
                     });
                 }
             }

@@ -790,6 +790,7 @@ pub fn apply(
         time_s,
         thread: None,
         roughing: None,
+        centre: Vec::new(),
     };
     operations.insert(fin_at + 1, op);
     (*verification, *standing) = simulate(ctx, operations);
