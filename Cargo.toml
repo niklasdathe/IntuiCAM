@@ -39,6 +39,7 @@ intuicam-perf = { path = "crates/intuicam-perf" }
 intuicam-theme = { path = "crates/intuicam-theme" }
 intuicam-job = { path = "crates/intuicam-job" }
 intuicam-tips = { path = "crates/intuicam-tips" }
+intuicam-kernel-web = { path = "crates/intuicam-kernel-web" }
 intuicam-report = { path = "crates/intuicam-report" }
 
 # Geometry kernel and exchange: the shared solidcore crates (STEP, tessellation, modelling ops).
