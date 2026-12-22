@@ -16,6 +16,7 @@
 //! [`Project`] is what is saved: the settings and the part, as JSON. No I/O happens
 //! here; front ends read and write the bytes.
 
+pub mod gdt;
 pub mod handoff;
 pub mod samples;
 pub mod scan;
@@ -36,7 +37,7 @@ pub use intuicam_cam::{
     OperationOverride, PlanOverrides, SetupPlan, SetupStrategy, StepNcProject, ThreadRequest,
     ToleranceSource, ToleranceZone, WorkOffset,
 };
-use intuicam_geom::exact::{ExactFace, ToleranceCallout};
+use intuicam_geom::exact::{ExactFace, GeometricSpecification, ToleranceCallout};
 use intuicam_geom::mesh::TriMesh;
 pub use intuicam_nc::CheckReport;
 use intuicam_nc::ToolTableEntry;
@@ -424,6 +425,7 @@ pub struct Job {
     part: Option<TriMesh>,
     exact_faces: Vec<ExactFace>,
     callouts: Vec<ToleranceCallout>,
+    gdt: GeometricSpecification,
     analysis: Option<Cached<AnalysisKey, PartAnalysis>>,
     plan: Option<Cached<PlanKey, Plan>>,
     setups: Option<Cached<SetupsKey, MultiSetupPlan>>,
@@ -447,6 +449,8 @@ impl Job {
         self.part_name = name.into();
         self.part = Some(mesh);
         self.exact_faces.clear();
+        // it names faces of the part before
+        self.gdt = GeometricSpecification::default();
         self.analysis = None;
         self.plan = None;
         self.setups = None;
@@ -471,6 +475,18 @@ impl Job {
     /// they do not change any stage by themselves).
     pub fn set_callouts(&mut self, callouts: Vec<ToleranceCallout>) {
         self.callouts = callouts;
+    }
+
+    /// Sets the geometrical tolerances and datums read from the model's PMI (kept in the
+    /// project file); [`Job::compare_scan`] judges them.
+    pub fn set_gdt(&mut self, gdt: GeometricSpecification) {
+        self.gdt = gdt;
+    }
+
+    /// The model's geometrical tolerances and datums.
+    #[must_use]
+    pub fn gdt(&self) -> &GeometricSpecification {
+        &self.gdt
     }
 
     /// The part's exact faces, empty for a mesh-only part.
@@ -919,7 +935,8 @@ impl Job {
     /// Compares a measured profile of the finished part (IntuiSCAN, [`scan`]) with the
     /// planned one: the outer contour with its edges finished ([`Job::finished`]), in the
     /// setup frame of [`Job::plan`] (work zero on the finished front face, ISO 841 `z`),
-    /// and each outside diameter with its tolerance.
+    /// and each outside diameter with its tolerance, and the model's geometrical tolerances
+    /// ([`gdt`]).
     ///
     /// Only reports: nothing here changes an offset, the plan or the program.
     ///
@@ -934,14 +951,23 @@ impl Job {
         let planned = self.finished()?.profile;
         let a = self.analysis()?.clone();
         let fits = resolve_fits(&self.settings.fits, &a);
-        Ok(scan::compare(
+        let mut report = scan::compare(
             measured,
             &planned,
             &a.features,
             &fits,
             &thread_zones,
             self.settings.quality,
-        ))
+        );
+        report.datums = gdt::datums(&self.gdt, a.exact.as_ref(), &planned);
+        report.geometry = gdt::evaluate(
+            &self.gdt,
+            a.exact.as_ref(),
+            &planned,
+            &report.stations,
+            measured.guideway_known(),
+        );
+        Ok(report)
     }
 
     /// Where each of the requested threads is on the finished part, as `[z_back, z_front,
@@ -1029,6 +1055,7 @@ impl Job {
             settings: self.settings.clone(),
             exact_faces: self.exact_faces.clone(),
             callouts: self.callouts.clone(),
+            gdt: self.gdt.clone(),
         }
     }
 
@@ -1040,6 +1067,7 @@ impl Job {
             job.set_part_with_faces(p.part_name, m, p.exact_faces);
         }
         job.callouts = p.callouts;
+        job.gdt = p.gdt;
         job
     }
 }
@@ -1066,6 +1094,9 @@ pub struct Project {
     /// linked to faces.
     #[serde(default)]
     pub callouts: Vec<ToleranceCallout>,
+    /// Geometrical tolerances and datums from the model's PMI.
+    #[serde(default, skip_serializing_if = "GeometricSpecification::is_empty")]
+    pub gdt: GeometricSpecification,
 }
 
 /// Why a project could not be opened.
