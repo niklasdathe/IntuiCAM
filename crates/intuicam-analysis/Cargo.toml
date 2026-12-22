@@ -13,7 +13,6 @@ intuicam-geom.workspace = true
 intuicam-tooling.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-log.workspace = true
 
 [dev-dependencies]
 glam.workspace = true

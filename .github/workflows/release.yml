@@ -43,10 +43,9 @@ jobs:
           - os: macos-latest
             target: x86_64-apple-darwin
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
+      - uses: actions/checkout@v7
+      - name: Rust, at the version of rust-toolchain.toml
+        run: rustup toolchain install && rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.target }}
@@ -75,7 +74,7 @@ jobs:
           ls -l bin
 
       # macOS: hand the thin binaries to the macos-universal job.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: runner.os == 'macOS'
         with:
           name: thin-${{ matrix.target }}
@@ -100,7 +99,7 @@ jobs:
         shell: bash
         run: packaging/package.sh ${{ matrix.platform }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: runner.os != 'macOS'
         with:
           name: intuicam-${{ matrix.platform }}
@@ -115,8 +114,8 @@ jobs:
     needs: build
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: thin-*
           path: thin
@@ -141,7 +140,8 @@ jobs:
           else
             echo "::warning::Rosetta not available on this runner; x86_64 slice not executed"
           fi
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust, at the version of rust-toolchain.toml
+        run: rustup toolchain install
       - name: Install cargo-about (licence texts for the package, #293)
         uses: taiki-e/install-action@v2
         with:
@@ -149,7 +149,7 @@ jobs:
       - name: Package
         id: package
         run: packaging/package.sh macos-universal
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: intuicam-macos-universal
           path: |
@@ -166,7 +166,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: intuicam-*
           path: artifacts
