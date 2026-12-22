@@ -5,6 +5,7 @@
 //! (`+r` side) and its main edge faces `-z`, the usual direction of feed. Internal tools
 //! (boring bars) are the same picture mirrored in `r`: their body is towards the axis.
 
+use crate::centre::{CentreHole, PILOT_POINT_ANGLE_DEG};
 use crate::drill_holder::{DrillHolder, StationMountKind};
 use crate::holder::{round_bar_parts, HolderBody};
 use crate::iso::{BarSpec, Hand, HolderSpec, InsertSpec, IsoError};
@@ -83,6 +84,18 @@ pub enum ToolKind {
         /// ([`crate::DrillMaterial::achievable_it_grade`]); HSS when a library leaves it out.
         #[serde(default)]
         material: crate::DrillMaterial,
+    },
+    /// Centre drill (ISO 866, DIN 333 form A): pilot and 60° cone in one tool.
+    CentreDrill {
+        /// The centre hole it makes.
+        hole: CentreHole,
+        /// Shank diameter (mm).
+        shank_diameter: f64,
+        /// Length out of its holder (mm).
+        stickout: f64,
+        /// Chuck or collet holder.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        holder: Option<DrillHolder>,
     },
 }
 
@@ -219,6 +232,14 @@ impl Tool {
                 width: *diameter,
                 internal: false,
             },
+            ToolKind::CentreDrill { hole, .. } => CuttingGeometry {
+                nose_radius: 0.0,
+                entering_angle_deg: PILOT_POINT_ANGLE_DEG / 2.0,
+                included_angle_deg: 180.0 - PILOT_POINT_ANGLE_DEG / 2.0,
+                edge_length: hole.diameter / 2.0,
+                width: hole.pilot_diameter,
+                internal: false,
+            },
         })
     }
 
@@ -332,15 +353,20 @@ impl Tool {
             ToolKind::Turning { body, .. }
             | ToolKind::Parting { body, .. }
             | ToolKind::Threading { body, .. } => body.as_ref(),
-            ToolKind::Grooving { .. } | ToolKind::Drill { .. } => None,
+            ToolKind::Grooving { .. } | ToolKind::Drill { .. } | ToolKind::CentreDrill { .. } => {
+                None
+            }
         }
     }
 
-    /// The drill holder, when configured on a [`ToolKind::Drill`].
+    /// The drill holder, when configured on a [`ToolKind::Drill`] or a
+    /// [`ToolKind::CentreDrill`].
     #[must_use]
     pub fn drill_holder(&self) -> Option<&DrillHolder> {
         match &self.kind {
-            ToolKind::Drill { holder, .. } => holder.as_ref(),
+            ToolKind::Drill { holder, .. } | ToolKind::CentreDrill { holder, .. } => {
+                holder.as_ref()
+            }
             _ => None,
         }
     }
@@ -351,8 +377,13 @@ impl Tool {
         match &self.kind {
             ToolKind::Drill {
                 holder: Some(h), ..
+            }
+            | ToolKind::CentreDrill {
+                holder: Some(h), ..
             } => h.mount,
-            ToolKind::Drill { holder: None, .. } => StationMountKind::TurretAxial,
+            ToolKind::Drill { holder: None, .. } | ToolKind::CentreDrill { holder: None, .. } => {
+                StationMountKind::TurretAxial
+            }
             ToolKind::Turning { internal: true, .. }
             | ToolKind::Grooving { internal: true, .. }
             | ToolKind::Threading { internal: true, .. } => StationMountKind::TurretAxial,
@@ -390,6 +421,11 @@ impl Tool {
                 dh.clone(),
                 dh.effective_stickout(*flute_length),
             )),
+            ToolKind::CentreDrill {
+                stickout,
+                holder: Some(dh),
+                ..
+            } => Some(Holder::Drill(dh.clone(), dh.effective_stickout(*stickout))),
             _ => None,
         }
     }
@@ -401,7 +437,9 @@ impl Tool {
             ToolKind::Turning { internal, .. }
             | ToolKind::Grooving { internal, .. }
             | ToolKind::Threading { internal, .. } => *internal,
-            ToolKind::Parting { .. } | ToolKind::Drill { .. } => false,
+            ToolKind::Parting { .. } | ToolKind::Drill { .. } | ToolKind::CentreDrill { .. } => {
+                false
+            }
         }
     }
 
@@ -423,6 +461,7 @@ impl Tool {
             ToolKind::Parting { .. } => "parting",
             ToolKind::Threading { .. } => "threading",
             ToolKind::Drill { .. } => "drill",
+            ToolKind::CentreDrill { .. } => "centre drill",
         }
     }
 }

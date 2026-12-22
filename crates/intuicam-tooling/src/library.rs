@@ -701,6 +701,19 @@ impl ToolLibrary {
                 holder: Some(holder),
             },
         });
+        // DIN 333 form A 2.5: shank Ø6.3, 45 mm long (Hoffmann Group article 111000 size
+        // 2.5); 20 mm out of the chuck is an estimate. For tailstock support (#332).
+        tools.push(Tool {
+            id: "centre-drill-a2.5".into(),
+            name: "Centre drill DIN 333 A2.5 (MK2 chuck)".into(),
+            number: 17,
+            kind: ToolKind::CentreDrill {
+                hole: crate::CentreHole::sizes()[3],
+                shank_diameter: 6.3,
+                stickout: 20.0,
+                holder: Some(DrillHolder::mk2_chuck_13mm()),
+            },
+        });
         Self {
             id: "paulimot-12mm-drills".into(),
             name: "Paulimot 12 mm set + MK2/ER drills".into(),
