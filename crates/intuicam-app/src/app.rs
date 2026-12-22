@@ -2766,8 +2766,8 @@ impl FileKind {
 }
 
 /// A part opened from a file, and what to tell the user about it.
-struct Loaded {
-    job: Job,
+pub(crate) struct Loaded {
+    pub(crate) job: Job,
     warnings: Vec<String>,
 }
 
@@ -2777,7 +2777,7 @@ struct Loaded {
 /// stands, its bar, edits of its operations) and adopts any
 /// semantic PMI fits from the file; a `.intuicam` project restores everything it saved.
 #[cfg(not(target_arch = "wasm32"))]
-fn load_bytes(settings: &Settings, name: &str, bytes: &[u8]) -> Result<Loaded, String> {
+pub(crate) fn load_bytes(settings: &Settings, name: &str, bytes: &[u8]) -> Result<Loaded, String> {
     if is_project(name) {
         return load_project(bytes);
     }
