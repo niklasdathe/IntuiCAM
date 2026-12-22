@@ -199,6 +199,11 @@ pub fn recommend(req: &CuttingRequest<'_>) -> CuttingData {
             // feed grows roughly with drill diameter
             feed = (base.feed * diameter / 10.0).clamp(0.03, 0.4);
         }
+        (ToolKind::CentreDrill { hole, .. }, _) => {
+            // as a drill of the pilot's size, the part that breaks: f 0.03 mm/rev for a
+            // Ø2.5 pilot, Hoffmann Group article 111000 size 2.5
+            feed = (base.feed * hole.pilot_diameter / 10.0).clamp(0.02, 0.4);
+        }
         (ToolKind::Turning { .. }, OperationClass::Finishing) => {
             let f_ra = feed_for_ra(req.quality.roughness_ra_um, nose);
             feed = f_ra.clamp(0.03, base.feed.max(0.05));

@@ -495,6 +495,14 @@ pub fn verify(
     verify_plan(job, plan, t0, input, opts, clock, None)
 }
 
+/// Whether `at` (setup coordinates of `plan`) is on the front face where the plan drills
+/// the hole for a tailstock centre.
+fn in_centre_hole(plan: &Plan, at: Zr, corner: f64) -> bool {
+    plan.workpiece
+        .centre_hole
+        .is_some_and(|h| at.z.abs() < 1e-6 && at.r < h.diameter / 2.0 + corner)
+}
+
 #[allow(clippy::too_many_lines)] // one stage after the other
 fn verify_plan(
     job: &mut Job,
@@ -798,6 +806,8 @@ fn verify_plan(
                 && at.r < t[2].max(t[3]) + corner
         })
     };
+    // the hole a tailstock centre runs in is not in the model
+    let in_centre = |at: Zr| in_centre_hole(&plan, at, corner);
     for f in &faces.faces {
         let tol = quality.tolerance_at(2.0 * f.from.r.max(f.to.r));
         let mut worst_critical: Option<&Station> = None;
@@ -812,7 +822,7 @@ fn verify_plan(
             let in_web = web.is_some_and(|(z, rw)| {
                 (s.at.z - z).abs() < 1e-6 && s.at.r < rw + opts.deviation.corner_zone_mm
             });
-            if near_end || in_web || uncut(s.at) || in_thread(s.at) {
+            if near_end || in_web || uncut(s.at) || in_thread(s.at) || in_centre(s.at) {
                 continue;
             }
             let Some(d) = s.deviation_mm else { continue };
@@ -1370,6 +1380,11 @@ pub fn verify_multi_setup(
                 && at.r < t[2].max(t[3]) + corner
         })
     };
+    // the holes a tailstock centre runs in are not in the model
+    let in_centre = |at: Zr| {
+        in_centre_hole(&multi.op1.plan, at, corner)
+            || in_centre_hole(&s2.plan, Zr::new(-part_l - at.z, at.r), corner)
+    };
     for f in &faces.faces {
         let tol = quality.tolerance_at(2.0 * f.from.r.max(f.to.r));
         let mut worst_critical: Option<&Station> = None;
@@ -1381,7 +1396,7 @@ pub fn verify_multi_setup(
         {
             let near_end =
                 s.at.distance(f.from).min(s.at.distance(f.to)) < opts.deviation.corner_zone_mm;
-            if near_end || uncut(s.at) || in_thread(s.at) {
+            if near_end || uncut(s.at) || in_thread(s.at) || in_centre(s.at) {
                 continue;
             }
             let Some(d) = s.deviation_mm else { continue };

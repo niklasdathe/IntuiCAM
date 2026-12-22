@@ -1,0 +1,261 @@
+//! Slender work held in a tailstock centre (issue #332).
+
+use geo::Area;
+use intuicam_analysis::{recognize_features, size_stock, StockOptions, TurnProfile};
+use intuicam_cam::shape::centre_drill_outline;
+use intuicam_cam::simulate::sweep;
+use intuicam_cam::{
+    plan_setup, OperationKind, Plan, PlanRequest, SetupPlanOptions, Severity, ThreadRequest,
+};
+use intuicam_geom::lathe::Zr;
+use intuicam_tooling::material::builtin_material;
+use intuicam_tooling::{CentreHole, MachineProfile, MetricThread, Quality, ToolLibrary};
+
+fn shaft(outer: &[(f64, f64)]) -> TurnProfile {
+    let outer: Vec<Zr> = outer.iter().map(|&(z, r)| Zr::new(z, r)).collect();
+    TurnProfile {
+        length: -outer.last().unwrap().z,
+        max_radius: outer.iter().map(|p| p.r).fold(0.0, f64::max),
+        outer,
+        ..TurnProfile::default()
+    }
+}
+
+fn plain(d: f64, length: f64) -> TurnProfile {
+    let r = d / 2.0;
+    shaft(&[(0.0, 0.0), (0.0, r), (-length, r), (-length, 0.0)])
+}
+
+fn plan_with(
+    profile: &TurnProfile,
+    tools: &ToolLibrary,
+    tailstock: bool,
+    threads: &[ThreadRequest],
+) -> Plan {
+    let machine = MachineProfile::modulathe_v2();
+    let features = recognize_features(profile);
+    let stock = size_stock(profile, &machine.chuck, &StockOptions::default());
+    plan_setup(
+        &PlanRequest {
+            profile,
+            features: &features,
+            stock: &stock,
+            material: &builtin_material("c45").unwrap(),
+            machine: &machine,
+            tools,
+            quality: Quality::default(),
+            threads,
+            fits: &[],
+        },
+        &SetupPlanOptions {
+            tailstock,
+            ..SetupPlanOptions::default()
+        },
+    )
+    .unwrap()
+}
+
+fn criticals(p: &Plan) -> Vec<&str> {
+    p.warnings
+        .iter()
+        .filter(|w| w.is_critical())
+        .map(|w| w.message.as_str())
+        .collect()
+}
+
+fn says(p: &Plan, severity: Severity, text: &str) -> bool {
+    p.warnings
+        .iter()
+        .any(|w| w.severity == severity && w.message.contains(text))
+}
+
+// Reference: Roark's Formulas for Stress and Strain, 7th ed., Table 8.1. A Ø12 C45 bar
+// clamped at one end (case 1a) bends F·L³/(3·E·I); propped at the other end (case 1c) at
+// most 0.009 812·F·L³/(E·I), 34 times less, so the ±0.2 mm of ISO 2768-1 class m that the
+// chuck alone cannot hold is held. Order of work: US Army TC 9-524, chapter 7 (page
+// unverified): the centre goes in after the face and its centre hole, and out before the
+// part is cut off.
+#[test]
+fn a_shaft_too_slender_for_the_chuck_is_turned_in_a_centre() {
+    let lib = ToolLibrary::paulimot_12mm_with_drills();
+    for d in [8.0, 12.0, 16.0, 25.0] {
+        let part = plain(d, 11.0 * d);
+        let free = plan_with(&part, &lib, false, &[]);
+        assert!(
+            criticals(&free).iter().any(|m| m.contains("slender part"))
+                || says(&free, Severity::Quality, "slender part"),
+            "Ø{d}"
+        );
+        let held = plan_with(&part, &lib, true, &[]);
+        assert!(criticals(&held).is_empty(), "Ø{d}: {:?}", criticals(&held));
+        assert!(says(
+            &held,
+            Severity::Info,
+            "held in the chuck and a tailstock centre"
+        ));
+        assert!(says(&held, Severity::Quality, "ISO 6411-A2.5/5.3"));
+
+        let kinds: Vec<_> = held.operations.iter().map(|o| o.kind).collect();
+        assert_eq!(kinds[0], OperationKind::Facing);
+        assert_eq!(kinds[1], OperationKind::CentreDrilling);
+        assert_eq!(kinds.last(), Some(&OperationKind::PartingOff));
+        for op in &held.operations {
+            let turning = matches!(
+                op.kind,
+                OperationKind::RoughTurning | OperationKind::FinishTurning
+            );
+            assert_eq!(!op.centre.is_empty(), turning, "Ø{d} {:?}", op.kind);
+        }
+        let v = &held.verification;
+        assert!(
+            v.gouge_depth < 1e-3 && v.leftover_area < 1e-3,
+            "Ø{d}: {v:?}"
+        );
+        assert_eq!(held.simulate(&held.cuts()).fixture_collision_area, 0.0);
+    }
+}
+
+// Reference: closed form, the ratio of the two Roark cases above for a uniform bar:
+// (1/3) / 0.009 812 = 33.97. The part is as thick as the bar to within its allowance, and
+// the finding rounds to 1 µm.
+#[test]
+fn the_centre_cuts_the_bend_as_roark_says() {
+    let lib = ToolLibrary::paulimot_12mm_with_drills();
+    let held = plan_with(&plain(8.0, 120.0), &lib, true, &[]);
+    let msg = &held
+        .warnings
+        .iter()
+        .find(|w| w.message.contains("held in the chuck and a tailstock"))
+        .unwrap()
+        .message;
+    let after = |key: &str| -> f64 {
+        let rest = &msg[msg.find(key).unwrap() + key.len()..];
+        rest.split(' ').next().unwrap().parse().unwrap()
+    };
+    let ratio = after("instead of ") / after("it bends ");
+    assert!((ratio / 33.97 - 1.0).abs() < 0.03, "{ratio}: {msg}");
+}
+
+// Reference: definition of a collision (two bodies share area). The same cuts, with the
+// centre 5 mm nearer the chuck than the hole holds it, run into it.
+#[test]
+fn the_simulation_sees_a_centre_that_stands_too_close() {
+    let lib = ToolLibrary::paulimot_12mm_with_drills();
+    let held = plan_with(&plain(12.0, 130.0), &lib, true, &[]);
+    let mut cuts = held.cuts();
+    for part in cuts.iter_mut().flat_map(|c| &mut c.centre) {
+        for p in part.iter_mut() {
+            p.z -= 5.0;
+        }
+    }
+    assert!(held.simulate(&cuts).fixture_collision_area > 1.0);
+}
+
+// Reference: closed form. The thread tool runs in from 3 pitches, 4.5 mm, in front of the
+// face (ops), its last pass from 4 mm. A 60° centre in an A2.5/5.3 hole is there
+// 5.3/2 + 4·tan 30° = 4.96 mm in radius. The root of M12x1.5 (DIN 13-1: h3 = 0.920) lies at
+// 6 − 0.92 = 5.08 mm, outside it; that of M10x1.5 at 4.08 mm, inside.
+#[test]
+fn a_thread_smaller_than_the_centre_is_cut_with_it_backed_off() {
+    let lib = ToolLibrary::paulimot_12mm_with_drills();
+    for (d, free) in [(12.0, false), (10.0, true)] {
+        let r = d / 2.0;
+        let pin = shaft(&[
+            (0.0, 0.0),
+            (0.0, r - 0.8),
+            (-0.8, r),
+            (-60.0, r),
+            (-60.0, r + 3.0),
+            (-150.0, r + 3.0),
+            (-150.0, 0.0),
+        ]);
+        let thread = ThreadRequest {
+            thread: MetricThread::new(d, 1.5, false),
+            length: Some(30.0),
+        };
+        let held = plan_with(&pin, &lib, true, &[thread]);
+        assert!(criticals(&held).is_empty(), "M{d}: {:?}", held.warnings);
+        let of = |k| held.operations.iter().find(|o| o.kind == k).unwrap();
+        assert!(!of(OperationKind::FinishTurning).centre.is_empty());
+        assert_eq!(of(OperationKind::Threading).centre.is_empty(), free, "M{d}");
+        assert_eq!(
+            says(
+                &held,
+                Severity::Quality,
+                "with the tailstock centre backed off"
+            ),
+            free
+        );
+        assert_eq!(held.simulate(&held.cuts()).fixture_collision_area, 0.0);
+    }
+}
+
+// No outside reference: what the planner says when it cannot use a centre. The part is
+// then planned, and refused, as without one.
+#[test]
+fn without_room_or_a_drill_for_the_hole_the_plan_says_why() {
+    let full = ToolLibrary::paulimot_12mm_with_drills();
+    let none = plan_with(
+        &plain(12.0, 130.0),
+        &ToolLibrary::paulimot_12mm(),
+        true,
+        &[],
+    );
+    assert!(says(&none, Severity::Incomplete, "no centre drill"));
+    let point = shaft(&[
+        (0.0, 0.0),
+        (0.0, 2.0),
+        (-8.0, 6.0),
+        (-130.0, 6.0),
+        (-130.0, 0.0),
+    ]);
+    let small = plan_with(&point, &full, true, &[]);
+    assert!(says(
+        &small,
+        Severity::Incomplete,
+        "too small for the centre hole"
+    ));
+    let mut bored = plain(16.0, 180.0);
+    bored.outer[0].r = 4.25;
+    bored.inner = vec![
+        Zr::new(0.0, 4.25),
+        Zr::new(-20.0, 4.25),
+        Zr::new(-20.0, 0.0),
+    ];
+    let bored = plan_with(&bored, &full, true, &[]);
+    assert!(says(
+        &bored,
+        Severity::Incomplete,
+        "a bore opens in the front face"
+    ));
+    for p in [&none, &small, &bored] {
+        assert!(p.operations.iter().all(|o| o.centre.is_empty()));
+        assert!(p.workpiece.centre_hole.is_none());
+    }
+    // a part that needs none gets none
+    let short = plan_with(&plain(30.0, 40.0), &full, true, &[]);
+    assert!(short.workpiece.centre_hole.is_none());
+}
+
+// Reference: closed form. A centre drill fed to depth t sweeps, below the face, the hole
+// it is named after: both sides of the axis, twice the area of its wall over the axis
+// (trapezium of the 60° cone, rectangle of the pilot, triangle of its point).
+#[test]
+fn a_centre_drill_cuts_its_own_hole() {
+    let hole = CentreHole::sizes()[3];
+    let outline = centre_drill_outline(&hole, 6.3, 20.0);
+    let swept = sweep(&outline, Zr::new(30.0, 0.0), Zr::new(-hole.depth, 0.0));
+    let below: f64 = {
+        use geo::BooleanOps;
+        let face = geo::Rect::new((-100.0, -50.0), (0.0, 50.0)).to_polygon();
+        swept.intersection(&face).unsigned_area()
+    };
+    let (r, big) = (hole.pilot_diameter / 2.0, hole.diameter / 2.0);
+    let (cone, point) = (hole.cone_depth(), hole.point_height());
+    let half = (r + big) / 2.0 * cone + r * (hole.depth - cone - point) + r * point / 2.0;
+    assert!(
+        (below - 2.0 * half).abs() < 1e-6,
+        "{below} vs {}",
+        2.0 * half
+    );
+}

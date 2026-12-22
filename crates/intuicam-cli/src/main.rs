@@ -274,6 +274,12 @@ struct PlanArgs {
     /// leaving a web to cut off by hand.
     #[arg(long)]
     no_partial_parting: bool,
+    /// Hold a part too slender for the chuck alone in a tailstock centre as well: drills
+    /// a centre hole (ISO 6411 form A) into the front face, and stops the program with
+    /// M00 to run the centre in and to back it off before parting. Needs a centre drill in
+    /// the tool set.
+    #[arg(long)]
+    tailstock: bool,
 }
 
 /// `z<Z>:d<DIAMETER>:<SIZE>` (mm): a chamfer of `SIZE` × 45° on the edge at `Z`, `Ø D`.
@@ -726,6 +732,7 @@ fn build_job(a: &PlanArgs) -> Result<Job, String> {
     s.post.linuxcnc_g76 |= a.g76;
     s.release_unverified = a.release_unverified;
     s.partial_parting = !a.no_partial_parting;
+    s.tailstock = a.tailstock;
     if let Some(t) = a.arc_tolerance {
         if !(t >= 0.0 && t.is_finite()) {
             return Err(format!("--arc-tolerance: {t} is not a length of 0 or more"));
