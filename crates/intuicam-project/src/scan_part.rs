@@ -13,6 +13,11 @@
 //! * A stretch of more than 1 mm without usable samples is **unknown**
 //!   ([`ScannedPart::unknown`]): it is never filled in, and nothing is cut there.
 //!
+//! * A stretch that is **not round** ([`ScannedPart::not_round`]): over one turn the radius
+//!   swings by more than run-out and slope explain, as a flat, a hexagon or a keyway makes
+//!   it. Nothing is cut there. The silhouette of a keyway is that of a flat as wide as the
+//!   key, so the two cannot be told apart, and its depth is not seen at all.
+//!
 //! The scanner sees the outside only: bores, the faces and what the jaws hide are not in
 //! the result. The profile's `z` is taken as it is, 0 on the front face.
 
@@ -20,7 +25,7 @@ use intuicam_analysis::{recognize_features, FeatureKind, TurnProfile};
 use intuicam_geom::Zr;
 use serde::{Deserialize, Serialize};
 
-use crate::scan::{MeasuredProfile, Sample};
+use crate::scan::{MeasuredProfile, Sample, STEP_MM};
 
 /// The flag IntuiSCAN sets on a shoulder or a steep slope (`flags::TRANSITION` of its
 /// `profile.rs`; `edges-v1.md`, "shoulder transition"). Samples with this flag and no
@@ -34,6 +39,10 @@ const MIN_SAMPLES: usize = 3;
 /// Furthest (as a share of the sample spacing) a transition sample may lie off the line of
 /// a chamfer. Regression value.
 const CHAMFER_FIT: f64 = 0.03;
+
+/// Deviation (mm) from a round section, beyond run-out and slope, from which a sample is not
+/// round: the threshold above which the scanner itself flags a section (`shoulder_um`).
+const OUT_OF_ROUND: f64 = STEP_MM;
 
 /// Why a profile gives no part.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -104,6 +113,19 @@ pub struct Level {
     pub r: f64,
 }
 
+/// A stretch whose section is no circle: flats, a hexagon, a keyway.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct NotRound {
+    /// Front end (mm).
+    pub z_front: f64,
+    /// Back end (mm).
+    pub z_back: f64,
+    /// Smallest diameter seen (mm): twice the distance of a flat from the axis.
+    pub d_min: f64,
+    /// Largest diameter seen (mm).
+    pub d_max: f64,
+}
+
 /// A part as IntuiSCAN saw it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScannedPart {
@@ -116,6 +138,9 @@ pub struct ScannedPart {
     pub envelope: Vec<Level>,
     /// Stretches the scan says nothing about, `[z_front, z_back]`.
     pub unknown: Vec<[f64; 2]>,
+    /// Stretches that are not round, front to back.
+    #[serde(default)]
+    pub not_round: Vec<NotRound>,
     /// Back end of the scan (mm).
     pub z_back: f64,
     /// [`MeasuredProfile::source`].
@@ -152,19 +177,35 @@ struct Point {
     /// Expanded uncertainty of the diameter (mm).
     u: f64,
     flags: u32,
+    /// How far the radius swings over a turn beyond the run-out (mm).
+    swing: f64,
+    /// Largest gap between the angles it was seen from (rad).
+    gap: f64,
+    /// On a stretch that is not round.
+    odd: bool,
 }
 
 fn point(s: &Sample, offset: f64, u_offset: f64) -> Option<Point> {
+    let runout = s.runout.unwrap_or(0.0);
+    let (low, high) = (s.r_min?, s.r_max?);
     let p = Point {
         z: s.z?,
         r: s.r_mean? + offset / 2.0,
-        r_min: s.r_min? + offset / 2.0,
-        r_max: s.r_max? + offset / 2.0,
-        runout: s.runout.unwrap_or(0.0),
+        r_min: low + offset / 2.0,
+        r_max: high + offset / 2.0,
+        runout,
         u: (s.u95_um? * 1e-3).hypot(2.0 * u_offset),
         flags: s.flags,
+        swing: s
+            .form
+            .map_or(high - low - runout, |f| f.form_max - f.form_min),
+        #[allow(clippy::cast_precision_loss)]
+        gap: s
+            .form
+            .map_or(std::f64::consts::TAU / s.n.max(1) as f64, |f| f.theta_gap),
+        odd: false,
     };
-    [p.z, p.r, p.r_min, p.r_max, p.runout, p.u]
+    [p.z, p.r, p.r_min, p.r_max, p.runout, p.u, p.swing, p.gap]
         .iter()
         .all(|v| v.is_finite())
         .then_some(p)
@@ -222,6 +263,42 @@ fn split(pts: &[Point], first: usize, last: usize, tol: f64, out: &mut Vec<Piece
     });
 }
 
+/// Marks the samples on stretches that are not round and gives those stretches as first and
+/// last sample. On a slope or a step the radius swings too, because one sample is seen over
+/// a turn's length of z: at most by what the mean radius changes from the sample before to
+/// the one behind. Fewer than [`MIN_SAMPLES`] together are an edge.
+///
+/// Stretches closer than [`MAX_BLIND`] are one: seen from twelve angles, a hexagon reads the
+/// same radius from all of them wherever they stand evenly beside its corners.
+fn mark_odd(pts: &mut [Point], dz: f64) -> Vec<(usize, usize)> {
+    let n = pts.len();
+    let odd: Vec<bool> = (0..n)
+        .map(|i| {
+            let near = &pts[i.saturating_sub(1)..(i + 2).min(n)];
+            let most = near.iter().map(|p| p.r).fold(f64::NEG_INFINITY, f64::max);
+            let least = near.iter().map(|p| p.r).fold(f64::INFINITY, f64::min);
+            pts[i].flags & !TRANSITION == 0 && pts[i].swing - (most - least) > OUT_OF_ROUND
+        })
+        .collect();
+    // first and last sample, and how many of them are odd
+    let mut runs: Vec<(usize, usize, usize)> = Vec::new();
+    for i in (0..n).filter(|&i| odd[i]) {
+        match runs.last_mut() {
+            Some((_, last, count)) if pts[*last].z - pts[i].z <= MAX_BLIND + dz => {
+                (*last, *count) = (i, *count + 1);
+            }
+            _ => runs.push((i, i, 1)),
+        }
+    }
+    runs.retain(|&(_, _, count)| count >= MIN_SAMPLES);
+    for &(first, last, _) in &runs {
+        pts[first..=last].iter_mut().for_each(|p| p.odd = true);
+    }
+    runs.into_iter()
+        .map(|(first, last, _)| (first, last))
+        .collect()
+}
+
 /// The longest straight slope among the transition samples of `range`.
 fn slope(pts: &[Point], range: std::ops::Range<usize>, dz: f64) -> Option<Piece> {
     let mut best: Option<Piece> = None;
@@ -229,6 +306,7 @@ fn slope(pts: &[Point], range: std::ops::Range<usize>, dz: f64) -> Option<Piece>
         let mut last = first;
         while last < range.end
             && pts[last].flags == TRANSITION
+            && !pts[last].odd
             && (last == first || pts[last - 1].z - pts[last].z <= 1.5 * dz)
         {
             last += 1;
@@ -275,16 +353,30 @@ impl ScannedPart {
             .collect();
         pts.sort_by(|p, q| q.z.total_cmp(&p.z));
 
-        let mut pieces = Vec::new();
+        let odd = mark_odd(&mut pts, dz);
+        let round = |p: &Point| p.flags == 0 && !p.odd;
+        // as high as anything seen there
+        let mut pieces: Vec<Piece> = odd
+            .iter()
+            .map(|&(first, last)| Piece {
+                a: pts[first..=last]
+                    .iter()
+                    .map(|p| p.r_max)
+                    .fold(0.0, f64::max),
+                b: 0.0,
+                first,
+                last,
+                measured: false,
+            })
+            .collect();
         let mut i = 0;
         while i < pts.len() {
-            if pts[i].flags != 0 {
+            if !round(&pts[i]) {
                 i += 1;
                 continue;
             }
             let first = i;
-            while i + 1 < pts.len() && pts[i + 1].flags == 0 && pts[i].z - pts[i + 1].z <= 1.5 * dz
-            {
+            while i + 1 < pts.len() && round(&pts[i + 1]) && pts[i].z - pts[i + 1].z <= 1.5 * dz {
                 i += 1;
             }
             // the uncertainty of the radius: what a deviation has to exceed to be a shape
@@ -296,6 +388,7 @@ impl ScannedPart {
         if pieces.is_empty() {
             return Err(ScanPartError::NothingSeen);
         }
+        pieces.sort_by_key(|p| p.first);
         let behind = pieces[pieces.len() - 1].last + 1..pts.len();
         let slopes: Vec<Piece> = std::iter::once(0..pieces[0].first)
             .chain(pieces.windows(2).map(|w| w[0].last + 1..w[1].first))
@@ -309,12 +402,25 @@ impl ScannedPart {
         let mut unknown = Vec::new();
         let contour = contour(&pts, &pieces, dz, z_back, &mut unknown);
         let envelope = envelope(&pts, &pieces, dz, z_back);
-        let features = features(&pts, &pieces, &contour, z_back);
+        let not_round: Vec<NotRound> = odd
+            .iter()
+            .map(|&(first, last)| {
+                let on = &pts[first..=last];
+                NotRound {
+                    z_front: (on[0].z + dz / 2.0).min(0.0),
+                    z_back: on[on.len() - 1].z - dz / 2.0,
+                    d_min: 2.0 * on.iter().map(|p| p.r_min).fold(f64::INFINITY, f64::min),
+                    d_max: 2.0 * on.iter().map(|p| p.r_max).fold(0.0, f64::max),
+                }
+            })
+            .collect();
+        let features = features(&pts, &pieces, &contour, z_back, &not_round, dz);
         Ok(Self {
             features,
             contour,
             envelope,
             unknown,
+            not_round,
             z_back,
             source: profile.source.clone(),
             calibration: profile.calibration.clone(),
@@ -422,13 +528,29 @@ fn contour(
     out
 }
 
+/// Half the gap (rad) between two viewing angles over which a corner's height is still
+/// worked out: at 60° it is twice what was seen.
+const MAX_HALF_GAP: f64 = std::f64::consts::FRAC_PI_3;
+
 fn envelope(pts: &[Point], pieces: &[Piece], dz: f64, z_back: f64) -> Vec<Level> {
     let mut u: Vec<f64> = pts.iter().filter(|p| p.flags == 0).map(|p| p.u).collect();
     u.sort_by(f64::total_cmp);
     let typical = u.get(u.len() / 2).copied().unwrap_or(0.0);
     // the stated uncertainty of a sample on a step is the step itself; its largest radius
     // was seen, and is as uncertain as any other
-    let mut r: Vec<f64> = pts.iter().map(|p| p.r_max + typical / 2.0).collect();
+    // between two of the angles it was seen from, a corner may stand higher: the silhouette
+    // of a corner at radius R, seen φ beside it, is R·cos φ
+    let corner = |p: &Point| {
+        if p.odd {
+            1.0 / (p.gap / 2.0).min(MAX_HALF_GAP).cos()
+        } else {
+            1.0
+        }
+    };
+    let mut r: Vec<f64> = pts
+        .iter()
+        .map(|p| p.r_max * corner(p) + typical / 2.0)
+        .collect();
     for p in pieces.iter().filter(|p| p.measured && p.b == 0.0) {
         let on = p.first..=p.last;
         let top = pts[on.clone()]
@@ -462,7 +584,29 @@ fn envelope(pts: &[Point], pieces: &[Piece], dz: f64, z_back: f64) -> Vec<Level>
     out
 }
 
-fn features(pts: &[Point], pieces: &[Piece], contour: &[Zr], z_back: f64) -> Vec<ScannedFeature> {
+/// What of `z_front` … `z_back` is round, front to back.
+fn round_parts(z_front: f64, z_back: f64, not_round: &[NotRound]) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    let mut from = z_front;
+    for n in not_round {
+        if n.z_front <= z_back || n.z_back >= from {
+            continue;
+        }
+        out.push((from, n.z_front));
+        from = n.z_back;
+    }
+    out.push((from, z_back));
+    out
+}
+
+fn features(
+    pts: &[Point],
+    pieces: &[Piece],
+    contour: &[Zr],
+    z_back: f64,
+    not_round: &[NotRound],
+    dz: f64,
+) -> Vec<ScannedFeature> {
     let mut outer = vec![Zr::new(0.0, 0.0)];
     outer.extend_from_slice(contour);
     outer.push(Zr::new(z_back, 0.0));
@@ -479,6 +623,24 @@ fn features(pts: &[Point], pieces: &[Piece], contour: &[Zr], z_back: f64) -> Vec
                 f.kind,
                 FeatureKind::FrontFace | FeatureKind::BackFace | FeatureKind::Shoulder
             )
+        })
+        .flat_map(|f| {
+            // a stretch that is not round is no feature; what is left of one beside it is
+            let whole = [(f.z_front, f.z_back)];
+            let parts = round_parts(f.z_front, f.z_back, not_round);
+            let cut = parts.as_slice() != whole;
+            parts
+                .into_iter()
+                .filter(move |(front, back)| !cut || front - back > 1.5 * dz)
+                .map(move |(z_front, z_back)| {
+                    let at = |z: f64, d: f64| if cut { 2.0 * radius_at(contour, z) } else { d };
+                    let mut g = f.clone();
+                    (g.d_front, g.d_back) =
+                        (at(z_front - 1e-6, f.d_front), at(z_back + 1e-6, f.d_back));
+                    (g.z_front, g.z_back) = (z_front, z_back);
+                    g
+                })
+                .collect::<Vec<_>>()
         })
         .map(|f| {
             // the piece that is this surface; for a groove, its floor

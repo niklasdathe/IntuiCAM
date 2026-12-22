@@ -5,7 +5,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use intuicam_geom::lathe::Zr;
-use intuicam_project::rework::{plan, Clamping, Edit, Rework};
+use intuicam_project::hollow::{Bore, Inside};
+use intuicam_project::rework::{plan, Clamping, Edit, End, Rework};
 use intuicam_project::scan::MeasuredProfile;
 use intuicam_project::scan_part::ScannedPart;
 use intuicam_project::{FitRequest, Settings};
@@ -35,6 +36,17 @@ pub struct ReworkArgs {
     /// Length of the part inside the jaws (mm).
     #[arg(long, value_name = "MM")]
     pub gripped: f64,
+    /// The part has no bore. This or `--bore` is needed: the scanner sees the outside only.
+    #[arg(long, conflicts_with = "bores")]
+    pub solid: bool,
+    /// The part is hollow: a bore through it, `d16`, or between two z, a drill's point
+    /// included, `z0:z-20:d16` (repeat for a stepped bore).
+    #[arg(
+        long = "bore",
+        value_name = "[z<FRONT>:z<BACK>:]d<BORE>",
+        allow_hyphen_values = true
+    )]
+    pub bores: Vec<String>,
     /// Turn feature N of `scan-features` to a diameter or a fit: `2=19.6`, `2=Ø19 h6`
     /// (repeat for more).
     #[arg(long = "set", value_name = "N=SIZE")]
@@ -46,6 +58,17 @@ pub struct ReworkArgs {
         allow_hyphen_values = true
     )]
     pub grooves: Vec<String>,
+    /// Cut a 45° chamfer on the front edge of diameter N, `5=1`, or on its edge towards the
+    /// chuck, `2:back=0.5` (repeat for more).
+    #[arg(long = "chamfer", value_name = "N[:back]=WIDTH")]
+    pub chamfers: Vec<String>,
+    /// Take this much off the shoulder in front of diameter N, `5=0.1`: cleans its face, or
+    /// moves it towards the chuck (repeat for more).
+    #[arg(long = "shoulder", value_name = "N=DEPTH")]
+    pub shoulders: Vec<String>,
+    /// Break new sharp edges by this much in mm (ISO 13715), 0 for none.
+    #[arg(long, value_name = "MM", default_value_t = 0.2)]
+    pub edge_break: f64,
     /// Workpiece material (see `intuicam materials`).
     #[arg(long)]
     pub material: Option<String>,
@@ -117,6 +140,15 @@ pub fn text(part: &ScannedPart) -> String {
             None => writeln!(s, "  estimated, not measured"),
         };
     }
+    for n in &part.not_round {
+        let _ = writeln!(
+            s,
+            "  !  {:<26} z {:>7.2}…{:<7.2}  a flat, a hexagon or a keyway: cannot be changed",
+            format!("not round Ø{:.2}…{:.2}", n.d_min, n.d_max),
+            n.z_front,
+            n.z_back
+        );
+    }
     for u in &part.unknown {
         let _ = writeln!(
             s,
@@ -153,20 +185,58 @@ fn parse_set(text: &str) -> Option<Edit> {
     FitRequest::parse(size).map(|fit| Edit::Fit { feature, fit })
 }
 
-/// `z<FRONT>:z<BACK>:d<FLOOR>`.
-fn parse_groove(text: &str) -> Option<Edit> {
+/// A millimetre value.
+fn mm(text: &str) -> Option<f64> {
+    let v: f64 = text.trim().replace(',', ".").parse().ok()?;
+    v.is_finite().then_some(v)
+}
+
+/// `z<FRONT>:z<BACK>:d<DIAMETER>` as front, back and diameter.
+fn parse_stretch(text: &str) -> Option<(f64, f64, f64)> {
     let mut parts = text.split(':').map(str::trim);
-    let mut next = |prefix: [char; 2]| -> Option<f64> {
-        let v: f64 = parts.next()?.strip_prefix(prefix)?.parse().ok()?;
-        v.is_finite().then_some(v)
-    };
+    let mut next = |prefix: [char; 2]| mm(parts.next()?.strip_prefix(prefix)?);
     let (z_front, z_back) = (next(['z', 'Z'])?, next(['z', 'Z'])?);
     let diameter = next(['d', 'D'])?;
-    parts.next().is_none().then_some(Edit::Groove {
+    parts
+        .next()
+        .is_none()
+        .then_some((z_front, z_back, diameter))
+}
+
+fn parse_groove(text: &str) -> Option<Edit> {
+    parse_stretch(text).map(|(z_front, z_back, diameter)| Edit::Groove {
         z_front,
         z_back,
         diameter,
     })
+}
+
+/// `d16` or `z0:z-20:d16`.
+fn parse_bore(text: &str) -> Option<Bore> {
+    if let Some(d) = text.trim().strip_prefix(['d', 'D']) {
+        return mm(d).map(Bore::through);
+    }
+    parse_stretch(text).map(|(z_front, z_back, diameter)| Bore {
+        diameter,
+        z_front,
+        z_back: Some(z_back),
+    })
+}
+
+/// `N[:front|:back]=MM` with N from 1.
+fn parse_at_edge(text: &str) -> Option<(usize, End, f64)> {
+    let (at, size) = text.split_once('=')?;
+    let (n, end) = match at.split_once(':') {
+        None => (at, End::Front),
+        Some((n, "front")) => (n, End::Front),
+        Some((n, "back")) => (n, End::Back),
+        Some(_) => return None,
+    };
+    Some((
+        n.trim().parse::<usize>().ok()?.checked_sub(1)?,
+        end,
+        mm(size)?,
+    ))
 }
 
 fn settings(a: &ReworkArgs) -> Result<Settings, String> {
@@ -188,6 +258,8 @@ fn settings(a: &ReworkArgs) -> Result<Settings, String> {
     if let Some(ra) = a.ra {
         s.quality.roughness_ra_um = ra;
     }
+    s.edges.deburr = a.edge_break > 0.0;
+    s.edges.break_size = a.edge_break;
     let stem = a.profile.file_stem().unwrap_or_default().to_string_lossy();
     s.post.program_name = format!("{}_REWORK", stem.to_ascii_uppercase());
     Ok(s)
@@ -203,11 +275,40 @@ pub fn run(a: &ReworkArgs) -> Result<(), String> {
     for t in &a.grooves {
         edits.push(parse_groove(t).ok_or_else(|| format!("--groove {t}: expected z-8:z-12:d16"))?);
     }
+    for t in &a.chamfers {
+        let (feature, end, width) =
+            parse_at_edge(t).ok_or_else(|| format!("--chamfer {t}: expected 5=1 or 2:back=0.5"))?;
+        edits.push(Edit::Chamfer {
+            feature,
+            width,
+            end,
+        });
+    }
+    for t in &a.shoulders {
+        let (feature, _, depth) = parse_at_edge(t)
+            .filter(|(_, end, _)| *end == End::Front)
+            .ok_or_else(|| format!("--shoulder {t}: expected 5=0.1"))?;
+        edits.push(Edit::Shoulder { feature, depth });
+    }
+    let inside = if a.solid {
+        Inside::Solid
+    } else if a.bores.is_empty() {
+        return Err(
+            "is the part hollow? The scanner sees the outside only: give its bore with --bore \
+             d16 (through) or --bore z0:z-20:d16, or say --solid"
+                .into(),
+        );
+    } else {
+        let bore = |t: &String| {
+            parse_bore(t).ok_or_else(|| format!("--bore {t}: expected d16 or z0:z-20:d16"))
+        };
+        Inside::Bored(a.bores.iter().map(bore).collect::<Result<_, _>>()?)
+    };
     let clamping = Clamping {
         chuck_face_z: a.chuck_face,
         gripped_mm: a.gripped,
     };
-    let r = plan(&settings, &part, clamping, &edits).map_err(|e| e.to_string())?;
+    let r = plan(&settings, &part, clamping, &inside, &edits).map_err(|e| e.to_string())?;
     print!("{}", text(&part));
     println!("removes   {:.1} mm³", r.removed_mm3);
     for o in &r.plan.operations {
@@ -253,7 +354,7 @@ const RED: &str = "#c62828";
 /// The scanned half-section with its features numbered, and in red what a rework cuts.
 #[must_use]
 pub fn svg(part: &ScannedPart, rework: Option<&Rework>) -> String {
-    let (width, left, right, top) = (1000.0, 40.0, 30.0, 70.0);
+    let (width, left, right, top) = (1000.0, 40.0, 30.0, 80.0);
     let highest = part.contour.iter().map(|p| p.r).fold(1.0, f64::max);
     let k = (width - left - right) / -part.z_back;
     let x = |z: f64| left + k * (z - part.z_back);
@@ -261,7 +362,9 @@ pub fn svg(part: &ScannedPart, rework: Option<&Rework>) -> String {
     let y = |r: f64| axis - k * r;
     let table = axis + 60.0;
     #[allow(clippy::cast_precision_loss)]
-    let height = table + 24.0 * (part.features.len() + part.unknown.len()) as f64 + 20.0;
+    let height = table
+        + 24.0 * (part.features.len() + part.unknown.len() + part.not_round.len()) as f64
+        + 20.0;
     let path = |c: &[Zr]| {
         let mut d = format!("M{:.2},{:.2}", x(0.0), axis);
         for p in c {
@@ -293,6 +396,36 @@ pub fn svg(part: &ScannedPart, rework: Option<&Rework>) -> String {
             s,
             r##"<path d="{}" fill="{kept}" stroke="#4a5563"/>"##,
             path(&part.contour)
+        );
+    }
+    for b in rework.iter().flat_map(|r| r.inside.bores()) {
+        let back = b.z_back.unwrap_or(part.z_back).max(part.z_back);
+        let _ = write!(
+            s,
+            r##"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" fill="#fff" stroke="#4a5563" stroke-dasharray="6 4"/>"##,
+            x(back),
+            y(b.diameter / 2.0),
+            x(b.z_front) - x(back),
+            axis - y(b.diameter / 2.0)
+        );
+        let _ = write!(
+            s,
+            r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" fill="#555">Bore {b}, as stated: the scanner does not see it</text>"##,
+            (x(b.z_front) + x(back)) / 2.0,
+            axis - 10.0
+        );
+    }
+    if let Some(w) = rework.and_then(|r| r.wall) {
+        let _ = write!(
+            s,
+            r##"<text x="{left}" y="68" fill="#222">Thinnest wall left: {:.2} mm at z {:.2}{}</text>"##,
+            w.thickness,
+            w.z,
+            if rework.is_some_and(|r| r.plan.warnings.iter().any(|w| w.is_critical())) {
+                r##"<tspan fill="#c62828" font-weight="bold">. Not released: see the findings</tspan>"##
+            } else {
+                ""
+            }
         );
     }
     let _ = write!(
@@ -341,6 +474,26 @@ pub fn svg(part: &ScannedPart, rework: Option<&Rework>) -> String {
             f.z_front,
             f.z_back,
             left + 430.0
+        );
+    }
+    for (j, n) in part.not_round.iter().enumerate() {
+        #[allow(clippy::cast_precision_loss)]
+        let row = table + 24.0 * (part.features.len() + part.unknown.len() + j) as f64;
+        let _ = write!(
+            s,
+            r##"<rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" fill="#8e44ad" fill-opacity="0.35"/><rect x="{:.1}" y="{:.1}" width="20" height="16" fill="#8e44ad" fill-opacity="0.35"/><text x="{:.1}" y="{:.1}">Not round, Ø{:.2} to Ø{:.2} over one turn (flat, hexagon or keyway): z {:.2} to {:.2}, cannot be changed</text>"##,
+            x(n.z_back),
+            y(n.d_max / 2.0),
+            x(n.z_front) - x(n.z_back),
+            axis - y(n.d_max / 2.0),
+            left + 2.0,
+            row - 8.0,
+            left + 32.0,
+            row + 5.0,
+            n.d_min,
+            n.d_max,
+            n.z_front,
+            n.z_back
         );
     }
     for (j, u) in part.unknown.iter().enumerate() {

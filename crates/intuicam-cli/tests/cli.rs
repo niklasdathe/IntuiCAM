@@ -878,3 +878,37 @@ fn writes_a_measurement_report_for_every_scan() {
     assert!(!String::from_utf8_lossy(&out.stdout).contains("wrote "));
     assert!(String::from_utf8_lossy(&out.stderr).contains("other.json"));
 }
+
+// Reference: `docs/rework.md`: whether the part is hollow has to be said, and a wall the
+// cut would bend past its strength (`intuicam_tooling::wall`) is not released.
+#[test]
+fn a_scanned_part_is_not_changed_before_its_bore_is_stated() {
+    let scan = root().join("tests/reference/scan/collar_shaft_profile.json");
+    let program = out_dir().join("rework.ngc");
+    let _ = std::fs::remove_file(&program);
+    let run = |more: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+            .args(["rework", scan.to_str().unwrap()])
+            .args(["--chuck-face", "-50", "--gripped", "25"])
+            .args(["--groove", "z-8:z-12:d16"])
+            .args(["-o", program.to_str().unwrap()])
+            .args(more)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.success(), said)
+    };
+    for (more, why) in [
+        (&[][..], "is the part hollow?"),
+        (&["--bore", "d15.4"], "too thin"),
+        (&["--bore", "z0:z-10:d16"], "cuts into the bore"),
+    ] {
+        let (ok, said) = run(more);
+        assert!(!ok && said.contains(why), "{more:?}: {said}");
+        assert!(!program.exists(), "{more:?}");
+    }
+    let (ok, said) = run(&["--bore", "d10", "--shoulder", "5=0.1", "--chamfer", "5=1"]);
+    assert!(ok, "{said}");
+    let text = std::fs::read_to_string(&program).unwrap();
+    assert!(text.contains("bore D10 through as stated"), "{text}");
+}
