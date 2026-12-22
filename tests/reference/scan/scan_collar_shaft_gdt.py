@@ -3,7 +3,10 @@
 As `scan_collar_shaft.py`, and at ten places the carriage stops for `DWELL` frames: during
 the sweep the lathe turns once per section with 12 frames, too few to see a section's form.
 
-    PYTHONPATH=.:<this directory> python3 scan_collar_shaft_gdt.py OUT.json
+    PYTHONPATH=.:<this directory> python3 scan_collar_shaft_gdt.py OUT.json [STOPS.json]
+
+With STOPS.json, from `intuicam scan-stops part.step --report STOPS.json`, the carriage
+stops where IntuiCAM planned it, at its spindle speed and for its number of frames.
 
 Everything is SIMULATED. The errors below go into the frames only; the runtime that makes
 the profile never sees them.
@@ -116,4 +119,8 @@ def main(out):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 2:  # before the pools fork
+        plan = json.loads(Path(sys.argv[2]).read_text())
+        DWELLS = [s["z"] for s in plan["stops"]]
+        DWELL, RPM = plan["frames"], plan["rpm"]
     main(Path(sys.argv[1]).resolve())

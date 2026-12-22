@@ -144,6 +144,7 @@ cargo run --release -p intuicam-app                                          # d
 cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step -o part.nc
 cargo run --release -p intuicam-cli -- verify part.step --lathe-sim ../linuxcnc-lathe-sim --linuxcnc ../linuxcnc  # run it on the ModuLathe in LinuxCNC, one verdict
 cargo run --release -p intuicam-cli -- compare-scan part.step --profile profile.json --svg scan.svg  # a profile measured by IntuiSCAN beside the plan (docs/scan-profile.md)
+cargo run --release -p intuicam-cli -- scan-stops part.step  # where that scan has to stop for form and run-out
 cargo run --release -p intuicam-cli -- measurement-report part.step --watch scans/ --header report.toml  # a PDF measurement report for every scanned part (docs/measurement-report.md)
 cd crates/intuicam-app && trunk serve --release                               # web app (docs/web-app.md)
 ```
