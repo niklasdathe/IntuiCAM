@@ -469,6 +469,7 @@ mod tests {
             length: 30.0,
             max_radius: 18.0,
             through_bore: true,
+            back_inner: Vec::new(),
             warnings: vec![],
         };
         let s = bore_sections(&p);

@@ -23,6 +23,11 @@ pub struct TurnProfile {
     /// Bore from the front, as a polyline from the front face inwards, ending on the axis
     /// for a blind hole or at the back for a through bore. Empty when there is none.
     pub inner: Vec<Zr>,
+    /// Blind bore that opens at the back (chuck side), front to back like the others: from
+    /// its bottom to its mouth on the back face. This setup cannot reach it: it is the
+    /// [`Self::inner`] of the part turned end for end. Empty when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub back_inner: Vec<Zr>,
     /// Part length (mm).
     pub length: f64,
     /// Largest radius (mm).
@@ -34,10 +39,22 @@ pub struct TurnProfile {
 }
 
 impl TurnProfile {
-    /// The closed (z, r) polygon of the part's cross-section, counter-clockwise: outer
-    /// profile back to front, then the bore (or the axis).
+    /// The closed (z, r) polygon of the cross-section this setup makes, counter-clockwise:
+    /// outer profile back to front, then the bore (or the axis). A bore that opens at the
+    /// back is solid here; [`Self::finished_section`] has it open.
     #[must_use]
     pub fn section(&self) -> Vec<Zr> {
+        self.section_with(&[])
+    }
+
+    /// The closed (z, r) polygon of the finished part's cross-section, counter-clockwise:
+    /// [`Self::section`] with the bore that opens at the back.
+    #[must_use]
+    pub fn finished_section(&self) -> Vec<Zr> {
+        self.section_with(&self.back_inner)
+    }
+
+    fn section_with(&self, back_bore: &[Zr]) -> Vec<Zr> {
         let mut poly: Vec<Zr> = Vec::new();
         // outer is front→back with r ≥ 0; walk it back→front along the top, then come
         // back along the bore or the axis.
@@ -59,7 +76,11 @@ impl TurnProfile {
                     bottom.push(Zr::new(last.z, 0.0));
                 }
             }
-            bottom.push(Zr::new(z_back, 0.0));
+            if back_bore.is_empty() {
+                bottom.push(Zr::new(z_back, 0.0));
+            } else {
+                bottom.extend_from_slice(back_bore);
+            }
         }
         // bottom front→back then top back→front runs clockwise: reverse for CCW.
         poly.extend(bottom);
@@ -205,6 +226,10 @@ const FACE_ANGLE_TOL: f64 = 1e-4;
 /// still taken for one surface, when the face is a few µm out of square.
 const FACE_Z_TOL: f64 = 1e-3;
 
+/// The warning of a part with a bore that opens at the back ([`TurnProfile::back_inner`]).
+pub const BACK_BORE_WARNING: &str =
+    "a bore opens at the back (chuck side): it needs a second setup";
+
 /// Extracts the turning profiles from a mesh given in setup coordinates.
 #[must_use]
 pub fn extract_profile(mesh: &TriMesh) -> TurnProfile {
@@ -341,9 +366,19 @@ pub fn extract_profile(mesh: &TriMesh) -> TurnProfile {
             inner.insert(0, Zr::new(0.0, f.r));
         }
     }
-    // A bore reachable only from the back needs a second setup.
+    // A bore reachable only from the back needs a second setup: follow it likewise.
+    let mut back_inner: Vec<Zr> = Vec::new();
     if back_open && !through_bore {
-        warnings.push("a bore opens at the back (chuck side): it needs a second setup".to_string());
+        back_inner.push(Zr::new(-length, last_inner_r));
+        for &(z, _, rmin) in bore_samples {
+            if inside_material(&crossings, z) {
+                back_inner.push(Zr::new(z - z_hi, 0.0));
+                break;
+            }
+            back_inner.push(Zr::new(z - z_hi, rmin));
+        }
+        back_inner.reverse();
+        warnings.push(BACK_BORE_WARNING.to_string());
     }
 
     // Stations sit just beside vertex heights: snap them back onto those heights.
@@ -365,10 +400,12 @@ pub fn extract_profile(mesh: &TriMesh) -> TurnProfile {
     };
     snap(&mut outer);
     snap(&mut inner);
+    snap(&mut back_inner);
 
     let tol = PROFILE_TOL;
     let outer = simplify(&outer, tol);
     let inner = simplify(&inner, tol);
+    let back_inner = simplify(&back_inner, tol);
     let max_radius = outer.iter().map(|p| p.r).fold(0.0, f64::max);
     TurnProfile {
         outer,
@@ -376,6 +413,7 @@ pub fn extract_profile(mesh: &TriMesh) -> TurnProfile {
         length,
         max_radius,
         through_bore,
+        back_inner,
         warnings,
     }
 }
@@ -431,6 +469,40 @@ mod tests {
         let v = revolved_volume(&p.section());
         let exact = revolved_volume(&sample_section());
         assert!((v - exact).abs() / exact < 1e-6, "{v} vs {exact}");
+    }
+
+    // Reference: the analytic section above under the rigid map z → −L − z (ISO 841, the part
+    // turned end for end), and the closed-form Pappus integral of it. The bore then opens at
+    // the back; `section` leaves it solid, so it is larger by exactly the bore's volume
+    // π·4²·10 + π/3·4²·2 (issue #436).
+    #[test]
+    fn a_blind_bore_from_the_back_is_the_front_bore_turned_round() {
+        let turned: Vec<Zr> = sample_section()
+            .iter()
+            .map(|p| Zr::new(-60.0 - p.z, p.r))
+            .collect(); // the map turns the order round, as revolve() wants it
+        let p = extract_profile(&revolve(&turned, 128, &Frame::WORLD));
+        assert!(p.inner.is_empty() && !p.through_bore);
+        assert_eq!(p.warnings, [BACK_BORE_WARNING]);
+        let want = [
+            Zr::new(-48.0, 0.0),
+            Zr::new(-50.0, 4.0),
+            Zr::new(-60.0, 4.0),
+        ];
+        assert_eq!(p.back_inner.len(), want.len(), "{:?}", p.back_inner);
+        for (a, b) in p.back_inner.iter().zip(want) {
+            assert!(a.distance(b) < 2e-3, "{a:?} vs {b:?}");
+        }
+        assert!(p.outer.last().unwrap().distance(want[2]) < 1e-6);
+        let exact = revolved_volume(&sample_section());
+        let whole = revolved_volume(&p.finished_section());
+        assert!((whole - exact).abs() / exact < 1e-6, "{whole} vs {exact}");
+        let bore = std::f64::consts::PI * (16.0 * 10.0 + 16.0 * 2.0 / 3.0);
+        let solid = revolved_volume(&p.section());
+        assert!(
+            (solid - whole - bore).abs() / bore < 1e-3,
+            "{solid} - {whole} vs {bore}"
+        );
     }
 
     // Reference: geometry of two solids touching at a plane (no outside reference beyond

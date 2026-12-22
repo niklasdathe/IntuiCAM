@@ -34,6 +34,7 @@ fn shaft_plan_with(tools: &ToolLibrary, quality: Quality, overrides: PlanOverrid
         length: 40.0,
         max_radius: 13.0,
         through_bore: false,
+        back_inner: Vec::new(),
         warnings: vec![],
     };
     let stock = StockSpec {

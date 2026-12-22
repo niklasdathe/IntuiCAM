@@ -644,3 +644,125 @@ fn single_setup_part_verifies_with_one_setup() {
         Verdict::Proven
     );
 }
+
+// Reference: the drawing (`intuicam_cam::samples::showcase_shaft_section`): Ø12 × 6 opening
+// Ø8.5 to 16 deep with a 118° point, 74 mm long. Turned end for end (ISO 841, z₂ = −L − z₁)
+// the bore opens at the chuck, so setup 2 has to make it (#436). Pappus's second theorem
+// gives the volume it takes out: π(6²·6 + 4.25²·10 + 4.25²·h/3), h = 4.25/tan 59°. The run
+// that leaves setup 2's bore out must be refused by the sizes of ISO 2768-1 class m.
+#[test]
+fn a_bore_at_the_back_is_made_by_setup_2_and_seen_by_the_closed_loop() {
+    use intuicam_cam::OperationKind as K;
+    let mut job = showcase_shaft_job();
+    job.settings.analysis.flip = true;
+    // the drawing's roundovers are given in the frame of the part as it was
+    job.settings.edges.rounds.clear();
+    let notes = job.analysis().unwrap().warnings.clone();
+    let multi = job
+        .multi_setup_plan(MultiSetupOptions::default())
+        .expect("plan");
+    let s2 = multi.op2.as_ref().expect("the bore asks for setup 2");
+    let bores = |p: &intuicam_cam::Plan| {
+        p.operations
+            .iter()
+            .filter(|o| matches!(o.kind, K::Drilling | K::RoughBoring | K::FinishBoring))
+            .count()
+    };
+    assert_eq!(bores(&multi.op1.plan), 0);
+    assert!(bores(&s2.plan) >= 2, "{:?}", s2.plan.warnings);
+
+    // what is left of the bar on the finished part: the drawing's volume
+    let h = 4.25 / 59f64.to_radians().tan();
+    let bore = PI * (36.0 * 6.0 + 4.25 * 4.25 * (10.0 + h / 3.0));
+    let v = |s: &[Zr]| intuicam_geom::lathe::revolved_volume(s).abs();
+    let a = job.analysis().unwrap().clone();
+    let (whole, solid) = (v(&a.profile.finished_section()), v(&a.profile.section()));
+    assert!(
+        ((solid - whole) / bore - 1.0).abs() < 1e-6,
+        "{solid} - {whole} vs {bore}"
+    );
+
+    let (prog1, _) = post_setup(&multi, 1, &job.settings, &notes)
+        .unwrap()
+        .unwrap();
+    let (prog2, _) = post_setup(&multi, 2, &job.settings, &notes)
+        .unwrap()
+        .unwrap();
+    let kin = MachineKinematics::MODULATHE_V2_SIM;
+    let g54 = twin_work_zero(&kin, multi.op1.plan.workpiece.chuck_face);
+    let g55 = twin_work_zero(&kin, s2.plan.workpiece.chuck_face);
+    let csv1 = synthetic_trace(&prog1, g54);
+    let csv2 = synthetic_trace(&prog2, g55);
+    // the same run with the drills and bars cutting air
+    let bore_tools: Vec<String> = s2
+        .plan
+        .operations
+        .iter()
+        .filter(|o| matches!(o.kind, K::Drilling | K::RoughBoring | K::FinishBoring))
+        .map(|o| o.tool_number.to_string())
+        .collect();
+    let air: String = csv2
+        .lines()
+        .map(|l| {
+            let mut c: Vec<String> = l.split(',').map(String::from).collect();
+            if bore_tools.contains(&c[7]) {
+                c[3] = format!("{:.6}", g55.z + 50.0);
+            }
+            c.join(",") + "\n"
+        })
+        .collect();
+    let mut run = |csv2: &str| {
+        let input = |program, trace, work_zero| RunInput {
+            program,
+            trace: Some(trace),
+            run_errors: &[],
+            work_zero,
+            kinematics: kin,
+            scene: None,
+        };
+        let mut t = 0.0_f64;
+        verify_multi_setup(
+            &mut job,
+            &multi,
+            &input(&prog1, csv1.as_str(), g54),
+            Some(&input(&prog2, csv2, g55)),
+            &VerifyOptions::default(),
+            &mut || {
+                t += 0.01;
+                t
+            },
+        )
+    };
+    let bore_checks = |r: &intuicam_project::verify::VerifyReport| {
+        r.sizes
+            .as_ref()
+            .unwrap()
+            .checks
+            .iter()
+            .filter(|c| c.label.starts_with("bore Ø"))
+            .map(|c| (c.label.clone(), c.decision))
+            .collect::<Vec<_>>()
+    };
+    let good = run(&csv2);
+    assert_eq!(
+        good.critical().count(),
+        0,
+        "{:#?}",
+        good.critical().collect::<Vec<_>>()
+    );
+    // the Ø12 counterbore keeps the cone of its 118° drill point, as when it is at the
+    // front: the plan says so, so the closed loop calls it incomplete, not critical
+    assert_eq!(
+        bore_checks(&good),
+        [
+            ("bore Ø8.500".to_string(), Decision::Conform),
+            ("bore Ø12.000".to_string(), Decision::NonConform)
+        ]
+    );
+
+    let bad = run(&air);
+    assert_eq!(bore_checks(&bad)[0].1, Decision::NonConform);
+    assert!(bad
+        .critical()
+        .any(|f| f.kind == "size" && f.message.starts_with("bore Ø8.5")));
+}

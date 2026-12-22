@@ -156,7 +156,11 @@ pub fn pick(profile: &TurnProfile, hit: &Hit, edge_tol: f64) -> Option<Pick> {
         return Some(Pick::Edge(c));
     }
     let mut best: Option<(f64, Pick)> = None;
-    for (side, poly) in [(Side::Outer, &profile.outer), (Side::Inner, &profile.inner)] {
+    for (side, poly) in [
+        (Side::Outer, &profile.outer),
+        (Side::Inner, &profile.inner),
+        (Side::Inner, &profile.back_inner),
+    ] {
         for w in poly.windows(2) {
             let (a, b) = (w[0], w[1]);
             let len = a.distance(b);
