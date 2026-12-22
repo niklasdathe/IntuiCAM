@@ -22,6 +22,7 @@ fn cylinder() -> Workpiece {
         length: 40.0,
         max_radius: 10.0,
         through_bore: false,
+        back_inner: Vec::new(),
         warnings: vec![],
     };
     let stock = StockSpec {
