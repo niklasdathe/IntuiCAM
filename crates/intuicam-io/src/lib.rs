@@ -5,7 +5,8 @@
 //! - STL, ASCII and binary ([`stl`]),
 //! - ISO 286 classes on sizes from a STEP file's semantic PMI ([`pmi`]),
 //! - turned parts written as STEP from their section ([`write`]),
-//! - machine models as native B-rep solids, written as STEP and STL ([`machine_model`]).
+//! - machine models as native B-rep solids, written as STEP and STL ([`machine_model`]),
+//! - the Paulimot tools as solids standing on the machine ([`tool_model`]).
 //!
 //! Everything here works on bytes in memory, so the crate builds for the browser too;
 //! reading files is the front end's job.
@@ -15,9 +16,11 @@ pub mod pmi;
 pub mod step;
 pub mod stl;
 pub mod tessellated;
+pub mod tool_model;
 pub mod write;
 
 use intuicam_geom::mesh::TriMesh;
+use serde::{Deserialize, Serialize};
 
 pub use pmi::{tolerance_callouts, ToleranceCallout};
 pub use step::{read_step, read_step_breps, AnalyticFace, Body, StepModel, StepOptions};
@@ -74,7 +77,7 @@ impl Format {
 }
 
 /// An imported model: one mesh per body, in millimetres.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Model {
     /// Bodies with their names.
     pub bodies: Vec<(String, TriMesh)>,

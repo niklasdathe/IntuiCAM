@@ -19,6 +19,7 @@
 pub mod handoff;
 pub mod samples;
 pub mod scan;
+mod solved;
 pub mod verify;
 
 pub use intuicam_analysis::edges::{ChamferRequest, EdgeFinish, FinishedProfile, RoundRequest};
@@ -43,6 +44,7 @@ use intuicam_nc::ToolTableEntry;
 use intuicam_post::{post_with_notes, Dialect, PostOptions, Program};
 use intuicam_tooling::{builtin_material, MachineProfile, Material, Quality, ToolLibrary};
 use serde::{Deserialize, Serialize};
+pub use solved::{SolvedJob, SolvedProgram};
 
 /// Version of the project file format written by this build.
 pub const FORMAT_VERSION: u32 = 2;
@@ -510,10 +512,7 @@ impl Job {
     ///
     /// [`JobError::NoPart`] or the analysis's error.
     pub fn analysis(&mut self) -> Result<&PartAnalysis, JobError> {
-        let key = (
-            self.settings.analysis.clone(),
-            self.settings.machine.chuck.clone(),
-        );
+        let key = self.analysis_key();
         if self.analysis.as_ref().is_none_or(|c| c.key != key) {
             let part = self.part.as_ref().ok_or(JobError::NoPart)?;
             self.runs.analysis += 1;
@@ -735,6 +734,13 @@ impl Job {
             .value
             .as_ref()
             .map_err(Clone::clone)
+    }
+
+    fn analysis_key(&self) -> AnalysisKey {
+        (
+            self.settings.analysis.clone(),
+            self.settings.machine.chuck.clone(),
+        )
     }
 
     fn setups_key(&self) -> SetupsKey {
