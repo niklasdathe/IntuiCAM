@@ -32,14 +32,55 @@ A size on a drawing means every local (two-point) diameter, unless a modifier sa
 (ISO 14405-1). The profile has only the mean, smallest and largest radius of each section.
 So a diameter is *out of tolerance* when a section's mean is proved outside, and *in
 tolerance* only when twice the smallest and twice the largest radius are proved inside.
-Those radii include the run-out in the chuck, so a good diameter with a tight tolerance can
-stay *not proved* until the scanner gives two-point diameters
-([IntuiSCAN#87](https://github.com/niklasdathe/IntuiSCAN/issues/87)).
+Files that give the form of each section bound the local diameters without the run-out in
+the chuck. In older files the radii include it, so a good diameter with a tight tolerance
+can stay *not proved*.
+
+- **Geometrical tolerances.** Those of the imported model, see below.
 
 For a printable report of the whole part, see [measurement-report.md](measurement-report.md).
 
-Exit status: 0 when every outside diameter is in tolerance, 3 when one is not proved or not
-measured, 4 when one is out of tolerance, 1 on an error.
+Exit status: 0 when every outside diameter and geometrical tolerance is in tolerance, 3 when
+one is not proved or not measured, 4 when one is out of tolerance, 1 on an error.
+
+## Geometrical tolerances
+
+They come with the part: a STEP AP242 file carries tolerance frames and datums as semantic
+PMI, linked to the faces they are on. In SolidCraft they are annotations, exported with
+`file.export_step` and `pmi: true`. They are kept in the project file. There is no other way
+to enter them yet.
+
+![A part with geometrical tolerances, judged on a simulated scan](images/report/gdt-1.png)
+
+*Simulated scan. The front Ø20 was put 5 µm off the axis of datum A and given three lobes of
+2 µm on purpose.*
+
+| Tolerance on an outside cylinder | What the scan says |
+|---|---|
+| coaxiality, concentricity | twice the largest distance of a section's centre from the datum axis |
+| roundness | upper bound: the height of the form; lower bound: that height without its noise, over 1 + 4/π |
+| circular run-out | upper bound: twice the distance from the datum axis plus the form; lower bound: π/2 times the distance |
+| total run-out | the same over all sections together, with their sizes |
+| cylindricity | as total run-out, about the cylinder's own axis |
+
+It conforms when the upper bound plus its uncertainty is inside, and does not when the lower
+bound less its own is outside. The derivation is in `intuicam-project::gdt`.
+
+- **Stop for form.** While the carriage moves, a section is seen from about a dozen angles.
+  Roundness, run-out and cylindricity conform only with at least two sections seen from 105
+  angles (15 waves per turn, 7 points each; ISO 12181-2, **unverified**), so the carriage has
+  to stop there for some turns. The centre of a section needs no stop.
+- **The Z slide.** Total run-out and cylindricity compare radii along the part. They stay
+  *not proved* while the scanner's uncertainty leaves out the straightness of the slide.
+- **The datum axis** is the least-squares line through the centres of the sections, not the
+  axis of the associated cylinder of ISO 5459. Common datums (`A-B`) work; systems of several
+  datums (`A | B`) are not evaluated.
+- **The spindle's error motion** is part of every value, and nothing is filtered.
+- **Not measured, with the reason:** tolerances on end faces, cones and bores, position,
+  orientation and profile tolerances, and modifiers other than maximum and least material.
+  With those two the scan can only prove that a tolerance is kept without them.
+- **A tolerance over a tenth of the diameter** is not judged: Open CASCADE writes
+  millimetre values with the unit metre, which makes them 1000 times too large.
 
 ## What is left out, and counted
 

@@ -19,7 +19,9 @@ pub mod write;
 
 use intuicam_geom::mesh::TriMesh;
 
-pub use pmi::{tolerance_callouts, ToleranceCallout};
+pub use pmi::{
+    geometric_specification, tolerance_callouts, GeometricSpecification, ToleranceCallout,
+};
 pub use step::{read_step, read_step_breps, AnalyticFace, Body, StepModel, StepOptions};
 pub use stl::{read_stl, write_stl};
 pub use write::{revolved_section_step, WriteError};
@@ -82,6 +84,8 @@ pub struct Model {
     pub warnings: Vec<String>,
     /// ISO 286 classes the file gives its sizes (STEP semantic PMI; none for STL).
     pub callouts: Vec<ToleranceCallout>,
+    /// The geometrical tolerances and datums the file gives (as `callouts`).
+    pub gdt: GeometricSpecification,
     /// Exact analytic faces of all bodies ([`step::exact_faces`]: numbered across the
     /// file, each with its body), in the file's world frame; empty for STL. Freeform faces
     /// other than surfaces of revolution of a line or B-spline are left out.
@@ -122,6 +126,7 @@ pub fn read_model(name: &str, bytes: &[u8]) -> Result<Model, ImportError> {
                 bodies: m.bodies.into_iter().map(|b| (b.name, b.mesh)).collect(),
                 warnings,
                 callouts: m.callouts,
+                gdt: m.gdt,
                 faces,
             })
         }
@@ -129,6 +134,7 @@ pub fn read_model(name: &str, bytes: &[u8]) -> Result<Model, ImportError> {
             bodies: vec![(stem(name).to_string(), read_stl(bytes)?)],
             warnings: vec![],
             callouts: vec![],
+            gdt: GeometricSpecification::default(),
             faces: vec![],
         }),
     }
