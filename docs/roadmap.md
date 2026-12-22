@@ -323,7 +323,11 @@ In order; each item names its reference, as in the phase tables above.
    interactive path, but may be used offline as an independent calibration reference. Predictions are labelled as such and
    physics findings stay `quality` until calibrated on the owner's lathe.
 
-15. **Plan from a scanned part** (proposed, owner's idea, 2026-12-21, #411): the planning
+15. **Plan from a scanned part** (first step built, owner's idea, 2026-12-21, #411; see
+   [`rework.md`](rework.md)): diameters, grooves, tapers and chamfers are read from a scan;
+   a diameter can be made smaller or brought to a fit and a groove added, cutting only the
+   difference. Verified on a simulated scan and on LinuxCNC. Still open: arcs, new chamfers
+   and threads, edges broken on new surfaces, flats and keyways. The plan: the planning
    side of "scan, edit, machine" (IntuiGUI backlog 8, IntuiGUI #67, its
    [`docs/roadmap.md`](https://github.com/niklasdathe/IntuiGUI/blob/main/docs/roadmap.md)):
    an existing part is clamped, scanned by IntuiSCAN, its real features are edited in
