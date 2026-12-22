@@ -506,9 +506,10 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   on the jaw face). The reference of `crates/intuicam-project/tests/verify_threads.rs`.
 - **Source:** `intuicam verify assets/models/showcase_sleeve.intuicam --linuxcnc <lcnc>
   --lathe-sim <sim> --out <dir>` (its `program.ngc`, `tool.tbl`, `trace.csv`, then
-  `gzip -9 -n`), `niklasdathe/linuxcnc-lathe-sim` at 7ae2f8d on LinuxCNC
+  `gzip -9 -n`), `niklasdathe/linuxcnc-lathe-sim` at e83179d on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-22, recorded again after
-  the finishing moves of issues #445 to #448 and #450 and the drill speeds of #462. A run
+  the finishing moves of issues #445 to #448 and #450, the drill speeds of #462 and the
+  drilling power of #469. A run
   of 60.5 s.
 - **Licence:** LinuxCNC is GPL-2.0; the trace is program *output* for our input. The
   program is IntuiCAM output (proprietary, see `LICENSE`).
