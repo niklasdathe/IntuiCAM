@@ -48,7 +48,7 @@ pub const PROFILE_FORMAT: &str = "intuiscan-profile-v1";
 /// Largest change (mm) of the planned radius within one sample spacing of a sample that
 /// still gives it one planned radius: IntuiSCAN's own shoulder threshold (20 µm, its
 /// `ProfileOptions::shoulder_um`), above which it flags a transition itself.
-const STEP_MM: f64 = 0.020;
+pub(crate) const STEP_MM: f64 = 0.020;
 
 /// Spacing (mm) taken when the file names none and has too few samples to show it:
 /// IntuiSCAN's default bin.
