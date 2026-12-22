@@ -54,6 +54,8 @@ pub struct GeneratorOptions {
     /// Largest pitch a thread may have (mm): the largest the library's threading tools
     /// cut (3.0 for generic-25mm, 1.5 for the Paulimot sets).
     pub thread_max_pitch: f64,
+    /// Chance that a cylinder carries an ISO 286 tolerance class ([`crate::fits`]).
+    pub fit_probability: f64,
     /// Deliberately unmakeable parts: when not empty, every part is one of these kinds
     /// (picked by seed), and the workflow is expected to refuse it.
     pub unmakeable: Vec<crate::unmakeable::Unmakeable>,
@@ -74,6 +76,7 @@ impl Default for GeneratorOptions {
             threads: true,
             thread_probability: 0.12,
             thread_max_pitch: 3.0,
+            fit_probability: 0.0,
             unmakeable: Vec::new(),
         }
     }

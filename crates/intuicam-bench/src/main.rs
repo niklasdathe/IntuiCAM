@@ -108,6 +108,9 @@ enum Command {
         /// The SVG file to write.
         #[arg(long)]
         out: PathBuf,
+        /// Draw the finish, size and load of the posted program instead.
+        #[arg(long)]
+        process: bool,
     },
     /// Writes one case's part (STEP) and drawing (SVG).
     Part {
@@ -241,6 +244,7 @@ fn main() -> ExitCode {
             profile,
             machine,
             out,
+            process,
         } => {
             if !intuicam_tooling::MachineProfile::builtin()
                 .iter()
@@ -265,7 +269,16 @@ fn main() -> ExitCode {
             }
             opts.machine = machine;
             let run = run_case(seed, &opts);
-            if let Err(e) = std::fs::write(&out, intuicam_bench::svg::render(&run)) {
+            let drawing = if process {
+                intuicam_bench::process_svg::render(&run)
+            } else {
+                Some(intuicam_bench::svg::render(&run))
+            };
+            let Some(drawing) = drawing else {
+                eprintln!("no program was read back");
+                return ExitCode::FAILURE;
+            };
+            if let Err(e) = std::fs::write(&out, drawing) {
                 eprintln!("cannot write {}: {e}", out.display());
                 return ExitCode::FAILURE;
             }
