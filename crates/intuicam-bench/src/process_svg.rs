@@ -227,10 +227,15 @@ pub fn render(run: &CaseRun) -> Option<String> {
                 ),
                 f.tolerance_used(),
                 format!(
-                    "{:+.1} to {:+.1} µm, {}",
+                    "{:+.1} to {:+.1} µm, {}{}",
                     f.low * 1e3,
                     f.left * 1e3,
-                    f.tolerance
+                    f.tolerance,
+                    if f.bend_reported {
+                        format!("; bends {:.1}", f.deflection * 1e3)
+                    } else {
+                        String::new()
+                    }
                 ),
             )
         })
