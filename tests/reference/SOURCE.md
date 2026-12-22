@@ -507,7 +507,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   --lathe-sim <sim> --out <dir>` (its `program.ngc`, `tool.tbl`, `trace.csv`, then
   `gzip -9 -n`), `niklasdathe/linuxcnc-lathe-sim` at 7ae2f8d on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-22, recorded again after
-  the finishing moves of issues #445 to #448 and #450. A run of 60.6 s.
+  the finishing moves of issues #445 to #448 and #450 and the drill speeds of #462. A run
+  of 60.5 s.
 - **Licence:** LinuxCNC is GPL-2.0; the trace is program *output* for our input. The
   program is IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the sleeve or the post changes its program (the test says so).
