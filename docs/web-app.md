@@ -29,4 +29,28 @@ each (a PC with a graphics card is faster):
 | App ready, first visit | 41–57 s (local network) | 1.5 s (50 Mbit/s) |
 | App ready, repeat visit | 51 s | 0.8 s |
 
-An edit still plans on the page's thread and blocks it for that time.
+## Planning while the page stays live
+
+An edit is planned off the thread that draws (issue #428, `crates/intuicam-app/src/planning.rs`),
+in a web worker on the page and on a thread of its own on the desktop:
+
+- The user edits a copy of the settings. The shown `Job` is never edited, so no stage runs on
+  the window's thread; it takes the results when they arrive (`Job::results`,
+  `Job::set_results`). Code of the window that changes `job.settings` would bring the freeze
+  back.
+- One plan is under way at a time. Edits made meanwhile are planned next, as one; results of
+  settings that no longer hold are dropped, and the page stops a worker that has been at
+  such a plan for more than a second. A value is planned when the pointer lets go of it.
+- Until the results are there the window shows the plan from before the change and says so,
+  and nothing can be exported.
+- The worker (`web/plan-worker.js`) runs the app's own WebAssembly module a second time, so
+  there is nothing more to download. It keeps its job: only the stages an edit affects run.
+- If the planner stops on some settings, the window says so and goes on with the next edit.
+
+Measured 2026-12-22, headless Chromium with software rendering on a 4-core cloud VM, "Break
+sharp edges" switched three times on the first sample (the plan itself still takes 3 to 5 s
+there):
+
+| | before | after |
+|---|---|---|
+| Longest time the page does not answer | 3.1–3.2 s | 0.06–0.07 s (one frame, software-drawn) |

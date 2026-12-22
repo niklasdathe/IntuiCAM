@@ -206,7 +206,7 @@ fn a_solved_sample_opens_without_computing_anything() {
         let mut solved = job.solve().unwrap();
         let json = serde_json::to_string(&solved).unwrap();
         let mut opened = Job::from_solved(serde_json::from_str(&json).unwrap());
-        for p in &mut solved.programs {
+        for p in solved.results.setup_programs.iter_mut().flatten() {
             p.readback.material = None; // not written (`CheckReport::material`)
         }
         assert!(opened.solve().unwrap() == solved, "{name} differs");

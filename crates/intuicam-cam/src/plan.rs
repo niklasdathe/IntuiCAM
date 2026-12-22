@@ -11,6 +11,8 @@
 //! ISO 14649-11 (`drilling`). The entity names are **unverified** against the text of
 //! the standards (see `docs/references.md`).
 
+use std::borrow::Cow;
+
 use intuicam_analysis::features::Side;
 use intuicam_analysis::{Feature, FeatureKind, StockSpec, TurnProfile};
 use intuicam_geom::lathe::Zr;
@@ -268,14 +270,14 @@ impl PartialParting {
 }
 
 /// Why planning failed.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 pub enum PlanError {
     /// The library lacks a tool the part needs.
     #[error("no suitable tool for {0}")]
-    NoTool(&'static str),
+    NoTool(Cow<'static, str>),
     /// The contour could not be traced (degenerate geometry).
     #[error("could not trace the {0} contour")]
-    NoContour(&'static str),
+    NoContour(Cow<'static, str>),
     /// A setting is not a usable value.
     #[error("{0}")]
     Setting(String),
@@ -1207,10 +1209,10 @@ fn plan_setup_with_relief(
     };
     let rough = chosen(OperationKind::RoughTurning, &mut warnings)
         .or_else(|| pick_rough(&external))
-        .ok_or(PlanError::NoTool("rough turning"))?;
+        .ok_or_else(|| PlanError::NoTool("rough turning".into()))?;
     let finish = chosen(OperationKind::FinishTurning, &mut warnings)
         .or_else(|| pick_finish(&external))
-        .ok_or(PlanError::NoTool("finish turning"))?;
+        .ok_or_else(|| PlanError::NoTool("finish turning".into()))?;
     let (gr, gf) = (&rough.geometry, &finish.geometry);
     let (kr, kf) = (turning_outline(gr), turning_outline(gf));
     let rough_data = data_for(OperationKind::RoughTurning, rough.tool, d_stock);
@@ -1898,7 +1900,7 @@ fn plan_setup_with_relief(
     let r_start =
         (wp.front_outer_radius - 1.0).max((wp.front_outer_radius + wp.front_bore_radius) / 2.0);
     let chain = ops::contour_chain(&cs_r, r_start, wp.remnant_start() + 1.0)
-        .ok_or(PlanError::NoContour("roughing"))?;
+        .ok_or_else(|| PlanError::NoContour("roughing".into()))?;
     roughing.append(&ops::contour_pass(
         &cs_r,
         &chain,
@@ -2240,7 +2242,7 @@ fn plan_setup_with_relief(
         gf.nose_radius,
     );
     let chain = ops::contour_chain(&cs_f, r_start, wp.remnant_start() + 1.0)
-        .ok_or(PlanError::NoContour("finishing"))?;
+        .ok_or_else(|| PlanError::NoContour("finishing".into()))?;
     let fhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
     let finishing = ops::contour_pass(&cs_f, &chain, finish_data.feed_per_rev, fhome);
     push(
