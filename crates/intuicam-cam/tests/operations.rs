@@ -175,7 +175,15 @@ fn groove_is_plunged_to_depth() {
     let path = plunges(&cs, &positions, 11.0, 0.05);
 
     let bottoms = feed_points(&path);
-    assert_eq!(bottoms.len(), 2);
+    // two plunges, then back along the floor (a plunged floor keeps a step until the blade
+    // has stood on it for a whole turn: closed form, it advances the feed per turn)
+    assert_eq!(bottoms.len(), 3);
+    assert_eq!(bottoms[2].z, bottoms[0].z);
+    let dwell = path.moves.iter().find_map(|m| match m.kind {
+        intuicam_cam::MoveKind::Dwell { revs } => Some(revs),
+        _ => None,
+    });
+    assert!(dwell.is_some_and(|revs| revs >= 1.0), "{dwell:?}");
     for b in &bottoms {
         let e = b.r - (r_bottom + rc);
         assert!((-1e-9..=ARC_TOLERANCE + 1e-9).contains(&e), "{b:?}");
@@ -189,7 +197,13 @@ fn groove_is_plunged_to_depth() {
     let (v, remaining) = verify(&turned, &wp.part(), &keep, &[(k, path)]);
     assert!(v.gouge_area < 1e-6, "{v:?}");
     assert!(v.rapid_collision_area < 1e-9, "{v:?}");
-    let left = leftovers(&remaining, &keep);
+    // one corner in each half of the groove (the film of CONTACT_CLEARANCE the planner keeps
+    // over the floor may join them into one polygon)
+    let mid = (z_front + z_back) / 2.0;
+    let left: Vec<(f64, Zr)> = [rect(-40.0, mid, 0.0, 10.0), rect(mid, 0.0, 0.0, 10.0)]
+        .into_iter()
+        .flat_map(|half| leftovers(&remaining.intersection(&MultiPolygon(vec![half])), &keep))
+        .collect();
     assert_eq!(left.len(), 2, "{left:?}");
     let expected = corner_leftover(rc, 90.0);
     let slack = ARC_TOLERANCE * rc * PI / 2.0;
@@ -217,7 +231,7 @@ fn drill_reaches_the_cone_apex() {
     let tool = lib.get("drill-10").unwrap();
     let k = tool_outline(tool).unwrap();
     let cs = ConfigSpace::new(&wp.protected_for_drilling(), &k);
-    let path = drill(&cs, 0.0, -40.0, -1e3, 15.0, 0.15);
+    let path = drill(&cs, 0.0, -40.0, -1e3, 15.0, 0.15, false);
 
     let deepest = feed_points(&path)
         .iter()

@@ -286,6 +286,7 @@ pub fn data_findings(
     let turning = matches!(
         o.kind,
         OperationKind::Facing
+            | OperationKind::FinishFacing
             | OperationKind::RoughTurning
             | OperationKind::FinishTurning
             | OperationKind::RoughBoring
@@ -293,7 +294,7 @@ pub fn data_findings(
     );
     if matches!(
         o.kind,
-        OperationKind::FinishTurning | OperationKind::FinishBoring
+        OperationKind::FinishFacing | OperationKind::FinishTurning | OperationKind::FinishBoring
     ) && o.feed().is_some()
     {
         if let Some(ra) = c.expected_ra_um.filter(|ra| *ra > ra_target_um + 1e-9) {
