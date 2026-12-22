@@ -13,7 +13,9 @@ use intuicam_analysis::TurnProfile;
 use intuicam_cam::samples::collar_shaft_mesh;
 use intuicam_geom::Zr;
 use intuicam_project::scan::{compare, MeasuredProfile, ProfileError, Sample, Surface, Use};
-use intuicam_project::{Decision, FitRequest, Job, Settings, ThreadRequest, ToleranceSource};
+use intuicam_project::{
+    Decision, FitRequest, Job, Project, Settings, ThreadRequest, ToleranceSource,
+};
 use intuicam_tooling::{MetricThread, Quality, ToolKind};
 
 const SIMULATED: &str = include_str!("../../../tests/reference/scan/collar_shaft_profile.json");
@@ -374,4 +376,23 @@ fn every_size_of_the_part_is_listed() {
             assert!((is - wanted).abs() < 1e-6, "{c:?}: {is} is not {wanted}");
         }
     }
+}
+
+// Reference: ISO 965-1:2013 Table 2: the crest of an M24×1.5-6g thread lies between Ø23.732
+// and Ø23.968 (es = −32 µm, Td = 236 µm), so a good thread is never "Ø24 out of tolerance".
+// The showcase shaft's thread is at its back end and only the second setup cuts it.
+#[test]
+fn a_thread_the_second_setup_cuts_is_not_judged_as_a_diameter() {
+    let text = include_str!("../../../assets/models/showcase_shaft.intuicam");
+    let mut job = Job::from_project(Project::from_json(text).unwrap());
+    let on_thread = |i: i32| sample(-60.0 - 0.1 * f64::from(i), 23.75, 1.0);
+    let r = job
+        .compare_scan(&profile((0..100).map(on_thread).collect()))
+        .unwrap();
+    assert_eq!(r.count(Use::OnThread), 100);
+    assert!(
+        r.diameters.iter().all(|c| c.z_back > -59.0),
+        "{:?}",
+        r.diameters
+    );
 }

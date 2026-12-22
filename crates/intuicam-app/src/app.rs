@@ -69,14 +69,15 @@ const SAMPLES: [Sample; 2] = [
     },
 ];
 
-/// A file picked by the user, handed over from the dialog (async on the web).
-type Picked = Arc<Mutex<Option<(String, Vec<u8>)>>>;
+/// Files picked by the user, handed over from the dialog (async on the web).
+type Picked = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Part,
     Plan,
     GCode,
+    Scan,
 }
 
 /// The application state.
@@ -127,6 +128,8 @@ pub struct IntuiCamApp {
     /// (`LINUXCNC_LATHE_SIM_DIR`, or picked in the 3D view).
     #[cfg(not(target_arch = "wasm32"))]
     sim_dir: Option<std::path::PathBuf>,
+    /// A measured profile of the part, shown in the Scan tab.
+    scan: Option<crate::scan::Scan>,
     /// The G-code line highlighted last (scrolled to when it changes).
     gcode_line: Option<usize>,
     /// Frames left to scroll the highlighted line into view.
@@ -193,6 +196,7 @@ impl IntuiCamApp {
             machine_orbit: Orbit::MACHINE,
             #[cfg(not(target_arch = "wasm32"))]
             sim_dir: std::env::var_os("LINUXCNC_LATHE_SIM_DIR").map(std::path::PathBuf::from),
+            scan: None,
             gcode_line: None,
             gcode_follow: 0,
             message: None,
@@ -207,21 +211,71 @@ impl IntuiCamApp {
         app
     }
 
-    /// Opens a part or project file, or a recorded LinuxCNC run (`.csv`, `.csv.gz`), given
-    /// on the command line.
+    /// Opens a part or project file, a recorded LinuxCNC run (`.csv`, `.csv.gz`) or a
+    /// measured profile (`.json`), given on the command line or dropped on the window.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open_path(&mut self, path: &std::path::Path) {
-        let name = path
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         match std::fs::read(path) {
-            // a recorded LinuxCNC run, played once the Toolpaths tab shows
-            Ok(bytes) if name.ends_with(".csv") || name.ends_with(".csv.gz") => {
-                *self.picked_run.lock().unwrap() =
-                    Some((path.to_string_lossy().into_owned(), bytes));
-            }
-            Ok(bytes) => self.load(&name, &bytes),
+            Ok(bytes) => self.open_bytes(&path.to_string_lossy(), bytes),
             Err(e) => self.message = Some((format!("{}: {e}", path.display()), true)),
+        }
+    }
+
+    /// Opens a file by what its name says it is ([`FileKind`]).
+    fn open_bytes(&mut self, path: &str, bytes: Vec<u8>) {
+        match FileKind::of(path) {
+            // played once the Toolpaths tab shows
+            FileKind::Run => {
+                self.picked_run
+                    .lock()
+                    .unwrap()
+                    .push((path.to_string(), bytes));
+            }
+            FileKind::Scan => self.load_scan(path, &bytes),
+            FileKind::Part => {
+                let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+                self.load(name, &bytes);
+            }
+        }
+    }
+
+    /// Shows a measured profile beside the part that is open.
+    fn load_scan(&mut self, name: &str, bytes: &[u8]) {
+        match crate::scan::Scan::parse(name, bytes) {
+            Ok(s) => {
+                self.scan = Some(s);
+                self.tab = Tab::Scan;
+                self.message = None;
+            }
+            Err(e) => self.message = Some((format!("{name}: {e}"), true)),
+        }
+    }
+
+    /// Opens the files dropped on the window, the part before what belongs to it.
+    fn take_dropped(&mut self, ctx: &egui::Context) {
+        let mut files = ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
+        // as for the open dialog: nothing before the safety notice is acknowledged
+        if files.is_empty() || !self.safety_acknowledged {
+            return;
+        }
+        files.sort_by_key(|f| FileKind::of(&f.path().to_string_lossy()) != FileKind::Part);
+        #[cfg(not(target_arch = "wasm32"))]
+        for f in files {
+            self.open_path(f.path());
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let (picked, ctx) = (self.picked.clone(), ctx.clone());
+            wasm_bindgen_futures::spawn_local(async move {
+                for f in files {
+                    let name = f.path().to_string_lossy().into_owned();
+                    match f.bytes_async().await {
+                        Ok(b) => picked.lock().unwrap().push((name, b)),
+                        Err(e) => log::error!("{name}: {e}"),
+                    }
+                }
+                ctx.request_repaint();
+            });
         }
     }
 
@@ -236,6 +290,11 @@ impl IntuiCamApp {
                 self.view2.fitted = false;
                 self.setup2 = false;
                 self.plan_key = None;
+                // a scan belongs to the part it was measured on
+                self.scan = None;
+                if self.tab == Tab::Scan {
+                    self.tab = Tab::Part;
+                }
                 self.message = (!warnings.is_empty()).then(|| (warnings.join("\n"), false));
             }
             Err(e) => self.message = Some((format!("{name}: {e}"), true)),
@@ -250,6 +309,16 @@ impl IntuiCamApp {
     }
 
     fn open_dialog(&self) {
+        self.pick_file("Parts and projects", &["step", "stp", "stl", "intuicam"]);
+    }
+
+    /// Asks for a measured profile (IntuiSCAN's `profile-v1.json`).
+    fn open_scan_dialog(&self) {
+        self.pick_file("Measured profiles", &["json"]);
+    }
+
+    /// Asks for a file, opened on a later frame.
+    fn pick_file(&self, filter: &'static str, extensions: &'static [&'static str]) {
         if !self.safety_acknowledged {
             return;
         }
@@ -257,13 +326,14 @@ impl IntuiCamApp {
         #[cfg(not(target_arch = "wasm32"))]
         {
             if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Parts and projects", &["step", "stp", "stl", "intuicam"])
+                .add_filter(filter, extensions)
                 .pick_file()
             {
                 match std::fs::read(&path) {
-                    Ok(b) => {
-                        *picked.lock().unwrap() = Some((path.to_string_lossy().to_string(), b))
-                    }
+                    Ok(b) => picked
+                        .lock()
+                        .unwrap()
+                        .push((path.to_string_lossy().to_string(), b)),
                     Err(e) => log::error!("{}: {e}", path.display()),
                 }
             }
@@ -271,12 +341,12 @@ impl IntuiCamApp {
         #[cfg(target_arch = "wasm32")]
         wasm_bindgen_futures::spawn_local(async move {
             if let Some(f) = rfd::AsyncFileDialog::new()
-                .add_filter("Parts and projects", &["step", "stp", "stl", "intuicam"])
+                .add_filter(filter, extensions)
                 .pick_file()
                 .await
             {
                 let bytes = f.read().await;
-                *picked.lock().unwrap() = Some((f.file_name(), bytes));
+                picked.lock().unwrap().push((f.file_name(), bytes));
             }
         });
     }
@@ -1184,6 +1254,8 @@ impl IntuiCamApp {
             {
                 self.gcode_line = None;
             }
+            ui.selectable_value(&mut self.tab, Tab::Scan, "Scan")
+                .on_hover_text("The measured part beside the planned one");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Save project").clicked() {
                     self.save_project();
@@ -1194,12 +1266,13 @@ impl IntuiCamApp {
             });
         });
         ui.separator();
-        if self.tab != Tab::Part {
+        if matches!(self.tab, Tab::Plan | Tab::GCode) {
             self.playback_clock(ui);
         }
         match self.tab {
             Tab::Part => self.part_tab(ui),
             Tab::Plan => self.plan_tab(ui),
+            Tab::Scan => self.scan_tab(ui),
             Tab::GCode => {
                 ui.label(
                     RichText::new(
@@ -1807,6 +1880,43 @@ impl IntuiCamApp {
         );
     }
 
+    /// The measured profile beside the planned part.
+    fn scan_tab(&mut self, ui: &mut Ui) {
+        let mut close = false;
+        ui.horizontal_wrapped(|ui| {
+            let open = if let Some(s) = &self.scan {
+                ui.label(format!("Measured profile {}", s.name));
+                close = ui.button("Close").clicked();
+                "Open another…"
+            } else {
+                "Open a measured profile…"
+            };
+            if ui.button(open).clicked() {
+                self.open_scan_dialog();
+            }
+        });
+        if close {
+            self.scan = None;
+        }
+        let Some(scan) = &mut self.scan else {
+            ui.label(
+                "Open the profile-v1.json that IntuiSCAN measured on this part, or drop it on \
+                 the window. The samples are shown on the planned contour, and each outside \
+                 diameter is compared with its tolerance.",
+            );
+            return;
+        };
+        match scan.compared(&mut self.job) {
+            Ok(c) => crate::scan::show(ui, c),
+            Err(e) => {
+                ui.colored_label(
+                    th(ui).ui.error.c(),
+                    format!("No planned part to compare with: {e}"),
+                );
+            }
+        }
+    }
+
     /// The machine in 3D at the playback's time.
     fn machine_view(
         &mut self,
@@ -1917,9 +2027,10 @@ impl IntuiCamApp {
                 .pick_file()
             {
                 match std::fs::read(&path) {
-                    Ok(b) => {
-                        *picked.lock().unwrap() = Some((path.to_string_lossy().to_string(), b))
-                    }
+                    Ok(b) => picked
+                        .lock()
+                        .unwrap()
+                        .push((path.to_string_lossy().to_string(), b)),
                     Err(e) => log::error!("{}: {e}", path.display()),
                 }
             }
@@ -1932,7 +2043,7 @@ impl IntuiCamApp {
                 .await
             {
                 let bytes = f.read().await;
-                *picked.lock().unwrap() = Some((f.file_name(), bytes));
+                picked.lock().unwrap().push((f.file_name(), bytes));
             }
         });
     }
@@ -1941,7 +2052,7 @@ impl IntuiCamApp {
     /// it (`Z X`, X as a radius) where there is one, else the twin's work zero (the chuck
     /// face on the jaw face, as `intuicam verify` uses).
     fn take_picked_run(&mut self, plan: &intuicam_cam::Plan) {
-        let Some((name, bytes)) = self.picked_run.lock().unwrap().take() else {
+        let Some((name, bytes)) = self.picked_run.lock().unwrap().pop() else {
             return;
         };
         let g54 = run_offset(&name).unwrap_or_else(|| {
@@ -2210,10 +2321,11 @@ impl IntuiCamApp {
 
 impl eframe::App for IntuiCamApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        let picked = self.picked.lock().unwrap().take();
-        if let Some((name, bytes)) = picked {
-            self.load(&name, &bytes);
+        let picked = std::mem::take(&mut *self.picked.lock().unwrap());
+        for (name, bytes) in picked {
+            self.open_bytes(&name, bytes);
         }
+        self.take_dropped(ui.ctx());
         #[cfg(not(target_arch = "wasm32"))]
         self.theme.poll(ui.ctx());
         egui::Panel::top("top").show(ui, |ui| {
@@ -2352,6 +2464,30 @@ fn tool_changer_ui(ui: &mut Ui, tc: &mut intuicam_tooling::ToolChanger) {
     }
 }
 
+/// What a file is, by its extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileKind {
+    /// A part or a project.
+    Part,
+    /// A recorded LinuxCNC run.
+    Run,
+    /// A measured profile.
+    Scan,
+}
+
+impl FileKind {
+    fn of(name: &str) -> Self {
+        let name = name.to_ascii_lowercase();
+        if name.ends_with(".csv") || name.ends_with(".csv.gz") {
+            Self::Run
+        } else if name.ends_with(".json") {
+            Self::Scan
+        } else {
+            Self::Part
+        }
+    }
+}
+
 /// Loads a STEP/STL model or a saved `.intuicam` project into `job`.
 ///
 /// A new CAD part clears part-specific selections (chamfers and threads) and adopts any
@@ -2455,6 +2591,20 @@ fn run_offset(_path: &str) -> Option<intuicam_geom::lathe::Zr> {
 mod tests {
     use super::*;
     use intuicam_tooling::MetricThread;
+
+    // No outside reference: which view a file goes to is this app's own choice.
+    #[test]
+    fn a_file_is_opened_by_what_its_name_says() {
+        for (name, kind) in [
+            ("C:\\parts\\Shaft.STEP", FileKind::Part),
+            ("job.intuicam", FileKind::Part),
+            ("run.csv", FileKind::Run),
+            ("run.csv.gz", FileKind::Run),
+            ("Profile.JSON", FileKind::Scan),
+        ] {
+            assert_eq!(FileKind::of(name), kind, "{name}");
+        }
+    }
 
     // Reference: GitHub issue #185 — threads are picked on one part's cylinders, so
     // loading a new STEP/STL part must clear them just as it clears chamfers, while
