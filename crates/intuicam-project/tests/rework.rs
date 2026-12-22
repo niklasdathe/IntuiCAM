@@ -188,6 +188,55 @@ fn the_removed_volume_is_the_difference() {
     assert!((v.leftover_area - corner).abs() < 2e-3, "{v:?} {corner}");
 }
 
+// Reference: closed form, Pappus: a 45° chamfer of width w on a cylinder of radius R takes
+// the triangle w²/2 whose centroid turns at R − w/3; behind a step h in front of it, no
+// chamfer wider than h fits. The part is Ø20 and Ø30 behind it.
+#[test]
+fn a_chamfer_is_the_triangle_of_its_edge() {
+    let p = profile(60, |z| Some(if z > -20.05 { 10.0 } else { 15.0 }));
+    let part = ScannedPart::from_profile(&p).unwrap();
+    let edge = |feature, width| Edit::Chamfer { feature, width };
+    for (feature, radius, width) in [(1, 15.0, 1.0), (1, 15.0, 2.0), (0, 10.0, 1.0)] {
+        let r = change(&part, &[edge(feature, width)]);
+        let want = std::f64::consts::PI * width * width * (radius - width / 3.0);
+        // the envelope stands U/2 = 1 µm above the surface
+        let above = std::f64::consts::TAU * radius * width * 0.002;
+        assert!(
+            (r.removed_mm3 - want).abs() < above,
+            "{} {want}",
+            r.removed_mm3
+        );
+        let v = &r.plan.verification;
+        assert!(v.gouge_area < 1e-6, "{v:?}");
+        assert!(v.leftover_area < 5e-3, "{v:?}");
+        r.post(&Settings::default()).unwrap();
+    }
+    let refused = |edits: &[Edit]| plan(&Settings::default(), &part, HELD, edits).unwrap_err();
+    assert!(
+        matches!(refused(&[edge(1, 5.5)]), ReworkError::ChamferTooLarge { largest, .. } if (largest - 5.0).abs() < 0.011)
+    );
+    assert!(matches!(refused(&[edge(1, 0.0)]), ReworkError::Size(_)));
+    // on the size the surface has after the other edit: Ø28, so the step is 4 mm
+    let smaller = Edit::Diameter {
+        feature: 1,
+        diameter: 28.0,
+    };
+    let limited = plan(&Settings::default(), &part, HELD, &[smaller, edge(1, 4.5)]);
+    assert!(limited.is_err());
+}
+
+// Reference: scan_collar_shaft.py: the part has a 1 × 45° chamfer in front.
+#[test]
+fn a_chamfer_the_part_has_is_not_cut_again() {
+    let part = collar_shaft();
+    let edge = |width| Edit::Chamfer { feature: 1, width };
+    let e = plan(&Settings::default(), &part, HELD, &[edge(0.9)]).unwrap_err();
+    assert!(matches!(e, ReworkError::ChamferThere(_)), "{e}");
+    let r = change(&part, &[edge(1.5)]);
+    let v = &r.plan.verification;
+    assert!(v.gouge_area < 1e-6 && v.leftover_area < 5e-3, "{v:?}");
+}
+
 // Reference: closed form: outside the edited stretch the material before and after is the
 // same. Stretches from scan_collar_shaft.py, a sample spacing (0.2 mm) wider for its ends.
 #[test]
@@ -319,7 +368,7 @@ fn edits_the_part_has_no_material_for_are_refused() {
     );
 }
 
-fn three_changes() -> Rework {
+fn four_changes() -> Rework {
     change(
         &collar_shaft(),
         &[
@@ -336,6 +385,10 @@ fn three_changes() -> Rework {
                 z_back: -12.0,
                 diameter: 16.0,
             },
+            Edit::Chamfer {
+                feature: 4,
+                width: 1.0,
+            },
         ],
     )
 }
@@ -344,7 +397,7 @@ fn three_changes() -> Rework {
 #[test]
 fn the_program_passes_the_usual_gate_and_says_it_comes_from_a_simulation() {
     let settings = Settings::default();
-    let r = three_changes();
+    let r = four_changes();
     let (program, readback) = r.post(&settings).unwrap();
     assert!(program.text.contains("SIMULATED"));
     let job = r.manifest(&settings, "part.ngc", &program, &readback);
@@ -368,7 +421,7 @@ fn the_change_is_cut_in_virtual_linuxcnc() {
         return;
     };
     let settings = Settings::default();
-    let r = three_changes();
+    let r = four_changes();
     let (program, _) = r.post(&settings).unwrap();
     let g54 = Zr::new(
         intuicam_nc::MachineKinematics::MODULATHE_V2_SIM.jaw_face_z_mm - HELD.chuck_face_z,
@@ -455,8 +508,16 @@ fn the_change_is_cut_in_virtual_linuxcnc() {
     ] {
         assert!(depth <= allowed, "{what} {depth} mm > {allowed} mm");
     }
-    // the diameters as cut, in the middle of each edited stretch
-    for (z, d) in [(-5.0, 19.6), (-16.0, 19.6), (-10.0, 16.0), (-27.0, 18.9935)] {
+    // the diameters as cut, in the middle of each edited stretch; halfway up the chamfer the
+    // collar is 1 mm smaller
+    let collar = collar_shaft().features[4].clone();
+    for (z, d) in [
+        (-5.0, 19.6),
+        (-16.0, 19.6),
+        (-10.0, 16.0),
+        (-27.0, 18.9935),
+        (collar.z_front - 0.5, collar.d_front - 1.0),
+    ] {
         let slice = between(&left, z - 0.05, z + 0.05);
         let got = 2.0 * slice.unsigned_area() / 0.1;
         assert!(
