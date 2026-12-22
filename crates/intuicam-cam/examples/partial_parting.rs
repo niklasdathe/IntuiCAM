@@ -29,6 +29,7 @@ fn render(out: &std::path::Path, name: &str, bar_d: f64, r: f64) {
         length: len,
         max_radius: r,
         through_bore: false,
+        back_inner: Vec::new(),
         warnings: vec![],
     };
     let stock = StockSpec {

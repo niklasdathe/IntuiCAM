@@ -330,7 +330,7 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
         ),
     ));
     let part = truth.unwrap_or(part);
-    let section = analysis.profile.section();
+    let section = analysis.profile.finished_section();
     let h = hausdorff(&section, &part.section, 0.05);
     checks.push(CheckResult::measured(
         "section",

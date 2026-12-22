@@ -32,8 +32,6 @@ struct Dir {
     a: Zr,
     b: Zr,
     shape: SectionShape,
-    /// Its place in the section's pieces.
-    piece: usize,
 }
 
 fn same(p: Zr, q: Zr) -> bool {
@@ -62,7 +60,6 @@ impl Dir {
             a: self.b,
             b: self.a,
             shape,
-            piece: self.piece,
         }
     }
     /// Points after `a` up to and including `b`.
@@ -101,8 +98,7 @@ impl Dir {
 fn chain(pieces: &[SectionPiece]) -> Option<(Vec<Dir>, bool)> {
     let mut left: Vec<Dir> = pieces
         .iter()
-        .enumerate()
-        .map(|(piece, p)| {
+        .map(|p| {
             let (a, b) = match p.shape {
                 SectionShape::Line { a, b } | SectionShape::Arc { a, b, .. } => (a, b),
             };
@@ -110,7 +106,6 @@ fn chain(pieces: &[SectionPiece]) -> Option<(Vec<Dir>, bool)> {
                 a,
                 b,
                 shape: p.shape,
-                piece,
             }
         })
         .collect();
@@ -248,14 +243,24 @@ fn split_back(arm: &[Dir], z_lo: f64) -> (&[Dir], &[Dir]) {
     arm.split_at(rim.map_or(arm.len(), |i| i + 1))
 }
 
+/// The bore [`split_back`] found, from its bottom to its mouth.
+fn back_bore(bore: &[Dir]) -> Vec<Zr> {
+    let Some(rim) = bore.first() else {
+        return vec![];
+    };
+    let mut v = polyline(rim.a, bore);
+    v.reverse();
+    v
+}
+
 /// The polylines [`build`] makes from the section pieces.
 struct Built {
     outer: Vec<Zr>,
     inner: Vec<Zr>,
     through_bore: bool,
-    /// The pieces (by index) of a blind bore that opens at the back. As in the mesh
-    /// profile, it is in neither polyline: this setup cannot reach it.
-    back_bore: Vec<usize>,
+    /// A blind bore that opens at the back, from its bottom to its mouth
+    /// ([`TurnProfile::back_inner`]).
+    back_inner: Vec<Zr>,
 }
 
 /// Outer and inner polylines and the through-bore flag from the section pieces.
@@ -288,7 +293,7 @@ fn build(pieces: &[SectionPiece]) -> Option<Built> {
             outer: polyline(first, outside),
             inner: vec![],
             through_bore: false,
-            back_bore: bore.iter().map(|d| d.piece).collect(),
+            back_inner: back_bore(bore),
         });
     };
     let ann = seq[ai];
@@ -330,7 +335,7 @@ fn build(pieces: &[SectionPiece]) -> Option<Built> {
             outer,
             inner: polyline(lo, &lo_arm),
             through_bore: false,
-            back_bore: bore.iter().map(|d| d.piece).collect(),
+            back_inner: back_bore(bore),
         });
     }
     // loop: `hi_arm` runs hi → ... → lo; split at the back annulus
@@ -352,7 +357,7 @@ fn build(pieces: &[SectionPiece]) -> Option<Built> {
         outer,
         inner,
         through_bore: true,
-        back_bore: vec![],
+        back_inner: vec![],
     })
 }
 
@@ -450,8 +455,8 @@ fn refined_axis(faces: &[ExactFace], setup: &LatheSetup) -> PartAxis {
 
 /// What [`exact_profile`] found.
 pub struct ExactProfile {
-    /// The exact section, with `z` shifted so the front face is at 0, without a blind bore
-    /// that opens at the back.
+    /// The exact section, with `z` shifted so the front face is at 0, a blind bore that
+    /// opens at the back included.
     pub section: ExactSection,
     /// The turning profile built from it.
     pub profile: TurnProfile,
@@ -524,7 +529,7 @@ pub fn exact_profile(
         mut outer,
         mut inner,
         through_bore,
-        back_bore,
+        mut back_inner,
     }) = build(&sec.pieces)
     else {
         return Err(why_not(
@@ -535,11 +540,16 @@ pub fn exact_profile(
         // where bodies touch, a face runs on in the next body: one straight line
         outer = straight(&outer, &sec.contacts);
         inner = straight(&inner, &sec.contacts);
+        back_inner = straight(&back_inner, &sec.contacts);
     }
     let length = -outer.iter().chain(&inner).map(|p| p.z).fold(0.0, f64::min);
     let max_radius = outer.iter().map(|p| p.r).fold(0.0, f64::max);
     let mut worst = 0.0f64;
-    for (a, b) in [(&outer, &mesh_profile.outer), (&inner, &mesh_profile.inner)] {
+    for (a, b) in [
+        (&outer, &mesh_profile.outer),
+        (&inner, &mesh_profile.inner),
+        (&back_inner, &mesh_profile.back_inner),
+    ] {
         for p in a.iter() {
             worst = worst.max(dist(*p, b));
         }
@@ -553,15 +563,10 @@ pub fn exact_profile(
             worst.max((length - mesh_profile.length).abs())
         )));
     }
-    // a bore from the back is not made in this setup: the section is the profile's
-    let mut i = 0;
-    sec.pieces.retain(|_| {
-        i += 1;
-        !back_bore.contains(&(i - 1))
-    });
     let mut profile = mesh_profile.clone();
     profile.outer = outer;
     profile.inner = inner;
+    profile.back_inner = back_inner;
     profile.length = length;
     profile.max_radius = max_radius;
     profile.through_bore = through_bore;

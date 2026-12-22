@@ -50,6 +50,7 @@ fn profile() -> TurnProfile {
         length: 60.0,
         max_radius: 18.0,
         through_bore: false,
+        back_inner: Vec::new(),
         warnings: vec![],
     }
 }

@@ -27,6 +27,7 @@ fn shaft(rear: f64) -> TurnProfile {
         length: 35.0 + rear,
         max_radius: 18.0,
         through_bore: false,
+        back_inner: Vec::new(),
         warnings: Vec::new(),
     }
 }
