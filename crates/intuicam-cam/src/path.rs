@@ -23,10 +23,16 @@ pub enum MoveKind {
         /// Lead per revolution (mm).
         lead: f64,
     },
+    /// The tool stands still in the cut while the spindle makes `revs` turns, so that a
+    /// plunged floor comes out round instead of as a spiral (ISO 6983 G04 dwell).
+    Dwell {
+        /// Spindle revolutions.
+        revs: f64,
+    },
 }
 
 impl MoveKind {
-    /// `true` for moves that cut (feed and thread moves).
+    /// `true` for moves that cut (feed and thread moves, and dwells).
     #[must_use]
     pub fn cuts(self) -> bool {
         !matches!(self, Self::Rapid)
@@ -36,7 +42,7 @@ impl MoveKind {
     #[must_use]
     pub fn per_rev(self) -> Option<f64> {
         match self {
-            Self::Rapid => None,
+            Self::Rapid | Self::Dwell { .. } => None,
             Self::Feed { feed } => Some(feed),
             Self::Thread { lead } => Some(lead),
         }
@@ -142,6 +148,14 @@ impl Toolpath {
         }
     }
 
+    /// Appends a dwell of `revs` spindle revolutions where the tool stands.
+    pub fn dwell(&mut self, revs: f64) {
+        self.moves.push(Move {
+            kind: MoveKind::Dwell { revs },
+            to: self.end(),
+        });
+    }
+
     /// Appends all moves of `other`, joining with a rapid to its start.
     pub fn append(&mut self, other: &Toolpath) {
         self.rapid(other.start);
@@ -202,6 +216,7 @@ impl Toolpath {
         for (a, m) in self.segments() {
             let len = a.distance(m.to);
             match m.kind {
+                MoveKind::Dwell { revs } => t += revs * 60.0 / spindle.rpm_at(a.r).max(1e-9),
                 MoveKind::Rapid => t += len / rapid_rate.max(1.0) * 60.0,
                 MoveKind::Feed { feed } | MoveKind::Thread { lead: feed } => {
                     // Simpson's rule on 1/v(s), exact enough for G96 over one move.

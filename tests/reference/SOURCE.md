@@ -423,12 +423,13 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 
 - **What:** one run of LinuxCNC's real-time controller on the ModuLathe v2: the program
   IntuiCAM posts for a Ø20 × 40 shaft with a 2 × 45° chamfer (`.ngc`), the G54 work zero
-  it ran with (`.g54`, `z r` in mm) and its 1 kHz trace (`.csv.gz`, 25 696 samples, columns
+  it ran with (`.g54`, `z r` in mm) and its 1 kHz trace (`.csv.gz`, 26 988 samples, columns
   of the sim's `hal/trace.hal`). The recorded input of the closed-loop C2 gate
   (`recorded_trace_cuts_the_part_within_the_closed_forms_and_the_readback` in
   `crates/intuicam-nc/tests/linuxcnc_sim.rs`), replayed on every push.
-- **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at 592c1de on
-  LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), feed override 100 (`--feed-override 100`) (feed moves capped at the axes' 50 mm/s, so not valid for timing; issue #376), 2026-12-12,
+- **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at 7ae2f8d on
+  LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), feed override 100 (`--feed-override 100`) (feed moves capped at the axes' 50 mm/s, so not valid for timing; issue #376), 2026-12-22
+  (recorded again after the finishing moves of issues #445 to #448 and #450),
   saved by the live test `part_cut_from_the_trace_matches_closed_forms_and_the_readback`
   with `INTUICAM_KEEP_C2_TRACE=<path>.csv` (then `gzip -9 -n`).
 - **Licence:** LinuxCNC is GPL-2.0; the trace is program *output* for our input. The
@@ -454,8 +455,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   `INTUICAM_KEEP_C3_TRACES=<dir>` (then `gzip -9 -n`). `chamfered_shaft_twin_setup`
   re-recorded the same way at sim dfb1a81 on 2026-12-13, after the planner's Boolean
   operations moved to a fixed grid (issue #322) changed its program by a few µm, and again at sim f45808c on 2026-12-14, after its
-  header lost the manual toolpost's reload finding (issue #380), and
-  re-recorded at sim 7ae2f8d on 2026-12-22, after the clamping finding changed the program's header (#443).
+  header lost the manual toolpost's reload finding (issue #380), and at sim 7ae2f8d on
+  2026-12-22, after the finishing moves of issues #445 to #448 and #450.
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM test input and output (proprietary, see `LICENSE`).
 - **Regenerate** when the corpus or the planner changes a program (the replay test says
@@ -480,18 +481,17 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **What:** the recorded runs of the closed-loop C4 gate (part vs B-rep and PMI) on the
   ModuLathe v2, twin setup (plan chuck face on the twin's jaw face, X0 on the axis):
   `c4_fillet_head` (the program IntuiCAM posts for `step/fillet_head_occt.step`) and
-  `c4_collar_shaft_x{p0,p35,p100,m50}` (the program for `step/collar_shaft_fits_occt.step`
-  with Ø20 h6 from its PMI, run with LinuxCNC's G54 X off by 0, +3.5, +10 and −5 µm on the
+  `c4_collar_shaft_x{p0,p20,p100,m50}` (the program for `step/collar_shaft_fits_occt.step`
+  with Ø20 h6 from its PMI, run with LinuxCNC's G54 X off by 0, +2, +10 and −5 µm on the
   radius: the deliberate setup errors of the gate). Replayed on every push by
   `collar_shaft_recorded_runs` and `fillet_head_recorded_run` in
   `crates/intuicam-project/tests/closed_loop_part.rs`, which also checks that the
   programs equal the ones posted today.
-- **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at dfb1a81 on
-  LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), feed override 100 (`--feed-override 100`) (feed moves capped at the axes' 50 mm/s, so not valid for timing; issue #376), 2026-12-13
-  (re-recorded after the planner's Boolean operations moved to a fixed grid, issue #322),
+- **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at 7ae2f8d on
+  LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), feed override 100 (`--feed-override 100`) (feed moves capped at the axes' 50 mm/s, so not valid for timing; issue #376), 2026-12-22
+  (recorded again after the finishing moves of issues #445 to #448 and #450),
   saved by the live tests `collar_shaft_runs_live` and `fillet_head_runs_live` with
-  `INTUICAM_KEEP_C4_TRACES=<dir>` (gzip level 9). `c4_fillet_head`
-  re-recorded at sim 7ae2f8d on 2026-12-22, after the clamping finding changed the program's header (#443).
+  `INTUICAM_KEEP_C4_TRACES=<dir>` (gzip level 9).
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the planner or post changes either program (the replay test says
@@ -505,8 +505,9 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   on the jaw face). The reference of `crates/intuicam-project/tests/verify_threads.rs`.
 - **Source:** `intuicam verify assets/models/showcase_sleeve.intuicam --linuxcnc <lcnc>
   --lathe-sim <sim> --out <dir>` (its `program.ngc`, `tool.tbl`, `trace.csv`, then
-  `gzip -9 -n`), `niklasdathe/linuxcnc-lathe-sim` at f45808c on LinuxCNC
-  `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-14; re-recorded at sim 7ae2f8d on 2026-12-22, after the clamping finding changed the program's header (#443).
+  `gzip -9 -n`), `niklasdathe/linuxcnc-lathe-sim` at 7ae2f8d on LinuxCNC
+  `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-22, recorded again after
+  the finishing moves of issues #445 to #448 and #450. A run of 60.6 s.
 - **Licence:** LinuxCNC is GPL-2.0; the trace is program *output* for our input. The
   program is IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the sleeve or the post changes its program (the test says so).
@@ -520,7 +521,7 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   one radius, while the cut journal tapers by 0.35 µm).
 - **Source:** `python3 -I c4_occt_volumes.py <dir> > c4_occt_volumes.json` on the
   `INTUICAM_C4_DUMP=<dir>` output of the recorded C4 tests, OCP (cadquery-ocp) 8.0.1.1,
-  2026-12-13.
+  2026-12-22.
 - **Licence:** IntuiCAM's (proprietary, see `LICENSE`).
 
 ## `playback/<part>.{ngc,tbl,g54,csv.gz}` (playback timing)
@@ -535,10 +536,10 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **Source:** `cargo run -p intuicam-project --example playback_programs -- <dir>`, then
   `runner/run_sim.py --ini configs/modulathe_v2/modulathe_v2_headless.ini --ngc <part>.ngc
   --tool-table <part>.tbl --g54-z <z> --g54-x 0 --feed-override 1 --trace <part>.csv` of
-  `niklasdathe/linuxcnc-lathe-sim` at 0e8a39a on LinuxCNC
-  `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-14, recorded again after the
-  parting fix (#394), after the header change of #380 (then `gzip -9 -n`).
-  Both re-recorded at sim 7ae2f8d on 2026-12-22, after the clamping finding changed the program's header (#443), with `--timeout 240`.
+  `niklasdathe/linuxcnc-lathe-sim` at 7ae2f8d on LinuxCNC
+  `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-22, recorded again after
+  the finishing moves of issues #445 to #448 and #450 (then `gzip -9 -n`).
+  Runs of 134.7 s and 72.0 s.
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the planner or post changes the programs: the test reads the

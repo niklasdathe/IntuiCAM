@@ -786,6 +786,7 @@ fn evaluate_plan_clamping(
         &plan.workpiece,
         req.material,
         req.machine,
+        req.tools,
         spec,
         &plan.operations,
         grip_dia,

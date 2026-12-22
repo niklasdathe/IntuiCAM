@@ -264,6 +264,10 @@ pub struct ClampingLoad {
     pub cutting_diameter_mm: f64,
     /// [`material_friction_factor`] of the workpiece.
     pub material_friction_factor: f64,
+    /// Torque `M_da` of a tool drilling on the spindle axis (N·m); its thrust is part of
+    /// `cutting_force_axial_n`.
+    #[serde(default)]
+    pub drilling_torque_nm: f64,
     /// `true` when a tailstock centre or a steady rest supports the work during the cut:
     /// the jaws then hold it against slip only (VDI 3106:2004-04 clause 2, eq. 7).
     #[serde(default)]
@@ -311,11 +315,11 @@ fn jaw_cg_m(spec: &WorkholdingSpec, load: &ClampingLoad) -> f64 {
 
 /// The clamping force that holds `load`, by VDI 3106:2004-04 clause 2.
 ///
-/// - Slip (eqs. 5 to 7): `F_sptan = S_µ·F_c·d_z/(d_sp·µ_spt)`, `F_spa = S_µ·F_f/µ_spa`,
+/// - Slip (eqs. 5 to 7): `F_sptan = S_µ·(F_c·d_z + 2·M_da)/(d_sp·µ_spt)`, `F_spa = S_µ·F_f/µ_spa`,
 ///   `F_spz = √(F_sptan² + F_spa²)`. The guideline lets the axial part drop when the part
 ///   rests on an axial stop; it is always kept here.
 /// - Tipping (Thormählen, eq. 9): `F_spk = M_k/(0.67·l_sp + 0.5·µ_spa·d_sp)`. `M_k` is
-///   eq. 8 without the part's weight and with no drilling force:
+///   eq. 8 without the part's weight; a drill on the axis adds nothing to it:
 ///   `√((F_c·l_z)² + (F_p·l_z − F_f·d_z/2)²)`.
 /// - Steinberger (eqs. 11 and 12) as well where it applies (three jaws,
 ///   `d_sp ≥ 0.8·d_z`, `l_w ≥ d_sp`). The larger result governs.
@@ -336,7 +340,8 @@ pub fn required_clamping(spec: &WorkholdingSpec, load: &ClampingLoad) -> Require
     let f_f = load.cutting_force_axial_n.max(0.0);
     let f_p = load.cutting_force_passive_n.max(0.0);
 
-    let round = f_c * d_z / (d_sp * mu.tangential);
+    let m_da = 1000.0 * load.drilling_torque_nm.max(0.0); // N·mm
+    let round = (f_c * d_z + 2.0 * m_da) / (d_sp * mu.tangential);
     let slip = round.hypot(f_f / mu.axial);
     let m_k = (f_c * l_z).hypot(f_p * l_z - f_f * d_z / 2.0);
     let tips = if load.supported { 0.0 } else { 1.0 };
@@ -539,6 +544,7 @@ mod tests {
             cutting_force_passive_n: 0.0,
             cutting_diameter_mm: 36.0,
             material_friction_factor: 1.0,
+            drilling_torque_nm: 0.0,
             supported: false,
         };
         let eval = evaluate_clamping(&spec, &load);
@@ -598,6 +604,7 @@ mod tests {
             cutting_force_passive_n: 1200.0,
             cutting_diameter_mm: 60.0,
             material_friction_factor: 1.0,
+            drilling_torque_nm: 0.0,
             supported: false,
         };
         // the same jaw set as six jaws: Steinberger is for three jaws only
@@ -637,6 +644,7 @@ mod tests {
             cutting_force_passive_n: 160.0,
             cutting_diameter_mm: 500.0,
             material_friction_factor: 1.0,
+            drilling_torque_nm: 0.0,
             supported: false,
         };
         close(required_clamping(&spec, &load).slip_force_n, 6521.0, 1e-3);
@@ -650,6 +658,19 @@ mod tests {
         );
         assert_eq!(held.tipping_force_n, 0.0);
         close(held.static_force_n, 1.5 * 1.5 * 6521.0, 1e-3);
+        // eq. 5: a drilling torque M_da = F_c·d_z/2 = 100 N·m loads the jaws like the cut
+        let drilled = required_clamping(
+            &spec,
+            &ClampingLoad {
+                cutting_force_tangential_n: 0.0,
+                cutting_force_passive_n: 0.0,
+                cutting_diameter_mm: 0.0,
+                drilling_torque_nm: 100.0,
+                ..load
+            },
+        );
+        close(drilled.slip_force_n, 6521.0, 1e-3);
+        assert_eq!(drilled.tipping_force_n, 0.0);
     }
 
     // Reference: VDI 3106:2004-04 clause 2, corrections listed with Table 1.
