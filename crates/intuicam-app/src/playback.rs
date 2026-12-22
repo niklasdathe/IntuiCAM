@@ -9,7 +9,7 @@ use egui::Color32;
 use intuicam_cam::Plan;
 use intuicam_geom::lathe::Zr;
 use intuicam_geom::{DMat4, DVec3};
-use intuicam_nc::{operation_starts, MaterialRun, Timeline, ToolTableEntry, WaitKind};
+use intuicam_nc::{operation_starts, LocatedKind, MaterialRun, Timeline, ToolTableEntry, WaitKind};
 use intuicam_post::{Dialect, Program};
 use intuicam_tooling::assembly::{MachineAssembly, MachinePose};
 use intuicam_tooling::MachineProfile;
@@ -192,7 +192,7 @@ impl Playback {
         plan: &Plan,
         machine: &MachineProfile,
         setup2: bool,
-        findings: &[intuicam_cam::Finding],
+        readback: Option<&intuicam_nc::CheckReport>,
         theme: &intuicam_theme::Theme,
         recorded: Option<&Recorded>,
     ) -> Result<Self, String> {
@@ -232,7 +232,17 @@ impl Playback {
         // and the program stops
         let mut markers = Vec::new();
         let mut problem = Vec::new();
-        for l in timeline.locate(plan, &table) {
+        // the readback has simulated the planned run: only a problem it met needs a search
+        let clean = recorded.is_none()
+            && readback
+                .and_then(|r| r.verification.as_ref())
+                .is_some_and(|v| !LocatedKind::any_in(v));
+        let located = if clean {
+            Vec::new()
+        } else {
+            timeline.locate(plan, &table)
+        };
+        for l in located {
             markers.push(Marker {
                 t_s: l.t_s,
                 color: theme.ui.error.c(),
@@ -245,7 +255,7 @@ impl Playback {
             });
             problem.push(true);
         }
-        for f in findings {
+        for f in readback.iter().flat_map(|r| &r.findings) {
             let Some(line) = f
                 .message
                 .split("(line ")
@@ -445,16 +455,15 @@ pub const SPINDLE_SLOWDOWN: f64 = 64.0;
 pub struct Machine3d {
     /// What it was made for: the machine id and the bar radius.
     pub key: (String, u64),
-    headstock: PartMesh,
-    chuck_body: PartMesh,
-    jaws: Vec<PartMesh>,
-    tailstock: Option<PartMesh>,
-    carriage: PartMesh,
-    cross_slide: PartMesh,
-    turret: PartMesh,
-    /// The assembly, for its pose transforms ([`MachineAssembly::transforms`], the
-    /// clearance check's own).
-    assembly: MachineAssembly,
+    envelopes: Envelopes,
+    /// The machine's and the tools' solids, on their way from the kernel worker.
+    #[cfg(target_arch = "wasm32")]
+    solids: Option<crate::kernel::Reply<MachineAssembly>>,
+    #[cfg(target_arch = "wasm32")]
+    replacements: Vec<(
+        u32,
+        crate::kernel::Reply<intuicam_io::tool_model::ToolSolids>,
+    )>,
     tools: Vec<(u32, PartMesh, PartMesh)>,
     #[cfg(not(target_arch = "wasm32"))]
     replacements: std::sync::mpsc::Receiver<(u32, PartMesh, PartMesh)>,
@@ -489,6 +498,45 @@ struct BrepParts {
 const HOLDER_HALF: f64 = 6.0;
 const INSERT_HALF: f64 = 2.4;
 
+/// Chord the machine's clearance envelopes are tessellated with, mm.
+const ENVELOPE_CHORD: f64 = 0.5;
+
+/// The machine's clearance envelopes as drawn.
+struct Envelopes {
+    headstock: PartMesh,
+    chuck_body: PartMesh,
+    jaws: Vec<PartMesh>,
+    tailstock: Option<PartMesh>,
+    carriage: PartMesh,
+    cross_slide: PartMesh,
+    turret: PartMesh,
+    /// The assembly, for its pose transforms ([`MachineAssembly::transforms`], the
+    /// clearance check's own).
+    assembly: MachineAssembly,
+}
+
+impl Envelopes {
+    fn new(a: MachineAssembly, theme: &intuicam_theme::Theme) -> Self {
+        let v = &theme.view;
+        let frame = Color32::from_gray(150);
+        let slide = Color32::from_rgb(120, 130, 145);
+        Self {
+            headstock: PartMesh::new(&a.headstock, frame),
+            chuck_body: PartMesh::new(&a.chuck_body, v.chuck_fill.c()),
+            jaws: a
+                .chuck_jaws
+                .iter()
+                .map(|j| PartMesh::new(j, v.jaw.c()))
+                .collect(),
+            tailstock: a.tailstock.as_ref().map(|t| PartMesh::new(t, frame)),
+            carriage: PartMesh::new(&a.carriage, slide),
+            cross_slide: PartMesh::new(&a.cross_slide, slide),
+            turret: PartMesh::new(&a.turret_body, slide.gamma_multiply(0.9)),
+            assembly: a,
+        }
+    }
+}
+
 impl Machine3d {
     /// Builds the machine of `machine` for `plan` and the tools of `program`.
     ///
@@ -500,14 +548,27 @@ impl Machine3d {
         plan: &Plan,
         program: &Program,
         theme: &intuicam_theme::Theme,
+        #[cfg(target_arch = "wasm32")] ctx: &egui::Context,
     ) -> Result<Self, String> {
         let w = &plan.workpiece;
-        let a = intuicam_io::machine_model::assembly_for(machine, w.stock_radius, None, 0.5)
-            .map_err(|e| e.to_string())?;
-        let v = &theme.view;
-        let frame = Color32::from_gray(150);
-        let slide = Color32::from_rgb(120, 130, 145);
         #[cfg(not(target_arch = "wasm32"))]
+        let a =
+            intuicam_io::machine_model::assembly_for(machine, w.stock_radius, None, ENVELOPE_CHORD)
+                .map_err(|e| e.to_string())?;
+        // the profile's plain shapes, until (or unless) the kernel worker makes the solids
+        #[cfg(target_arch = "wasm32")]
+        let a = MachineAssembly::from_profile(machine, w.stock_radius, None);
+        #[cfg(target_arch = "wasm32")]
+        let solids = crate::kernel::ask(
+            ctx,
+            &intuicam_kernel_web::Request::Machine {
+                machine: Box::new(machine.clone()),
+                bar_radius: w.stock_radius,
+                chord: ENVELOPE_CHORD,
+            },
+            &[],
+        );
+        let v = &theme.view;
         let mut exact = Vec::new();
         let tools = program
             .tools
@@ -515,30 +576,23 @@ impl Machine3d {
             .filter_map(|t| {
                 let op = plan.operations.iter().find(|o| o.tool_number == t.number)?;
                 // On desktop show the same plan outline immediately and refine off-thread.
-                #[cfg(not(target_arch="wasm32"))]
-                if let Some(step)=crate::machine_brep::tool_step(&op.tool_id) {
-                    exact.push((t.number,step,op.outline.clone(),op.holder.clone()));
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(step) = intuicam_io::tool_model::tool_step(&op.tool_id) {
+                    exact.push((t.number, step, op.outline.clone(), op.holder.clone()));
                 }
-                #[cfg(target_arch="wasm32")]
-                if let Some(solids) = crate::machine_brep::tool_step(&op.tool_id)
-                    .and_then(|step| {
-                        crate::machine_brep::tool_solids(step, &op.outline, &op.holder).ok()
-                    })
-                    .filter(|s| s.fit_mm < 0.05)
-                {
-                    log::info!(
-                        "T{} {}: SolidCraft model on its insert to {:.3} mm, plan holder {:.3} mm out",
-                        t.number,
-                        op.tool_id,
-                        solids.fit_mm,
-                        solids.holder_mm
-                    );
-                    return Some((
-                        t.number,
-                        PartMesh::new(&solids.holder, v.holder.c()),
-                        PartMesh::new(&solids.insert, v.insert.c()),
-                    ));
-                }
+                #[cfg(target_arch = "wasm32")]
+                exact.push((
+                    t.number,
+                    crate::kernel::ask(
+                        ctx,
+                        &intuicam_kernel_web::Request::Tool {
+                            id: op.tool_id.clone(),
+                            outline: op.outline.clone(),
+                            holder: op.holder.clone(),
+                        },
+                        &[],
+                    ),
+                ));
                 let holder: Vec<[DVec3; 3]> = op
                     .holder
                     .iter()
@@ -562,7 +616,7 @@ impl Machine3d {
                     .spawn(move || {
                         for (number, step, outline, holder) in exact {
                             let Ok(solids) =
-                                crate::machine_brep::tool_solids(step, &outline, &holder)
+                                intuicam_io::tool_model::tool_solids(step, &outline, &holder)
                             else {
                                 continue;
                             };
@@ -592,18 +646,11 @@ impl Machine3d {
         let mid = 0.5 * (w.stock_front + w.stock_back()) - w.chuck_face;
         Ok(Self {
             key: (machine.id.clone(), w.stock_radius.to_bits()),
-            headstock: PartMesh::new(&a.headstock, frame),
-            chuck_body: PartMesh::new(&a.chuck_body, v.chuck_fill.c()),
-            jaws: a
-                .chuck_jaws
-                .iter()
-                .map(|j| PartMesh::new(j, v.jaw.c()))
-                .collect(),
-            tailstock: a.tailstock.as_ref().map(|t| PartMesh::new(t, frame)),
-            carriage: PartMesh::new(&a.carriage, slide),
-            cross_slide: PartMesh::new(&a.cross_slide, slide),
-            turret: PartMesh::new(&a.turret_body, slide.gamma_multiply(0.9)),
-            assembly: a,
+            envelopes: Envelopes::new(a, theme),
+            #[cfg(target_arch = "wasm32")]
+            solids: Some(solids),
+            #[cfg(target_arch = "wasm32")]
+            replacements: exact,
             #[cfg(not(target_arch = "wasm32"))]
             replacements,
             tools,
@@ -705,9 +752,43 @@ impl Machine3d {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = theme;
+            // the kernel worker asks for a repaint with every answer
+            match self.solids.as_ref().and_then(crate::kernel::Reply::take) {
+                Some(Ok(a)) => {
+                    self.envelopes = Envelopes::new(a, theme);
+                    self.solids = None;
+                }
+                Some(Err(e)) => {
+                    log::warn!("machine solids: {e}");
+                    self.solids = None;
+                }
+                None => {}
+            }
+            let (tools, v) = (&mut self.tools, &theme.view);
+            self.replacements.retain(|(number, reply)| {
+                let Some(solids) = reply.take() else {
+                    return true;
+                };
+                if let (Ok(s), Some(tool)) = (solids, tools.iter_mut().find(|t| t.0 == *number)) {
+                    if s.fit_mm < 0.05 {
+                        *tool = (
+                            *number,
+                            PartMesh::new(&s.holder, v.holder.c()),
+                            PartMesh::new(&s.insert, v.insert.c()),
+                        );
+                    }
+                }
+                false
+            });
             false
         }
+    }
+
+    /// Whether the kernel worker is still making the machine's solids. Until then there is
+    /// only the profile's plain shapes, which stay if the worker fails.
+    #[cfg(target_arch = "wasm32")]
+    pub fn preparing(&self) -> bool {
+        self.solids.is_some()
     }
 
     /// The parts where they stand: the slides at the tool's reference point `tool_at`
@@ -722,7 +803,7 @@ impl Machine3d {
     ) -> Vec<Placed<'a>> {
         let shift = DMat4::from_translation(DVec3::new(0.0, 0.0, -self.chuck_face));
         let (x, z) = (tool_at.r, tool_at.z - self.chuck_face);
-        let tf = self.assembly.transforms(MachinePose {
+        let tf = self.envelopes.assembly.transforms(MachinePose {
             x,
             z,
             turret_angle_rad: 0.0,
@@ -768,31 +849,31 @@ impl Machine3d {
         }
         let mut out = vec![
             Placed {
-                part: &self.headstock,
+                part: &self.envelopes.headstock,
                 transform: DMat4::IDENTITY,
             },
             Placed {
-                part: &self.chuck_body,
+                part: &self.envelopes.chuck_body,
                 transform: spin,
             },
             Placed {
-                part: &self.carriage,
+                part: &self.envelopes.carriage,
                 transform: tf.carriage,
             },
             Placed {
-                part: &self.cross_slide,
+                part: &self.envelopes.cross_slide,
                 transform: tf.cross_slide,
             },
             Placed {
-                part: &self.turret,
+                part: &self.envelopes.turret,
                 transform: tf.turret,
             },
         ];
-        out.extend(self.jaws.iter().map(|j| Placed {
+        out.extend(self.envelopes.jaws.iter().map(|j| Placed {
             part: j,
             transform: spin,
         }));
-        if let Some(t) = &self.tailstock {
+        if let Some(t) = &self.envelopes.tailstock {
             out.push(Placed {
                 part: t,
                 transform: DMat4::IDENTITY,

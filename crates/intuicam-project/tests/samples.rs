@@ -177,3 +177,39 @@ fn the_sleeve_shows_its_features_with_no_finding() {
     let issues: Vec<_> = f.iter().filter(|(s, _)| *s != Severity::Info).collect();
     assert!(issues.is_empty(), "{issues:?}");
 }
+
+// Reference: the job that was solved, itself computed stage by stage: carried over as the
+// web page carries it (JSON), no stage may run again and nothing may differ. The sample's
+// project file, which the web build solves, must hold the part its STEP file gives.
+#[test]
+fn a_solved_sample_opens_without_computing_anything() {
+    for (name, settings) in [
+        (
+            "showcase_shaft",
+            showcase_shaft_settings as fn() -> Settings,
+        ),
+        ("showcase_sleeve", showcase_sleeve_settings),
+    ] {
+        let mut job = open(&format!("{name}.step"), settings);
+        let path = format!(
+            "{}/../../assets/models/{name}.intuicam",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let saved =
+            intuicam_project::Project::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let read = job.to_project();
+        assert_eq!(saved.part, read.part);
+        assert_eq!(saved.exact_faces, read.exact_faces);
+        assert_eq!(saved.callouts, read.callouts);
+        assert_eq!(saved.settings.fits, read.settings.fits);
+
+        let mut solved = job.solve().unwrap();
+        let json = serde_json::to_string(&solved).unwrap();
+        let mut opened = Job::from_solved(serde_json::from_str(&json).unwrap());
+        for p in solved.results.setup_programs.iter_mut().flatten() {
+            p.readback.material = None; // not written (`CheckReport::material`)
+        }
+        assert!(opened.solve().unwrap() == solved, "{name} differs");
+        assert_eq!(opened.runs(), intuicam_project::Runs::default());
+    }
+}

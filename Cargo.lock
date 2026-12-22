@@ -1957,6 +1957,7 @@ dependencies = [
  "intuicam-cam",
  "intuicam-geom",
  "intuicam-io",
+ "intuicam-kernel-web",
  "intuicam-nc",
  "intuicam-post",
  "intuicam-project",
@@ -1967,6 +1968,7 @@ dependencies = [
  "js-sys",
  "log",
  "rfd",
+ "serde",
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -2067,6 +2069,18 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "intuicam-kernel-web"
+version = "0.1.0"
+dependencies = [
+ "intuicam-geom",
+ "intuicam-io",
+ "intuicam-tooling",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -2208,6 +2222,14 @@ dependencies = [
  "intuicam-theme",
  "intuicam-tips",
  "intuicam-tooling",
+]
+
+[[package]]
+name = "intuicam-web-build"
+version = "0.1.0"
+dependencies = [
+ "intuicam-project",
+ "serde_json",
 ]
 
 [[package]]
