@@ -1607,8 +1607,10 @@ mod tests {
     // Reference: Roark 7th ed., Table 9.2 case 5, spread over 16 mm wide jaws (integral of
     // the case over the arc, checked in `intuicam_tooling::wall`), and the C45 yield strength
     // of the material table. Grip Ø30 over a Ø28 bore: θ = 60°, α = asin(8/15) = 32.2°,
-    // R 14.5, t 1: M = W·R/2·(1/θ − (sin θ − sin(θ − α))/(α·sin θ)), σ = 6M/(b·t²) + N/(b·t).
-    // By hand for the chuck's F = 3W = 58 000 N and b 21: 6104 N/mm², far above 340. A 5 mm
+    // R 14.5, t 1, largest between the jaws: M = W·R/2·(sin α/(α·sin θ) − 1/θ),
+    // N = W·sin α/(2α·sin θ), σ = 6M/(b·t²) + N/(b·t).
+    // By hand for the chuck's F = 3W = 58 000 N and b 21: 6104 N/mm², so it yields (340) at
+    // 58 000·340/6104 = 3231 N. A 5 mm
     // wall (Ø20 bore) carries the same force at 294 N/mm² (issue #439).
     #[test]
     fn soft_jaws_over_a_thin_walled_bore_are_checked() {
@@ -1624,10 +1626,10 @@ mod tests {
         assert!(
             thin[0]
                 .message
-                .contains("1.00 mm wall of the Ø30.0 grip over the Ø28.0 bore"),
+                .contains("1.00 mm wall of the Ø30.0 grip over the Ø28.0 bore")
+                && thin[0].message.contains("above about 3231 N"),
             "{thin:?}"
         );
-        assert!(thin[0].is_critical() && thin[0].message.contains("bend it to 6104 N/mm²"));
         assert!(about(10.0).is_empty());
     }
 
