@@ -20,6 +20,7 @@ pub mod gdt;
 pub mod handoff;
 pub mod samples;
 pub mod scan;
+pub mod scan_stops;
 mod solved;
 pub mod verify;
 
@@ -151,6 +152,9 @@ pub enum JobError {
     /// The part has no such setup (a second one is planned only when the part needs it).
     #[error("the part has no setup {0}")]
     NoSetup(u8),
+    /// No stops for the scan ([`Job::scan_stops`]).
+    #[error(transparent)]
+    ScanStops(#[from] scan_stops::StopError),
     /// The stages are being computed elsewhere ([`Job::set_pending`]).
     #[error("the part is being planned")]
     Pending,
@@ -974,6 +978,29 @@ impl Job {
             measured.guideway_known(),
         );
         Ok(report)
+    }
+
+    /// Where the scanner's carriage has to stop so that [`Job::compare_scan`] can judge the
+    /// model's form and run-out tolerances ([`scan_stops`]).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Job::analysis`], and [`JobError::ScanStops`] for a spindle speed that
+    /// cannot show the form.
+    pub fn scan_stops(
+        &mut self,
+        options: scan_stops::StopOptions,
+    ) -> Result<scan_stops::ScanStops, JobError> {
+        let thread_zones: Vec<_> = self.thread_zones()?.into_iter().flatten().collect();
+        let planned = self.finished()?.profile;
+        let exact = self.analysis()?.exact.clone();
+        Ok(scan_stops::plan(
+            &self.gdt,
+            exact.as_ref(),
+            &planned,
+            &thread_zones,
+            options,
+        )?)
     }
 
     /// Where each of the requested threads is on the finished part, as `[z_back, z_front,
