@@ -831,12 +831,18 @@ fn left_at(part: &ScannedPart, turned: &[Window], z: f64) -> f64 {
         .fold(part.radius_at(z), f64::min)
 }
 
+/// Whether `f` is a chamfer or a radius that falls away towards the side `s`: an edge that
+/// is broken, not a fillet.
+fn breaks_edge(f: &ScannedFeature, s: f64) -> bool {
+    matches!(f.kind, FeatureKind::Chamfer | FeatureKind::Round) && s * (f.d_back - f.d_front) > 0.0
+}
+
 /// Where the edge of `f` at `end` stands: on the shoulder, beyond an older chamfer.
 fn edge_of(part: &ScannedPart, f: &ScannedFeature, end: End) -> f64 {
     let near = end.of(f);
     part.features
         .iter()
-        .filter(|c| c.kind == FeatureKind::Chamfer)
+        .filter(|c| breaks_edge(c, end.sign()))
         .map(|c| match end {
             End::Front => (c.z_back, c.z_front),
             End::Back => (c.z_front, c.z_back),
@@ -1122,7 +1128,7 @@ fn end_of_cut(part: &ScannedPart, edge: f64, old: f64, r: f64, s: f64) -> f64 {
     let far = part
         .features
         .iter()
-        .filter(|f| f.kind == FeatureKind::Chamfer)
+        .filter(|f| breaks_edge(f, s))
         .map(|f| {
             if s > 0.0 {
                 (f.z_back, f.z_front)

@@ -18,7 +18,7 @@ intuicam scan-features profile.json --svg features.svg
 - **Measured** (blue): fitted to samples the scanner did not flag. A run of samples is split
   where it leaves a straight line by more than the scan's own uncertainty. Each surface has
   its mean diameter, expanded uncertainty (k = 2) and run-out.
-- **Estimated** (brown): chamfers and shoulders. The scanner flags every sample on a steep
+- **Estimated** (brown): chamfers, radii and shoulders. The scanner flags every sample on a steep
   slope, so their shape comes from flagged samples and has no uncertainty. They cannot be
   edited themselves.
 - **Not seen**: more than 1 mm without usable samples. It is listed and never filled in, and
@@ -38,6 +38,10 @@ at a speed that gives other angles every turn.
 
 The simulated part was made with Ø20.012, Ø16.970, Ø19.993 and Ø30.000; the scan's features
 agree within their uncertainty.
+
+![A rounded front edge and a fillet, read as radii](images/rework/radii.png)
+
+*Also drawn from a calculated profile.*
 
 ## 2. Change it
 
@@ -98,7 +102,7 @@ positions:
 
 ## What it does not do yet
 
-- Arcs are read as short tapers. New radii and threads cannot be added, and the front face
-  cannot be cut, so a part cannot be shortened (#494).
+- A radius is recognised but cannot be changed. New radii and threads cannot be added, and
+  the front face cannot be cut, so a part cannot be shortened (#494).
 - Sizes hold only as well as the tool offsets agree with the scanner. The program says so:
   turn a test cut, scan it, correct the offset, then take the last pass.
