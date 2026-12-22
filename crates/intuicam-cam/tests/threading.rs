@@ -174,6 +174,16 @@ mod planned {
     use intuicam_geom::lathe::Zr;
     use intuicam_tooling::{builtin_material, MachineProfile, MetricThread, Quality, ToolLibrary};
 
+    /// The plan's findings apart from the clamping force: the generic chuck holds these parts
+    /// but gives less than VDI 3106 asks for with its safety factors (#443).
+    fn findings(p: &Plan) -> Vec<intuicam_cam::Finding> {
+        p.warnings
+            .iter()
+            .filter(|w| w.is_critical() || !w.contains("workholding: VDI 3106 asks for"))
+            .cloned()
+            .collect()
+    }
+
     fn planned(threads: &[ThreadRequest]) -> Plan {
         planned_on(&collar_shaft_mesh(), threads)
     }
@@ -221,7 +231,7 @@ mod planned {
             .expect("a threading operation");
         assert_eq!(kinds[k - 1], OperationKind::Grooving, "{kinds:?}");
         assert_eq!(kinds[k + 1], OperationKind::PartingOff, "{kinds:?}");
-        assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+        assert!(findings(&p).is_empty(), "{:?}", p.warnings);
         assert!(p.verification.gouge_area < 1e-4, "{:?}", p.verification);
         assert!(
             p.verification.rapid_collision_area < 1e-6,
@@ -400,7 +410,7 @@ mod planned {
             .expect("a threading operation");
         assert_eq!(kinds[k - 1], OperationKind::Grooving, "{kinds:?}");
         assert_eq!(kinds[k + 1], OperationKind::PartingOff, "{kinds:?}");
-        assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+        assert!(findings(&p).is_empty(), "{:?}", p.warnings);
         assert!(p.verification.gouge_area < 1e-4, "{:?}", p.verification);
         assert!(
             p.verification.rapid_collision_area < 1e-6,
@@ -433,7 +443,7 @@ mod planned {
         let mesh = intuicam_cam::samples::threaded_sleeve_mesh();
         let h6 = planned_on(&mesh, &[thread("M24x1.5-6H")]);
         let g6 = planned_on(&mesh, &[thread("M24x1.5-6G")]);
-        assert!(g6.warnings.is_empty(), "{:?}", g6.warnings);
+        assert!(findings(&g6).is_empty(), "{:?}", g6.warnings);
         assert!(((bored(&g6) - bored(&h6)) - 0.016).abs() < 1e-6);
         let c = |p: &Plan| {
             p.operations
