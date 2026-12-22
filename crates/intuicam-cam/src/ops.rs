@@ -769,6 +769,24 @@ pub fn contour_chain_until(
     None
 }
 
+/// Ends a bore's contour (planned mirrored, the bore at `r < 0`) where only the far side of
+/// the bore still holds the tool: an insert wider than the tip of a drilled cone reaches past
+/// the axis, and from where its heel meets the far wall the contour would turn back out
+/// along it. The work comes at the heel from behind there, so nothing may be cut (#463).
+/// `near` is the configuration space of the near side (`r ≤ 0`) alone.
+#[must_use]
+pub fn stop_at_far_wall(near: &ConfigSpace, mut chain: Vec<Zr>) -> Vec<Zr> {
+    const DEEPER: f64 = 0.01;
+    let far = chain.windows(2).position(|w| {
+        let mid = w[0].lerp(w[1], 0.5);
+        w[1].z > w[0].z + 1e-9 && !near.contains(Zr::new(mid.z - DEEPER, mid.r))
+    });
+    if let Some(i) = far {
+        chain.truncate(i + 1);
+    }
+    chain
+}
+
 /// Follows `chain` at `feed`: approach from in front at `chain[0].r`, retract upwards at
 /// the end, then back to `home`.
 #[must_use]

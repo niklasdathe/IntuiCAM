@@ -2454,6 +2454,16 @@ fn plan_setup_with_relief(
         }
         obs
     };
+    // the bore's contour, up to the axis or to where the insert's heel meets the far wall
+    let bore_chain =
+        |cs: &ConfigSpace, k: &[Zr], allow: f64, r_start: f64, z_end: f64, r_stop: f64| {
+            let near =
+                boring_obstacle(allow).intersection(&MultiPolygon(vec![crate::config::rect(
+                    -1e4, 1e4, -1e4, 0.0,
+                )]));
+            ops::contour_chain_until(cs, r_start, z_end, r_stop)
+                .map(|c| ops::stop_at_far_wall(&ConfigSpace::new(&near, k), c))
+        };
     let mut bore_finish = None;
     if let Some((r0, (br_tool, gbr), (bf_tool, gbf))) = bar_pair {
         let d_bore = 2.0 * min_bore_radius(req.profile).unwrap_or(r0);
@@ -2493,7 +2503,7 @@ fn plan_setup_with_relief(
         } else {
             r_stop.min(-0.3)
         };
-        let chain = ops::contour_chain_until(&cs, r_start, z_end, r_stop);
+        let chain = bore_chain(&cs, &kbr, b_allow, r_start, z_end, r_stop);
         let rough_bore_path = if wp.initial_stock.is_some() {
             let mut full = rough_path.clone();
             if let Some(ref ch) = chain {
@@ -2646,7 +2656,7 @@ fn plan_setup_with_relief(
         rest_geometry = Some((r_start, z_end, r_stop, r0, c));
         let k = turning_outline(&g);
         let cs = ConfigSpace::new(&boring_obstacle(0.0), &k);
-        if let Some(chain) = ops::contour_chain_until(&cs, r_start, z_end, r_stop) {
+        if let Some(chain) = bore_chain(&cs, &k, 0.0, r_start, z_end, r_stop) {
             let bhome = Zr::new(home.z, -r0 + g.nose_radius + CLEARANCE);
             let finish_bore_path = if wp.initial_stock.is_some() {
                 let excess = remaining_excess();
@@ -3650,7 +3660,7 @@ fn plan_setup_with_relief(
         if let (false, Some(at)) = (boxes.is_empty(), at) {
             let k = turning_outline(&rg);
             let cs = ConfigSpace::new(&boring_obstacle(0.0), &k);
-            if let Some(chain) = ops::contour_chain_until(&cs, r_start, z_end, r_stop) {
+            if let Some(chain) = bore_chain(&cs, &k, 0.0, r_start, z_end, r_stop) {
                 let bhome = Zr::new(home.z, -r0 + rg.nose_radius + CLEARANCE);
                 let d_bore = 2.0 * min_bore_radius(req.profile).unwrap_or(r0);
                 let rc = data(OperationClass::Finishing, rtool, d_bore);
