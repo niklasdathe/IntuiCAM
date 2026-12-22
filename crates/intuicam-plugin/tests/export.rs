@@ -114,7 +114,8 @@ fn options_read_like_the_form() {
 #[test]
 fn fits_are_finished_as_listed() {
     // Reference: DIN EN ISO 286-2:2019-09 Tables 22 and 6: the middles of Ø20 h6 and
-    // Ø12 H7 are Ø19.9935 and Ø12.009 (the passes are checked in intuicam-cam/tests/plan.rs)
+    // Ø12 H7 are Ø19.9935 and Ø12.009. The passes run a sixth of the zone off them, half
+    // the height the feed marks may have (#448; checked in intuicam-cam/tests/plan.rs).
     let got = export(
         "fanuc",
         r#"{"fits":"Ø20 h6, 12H7","tools":"generic-25mm"}"#,
@@ -133,7 +134,7 @@ fn fits_are_finished_as_listed() {
     ];
     job.set_part("Shaft", collar_shaft_mesh());
     assert_eq!(got, job.program().unwrap().text);
-    assert!(got.contains("D19.9935") && got.contains("D12.009"), "{got}");
+    assert!(got.contains("D19.9913") && got.contains("D12.0120"), "{got}");
 }
 
 #[test]
