@@ -22,6 +22,7 @@ pub mod overrides;
 pub mod path;
 pub mod plan;
 pub mod render;
+mod rework;
 pub mod samples;
 pub mod shape;
 pub mod simulate;
