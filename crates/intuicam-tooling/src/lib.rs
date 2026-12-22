@@ -40,7 +40,7 @@ pub use assembly::{
     workpiece_stock_mesh, AssemblyComponentKind, ClearancePair, ClearanceReport, MachineAssembly,
     MachinePose, TailstockConfig, TurretStation3d,
 };
-pub use centre::{CentreHole, LiveCentre};
+pub use centre::{centre_mesh, CentreHole, LiveCentre};
 pub use cutting::{recommend, CuttingData, CuttingRequest, OperationClass, Quality};
 pub use drill_holder::{
     AdapterKind, AxialSegment, DrillHolder, DrillHolderKind, ErColletSize, ErColletSpec, ErNutType,

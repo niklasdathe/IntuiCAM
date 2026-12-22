@@ -32,7 +32,22 @@ fn plan_with(
     tailstock: bool,
     threads: &[ThreadRequest],
 ) -> Plan {
-    let machine = MachineProfile::modulathe_v2();
+    plan_on(
+        &MachineProfile::modulathe_v2(),
+        profile,
+        tools,
+        tailstock,
+        threads,
+    )
+}
+
+fn plan_on(
+    machine: &MachineProfile,
+    profile: &TurnProfile,
+    tools: &ToolLibrary,
+    tailstock: bool,
+    threads: &[ThreadRequest],
+) -> Plan {
     let features = recognize_features(profile);
     let stock = size_stock(profile, &machine.chuck, &StockOptions::default());
     plan_setup(
@@ -41,7 +56,7 @@ fn plan_with(
             features: &features,
             stock: &stock,
             material: &builtin_material("c45").unwrap(),
-            machine: &machine,
+            machine,
             tools,
             quality: Quality::default(),
             threads,
@@ -304,4 +319,30 @@ fn centre_drills_run_at_the_makers_speed_and_feed() {
             "{id}: {data:?}"
         );
     }
+}
+
+// Reference: closed form (#457). The Haas drum (R 49.8, turning about an axis 65 mm behind
+// the tool tip) reaches to 65 − 49.8 = 15.2 mm from the tip and stands 4 to 48 mm behind
+// it, beside the live centre's head (Ø43, from 29 mm in front of the face). Turning at
+// radius r leaves r + 15.2 − 21.5 mm: 1.7 mm at Ø16, less than nothing at Ø12.
+#[test]
+fn a_drum_turret_that_would_meet_the_centre_is_seen() {
+    let lib = ToolLibrary::paulimot_12mm_with_drills();
+    let haas = MachineProfile::haas_desktop_lathe();
+    let small = plan_on(&haas, &plain(12.0, 90.0), &lib, true, &[]);
+    assert!(
+        says(
+            &small,
+            Severity::Incomplete,
+            "the tool block would run into it"
+        ),
+        "{:?}",
+        small.warnings
+    );
+    let large = plan_on(&haas, &plain(16.0, 90.0), &lib, true, &[]);
+    assert!(
+        large.workpiece.centre_hole.is_some(),
+        "{:?}",
+        large.warnings
+    );
 }
