@@ -229,6 +229,35 @@ pub fn recognize_features(profile: &TurnProfile) -> Vec<Feature> {
     out
 }
 
+/// The features of the blind bore that opens at the back ([`TurnProfile::back_inner`]),
+/// front to back, in the profile's own frame. They are apart from [`recognize_features`],
+/// which lists what this setup can machine: a second setup makes these.
+#[must_use]
+pub fn back_bore_features(profile: &TurnProfile) -> Vec<Feature> {
+    if profile.back_inner.len() < 2 {
+        return Vec::new();
+    }
+    // recognised as the front bore it is once the part is turned end for end
+    let l = profile.length;
+    let mut out: Vec<Feature> = classify(
+        &crate::setup::reversed_profile(&profile.back_inner, l),
+        Side::Inner,
+        l,
+    )
+    .into_iter()
+    .map(|f| Feature {
+        z_front: -l - f.z_back,
+        z_back: -l - f.z_front,
+        d_front: f.d_back,
+        d_back: f.d_front,
+        profile: crate::setup::reversed_profile(&f.profile, l),
+        ..f
+    })
+    .collect();
+    out.reverse();
+    out
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Seg {
     Radial,
@@ -438,6 +467,7 @@ mod tests {
             length: 60.0,
             max_radius: 15.0,
             through_bore: false,
+            back_inner: Vec::new(),
             warnings: vec![],
         };
         let f = recognize_features(&prof);

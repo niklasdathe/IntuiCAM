@@ -26,7 +26,7 @@ pub mod verify;
 pub use intuicam_analysis::edges::{ChamferRequest, EdgeFinish, FinishedProfile, RoundRequest};
 use intuicam_analysis::{
     analyze_with_faces, finish_edges, finish_outer_edges, recognize_features, AnalysisError,
-    AnalysisOptions, PartAnalysis,
+    AnalysisOptions, PartAnalysis, BACK_BORE_WARNING,
 };
 use intuicam_cam::{
     plan_multi_setup_finished, plan_setup, verify_plan_dimensions, Finding, Plan, PlanError,
@@ -263,14 +263,26 @@ pub fn post_setup(
         }
         _ => return None,
     };
+    let notes = setup_notes(multi, notes);
     Some(post_checked(
         &setup.plan,
         &machine,
         settings.dialect(),
         &opts,
-        notes,
+        &notes,
         settings.release_unverified,
     ))
+}
+
+/// The analysis's `warnings` that still stand for the setups planned: with a second setup
+/// the bore that opens at the back is made, so [`BACK_BORE_WARNING`] is dropped (#436).
+#[must_use]
+pub fn setup_notes(multi: &MultiSetupPlan, warnings: &[String]) -> Vec<String> {
+    warnings
+        .iter()
+        .filter(|w| multi.op2.is_none() || *w != BACK_BORE_WARNING)
+        .cloned()
+        .collect()
 }
 
 /// What setup 2 starts from, as its program header and the app name it: the part of
@@ -688,45 +700,55 @@ impl Job {
         let fits = resolve_fits(&s.fits, a);
         // the profile with its edges finished, as Job::plan plans it; the second setup
         // finishes the back face's edges, which the first leaves to parting off
-        let finished = finish_edges(&a.profile, &s.edges);
-        let features = recognize_features(&finished.profile);
-        plan_multi_setup_finished(
-            &PlanRequest {
-                profile: &finished.profile,
-                features: &features,
-                stock: &a.stock,
-                material: &s.material,
-                machine: &s.machine,
-                tools: &s.tools,
-                quality: s.quality,
-                fits: &fits,
-                threads: &s.threads,
-            },
-            &opts,
-            &s.overrides,
-            &s.op2_overrides,
-            Some(&s.edges),
-        )
-        .map(|mut m| {
-            let p = &mut m.op1.plan;
-            if let Some(summary) = edge_summary(&finished, &s.edges) {
-                p.warnings.push(Finding::info(summary));
-            }
-            // the back face's edges are setup 2's when there is one
-            let two = m.op2.is_some();
-            p.warnings.extend(
-                finished
-                    .notes
-                    .iter()
-                    // the back face's edges, broken or asked for, are setup 2's
-                    .filter(|n| {
-                        !(two && (n.contains("parted off") || n.contains("parting off makes")))
-                    })
-                    .map(|n| Finding::quality(n.clone())),
-            );
-            m
-        })
-        .map_err(JobError::from)
+        let plan_for = |finished: &FinishedProfile| {
+            let features = recognize_features(&finished.profile);
+            plan_multi_setup_finished(
+                &PlanRequest {
+                    profile: &finished.profile,
+                    features: &features,
+                    stock: &a.stock,
+                    material: &s.material,
+                    machine: &s.machine,
+                    tools: &s.tools,
+                    quality: s.quality,
+                    fits: &fits,
+                    threads: &s.threads,
+                },
+                &opts,
+                &s.overrides,
+                &s.op2_overrides,
+                Some(&s.edges),
+            )
+        };
+        let mut finished = finish_edges(&a.profile, &s.edges);
+        let mut value = plan_for(&finished);
+        // no drill opens the bore: its mouth is planned as modelled, as in Job::plan
+        if value.as_ref().is_ok_and(|m| m.op1.plan.bore_unmade)
+            && finished.profile.inner != a.profile.inner
+        {
+            finished = finish_outer_edges(&a.profile, &s.edges);
+            value = plan_for(&finished);
+        }
+        value
+            .map(|mut m| {
+                let p = &mut m.op1.plan;
+                if let Some(summary) = edge_summary(&finished, &s.edges) {
+                    p.warnings.push(Finding::info(summary));
+                }
+                // the back face's edges are setup 2's when there is one
+                let two = m.op2.is_some();
+                p.warnings.extend(
+                    finished
+                        .notes
+                        .iter()
+                        // the edges of the back face and its bore, broken or asked for,
+                        // are setup 2's
+                        .filter(|n| !(two && n.contains("in a second setup")))
+                        .map(|n| Finding::quality(n.clone())),
+                );
+                m
+            })
+            .map_err(JobError::from)
     }
 
     /// [`Job::multi_setup_plan`] with [`Settings::setup_strategy`], kept until the plan's
@@ -940,7 +962,7 @@ impl Job {
         let fits = resolve_fits(&self.settings.fits, a);
         Ok(verify_plan_dimensions(
             p,
-            &a.features,
+            &a.all_features(),
             &fits,
             self.settings.quality,
             options,
@@ -969,7 +991,7 @@ impl Job {
         let mut report = scan::compare(
             measured,
             &planned,
-            &a.features,
+            &a.all_features(),
             &fits,
             &thread_zones,
             self.settings.quality,
@@ -995,11 +1017,11 @@ impl Job {
     /// Those of [`Job::analysis`].
     pub fn thread_zones(&mut self) -> Result<Vec<Option<[f64; 4]>>, JobError> {
         let threads = self.settings.threads.clone();
-        let features = &self.analysis()?.features;
+        let features = self.analysis()?.all_features();
         Ok(threads
             .iter()
             .map(|t| {
-                let p = intuicam_cam::thread::place(t, features).ok()?;
+                let p = intuicam_cam::thread::place(t, &features).ok()?;
                 let (crest, root) = t.thread.cut_diameters();
                 let r = [0.5 * crest, 0.5 * root, p.model_radius];
                 let back = t.length.map_or(p.back, |l| p.back.max(p.front - l));
@@ -1024,7 +1046,7 @@ impl Job {
         let a = self.analysis()?.clone();
         let fits = resolve_fits(&self.settings.fits, &a);
         Ok(intuicam_cam::dimension_characteristics(
-            &a.features,
+            &a.all_features(),
             a.profile.length,
             &fits,
             &thread_zones,

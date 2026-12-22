@@ -45,6 +45,7 @@ fn profile(r: f64, bore_r: Option<f64>) -> TurnProfile {
         length: 40.0,
         max_radius: r,
         through_bore: bore_r.is_some(),
+        back_inner: Vec::new(),
         warnings: vec![],
     }
 }
