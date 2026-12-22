@@ -1,5 +1,6 @@
-//! The Paulimot tools as solids: their SolidCraft models (`assets/tools/solidcraft/step/`,
-//! made by SolidCraft's CLI from the caliper measurements), tessellated and stood on the
+//! The Paulimot and Intui standard tools as solids: their SolidCraft models
+//! (`assets/tools/solidcraft/step/`, made by SolidCraft's CLI from the caliper measurements,
+//! and `assets/tools/standard/step/`, from makers' data), tessellated and stood on the
 //! machine.
 //!
 //! Frame: the machine-part frame of ISO 841 / DIN 66217 (`+Z` towards the tailstock, `+X`
@@ -19,6 +20,14 @@ pub const TOOL_CHORD: f64 = 0.02;
 #[must_use]
 pub fn tool_step(id: &str) -> Option<&'static str> {
     Some(match id {
+        "is-bore" => include_str!("../../../assets/tools/standard/step/is-bore.step"),
+        "is-centre" => include_str!("../../../assets/tools/standard/step/is-centre.step"),
+        "is-drill" => include_str!("../../../assets/tools/standard/step/is-drill.step"),
+        "is-finish" => include_str!("../../../assets/tools/standard/step/is-finish.step"),
+        "is-part" => include_str!("../../../assets/tools/standard/step/is-part.step"),
+        "is-rough" => include_str!("../../../assets/tools/standard/step/is-rough.step"),
+        "is-thread-in" => include_str!("../../../assets/tools/standard/step/is-thread-in.step"),
+        "is-thread-out" => include_str!("../../../assets/tools/standard/step/is-thread-out.step"),
         "ln-12" => include_str!("../../../assets/tools/solidcraft/step/ln-12.step"),
         "lw-1212" => include_str!("../../../assets/tools/solidcraft/step/lw-1212.step"),
         "qa-1212" => include_str!("../../../assets/tools/solidcraft/step/qa-1212.step"),

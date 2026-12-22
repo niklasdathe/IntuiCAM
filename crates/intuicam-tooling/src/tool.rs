@@ -700,6 +700,7 @@ mod tests {
             l2: 13.0,
             source: "closed-form test".into(),
             plan: Vec::new(),
+            round: false,
         };
         for (r_tip, near, far) in [
             (15.0, 5.0, 15.0_f64.hypot(5.0)), // e = 10
