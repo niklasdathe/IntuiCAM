@@ -189,7 +189,7 @@ pub fn feed_for_ra(ra_um: f64, nose_radius: f64) -> f64 {
 #[must_use]
 pub fn recommend(req: &CuttingRequest<'_>) -> CuttingData {
     let base = reference(req.material.group, req.class);
-    let vc = base.vc * req.material.speed_factor;
+    let mut vc = base.vc * req.material.speed_factor;
     let geom = req.tool.geometry().ok();
     let nose = geom.as_ref().map_or(0.0, |g| g.nose_radius);
     let mut feed = base.feed;
@@ -200,9 +200,11 @@ pub fn recommend(req: &CuttingRequest<'_>) -> CuttingData {
             feed = (base.feed * diameter / 10.0).clamp(0.03, 0.4);
         }
         (ToolKind::CentreDrill { hole, .. }, _) => {
-            // as a drill of the pilot's size, the part that breaks: f 0.03 mm/rev for a
-            // Ø2.5 pilot, Hoffmann Group article 111000 size 2.5
-            feed = (base.feed * hole.pilot_diameter / 10.0).clamp(0.02, 0.4);
+            // as a drill of the pilot's size, the part that breaks. High-speed steel:
+            // Hoffmann Group article 111000 gives f 0.03 mm/rev at size 2.5 and 0.02 at
+            // 1.6 in steel, and 30 m/min, a third of the table's carbide speed
+            feed = (0.8 * base.feed * hole.pilot_diameter / 10.0).clamp(0.02, 0.4);
+            vc /= 3.0;
         }
         (ToolKind::Turning { .. }, OperationClass::Finishing) => {
             let f_ra = feed_for_ra(req.quality.roughness_ra_um, nose);
