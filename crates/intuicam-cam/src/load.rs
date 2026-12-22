@@ -27,7 +27,7 @@ const POWER_SHARE: f64 = 0.9;
 const STEP: f64 = 0.1;
 /// Lowest feed (mm/rev) it goes to, the finishing feed's own floor
 /// ([`intuicam_tooling::cutting::recommend`]): a thinner chip rubs.
-const MIN_FEED: f64 = 0.03;
+pub const MIN_FEED: f64 = 0.03;
 
 /// The pass of one tool and what it runs on.
 pub struct Load<'a> {

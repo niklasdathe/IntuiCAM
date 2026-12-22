@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::finding::Finding;
 use crate::fit::{FitRequest, MATCH};
-use crate::plan::{OperationKind, Plan};
+use crate::plan::{Operation, OperationKind, Plan};
 use crate::workpiece::Workpiece;
 
 /// Distance below which a radius or gap counts as zero (mm).
@@ -318,6 +318,57 @@ pub fn drilled_bores(plan: &Plan, library: &ToolLibrary) -> Vec<DrilledBore> {
     out
 }
 
+/// Judges each toleranced cylinder (an ISO 286 class or drawing limits) by the surface
+/// finishing leaves on it, not by the tool path alone: the feed marks stand between the
+/// path (their valleys) and their crests, [`crate::plan::feed_mark_height`] further out on
+/// a shaft and further in in a bore, where a gauge touches (ISO 14405-1 two-point size).
+/// The measured range is widened by them and judged again; the mean moves to the middle
+/// (#448). The marks are those of the finishing move along the cylinder in `operations`;
+/// without one the check stays as it is.
+pub fn apply_feed_marks(report: &mut DimensionalReport, operations: &[Operation]) {
+    let u = report.uncertainty_mm;
+    for c in &mut report.checks {
+        let (kind, side) = match c.kind {
+            DimensionKind::OuterDiameter => (OperationKind::FinishTurning, 1.0),
+            DimensionKind::InnerDiameter => (OperationKind::FinishBoring, -1.0),
+            _ => continue,
+        };
+        if !matches!(
+            c.zone.source,
+            ToleranceSource::Iso286(_) | ToleranceSource::Explicit
+        ) {
+            continue;
+        }
+        let (Some(lo), Some(hi), Some(mean)) =
+            (c.measured_min_mm, c.measured_max_mm, c.measured_mean_mm)
+        else {
+            continue;
+        };
+        let height = operations
+            .iter()
+            .filter(|o| o.kind == kind)
+            .flat_map(|o| o.path.segments().map(move |(a, m)| (o.nose_radius, a, m)))
+            .filter(|(nose, a, m)| {
+                (a.r - m.to.r).abs() < 1e-6
+                    && (a.z - m.to.z).abs() > MIN_GAUGE_SPAN
+                    && (2.0 * (m.to.r.abs() - side * nose) - mean).abs() <= MATCH
+            })
+            .filter_map(|(nose, _, m)| Some(crate::plan::feed_mark_height(m.kind.per_rev()?, nose)))
+            .fold(0.0, f64::max);
+        let (lo, hi) = if side > 0.0 {
+            (lo, hi + 2.0 * height)
+        } else {
+            (lo - 2.0 * height, hi)
+        };
+        c.measured_min_mm = Some(lo);
+        c.measured_max_mm = Some(hi);
+        c.measured_mean_mm = Some(mean + side * height);
+        if c.process_note.is_none() {
+            c.decision = c.zone.evaluate(lo, hi, u);
+        }
+    }
+}
+
 /// Judges bores finished by drilling alone against the hole size the drill can be
 /// expected to cut ([`drilled_hole_range`]) instead of the simulated ideal diameter.
 ///
@@ -389,6 +440,7 @@ pub fn verify_plan_dimensions(
         options,
     );
     apply_drilling_capability(&mut report, &plan.drilled_bores);
+    apply_feed_marks(&mut report, &plan.operations);
     report
 }
 
