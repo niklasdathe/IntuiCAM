@@ -104,7 +104,7 @@ fn the_shaft_shows_its_features_and_its_warning() {
 }
 
 #[test]
-fn the_sleeve_shows_its_features_with_no_finding() {
+fn the_sleeve_shows_its_features_with_no_finding_but_its_clamping() {
     let mut job = open("showcase_sleeve.step", showcase_sleeve_settings);
     let fits: Vec<String> = job.settings.fits.iter().map(ToString::to_string).collect();
     assert_eq!(fits, ["Ø30 g6"], "PMI");
@@ -174,7 +174,11 @@ fn the_sleeve_shows_its_features_with_no_finding() {
     assert!(m.final_gouge_area < 1e-4 && m.final_leftover_area < 0.15);
     let f = findings(&mut job);
     assert!(f.iter().all(|(s, _)| *s != Severity::Critical), "{f:?}");
-    let issues: Vec<_> = f.iter().filter(|(s, _)| *s != Severity::Info).collect();
+    // the bench chuck holds the sleeve with less than VDI 3106 asks for (#443)
+    let issues: Vec<_> = f
+        .iter()
+        .filter(|(s, m)| *s != Severity::Info && !m.contains("workholding: VDI 3106 asks for"))
+        .collect();
     assert!(issues.is_empty(), "{issues:?}");
 }
 
