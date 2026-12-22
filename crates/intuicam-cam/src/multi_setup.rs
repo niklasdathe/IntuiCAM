@@ -1025,6 +1025,7 @@ pub fn plan_multi_setup_finished(
         partial_parting: false, // Op2 does not part off
         tailstock: opts.tailstock,
         next_setup_from: None,
+        rework: false,
     };
     let op2_req = PlanRequest {
         profile: &op2_profile,
