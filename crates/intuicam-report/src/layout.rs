@@ -21,9 +21,16 @@ const SMALL: f64 = 1.8;
 const NORMAL: f64 = 2.5;
 const LARGE: f64 = 5.0;
 
-/// Line widths (mm, ISO 128-2 line group 0.5).
+/// Line widths (mm, ISO 128-2:2022 Table D.3, line group 0.5).
 const WIDE: f64 = 0.5;
 const NARROW: f64 = 0.25;
+/// Height of dimensions and tolerances in the drawing: one for all of them (ISO 129-1:2018
+/// §4.1.7), ten times the narrow line (§5.7.1 note).
+const DIM: f64 = NORMAL;
+/// How far an extension line goes past its dimension line: eight line widths (§5.5).
+const PAST: f64 = 8.0 * NARROW;
+/// Gap between a dimension line and its value: at least two line widths (§5.7.2).
+const GAP: f64 = 0.75;
 
 const BLACK: Colour = [20, 22, 25];
 const GREY: Colour = [95, 102, 112];
@@ -96,9 +103,10 @@ fn balloon(p: &mut Page<'_>, x: f64, y: f64, no: usize) {
     );
 }
 
-/// A closed filled arrowhead at `tip` pointing along `(dx, dy)` (ISO 129-1).
+/// A closed filled 30° arrowhead at `tip` pointing along `(dx, dy)`, as long as the
+/// lettering is high (ISO 129-1:2018 §5.4.1, Figure A.1 a).
 fn arrow(p: &mut Page<'_>, tip: (f64, f64), dx: f64, dy: f64) {
-    let (l, w) = (2.5, 0.42);
+    let (l, w) = (DIM, DIM * 15f64.to_radians().tan());
     let base = (tip.0 - l * dx, tip.1 - l * dy);
     p.fill(
         &[
@@ -108,6 +116,73 @@ fn arrow(p: &mut Page<'_>, tip: (f64, f64), dx: f64, dy: f64) {
         ],
         BLACK,
     );
+}
+
+/// Numbers as a drawing writes them: decimal comma (ISO 129-1:2018 §4.1.1), a minus sign
+/// and not a hyphen before a negative one (§4.1.7), `×` in a thread's designation.
+fn shown(s: &str) -> String {
+    let c: Vec<char> = s.chars().collect();
+    let digit = |i: Option<usize>| i.and_then(|i| c.get(i)).is_some_and(char::is_ascii_digit);
+    (0..c.len())
+        .map(|i| {
+            let (before, after) = (i.checked_sub(1), Some(i + 1));
+            match c[i] {
+                '.' if digit(before) && digit(after) => ',',
+                'x' if digit(before) && digit(after) => '×',
+                '-' if digit(after) && before.is_none_or(|b| matches!(c[b], ' ' | '/')) => '−',
+                other => other,
+            }
+        })
+        .collect()
+}
+
+/// A dimension split into its value with class, and the limit deviations that are written
+/// one above the other (ISO 129-1:2018 §6.2).
+fn split(label: &str) -> (String, Option<[String; 2]>) {
+    let label = shown(label);
+    if let Some((value, deviations)) = label.rsplit_once(' ') {
+        if let Some((up, lo)) = deviations.split_once('/') {
+            if up.starts_with(['+', '−', '0']) {
+                return (value.to_string(), Some([up.to_string(), lo.to_string()]));
+            }
+        }
+    }
+    (label, None)
+}
+
+/// Width of a dimension as [`dimension`] writes it.
+fn dimension_width(fonts: &Fonts, label: &str) -> f64 {
+    let (value, deviations) = split(label);
+    let w = fonts.width(false, DIM, &value);
+    deviations.map_or(w, |d| {
+        let d = d.map(|d| fonts.width(false, DIM, &d));
+        w + 1.0 + d[0].max(d[1])
+    })
+}
+
+/// Writes a dimension with its left end at `x`; the value and the lower deviation stand on
+/// the line `y` (ISO 129-1:2018 §4.1.7).
+fn dimension(p: &mut Page<'_>, x: f64, y: f64, label: &str) {
+    let (value, deviations) = split(label);
+    p.text(x, y, DIM, false, Anchor::Start, BLACK, &value);
+    if let Some([up, lo]) = deviations {
+        // decimal signs over each other: aligned at the comma or where it would be
+        let fonts = p.fonts();
+        let head = |d: &str| fonts.width(false, DIM, d.split(',').next().unwrap_or(d));
+        let left = x + fonts.width(false, DIM, &value) + 1.0;
+        let (hu, hl) = (head(&up), head(&lo));
+        for (d, h, y) in [(&up, hu, y - DIM - 0.8), (&lo, hl, y)] {
+            p.text(
+                left + hu.max(hl) - h,
+                y,
+                DIM,
+                false,
+                Anchor::Start,
+                BLACK,
+                d,
+            );
+        }
+    }
 }
 
 fn given(s: &str) -> &str {
@@ -120,11 +195,11 @@ fn given(s: &str) -> &str {
 
 /// A measured value or limit with the places its unit is read to.
 fn number(i: &Item, v: f64) -> String {
-    match i.kind {
+    shown(&match i.kind {
         Kind::Roughness => format!("{v:.2}"),
         Kind::Length => format!("{v:.3}"),
         _ => format!("{v:.4}"),
-    }
+    })
 }
 
 struct Book<'a> {
@@ -306,7 +381,7 @@ impl<'a> Book<'a> {
         self.y += 14.0;
         let temperature = h
             .temperature_c
-            .map_or(String::new(), |t| format!("{} °C", trimmed(t, 1)));
+            .map_or(String::new(), |t| format!("{} °C", shown(&trimmed(t, 1))));
         let fields = [
             ("Part", r.part.clone()),
             ("Drawing, revision", join(&h.drawing, &h.revision)),
@@ -344,66 +419,114 @@ impl<'a> Book<'a> {
         };
         let lengths: Vec<&Item> = r.items.iter().filter(|i| i.kind == Kind::Length).collect();
 
-        // labels: a staircase of `rows`, so that no leader crosses a label
-        const BOX_W: f64 = 29.0;
-        const BOX_H: f64 = 9.0;
+        // Labels: the dimension over a reference line, the result under it, and a leader
+        // from its left end (ISO 128-2 §9). No frame around them: that would make the size
+        // a theoretically exact one (ISO 129-1 §4.1.5). A staircase of `rows`, so that no
+        // leader crosses a label.
         const STEP: f64 = 3.0;
+        let fonts = self.fonts;
         let usable = WIDTH - 8.0;
+        let result = |i: &Item| {
+            i.value
+                .as_ref()
+                .map_or_else(|| word(i.decision).to_string(), |v| number(i, v.mean))
+        };
+        let box_w = above
+            .iter()
+            .map(|i| {
+                let size = dimension_width(fonts, &i.label);
+                5.4 + size.max(fonts.width(false, DIM, &result(i))) + 1.5
+            })
+            .fold(0.0, f64::max);
+        let stacked = above.iter().any(|i| split(&i.label).1.is_some());
         #[allow(clippy::cast_precision_loss)]
         let needs = |rows: usize| {
             let full = above.len() / rows;
             let rest = above.len() % rows;
-            let group = |n: usize| (n - 1) as f64 * STEP + BOX_W + 1.0;
+            let group = |n: usize| (n - 1) as f64 * STEP + box_w + 1.0;
             full as f64 * group(rows) + if rest > 0 { group(rest) } else { 0.0 }
         };
-        let rows = (1..=5).find(|r| needs(*r) <= usable);
-        // more than that: the numbers alone, their sizes are in the list
-        let (rows, box_w, box_h) = rows.map_or((1, 4.4, 5.0), |r| (r, BOX_W, BOX_H));
+        // more than fits: the numbers alone, their sizes are in the list
+        let written = (1..=5).find(|r| needs(*r) <= usable);
+        let rows = written.unwrap_or(1);
+        // width, and heights over and under the reference line
+        let (box_w, over, under) = match written {
+            Some(_) => (box_w, if stacked { 7.0 } else { 5.0 }, 4.0),
+            None => (4.4, 4.4, 0.0),
+        };
+        // the labels and their leaders for a scale: left edges, feet on the part, and the
+        // height of the sloping piece, at more than 15° to the lines of the part (§9.1)
+        let leaders = |k: f64| {
+            let x = |z: f64| LEFT + 0.5 * (WIDTH + k * d.length) + k * z;
+            let slots = slots(&above, rows, box_w + 1.0, STEP, &x);
+            let feet = feet(&above, &slots, &x);
+            let far = slots
+                .iter()
+                .zip(&feet)
+                .map(|(s, f)| (f - s).abs())
+                .fold(0.0, f64::max);
+            (slots, feet, (0.3 * far).max(3.5))
+        };
         #[allow(clippy::cast_precision_loss)]
-        let labels_h = if above.is_empty() {
-            0.0
-        } else {
-            rows as f64 * (box_h + 1.0) + 9.0
+        let labels_h = |slope: f64| {
+            if above.is_empty() {
+                0.0
+            } else {
+                rows as f64 * (over + under + 1.0) + slope + 4.5
+            }
         };
 
-        // lengths: parallel dimensioning from the front face
-        const PITCH: f64 = 6.5;
-        let room = bottom - top - labels_h - 14.0;
+        // Lengths: parallel dimensioning from the front face (ISO 129-1 §8.3), those of the
+        // bore in a group of their own (§4.2).
+        const PITCH: f64 = 7.0;
+        const GROUP: f64 = 2.0;
+        let room = bottom - top - 14.0;
         // the part keeps at least 25 mm; the overall length always stays
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let fits = (((room - 25.0) / PITCH).floor().max(1.0) as usize).min(9);
-        let shown: Vec<&Item> = if lengths.len() <= fits {
+        let fits = (((room - labels_h(3.5) - 25.0) / PITCH).floor().max(1.0) as usize).min(9);
+        let mut listed: Vec<&Item> = if lengths.len() <= fits {
             lengths.clone()
         } else {
             let mut v = lengths[..fits - 1].to_vec();
             v.extend(lengths.last());
             v
         };
-        #[allow(clippy::cast_precision_loss)]
-        let lengths_h = shown.len() as f64 * PITCH + 4.0;
+        listed.sort_by_key(|i| i.side != Side::Inner);
+        let mut at = 7.0;
+        let mut rows_y: Vec<f64> = Vec::new();
+        for (n, i) in listed.iter().enumerate() {
+            if n > 0 {
+                at += PITCH;
+                if listed[n - 1].side != i.side {
+                    at += GROUP;
+                }
+            }
+            rows_y.push(at);
+        }
+        let lengths_h = rows_y.last().map_or(0.0, |y| y + 4.0);
 
         // the largest recommended scale that fits (ISO 5455)
         let scales = [
             50.0, 20.0, 10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01,
         ];
-        let part_h = room - lengths_h;
+        let part_h = |k: f64| room - labels_h(leaders(k).2) - lengths_h;
         let k = scales
             .into_iter()
-            .find(|k| k * d.length <= usable - 16.0 && 2.0 * k * d.radius <= part_h)
+            .find(|k| k * d.length <= usable - 16.0 && 2.0 * k * d.radius <= part_h(*k))
             .unwrap_or(0.005);
         let scale = if k >= 1.0 {
             format!("{k:.0}:1")
         } else {
             format!("1:{:.0}", 1.0 / k)
         };
+        let (slots, feet, slope) = leaders(k);
         let front = LEFT + 0.5 * (WIDTH + k * d.length);
         // what is left over goes around the drawing
-        let slack = (part_h - 2.0 * k * d.radius).max(0.0);
-        let axis = top + 6.0 + labels_h + 0.5 * slack + k * d.radius;
+        let slack = (part_h(k) - 2.0 * k * d.radius).max(0.0);
+        let axis = top + 6.0 + labels_h(slope) + 0.5 * slack + k * d.radius;
         let x = |z: f64| front + k * z;
         let up = |rad: f64| axis - k * rad;
         let down = |rad: f64| axis + k * rad;
-        let fonts = self.fonts;
         let p = self.pages.last_mut().expect("begun");
         p.text(
             LEFT + 4.0,
@@ -424,25 +547,21 @@ impl<'a> Book<'a> {
             "Dimensions in mm. Numbers in circles: see the list of results.",
         );
 
-        // the view: the lower half from outside, the upper half too, or in section when
-        // there is a bore to show (half section, ISO 128-3)
-        let outline = |y: &dyn Fn(f64) -> f64| -> Vec<(f64, f64)> {
-            d.outer.iter().map(|(z, rad)| (x(*z), y(*rad))).collect()
-        };
-        for (y, cut) in [(&up as &dyn Fn(f64) -> f64, d.bored), (&down, false)] {
-            let mut shape = outline(y);
-            let mut face = shape.clone();
-            face.push((x(-d.length), axis));
-            face.push((front, axis));
-            if cut {
+        // The view from outside, or the part in section when there is a bore to show, so
+        // that no hidden edge is dimensioned (ISO 129-1 §4.2). Lines are black (ISO 128-2
+        // §7), and a view has no tint, which would mean a cut face (ISO 128-3 §7.3).
+        for y in [&up as &dyn Fn(f64) -> f64, &down] {
+            if d.bored {
                 let section: Vec<(f64, f64)> =
                     d.section.iter().map(|(z, rad)| (x(*z), y(*rad))).collect();
                 for l in hatch(&section, 2.5) {
-                    p.line(&l, NARROW, GREY, &[]);
+                    p.line(&l, NARROW, BLACK, &[]);
                 }
-                let mut closed = section.clone();
-                closed.extend(section.first());
-                p.line(&closed, WIDE, BLACK, &[]);
+                // the cut has no edge on the axis (ISO 128-3 Figure 15)
+                for run in off_axis(&d.section) {
+                    let run: Vec<_> = run.iter().map(|(z, rad)| (x(*z), y(*rad))).collect();
+                    p.line(&run, WIDE, BLACK, &[]);
+                }
                 // edges of the bore behind the cut
                 for w in corners(&d.section) {
                     let bore = !d.outer.iter().any(|o| near(*o, w)) && w.1 > 1e-6;
@@ -450,17 +569,20 @@ impl<'a> Book<'a> {
                         p.line(&[(x(w.0), y(w.1)), (x(w.0), axis)], WIDE, BLACK, &[]);
                     }
                 }
-                if d.section.iter().any(|q| q.0 > -1e-6 && q.1 > 1e-6) {
+                for end in [0.0, -d.length] {
                     let mouth = d
                         .section
                         .iter()
-                        .filter(|q| q.0 > -1e-6)
+                        .filter(|q| (q.0 - end).abs() < 1e-6)
                         .map(|q| q.1)
                         .fold(f64::INFINITY, f64::min);
-                    p.line(&[(front, y(mouth)), (front, axis)], WIDE, BLACK, &[]);
+                    if mouth.is_finite() && mouth > 1e-6 {
+                        p.line(&[(x(end), y(mouth)), (x(end), axis)], WIDE, BLACK, &[]);
+                    }
                 }
             } else {
-                p.fill(&face, PALE);
+                let mut shape: Vec<(f64, f64)> =
+                    d.outer.iter().map(|(z, rad)| (x(*z), y(*rad))).collect();
                 shape.insert(0, (front, axis));
                 shape.push((x(-d.length), axis));
                 p.line(&shape, WIDE, BLACK, &[]);
@@ -468,16 +590,12 @@ impl<'a> Book<'a> {
                     p.line(&[(x(c.0), y(c.1)), (x(c.0), axis)], WIDE, BLACK, &[]);
                 }
             }
-            // the thread's root as a narrow line (ISO 6410-1); one in a bore shows in the
-            // section only
-            for (side, [f, b, rad]) in &d.threads {
-                if *side == Side::Inner && !cut {
-                    continue;
-                }
+            // the thread's root as a narrow line (ISO 128-2 Table D.1, 01.1.8)
+            for (_, [f, b, rad]) in &d.threads {
                 p.line(&[(x(*f), y(*rad)), (x(*b), y(*rad))], NARROW, BLACK, &[]);
             }
         }
-        // the axis: long dash, dot (ISO 128-2 type 04.1)
+        // the axis: long dash 24 d, gap 3 d, dot (ISO 128-2 type 04.1, Table 4)
         p.line(
             &[(x(-d.length) - 5.0, axis), (front + 5.0, axis)],
             NARROW,
@@ -486,14 +604,13 @@ impl<'a> Book<'a> {
         );
 
         // labels of the diameters and threads
-        let slots = slots(&above, rows, box_w + 1.0, STEP, &x);
         let part_top = up(d.radius);
-        for (n, (i, sx)) in above.iter().zip(&slots).enumerate() {
-            let sx = LEFT + 4.0 + sx;
+        let slope_top = part_top - 3.5 - slope;
+        for (n, i) in above.iter().enumerate() {
+            let (sx, tx) = (slots[n], feet[n]);
             #[allow(clippy::cast_precision_loss)]
             let below = (rows - 1 - n % rows) as f64;
-            let by = part_top - 9.0 - below * (box_h + 1.0);
-            let tx = x(target(i));
+            let line = slope_top - 1.0 - under - below * (over + under + 1.0);
             let [zf, zb] = i.at.unwrap_or_default();
             let ty = if i.kind == Kind::Thread {
                 // as drawn, which may be the crest or the root
@@ -505,102 +622,119 @@ impl<'a> Book<'a> {
             } else {
                 up(0.5 * i.nominal)
             };
+            let mut leader = vec![(sx, line), (sx, slope_top), (tx, part_top - 3.5), (tx, ty)];
+            if written.is_none() {
+                p.line(&leader, NARROW, BLACK, &[]);
+                arrow(p, (tx, ty), 0.0, 1.0);
+                balloon(p, sx, line - 2.1, i.no);
+                continue;
+            }
+            leader.insert(0, (sx + box_w, line));
+            p.line(&leader, NARROW, BLACK, &[]);
+            arrow(p, (tx, ty), 0.0, 1.0);
+            balloon(p, sx + 2.4, line - 2.6, i.no);
+            dimension(p, sx + 5.4, line - GAP, &i.label);
+            mark(p, sx + 2.4, line + 2.2, i.decision);
+            p.text(
+                sx + 5.4,
+                line + 3.4,
+                DIM,
+                false,
+                Anchor::Start,
+                colour(i.decision),
+                &result(i),
+            );
+        }
+
+        // the lengths: every line first, then the values over them
+        let part_bottom = down(d.radius);
+        let mut values = Vec::new();
+        for (i, y) in listed.iter().zip(&rows_y) {
+            let y = part_bottom + y;
+            let [zf, zb] = i.at.unwrap_or_default();
+            let (a, b) = (x(zb), x(zf));
+            // the extension line starts at the edge it belongs to
+            let start = if i.side == Side::Inner {
+                corners(&d.section)
+                    .iter()
+                    .filter(|c| (c.0 - zb).abs() < 1e-6 && !d.outer.iter().any(|o| near(*o, **c)))
+                    .map(|c| c.1)
+                    .fold(0.0, f64::max)
+            } else {
+                radius_at(&d.outer, zb, false)
+            };
+            p.line(&[(a, down(start)), (a, y + PAST)], NARROW, BLACK, &[]);
+            let measured = i.value.as_ref().map(|v| number(i, v.mean));
+            let size_w = dimension_width(fonts, &i.label);
+            let measured_w = measured
+                .as_ref()
+                .map_or(0.0, |m| fonts.width(false, DIM, m) + 2.0);
+            let w = 5.0 + size_w + measured_w + 5.0;
+            // over the line, or over its extension when it is too short (§5.7.3 a)
+            let inside = b - a > 6.0;
+            let out = if inside { 1.0 } else { 6.0 };
+            let (mut from, mut to) = if inside { (a, b) } else { (a - 6.0, b + 6.0) };
+            let tx = if w <= b - a - 5.0 {
+                0.5 * (a + b) - 0.5 * w
+            } else if b + out + w <= LEFT + WIDTH - 1.0 {
+                to = b + out + w;
+                b + out
+            } else {
+                from = a - out - w;
+                a - out - w
+            };
+            p.line(&[(from, y), (to, y)], NARROW, BLACK, &[]);
+            let side = if inside { 1.0 } else { -1.0 };
+            arrow(p, (a, y), -side, 0.0);
+            arrow(p, (b, y), side, 0.0);
+            values.push((tx, y, w, size_w, measured, *i));
+        }
+        if let Some(last) = rows_y.last() {
+            let start = down(radius_at(&d.outer, 0.0, false));
             p.line(
-                &[
-                    (sx, by),
-                    (sx, part_top - 7.0),
-                    (tx, part_top - 3.5),
-                    (tx, ty),
-                ],
+                &[(front, start), (front, part_bottom + last + PAST)],
                 NARROW,
                 BLACK,
                 &[],
             );
-            arrow(p, (tx, ty), 0.0, 1.0);
-            if (box_h - BOX_H).abs() > 1e-9 {
-                balloon(p, sx, by - 2.1, i.no);
-                continue;
+        }
+        for (tx, y, w, size_w, measured, i) in values {
+            // no line crosses a value: extension lines are interrupted (§5.5, §5.7.2)
+            let high = if split(&i.label).1.is_some() {
+                6.6
+            } else {
+                5.0
+            };
+            p.rect(tx - 0.3, y - high, w + 0.6, high - 0.4, WHITE);
+            balloon(p, tx + 2.1, y - 2.6, i.no);
+            dimension(p, tx + 5.0, y - GAP, &i.label);
+            if let Some(m) = &measured {
+                p.text(
+                    tx + 5.0 + size_w + 2.0,
+                    y - GAP,
+                    DIM,
+                    false,
+                    Anchor::Start,
+                    colour(i.decision),
+                    m,
+                );
             }
-            p.rect(sx, by - box_h, box_w, box_h, WHITE);
-            p.frame(sx, by - box_h, box_w, box_h, NARROW, BLACK);
-            balloon(p, sx + 2.9, by - 6.2, i.no);
-            let text = fonts.fit(true, SMALL, &i.label, box_w - 6.6);
-            p.text(sx + 5.8, by - 5.3, SMALL, true, Anchor::Start, BLACK, &text);
-            mark(p, sx + 2.9, by - 2.1, i.decision);
-            let result = i
-                .value
-                .as_ref()
-                .map_or_else(|| word(i.decision).to_string(), |v| number(i, v.mean));
+            mark(p, tx + w - 2.0, y - 2.0, i.decision);
+        }
+        if listed.len() < lengths.len() {
+            let more = format!(
+                "{} more lengths are in the list of results.",
+                lengths.len() - listed.len()
+            );
             p.text(
-                sx + 5.8,
-                by - 1.2,
+                LEFT + 4.0,
+                bottom - 2.0,
                 SMALL,
                 false,
                 Anchor::Start,
-                colour(i.decision),
-                &result,
+                GREY,
+                &more,
             );
-        }
-
-        // the lengths
-        let part_bottom = down(d.radius);
-        for (n, i) in shown.iter().enumerate() {
-            let [zf, zb] = i.at.unwrap_or_default();
-            #[allow(clippy::cast_precision_loss)]
-            let y = part_bottom + 7.0 + n as f64 * PITCH;
-            let (a, b) = (x(zb), x(zf));
-            // extension lines start on the part
-            let start = down(radius_at(&d.outer, zb, false));
-            p.line(&[(a, start), (a, y + 1.5)], NARROW, BLACK, &[]);
-            p.line(&[(a, y), (b, y)], NARROW, BLACK, &[]);
-            if b - a > 6.0 {
-                arrow(p, (a, y), -1.0, 0.0);
-                arrow(p, (b, y), 1.0, 0.0);
-            } else {
-                // no room between them: from outside (ISO 129-1)
-                p.line(&[(a - 5.0, y), (b + 5.0, y)], NARROW, BLACK, &[]);
-                arrow(p, (a, y), 1.0, 0.0);
-                arrow(p, (b, y), -1.0, 0.0);
-            }
-            let mut text = i.label.clone();
-            if let Some(v) = &i.value {
-                text = format!("{text}   {}", number(i, v.mean));
-            }
-            let w = fonts.width(true, SMALL, &text) + 10.5;
-            // above the line, or behind it when the line is too short
-            let (tx, ty) = if w <= b - a - 4.0 {
-                (0.5 * (a + b) - 0.5 * w, y - 1.5)
-            } else if front + w + 7.0 <= LEFT + WIDTH {
-                (b + 6.0, y + 0.9)
-            } else {
-                // over the extension lines of the others
-                p.rect(a - w - 6.5, y - 2.5, w + 1.0, 5.0, WHITE);
-                (a - w - 6.0, y + 0.9)
-            };
-            balloon(p, tx + 2.1, ty - 1.0, i.no);
-            p.text(tx + 5.2, ty, SMALL, true, Anchor::Start, BLACK, &text);
-            mark(p, tx + w - 2.0, ty - 0.9, i.decision);
-        }
-        if let Some(last) = shown.len().checked_sub(1) {
-            #[allow(clippy::cast_precision_loss)]
-            let y = part_bottom + 7.0 + last as f64 * PITCH + 1.5;
-            let start = down(radius_at(&d.outer, 0.0, false));
-            p.line(&[(front, start), (front, y)], NARROW, BLACK, &[]);
-            if shown.len() < lengths.len() {
-                let more = format!(
-                    "{} more lengths are in the list of results.",
-                    lengths.len() - shown.len()
-                );
-                p.text(
-                    LEFT + 4.0,
-                    bottom - 2.0,
-                    SMALL,
-                    false,
-                    Anchor::Start,
-                    GREY,
-                    &more,
-                );
-            }
         }
     }
 
@@ -662,7 +796,7 @@ impl<'a> Book<'a> {
             let notes = self.fonts.wrap(
                 false,
                 1.6,
-                &format!("{}; {}", i.source, i.method),
+                &format!("{}; {}", i.source, shown(&i.method)),
                 WIDTH - 16.0,
             );
             #[allow(clippy::cast_precision_loss)]
@@ -679,6 +813,7 @@ impl<'a> Book<'a> {
                 (Kind::Groove, Side::Inner) => format!("bore groove {}", i.label),
                 _ => i.label.clone(),
             };
+            let name = shown(&name);
             let name = self.fonts.fit(true, SMALL, &name, 29.5);
             let p = self.page();
             balloon(p, LEFT + 6.4, y - 0.7, i.no);
@@ -742,7 +877,7 @@ impl<'a> Book<'a> {
             .join(", ");
         let mut scan = format!(
             "Outside diameters: optical profile scan (IntuiSCAN), one section every {} mm, {} of {} sections used.",
-            trimmed(r.scan.spacing_mm, 3),
+            shown(&trimmed(r.scan.spacing_mm, 3)),
             r.scan.count(intuicam_project::scan::Use::Compared),
             r.scan.stations.len() + r.scan.unplaced,
         );
@@ -756,6 +891,8 @@ impl<'a> Book<'a> {
         self.paragraph("Decision rule (ISO 14253-1:2017 §5.2 to 5.4): a characteristic conforms when its values lie inside the limits by at least U, and does not conform when they lie outside by more than U. In between, neither is proved.", true);
         self.paragraph("Size (ISO 14405-1, ISO 8015): the drawing names no other operator, so every local two-point diameter has to be inside the limits. The scan gives the mean, smallest and largest radius of each section. The mean proves a size outside its limits; twice the smallest and largest radius bound the local diameters and prove it inside. These bounds include the run-out in the chuck, so a good diameter can stay not proved.", true);
         self.paragraph(&format!("Limits: ISO 286-2 for tolerance classes, the drawing's own limits where given, otherwise the general tolerance {}. Lengths are taken from the front face, because the model does not say how the drawing dimensions them.", r.general_tolerance), true);
+
+        self.paragraph("Drawing: ISO 128-2, 128-3 and 129-1, but lettered in Roboto, not in ISO 3098 type B. Numbers in circles, measured values and marks are additional information (ISO 129-1 §5.10).", true);
 
         self.heading("What limits this report");
         if r.simulated == Some(true) {
@@ -902,7 +1039,7 @@ fn target(i: &Item) -> f64 {
     f + share * (b - f)
 }
 
-/// The left edges of the labels, from the left of the drawing area: as near to their targets
+/// The left edges of the labels: as near to their targets
 /// as the staircase allows. Within a group of `rows` the leftmost label is the highest, and
 /// the next group starts right of the lowest one, so a leader going down passes only labels
 /// that start right of it.
@@ -921,6 +1058,45 @@ fn slots(items: &[&Item], rows: usize, w: f64, step: f64, x: &dyn Fn(f64) -> f64
     for n in (0..out.len()).rev() {
         out[n] = out[n].min(limit).max(0.0);
         limit = out[n] - gap(n);
+    }
+    for s in &mut out {
+        *s += LEFT + 4.0;
+    }
+    out
+}
+
+/// Where each leader meets its feature: right under the label where the feature reaches
+/// that far, in the order of the labels, so that no leader crosses another (ISO 128-2 §9.1).
+fn feet(items: &[&Item], slots: &[f64], x: &dyn Fn(f64) -> f64) -> Vec<f64> {
+    let mut out: Vec<f64> = Vec::new();
+    for (i, s) in items.iter().zip(slots) {
+        let [f, b] = i.at.unwrap_or_default().map(x);
+        let inset = (0.25 * (f - b)).min(2.0);
+        let least = out.last().map_or(f64::NEG_INFINITY, |p| p + 1.5);
+        let foot = s.clamp(b + inset, f - inset).max(least);
+        if foot > f - inset + 1e-9 {
+            return items.iter().map(|i| x(target(i))).collect();
+        }
+        out.push(foot);
+    }
+    out
+}
+
+/// The pieces of a contour that do not run along the axis.
+fn off_axis(c: &[(f64, f64)]) -> Vec<Vec<(f64, f64)>> {
+    let mut out: Vec<Vec<(f64, f64)>> = Vec::new();
+    let mut open = false;
+    for (n, a) in c.iter().enumerate() {
+        let b = c[(n + 1) % c.len()];
+        if (a.1 < 1e-6 && b.1 < 1e-6) || near(*a, b) {
+            open &= near(*a, b);
+            continue;
+        }
+        match out.last_mut() {
+            Some(run) if open => run.push(b),
+            _ => out.push(vec![*a, b]),
+        }
+        open = true;
     }
     out
 }
@@ -970,7 +1146,8 @@ fn radius_at(c: &[(f64, f64)], z: f64, smallest: bool) -> f64 {
     }
 }
 
-/// Hatching at 45° inside a closed polygon, lines `pitch` mm apart (ISO 128-3).
+/// Hatching at 45° inside a closed polygon, lines `pitch` mm apart (ISO 128-3 §7.2). The
+/// lines of two polygons continue each other.
 fn hatch(polygon: &[(f64, f64)], pitch: f64) -> Vec<[(f64, f64); 2]> {
     // along a line x + y = c
     let step = pitch * std::f64::consts::SQRT_2;
@@ -982,7 +1159,7 @@ fn hatch(polygon: &[(f64, f64)], pitch: f64) -> Vec<[(f64, f64); 2]> {
     if polygon.len() < 3 {
         return out;
     }
-    let mut c = lo + 0.5 * step;
+    let mut c = ((lo / step).floor() + 0.5) * step;
     while c < hi {
         let mut cuts: Vec<f64> = Vec::new();
         for (i, a) in polygon.iter().enumerate() {
@@ -1023,6 +1200,79 @@ pub fn pdf(r: &Report) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Reference: DIN EN ISO 129-1:2022 §4.1.1 (decimal comma), §4.1.7 (examples 1 and 2:
+    // signs, none at zero), §6.2 (value, space, upper over lower deviation).
+    #[test]
+    fn dimensions_are_written_as_iso_129_1_asks() {
+        let two = |v: &str, up: &str, lo: &str| (v.to_string(), Some([up.into(), lo.into()]));
+        assert_eq!(split("55 +0.2/-0.15"), two("55", "+0,2", "−0,15"));
+        assert_eq!(split("55 0/-0.15"), two("55", "0", "−0,15"));
+        assert_eq!(split("Ø9.5 ±0.2"), ("Ø9,5 ±0,2".into(), None));
+        assert_eq!(split("Ø20 h6"), ("Ø20 h6".into(), None));
+        assert_eq!(split("M24x1.5-6H"), ("M24×1,5-6H".into(), None));
+        // names and dates stay as they are
+        assert_eq!(shown("shaft-2 v1. 2026-12-21"), "shaft-2 v1. 2026-12-21");
+    }
+
+    // Reference: DIN EN ISO 128-3:2024 Figure 15: the cut ends at the centre line without
+    // an edge of its own.
+    #[test]
+    fn a_section_has_no_edge_on_the_axis() {
+        let blind = [
+            (-20.0, 0.0),
+            (-20.0, 8.0),
+            (0.0, 8.0),
+            (0.0, 5.0),
+            (-10.0, 5.0),
+            (-10.0, 0.0),
+        ];
+        assert_eq!(off_axis(&blind), [blind.to_vec()]);
+        let through = [(-20.0, 5.0), (-20.0, 8.0), (0.0, 8.0), (0.0, 5.0)];
+        let runs = off_axis(&through);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(
+            (runs[0].len(), runs[0][0], runs[0][4]),
+            (5, through[0], through[0])
+        );
+    }
+
+    // Reference: DIN EN ISO 128-2:2023 §9.1: leader lines do not cross.
+    #[test]
+    fn leaders_keep_the_order_of_their_labels() {
+        let item = |f: f64, b: f64, side| Item {
+            no: 1,
+            kind: Kind::Diameter,
+            side,
+            label: "Ø20 h6".into(),
+            source: String::new(),
+            limits: [None, None],
+            nominal: 20.0,
+            at: Some([f, b]),
+            value: None,
+            method: String::new(),
+            decision: Decision::Unmeasured,
+        };
+        let items = [
+            item(-30.0, -60.0, Side::Outer),
+            item(-21.0, -24.0, Side::Outer),
+            item(0.0, -21.0, Side::Outer),
+            item(0.0, -10.0, Side::Inner),
+        ];
+        let items: Vec<&Item> = items.iter().collect();
+        for (k, w) in [(2.0, 30.0), (0.5, 40.0), (0.1, 40.0)] {
+            let x = |z: f64| 160.0 + k * z;
+            let slots = slots(&items, 1, w, 3.0, &x);
+            let feet = feet(&items, &slots, &x);
+            for n in 0..items.len() {
+                let [f, b] = items[n].at.unwrap().map(x);
+                assert!(feet[n] >= b - 1e-9 && feet[n] <= f + 1e-9);
+                if n > 0 {
+                    assert!(slots[n] > slots[n - 1] && feet[n] > feet[n - 1], "{feet:?}");
+                }
+            }
+        }
+    }
 
     // Reference: closed form. Hatch lines `p` apart cover a polygon of area A with a total
     // length of A / p.
