@@ -920,11 +920,15 @@ struct CentreUse<'a> {
 
 /// Whether a finding of [`slenderness_findings`] says the chuck alone does not do.
 fn asks_for_support(f: &Finding) -> bool {
-    f.message.starts_with(SLENDER) && f.severity != crate::Severity::Info
+    f.severity != crate::Severity::Info
+        && (f.message.starts_with(SLENDER) || f.message.contains(FIT_BENDS))
 }
 
 /// How [`slenderness_findings`]' findings begin.
 const SLENDER: &str = "slender part: ";
+
+/// What its findings on a [`FitZone`] say.
+const FIT_BENDS: &str = "can bend";
 
 /// [`plan_setup`] with the work in the chuck, and in a tailstock centre when `centre`
 /// says how to make room for one.
@@ -1244,7 +1248,8 @@ fn plan_setup_with_relief(
         })
     };
     let (mut outer_fits, mut inner_fits) = (Vec::new(), Vec::new());
-    let (mut outer_zones, mut inner_zones) = (Vec::new(), Vec::new());
+    let (mut outer_marks, mut inner_marks) = (Vec::new(), Vec::new());
+    let mut outer_zones: Vec<FitZone> = Vec::new();
     for fit in req.fits {
         let (Some((lo, hi)), Some(target)) = (fit.limits(), fit.target()) else {
             continue;
@@ -1308,10 +1313,15 @@ fn plan_setup_with_relief(
             };
             if hole {
                 moved_inner = true;
-                inner_zones.push(zone((target + wider) / 2.0));
+                inner_marks.push(zone((target + wider) / 2.0));
             } else {
                 moved_outer = true;
-                outer_zones.push(zone((target - below) / 2.0));
+                outer_marks.push(zone((target - below) / 2.0));
+                outer_zones.push(FitZone {
+                    name: fit.to_string(),
+                    z_front: f.z_front,
+                    width: hi - lo,
+                });
             }
         }
         if !(moved_outer || moved_inner) {
@@ -2587,7 +2597,7 @@ fn plan_setup_with_relief(
         .ok_or_else(|| PlanError::NoContour("finishing".into()))?;
     let fhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
     let mut finishing = ops::contour_pass(&cs_f, &chain, finish_data.feed_per_rev, fhome);
-    slow_down_on_fits(&mut finishing, gf.nose_radius, false, &outer_zones);
+    slow_down_on_fits(&mut finishing, gf.nose_radius, false, &outer_marks);
     let finishing = Load {
         edges: &cutting_outline(gf),
         material: req.material,
@@ -2666,7 +2676,7 @@ fn plan_setup_with_relief(
                 let d_bore = 2.0 * min_bore_radius(req.profile).unwrap_or(r0);
                 let c = data_for(OperationKind::FinishBoring, tool, d_bore);
                 let mut path = mirror_path(&path);
-                slow_down_on_fits(&mut path, g.nose_radius, true, &inner_zones);
+                slow_down_on_fits(&mut path, g.nose_radius, true, &inner_marks);
                 let path = Load {
                     edges: &mirror_outline(&cutting_outline(&g)),
                     material: req.material,
@@ -3950,6 +3960,7 @@ fn plan_setup_with_relief(
         &wp,
         req.material,
         &req.quality,
+        &outer_zones,
         &operations,
     ));
     let mut cycle = 0.0;
@@ -4275,6 +4286,17 @@ fn section_crossings(section: &[Zr], z: f64) -> Vec<f64> {
     rs
 }
 
+/// An outside cylinder with a tolerance zone of its own, for the slenderness guard.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FitZone {
+    /// The fit as shown, such as `Ø8 k6`.
+    pub name: String,
+    /// Front end of the cylinder (setup z, mm), where it bends most.
+    pub z_front: f64,
+    /// Width of the zone on the diameter (mm).
+    pub width: f64,
+}
+
 /// The slenderness guard (issue #210): how far the work stands out of the chuck, and
 /// how far the finishing cut bends it.
 ///
@@ -4285,6 +4307,9 @@ fn section_crossings(section: &[Zr], z: f64) -> Vec<f64> {
 ///   finishing passes it must bend less than half the diameter tolerance (the diameter
 ///   grows by twice the deflection). If it does not, the plan is refused
 ///   ([`Finding::critical`]), naming whether a tailstock centre would hold the tolerance.
+/// - Each cylinder in `fits` must bend less than half its own zone the same way (#449). It
+///   is only reported ([`Finding::quality`]): the load is an upper bound, and a fit is
+///   brought to size by measuring.
 ///
 /// The radial load is taken as the tangential force `Fc = kc·ap·f`: the passive force of
 /// a finishing cut with κr ≥ 45° is smaller (an upper bound, **unverified**: Kienzle
@@ -4294,6 +4319,7 @@ pub fn slenderness_findings(
     wp: &Workpiece,
     material: &Material,
     quality: &Quality,
+    fits: &[FitZone],
     operations: &[Operation],
 ) -> Vec<Finding> {
     let finishing = operations.iter().filter(|o| {
@@ -4310,7 +4336,7 @@ pub fn slenderness_findings(
             force = force.max(material.specific_cutting_force(h) * ap * f);
         }
     }
-    slender_findings_under(wp, material, quality, force)
+    slender_findings_under(wp, material, quality, fits, force)
 }
 
 /// [`slenderness_findings`] for a given peak finishing force `force` (N).
@@ -4318,6 +4344,7 @@ fn slender_findings_under(
     wp: &Workpiece,
     material: &Material,
     quality: &Quality,
+    fits: &[FitZone],
     force: f64,
 ) -> Vec<Finding> {
     let mut out = Vec::new();
@@ -4349,6 +4376,29 @@ fn slender_findings_under(
         .max(0.1);
     let tol = quality.tolerance_at(d_min);
     if force > 0.0 {
+        let bent_fits = |support: Support| {
+            fits.iter()
+                .filter_map(|fit| {
+                    let bend = beam.deflection_at(force, fit.z_front - wp.chuck_face, support);
+                    let z = (fit.z_front * 100.0).round() / 100.0 + 0.0; // never "-0.00"
+                    let advice = match support {
+                        Support::ChuckOnly => "or support the part",
+                        Support::Tailstock => "or finish with a lighter cut",
+                    };
+                    (2.0 * bend > fit.width / 2.0).then(|| {
+                        Finding::quality(format!(
+                            "{}: under the {force:.0} N finishing force the part {FIT_BENDS} \
+                             {bend:.4} mm away from the tool at z {z:.2}, so the diameter grows \
+                             by up to {:.4} mm of its {:.4} mm zone; take a spring pass and \
+                             measure, {advice}",
+                            fit.name,
+                            2.0 * bend,
+                            fit.width
+                        ))
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
         let (free, at) = beam.max_deflection(force, Support::ChuckOnly);
         if let Some(hole) = &wp.centre_hole {
             let (held, at) = beam.max_deflection(force, Support::Tailstock);
@@ -4367,6 +4417,7 @@ fn slender_findings_under(
                     2.0 * held
                 ))
             });
+            out.extend(bent_fits(Support::Tailstock));
             return out;
         }
         if 2.0 * free > tol {
@@ -4392,6 +4443,7 @@ fn slender_findings_under(
             )));
             return out;
         }
+        out.extend(bent_fits(Support::ChuckOnly));
     }
     if wp.centre_hole.is_none() && ratio > MAX_UNSUPPORTED_SLENDERNESS {
         out.push(Finding::quality(format!(
@@ -4793,7 +4845,7 @@ mod tests {
     fn slender_parts_are_refused_or_asked_to_be_supported() {
         let c45 = intuicam_tooling::material::builtin_material("c45").unwrap();
         let q = Quality::default();
-        let long = slender_findings_under(&bar(200.0), &c45, &q, 100.0);
+        let long = slender_findings_under(&bar(200.0), &c45, &q, &[], 100.0);
         assert_eq!(long.len(), 1, "{long:?}");
         assert!(long[0].is_critical());
         assert!(
@@ -4804,17 +4856,57 @@ mod tests {
         assert!(long[0]
             .message
             .contains("a tailstock centre would cut it to 0.005 mm"));
-        let mid = slender_findings_under(&bar(100.0), &c45, &q, 100.0);
+        let mid = slender_findings_under(&bar(100.0), &c45, &q, &[], 100.0);
         assert_eq!(mid.len(), 1, "{mid:?}");
         assert!(!mid[0].is_critical());
         assert!(mid[0].message.contains("4.6 times"), "{}", mid[0].message);
-        assert!(slender_findings_under(&bar(50.0), &c45, &q, 100.0).is_empty());
+        assert!(slender_findings_under(&bar(50.0), &c45, &q, &[], 100.0).is_empty());
         // a tighter tolerance than the bend refuses even the 100 mm part
         let tight = Quality {
             tolerance_mm: Some(0.02),
             ..q
         };
-        assert!(slender_findings_under(&bar(100.0), &c45, &tight, 100.0)[0].is_critical());
+        assert!(slender_findings_under(&bar(100.0), &c45, &tight, &[], 100.0)[0].is_critical());
+    }
+
+    // Reference: δ = F·L³/(3·E·I) (Roark 7th ed. Table 8.1 case 1a) and ISO 286-1 Table 1,
+    // IT6 over 18–30 mm = 13 µm, IT9 = 52 µm. The Ø20 bar 50 mm out under 200 N bends
+    // 0.0051 mm, so the diameter grows by 0.0101 mm: more than half of IT6, less than half
+    // of IT9. At 25 mm from the jaws it is an eighth of that.
+    #[test]
+    fn a_cylinder_that_bends_out_of_its_fit_is_reported() {
+        let c45 = intuicam_tooling::material::builtin_material("c45").unwrap();
+        let q = Quality::default();
+        let findings = |z_front: f64, width: f64| {
+            let fit = FitZone {
+                name: "Ø20 h6".into(),
+                z_front,
+                width,
+            };
+            slender_findings_under(&bar(50.0), &c45, &q, &[fit], 200.0)
+        };
+        let tight = findings(0.0, 0.013);
+        assert_eq!(tight.len(), 1, "{tight:?}");
+        assert!(!tight[0].is_critical());
+        assert!(
+            tight[0].message.starts_with("Ø20 h6: under the 200 N"),
+            "{}",
+            tight[0].message
+        );
+        assert!(findings(0.0, 0.052).is_empty());
+        assert!(findings(-25.0, 0.013).is_empty());
+        // the finding asks for a centre, and a centre at the front end (a propped
+        // cantilever does not move at the prop) takes the bend away
+        assert!(asks_for_support(&tight[0]));
+        let mut held = bar(50.0);
+        held.centre_hole = Some(intuicam_tooling::CentreHole::sizes()[2]);
+        let fit = FitZone {
+            name: "Ø20 h6".into(),
+            z_front: 0.0,
+            width: 0.013,
+        };
+        let held = slender_findings_under(&held, &c45, &q, &[fit], 200.0);
+        assert!(!held.iter().any(asks_for_support), "{held:?}");
     }
 
     fn bar(length: f64) -> Workpiece {

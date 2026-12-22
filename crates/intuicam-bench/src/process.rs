@@ -502,6 +502,9 @@ pub struct FaceSurface {
     pub ra_um: Option<f64>,
     /// How far the part bends away from the last cut there (mm), at most.
     pub deflection: f64,
+    /// The plan itself warns that this face can bend out of its fit.
+    #[serde(default)]
+    pub bend_reported: bool,
     /// Why the face is not judged (uncut as the plan says, or a thread on it).
     pub excused: Option<String>,
 }
@@ -1021,6 +1024,18 @@ pub fn analyse(
                 .fold(0.0, f64::max);
             if !f.internal {
                 f.deflection = beam.deflection_at(force, x, Support::ChuckOnly);
+                // the slenderness guard's finding names the fit and where on it the part bends
+                // (behind the edge break, if any)
+                f.bend_reported = f.tolerance.strip_prefix("ISO 286 ").is_some_and(|fit| {
+                    let start = format!("{fit}: under the ");
+                    plan.warnings.iter().any(|w| {
+                        w.message.starts_with(&start)
+                            && w.message
+                                .split_once(" at z ")
+                                .and_then(|(_, t)| t.split_once(',')?.0.parse::<f64>().ok())
+                                .is_some_and(|z| z > a.z.min(b.z) - 1e-2 && z < a.z.max(b.z) + 1e-2)
+                    })
+                });
             }
             faces.push(f);
         }
@@ -1093,7 +1108,12 @@ fn measure(
         None
     };
     let side = if internal { Side::Inner } else { Side::Outer };
-    let fit = fit_on(settings, a, b, side);
+    // a fit is asked for on cylinders; the floor of a groove of the same diameter keeps
+    // the general tolerance (`FitRequest::applies_to`)
+    let groove_floor = part.features.iter().any(|f| {
+        f.kind == FeatureKind::Groove && f.side == side && mid.z < f.z_front && mid.z > f.z_back
+    });
+    let fit = fit_on(settings, a, b, side).filter(|_| !groove_floor);
     let (limits, tolerance) =
         if let Some((f, (lo, hi))) = fit.and_then(|f| f.limits().map(|l| (f, l))) {
             // height counts outwards from the material: a bore gets smaller by it
@@ -1175,6 +1195,7 @@ fn measure(
         tolerance,
         ra_um: judged.then(|| mean_deviation_um(&cut)),
         deflection: 0.0,
+        bend_reported: false,
         excused,
     })
 }
@@ -1320,7 +1341,7 @@ impl ProcessReport {
         let bend = |f: &FaceSurface| 2.0 * f.deflection / (f.limits.1 - f.limits.0);
         match judged
             .iter()
-            .filter(|f| f.shape == "cylinder" && !f.internal)
+            .filter(|f| f.shape == "cylinder" && !f.internal && !f.bend_reported)
             .max_by(|a, b| bend(a).total_cmp(&bend(b)))
         {
             Some(f) => out.push(CheckResult::measured(
