@@ -12,13 +12,24 @@
 use std::f64::consts::PI;
 
 use intuicam_analysis::{analyze, AnalysisOptions};
+use intuicam_cam::plan::clamping_check;
 use intuicam_cam::shape::ARC_TOLERANCE;
 use intuicam_cam::{plan, OperationKind, Plan, PlanRequest};
-use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary};
+use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary, WorkholdingSpec};
 
 fn corner_leftover(r: f64, alpha_deg: f64) -> f64 {
     let a = alpha_deg.to_radians();
     r * r * (1.0 / (a / 2.0).tan() - (PI - a) / 2.0)
+}
+
+/// The plan's findings apart from the clamping force: the generic chuck holds these parts
+/// but gives less than VDI 3106 asks for with its safety factors (#443).
+fn findings(p: &Plan) -> Vec<intuicam_cam::Finding> {
+    p.warnings
+        .iter()
+        .filter(|w| w.is_critical() || !w.contains("workholding: VDI 3106 asks for"))
+        .cloned()
+        .collect()
 }
 
 fn sample_plan(quality: Quality) -> Plan {
@@ -79,7 +90,7 @@ fn sample_part_is_planned_in_shop_order() {
     assert_eq!(tool(OperationKind::FinishTurning), "od-finish"); // VBMT, εr 35°
     assert_eq!(tool(OperationKind::Grooving), "od-groove-3"); // 3 mm groove
     assert_eq!(tool(OperationKind::PartingOff), "parting-3");
-    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    assert!(findings(&p).is_empty(), "{:?}", p.warnings);
 }
 
 #[test]
@@ -145,7 +156,7 @@ fn internal_undercut_is_grooved_from_inside() {
         Quality::default(),
     );
     let v = &p.verification;
-    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    assert!(findings(&p).is_empty(), "{:?}", p.warnings);
     assert!(v.gouge_area < 1e-4, "{v:?}");
     assert!(v.rapid_collision_area < 1e-6, "{v:?}");
     let g = p
@@ -275,9 +286,10 @@ fn toleranced_diameters_are_machined_to_the_middle_of_their_zone() {
         fits: &fits,
     })
     .expect("plan");
-    assert_eq!(p.warnings.len(), 2, "{:?}", p.warnings);
-    assert!(p.warnings[0].contains("Ø25 h7: no Ø25.000 cylinder outside"));
-    assert!(p.warnings[1].contains("Ø30 h5: IT5 is finer"));
+    let found = findings(&p);
+    assert_eq!(found.len(), 2, "{:?}", p.warnings);
+    assert!(found[0].contains("Ø25 h7: no Ø25.000 cylinder outside"));
+    assert!(found[1].contains("Ø30 h5: IT5 is finer"));
     let v = &p.verification;
     // the boring bar's DCMT 07 insert (6.35 mm inscribed circle, ISO 1832 Table A.1)
     // touches the bore along its retract: contact, not a collision
@@ -349,9 +361,10 @@ fn explicit_limits_plan_like_the_class_they_equal() {
         fits: &fits,
     })
     .expect("plan");
-    assert_eq!(p.warnings.len(), 1, "{:?}", p.warnings);
+    let found = findings(&p);
+    assert_eq!(found.len(), 1, "{:?}", p.warnings);
     assert!(
-        p.warnings[0].contains("Ø30 ±0.004: a 0.0080 mm zone is IT4 at Ø30"),
+        found[0].contains("Ø30 ±0.004: a 0.0080 mm zone is IT4 at Ø30"),
         "{:?}",
         p.warnings
     );
@@ -627,4 +640,45 @@ fn a_roughness_no_feed_reaches_is_reported_and_one_that_is_not_a_roughness_refus
             "{bad}"
         );
     }
+}
+
+// Reference: closed form of the drawing and Kienzle's law `Fc = kc1.1·b·h^(1−mc)`. The
+// collar's shoulder runs from Ø20 to Ø30, so an edge at κr 93° cuts the allowance on it
+// over b = 5/cos 3° mm at once, `h = f·cos 3°`, with its middle at r 12.5. The corner radii
+// and the chamfer leave that within 10 %. The clamping check asks for the force of that cut,
+// not for that of the 0.4 mm cut along the shaft.
+#[test]
+fn the_clamping_check_sees_the_finishing_cut_at_the_shoulder() {
+    let p = sample_plan(Quality::default());
+    let op = p
+        .operations
+        .iter()
+        .find(|o| o.kind == OperationKind::FinishTurning)
+        .unwrap();
+    let material = builtin_material("c45").unwrap();
+    let cos = 3.0_f64.to_radians().cos();
+    let force =
+        |b: f64| material.kc11 * b / cos * (op.cutting.feed_per_rev * cos).powf(1.0 - material.mc);
+    let cut = op
+        .peak_cuts
+        .iter()
+        .max_by(|a, b| a.force_n.total_cmp(&b.force_n))
+        .expect("a peak at the shoulder");
+    assert!(
+        (cut.force_n - force(5.0)).abs() < 0.1 * force(5.0),
+        "{cut:?}, closed form {}",
+        force(5.0)
+    );
+    assert!((cut.at.r - 12.5).abs() < 0.3, "{cut:?}");
+    let check = clamping_check(
+        &p.workpiece,
+        &material,
+        &MachineProfile::generic_fanuc(),
+        &ToolLibrary::default_lathe(),
+        &WorkholdingSpec::default(),
+        std::slice::from_ref(op),
+        32.0,
+    );
+    let asked = check.guideline.0.cutting_force_tangential_n;
+    assert!((asked - force(5.0)).abs() < 0.1 * force(5.0), "{asked}");
 }

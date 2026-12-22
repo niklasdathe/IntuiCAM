@@ -1,4 +1,5 @@
-//! Keeps a contour pass within the spindle's power (#447).
+//! Keeps a contour pass within the spindle's power (#447) and finds the cuts that load the
+//! chuck more than its depth of cut tells (#465).
 //!
 //! The cutting data of a finishing pass is chosen for its depth of cut. Running along the
 //! spindle axis into a shoulder, an insert whose edge stands almost parallel to that
@@ -14,6 +15,7 @@ use std::f64::consts::TAU;
 use geo::MultiPolygon;
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::{MachineProfile, Material};
+use serde::{Deserialize, Serialize};
 
 use crate::config::union_all;
 use crate::grid::GridOps;
@@ -28,6 +30,28 @@ const STEP: f64 = 0.1;
 /// Lowest feed (mm/rev) it goes to, the finishing feed's own floor
 /// ([`intuicam_tooling::cutting::recommend`]): a thinner chip rubs.
 pub const MIN_FEED: f64 = 0.03;
+
+/// Cuts this much alike count as one in [`Load::peaks`].
+const SAME: f64 = 1.01;
+
+/// A cut of a contour pass whose force is above that of its depth of cut.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PeakCut {
+    /// Middle of the edge in the cut, weighted by force (`r ≥ 0`).
+    pub at: Zr,
+    /// Cutting force `F_c` (N).
+    pub force_n: f64,
+}
+
+impl PeakCut {
+    /// Whether this cut loads the chuck at least as much as `other` in every respect:
+    /// force, lever about the axis (torque) and distance from the jaws.
+    fn covers(&self, other: &Self) -> bool {
+        self.force_n * SAME >= other.force_n
+            && self.force_n * self.at.r * SAME >= other.force_n * other.at.r
+            && self.at.z + STEP >= other.at.z
+    }
+}
 
 /// The pass of one tool and what it runs on.
 pub struct Load<'a> {
@@ -79,12 +103,12 @@ fn inside(a: Zr, b: Zr, boundary: &[(Zr, Zr)]) -> Vec<(Zr, f64)> {
 }
 
 impl Load<'_> {
-    /// Net cutting power (kW) with the reference point at `p`, feeding along the unit
-    /// vector `dir` at `f` mm/rev into the material bounded by `boundary`.
-    fn power_kw(&self, p: Zr, dir: Zr, f: f64, boundary: &[(Zr, Zr)]) -> f64 {
+    /// The cut with the reference point at `p`, feeding along the unit vector `dir` at
+    /// `f` mm/rev into the material bounded by `boundary`; `None` where nothing is cut.
+    fn cut(&self, p: Zr, dir: Zr, f: f64, boundary: &[(Zr, Zr)]) -> Option<PeakCut> {
         let n = self.edges.len();
         let at = p + dir * (0.5 * f); // the middle of the chip
-        let mut torque = 0.0; // N·mm
+        let (mut total, mut torque, mut along) = (0.0, 0.0, 0.0); // N, N·mm, N·mm
         for i in 0..n {
             let (a, b) = (self.edges[i], self.edges[(i + 1) % n]);
             let u = (b - a).normalized();
@@ -93,13 +117,23 @@ impl Load<'_> {
                 continue;
             }
             for (m, width) in inside(a + at, b + at, boundary) {
-                // half planes past the axis belong to the turn before
-                if m.r.abs() > 0.0 {
-                    let force = self.material.kc11 * width * h.powf(1.0 - self.material.mc);
-                    torque += force * m.r.abs();
-                }
+                let force = self.material.kc11 * width * h.powf(1.0 - self.material.mc);
+                total += force;
+                torque += force * m.r.abs();
+                along += force * m.z;
             }
         }
+        (total > 0.0).then(|| PeakCut {
+            at: Zr::new(along / total, torque / total),
+            force_n: total,
+        })
+    }
+
+    /// Net cutting power (kW) of [`Self::cut`].
+    fn power_kw(&self, p: Zr, dir: Zr, f: f64, boundary: &[(Zr, Zr)]) -> f64 {
+        let torque = self
+            .cut(p, dir, f, boundary)
+            .map_or(0.0, |c| c.force_n * c.at.r);
         TAU * self.rpm(p) / 60.0 * torque / 1e6
     }
 
@@ -107,6 +141,65 @@ impl Load<'_> {
         self.spindle
             .rpm_at(p.r)
             .min(self.machine.effective_max_rpm())
+    }
+
+    /// The edges of `wp` within reach of the tool on `from → to` at `f` mm/rev.
+    fn boundary(&self, from: Zr, to: Zr, f: f64, wp: &MultiPolygon<f64>) -> Vec<(Zr, Zr)> {
+        let reach = |pick: fn(f64, f64) -> f64, of: fn(&Zr) -> f64, none: f64| {
+            self.edges.iter().map(of).fold(none, pick)
+        };
+        let (lo, hi) = (
+            from.z.min(to.z) - f + reach(f64::min, |q| q.z, f64::INFINITY),
+            from.z.max(to.z) + f + reach(f64::max, |q| q.z, f64::NEG_INFINITY),
+        );
+        wp.0.iter()
+            .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors()))
+            .flat_map(|r| r.0.windows(2))
+            .filter(|w| w[0].x.max(w[1].x) >= lo && w[0].x.min(w[1].x) <= hi)
+            .map(|w| (Zr::new(w[0].x, w[0].y), Zr::new(w[1].x, w[1].y)))
+            .collect()
+    }
+
+    /// The cuts of `path` into `standing` (the material before the pass) with a force
+    /// above `above` (N), without those another one covers.
+    #[must_use]
+    pub fn peaks(&self, path: &Toolpath, standing: &MultiPolygon<f64>, above: f64) -> Vec<PeakCut> {
+        let mut wp = standing.clone();
+        let mut done = Vec::new(); // sweeps not yet taken off `wp`
+        let mut out: Vec<PeakCut> = Vec::new();
+        for (from, m) in path.segments() {
+            let MoveKind::Feed { feed } = m.kind else {
+                continue;
+            };
+            let find = |wp: &MultiPolygon<f64>, out: &[PeakCut]| {
+                let boundary = self.boundary(from, m.to, feed, wp);
+                let dir = (m.to - from).normalized();
+                let mut new: Vec<PeakCut> = Vec::new();
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let n = (from.distance(m.to) / STEP).ceil().max(1.0) as usize;
+                for k in 0..=n {
+                    #[allow(clippy::cast_precision_loss)]
+                    let p = from.lerp(m.to, k as f64 / n as f64);
+                    if let Some(c) = self.cut(p, dir, feed, &boundary) {
+                        if c.force_n > above && !out.iter().chain(&new).any(|o| o.covers(&c)) {
+                            new.retain(|o| !c.covers(o));
+                            new.push(c);
+                        }
+                    }
+                }
+                new
+            };
+            // material already cut only adds load: it is taken off where that matters
+            let mut new = find(&wp, &out);
+            if !new.is_empty() && !done.is_empty() {
+                wp = wp.difference(&union_all(std::mem::take(&mut done)));
+                new = find(&wp, &out);
+            }
+            out.retain(|o| !new.iter().any(|c| c.covers(o)));
+            out.extend(new);
+            done.push(sweep(self.edges, from, m.to));
+        }
+        out
     }
 
     /// The feeds (mm/rev) that keep the power within bounds at `n + 1` even positions on
@@ -119,20 +212,7 @@ impl Load<'_> {
         n: usize,
         wp: &MultiPolygon<f64>,
     ) -> Option<Vec<f64>> {
-        let reach = |pick: fn(f64, f64) -> f64, of: fn(&Zr) -> f64, none: f64| {
-            self.edges.iter().map(of).fold(none, pick)
-        };
-        let (lo, hi) = (
-            from.z.min(to.z) - f + reach(f64::min, |q| q.z, f64::INFINITY),
-            from.z.max(to.z) + f + reach(f64::max, |q| q.z, f64::NEG_INFINITY),
-        );
-        let boundary: Vec<(Zr, Zr)> =
-            wp.0.iter()
-                .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors()))
-                .flat_map(|r| r.0.windows(2))
-                .filter(|w| w[0].x.max(w[1].x) >= lo && w[0].x.min(w[1].x) <= hi)
-                .map(|w| (Zr::new(w[0].x, w[0].y), Zr::new(w[1].x, w[1].y)))
-                .collect();
+        let boundary = self.boundary(from, to, f, wp);
         let dir = (to - from).normalized();
         let mut over = false;
         #[allow(clippy::cast_precision_loss)]
@@ -252,5 +332,37 @@ mod tests {
         let force = torque / 13.0;
         let f = (force / (material.kc11 * 6.0)).powf(1.0 / (1.0 - material.mc));
         assert!((feeds[1].1 - f).abs() < 0.01 * f, "{} for {f}", feeds[1].1);
+    }
+
+    // Reference: closed form of the geometry and Kienzle's law, as above. Along the shaft
+    // b = 0.4 mm; in the shoulder's 0.4 mm allowance the edge from r 10 to r 16 cuts at
+    // once, so Fc = kc1.1·6·f^(1−mc) with its middle at r 13. The feed up the shoulder
+    // afterwards meets nothing: the edge has cut it over its whole height.
+    #[test]
+    fn the_peak_cut_is_the_shoulder_with_its_closed_form_force() {
+        let material = builtin_material("c45").unwrap();
+        let machine = MachineProfile::generic_fanuc();
+        let edges = [Zr::new(0.0, 0.0), Zr::new(20.0, 1.0), Zr::new(0.0, 20.0)];
+        let load = Load {
+            edges: &edges,
+            material: &material,
+            machine: &machine,
+            spindle: Spindle::Fixed { rpm: 1000.0 },
+        };
+        let stock = union_all(vec![
+            rect(-20.0, 0.0, 0.0, 10.4),
+            rect(-40.0, -19.6, 0.0, 16.0),
+        ]);
+        let mut path = Toolpath::new(Zr::new(2.0, 10.0));
+        path.feed(Zr::new(-20.0, 10.0), 0.15);
+        path.feed(Zr::new(-20.0, 18.0), 0.15);
+        let per_mm = material.kc11 * 0.15_f64.powf(1.0 - material.mc);
+        let got = load.peaks(&path, &stock, 0.4 * per_mm * 1.001);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!((got[0].force_n - 6.0 * per_mm).abs() < 1e-3 * got[0].force_n);
+        assert!((got[0].at.r - 13.0).abs() < 1e-6, "{got:?}");
+        assert!((-20.1..=-19.5).contains(&got[0].at.z), "{got:?}");
+        // a limit above the shoulder's force leaves nothing
+        assert!(load.peaks(&path, &stock, 6.1 * per_mm).is_empty());
     }
 }
