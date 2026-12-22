@@ -55,15 +55,7 @@
       "generator": {
         "fit_probability": 0.5
       },
-      "known_failures": [],
-      "known_gaps": [
-        {
-          "check": "deflection",
-          "at_most": 2.4,
-          "reason": "the slenderness guard checks the general tolerance only, not the ISO 286 zone",
-          "waits_on": "#449"
-        }
-      ]
+      "known_failures": []
     },
     {
       "name": "unmakeable-ci",
