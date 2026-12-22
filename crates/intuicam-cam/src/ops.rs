@@ -809,21 +809,42 @@ pub fn contour_pass(cs: &ConfigSpace, chain: &[Zr], feed: f64, home: Zr) -> Tool
     p
 }
 
+/// Spindle turns a grooving blade stands at full depth. One closes the floor (a plunge
+/// ends on a spiral, one feed high); the second covers the rounding of the posted time
+/// and a spindle still settling at its constant surface speed. A planning choice, no
+/// standard.
+pub const DWELL_REVS: f64 = 2.0;
+
 /// Plunges a blade (grooving) at each z in `positions`, from `r_top` down to the
-/// obstacle, retracting fully between plunges.
+/// obstacle, retracting fully between plunges. The last plunge dwells at full depth and
+/// then sweeps back along the floor over the others, which takes the step of up to one
+/// feed each of them left; where no straight way over the floor is free, every plunge
+/// dwells instead (#446).
 #[must_use]
 pub fn plunges(cs: &ConfigSpace, positions: &[f64], r_top: f64, feed: f64) -> Toolpath {
     let mut p = Toolpath::new(Zr::new(positions.first().copied().unwrap_or(0.0), r_top));
-    for &z in positions {
-        let Some(&(lo, hi)) = cs.free_intervals_at_z(z, r_top - 1000.0, r_top).first() else {
-            continue;
-        };
-        if hi < r_top - 1e-9 {
-            continue; // blocked above
+    let floor: Vec<Zr> = positions
+        .iter()
+        .filter_map(|&z| {
+            let &(lo, hi) = cs.free_intervals_at_z(z, r_top - 1000.0, r_top).first()?;
+            // (blocked above otherwise)
+            (hi >= r_top - 1e-9).then(|| Zr::new(z, lo + CONTACT_CLEARANCE))
+        })
+        .collect();
+    let sweep = floor.windows(2).all(|w| cs.segment_is_free(w[1], w[0]));
+    for (i, &q) in floor.iter().enumerate() {
+        p.rapid(Zr::new(q.z, r_top));
+        p.feed(q, feed);
+        let last = i + 1 == floor.len();
+        if last || !sweep {
+            p.dwell(DWELL_REVS);
         }
-        p.rapid(Zr::new(z, r_top));
-        p.feed(Zr::new(z, lo), feed);
-        p.rapid(Zr::new(z, r_top));
+        if last && sweep {
+            for &back in floor[..i].iter().rev() {
+                p.feed(back, feed);
+            }
+        }
+        p.rapid(Zr::new(p.end().z, r_top));
     }
     p
 }

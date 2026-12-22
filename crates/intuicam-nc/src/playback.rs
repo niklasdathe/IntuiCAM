@@ -219,6 +219,7 @@ impl Timeline {
                 }
                 Step::Wait {
                     motion,
+                    line,
                     kind,
                     secs,
                     rpm,
@@ -226,7 +227,7 @@ impl Timeline {
                     let m = &program.motions[motion];
                     Item {
                         motion,
-                        line: m.line,
+                        line,
                         tool: m.tool,
                         start_s: t,
                         duration_s: secs.max(0.0),
