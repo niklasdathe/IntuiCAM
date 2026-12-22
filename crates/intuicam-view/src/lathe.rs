@@ -247,8 +247,16 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
         4.0,
     ));
 
-    // the chosen operation's path, the tool on it
+    // the chosen operation's path, the tool on it, the tailstock centre that holds the work
     if let Some(op) = shown.and_then(|k| plan.operations.get(k)) {
+        for part in &op.centre {
+            let half: Vec<Pos2> = part.iter().map(|p| to(*p)).collect();
+            painter.add(Shape::convex_polygon(
+                half,
+                tv.chuck_fill.c(),
+                Stroke::new(1.0, tv.chuck_line.c()),
+            ));
+        }
         for (from, m) in op.path.segments() {
             let (col, width) = match m.kind {
                 MoveKind::Rapid => (tv.rapid.c(), 1.0),
@@ -262,7 +270,10 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
         };
         if let Some(p) = tool {
             for part in &op.holder {
-                if op.kind == OperationKind::Drilling {
+                if matches!(
+                    op.kind,
+                    OperationKind::Drilling | OperationKind::CentreDrilling
+                ) {
                     for [a, b] in holder_display_edges(part, true) {
                         painter
                             .line_segment([to(a + p), to(b + p)], Stroke::new(1.2, tv.holder.c()));

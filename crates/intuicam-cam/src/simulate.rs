@@ -12,12 +12,46 @@ use geo::{
 use intuicam_geom::lathe::{point_segment_distance, Zr};
 use serde::{Deserialize, Serialize};
 
-use crate::config::{coord, union_all};
+use crate::config::{coord, polygon, union_all};
 use crate::path::Toolpath;
+
+/// Whether a counter-clockwise outline has a notch, such as a centre drill's between its
+/// pilot and its shank. Rounding of a convex outline (below 1 µm) is none.
+fn is_notched(outline: &[Zr]) -> bool {
+    let n = outline.len();
+    n > 3
+        && (0..n).any(|i| {
+            let (a, b, c) = (outline[i], outline[(i + 1) % n], outline[(i + 2) % n]);
+            let across = (c - a).length();
+            across > 0.0 && (b - a).cross(c - b) < -1e-3 * across
+        })
+}
 
 /// The region swept by `outline` (about the reference point) along `from → to`.
 #[must_use]
 pub fn sweep(outline: &[Zr], from: Zr, to: Zr) -> Polygon<f64> {
+    if is_notched(outline) {
+        // the outline at both ends and what each of its edges passes over
+        let at = |p: Zr| polygon(&outline.iter().map(|k| *k + p).collect::<Vec<_>>());
+        let mut parts = vec![at(from), at(to)];
+        for (i, a) in outline.iter().enumerate() {
+            let b = outline[(i + 1) % outline.len()];
+            parts.push(
+                MultiPoint::from(
+                    [*a + from, b + from, *a + to, b + to]
+                        .map(|p| Point::from(coord(p)))
+                        .to_vec(),
+                )
+                .convex_hull(),
+            );
+        }
+        parts.retain(|p| p.unsigned_area() > 1e-12);
+        return union_all(parts)
+            .0
+            .into_iter()
+            .max_by(|a, b| a.unsigned_area().total_cmp(&b.unsigned_area()))
+            .unwrap_or_else(|| at(from));
+    }
     let pts: Vec<Point<f64>> = outline
         .iter()
         .flat_map(|k| [Point::from(coord(*k + from)), Point::from(coord(*k + to))])
@@ -119,6 +153,9 @@ pub struct Cut {
     pub holder: Vec<Vec<Zr>>,
     /// Path of the reference point.
     pub path: Toolpath,
+    /// The tailstock centre holding the work during this cut, in parts: no tool or holder
+    /// may touch it. Empty when the work is held in the chuck only.
+    pub centre: Vec<Vec<Zr>>,
 }
 
 fn overlap(a: Option<Rect<f64>>, b: Option<Rect<f64>>) -> bool {
@@ -419,6 +456,7 @@ pub fn verify(
             outline: outline.clone(),
             holder: Vec::new(),
             path: path.clone(),
+            centre: Vec::new(),
         })
         .collect();
     verify_with(stock, part, keep, &MultiPolygon(vec![]), &cuts)
@@ -446,8 +484,17 @@ pub fn verify_with(
     let mut holder_depth: f64 = 0.0;
     let mut fixture_hit = 0.0;
     let mut fixture_depth: f64 = 0.0;
-    let fixture_box = fixture.bounding_rect();
+    let chuck = fixture;
     for cut in cuts {
+        let held;
+        let fixture = if cut.centre.is_empty() {
+            chuck
+        } else {
+            let centre = cut.centre.iter().map(|p| polygon(p));
+            held = MultiPolygon(chuck.0.iter().cloned().chain(centre).collect());
+            &held
+        };
+        let fixture_box = fixture.bounding_rect();
         // cutting sweeps of the current run of feed moves; holder sweeps with the
         // number of cutting sweeps up to and including their move
         let mut batch: Vec<Polygon<f64>> = Vec::new();

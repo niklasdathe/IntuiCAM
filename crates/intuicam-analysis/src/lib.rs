@@ -377,7 +377,7 @@ pub fn analyze_with_faces(
         warnings.push(format!(
             "the part is {slenderness:.1} times as long as its diameter: beyond about \
              {MAX_UNSUPPORTED_SLENDERNESS:.0} times it bends away from the tool unless the \
-             tailstock (or a steady rest) supports it, which this plan does not model"
+             tailstock (or a steady rest) supports it"
         ));
     }
     if !stock.fits_chuck {

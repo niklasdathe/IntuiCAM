@@ -16,6 +16,7 @@
 //! target, including sandboxed WebAssembly plugins.
 
 pub mod assembly;
+pub mod centre;
 pub mod cutting;
 pub mod drill_holder;
 pub mod drilling;
@@ -39,6 +40,7 @@ pub use assembly::{
     workpiece_stock_mesh, AssemblyComponentKind, ClearancePair, ClearanceReport, MachineAssembly,
     MachinePose, TailstockConfig, TurretStation3d,
 };
+pub use centre::{CentreHole, LiveCentre};
 pub use cutting::{recommend, CuttingData, CuttingRequest, OperationClass, Quality};
 pub use drill_holder::{
     AdapterKind, AxialSegment, DrillHolder, DrillHolderKind, ErColletSize, ErColletSpec, ErNutType,

@@ -365,7 +365,8 @@ pub fn trace_cuts_by(
         }
     }
     let mut current: Option<(i32, Toolpath)> = None;
-    let flush = |current: &mut Option<(i32, Toolpath)>, out: &mut TraceCuts| {
+    let mut centre_drilled = false;
+    let mut flush = |current: &mut Option<(i32, Toolpath)>, out: &mut TraceCuts| {
         if let Some((n, path)) = current.take() {
             let op = plan
                 .operations
@@ -375,10 +376,13 @@ pub fn trace_cuts_by(
                 // a stretch of rapids only is kept too: it removes nothing, but what it
                 // runs into is a collision
                 if !path.moves.is_empty() {
+                    let centre = plan.centre_for_tool(op.tool_number, centre_drilled);
+                    centre_drilled |= plan.drills_centre(op.tool_number);
                     out.cuts.push(Cut {
                         outline: op.outline.clone(),
                         holder: op.holder.clone(),
                         path,
+                        centre,
                     });
                 }
             }
