@@ -134,7 +134,10 @@ fn fits_are_finished_as_listed() {
     ];
     job.set_part("Shaft", collar_shaft_mesh());
     assert_eq!(got, job.program().unwrap().text);
-    assert!(got.contains("D19.9913") && got.contains("D12.0120"), "{got}");
+    assert!(
+        got.contains("D19.9913") && got.contains("D12.0120"),
+        "{got}"
+    );
 }
 
 #[test]
