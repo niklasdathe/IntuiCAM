@@ -890,7 +890,9 @@ pub fn part_off(
 
 /// Drilling along the axis from in front of the face to the deepest free point,
 /// pecking every `peck` mm with full retracts (the pattern of a G83 cycle) when the
-/// hole is deeper than `peck`.
+/// hole is deeper than `peck`. With `dwell` the drill stands [`DWELL_REVS`] turns at the
+/// bottom (the pattern of a G82 cycle): its lips end on a spiral like any plunge, and a
+/// blind hole keeps that as its floor (#450).
 #[must_use]
 pub fn drill(
     cs: &ConfigSpace,
@@ -899,6 +901,7 @@ pub fn drill(
     target: f64,
     peck: f64,
     feed: f64,
+    dwell: bool,
 ) -> Toolpath {
     let z_safe = z_front + CLEARANCE;
     let mut p = Toolpath::new(Zr::new(z_safe, 0.0));
@@ -916,6 +919,9 @@ pub fn drill(
         let next = (z - peck).max(bottom);
         p.rapid(Zr::new(z + RETRACT.min(z_safe - z), 0.0));
         p.feed(Zr::new(next, 0.0), feed);
+        if dwell && next <= bottom + 1e-9 {
+            p.dwell(DWELL_REVS);
+        }
         p.rapid(Zr::new(z_safe, 0.0));
         z = next;
     }

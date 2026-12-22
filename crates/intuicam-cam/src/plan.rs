@@ -1472,6 +1472,7 @@ fn plan_setup_with_relief(
                 target,
                 peck,
                 c.feed_per_rev,
+                !req.profile.through_bore,
             );
             let min_cut_z = |p: &Toolpath| {
                 p.moves
@@ -1490,6 +1491,7 @@ fn plan_setup_with_relief(
                     target,
                     peck,
                     c.feed_per_rev,
+                    !req.profile.through_bore,
                 );
                 match (min_cut_z(&drill_only_path), z_actual) {
                     (Some(z_full), Some(z_act)) if z_act > z_full + 0.05 => {
