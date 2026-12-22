@@ -254,7 +254,7 @@ fn a_roundover_asked_for_replaces_the_break_and_is_cut_as_an_arc() {
 }
 
 // Reference: ISO 965-1 (M20x1.5-6g crest d + es = 19.968 mm) vs DIN EN ISO 286-2:2019-09
-// Table 22 (Ø20 h6: 0/−13 µm, midpoint 19.9935 mm) and ISO 13715 edge break on the
+// Table 22 (Ø20 h6: 0/−13 µm, midpoint 19.9935 mm, feed marks a third of it) and ISO 13715 edge break on the
 // groove rim. The front Ø20 cylinder (chamfered in front, broken behind) carries the
 // thread and keeps its thread crest while emitting the overlap warning; the rear
 // unthreaded Ø20 cylinder behind the groove still receives the Ø20 h6 fit.
@@ -284,7 +284,10 @@ fn fit_check_recognises_chamfered_and_broken_threaded_cylinder() {
     let turned_r = |z0: f64, z1: f64| {
         fin.path
             .segments()
-            .find(|(a, m)| a.z >= z0 && m.to.z <= z1 && (a.r - m.to.r).abs() < 1e-12)
+            .find(|(a, m)| {
+                let mid = (z0 + z1) / 2.0;
+                a.z >= mid && m.to.z <= mid && (a.r - m.to.r).abs() < 1e-12
+            })
             .map(|(a, _)| a.r - fin.nose_radius)
             .expect("longitudinal finishing pass")
     };
@@ -295,14 +298,16 @@ fn fit_check_recognises_chamfered_and_broken_threaded_cylinder() {
         "threaded front Ø20 should stay at crest 9.984, got {front_crest}"
     );
     assert!(
-        (rear_fit - 19.9935 / 2.0).abs() < 1e-3,
-        "unthreaded rear Ø20 should hit Ø20 h6 midpoint 9.99675, got {rear_fit}"
+        (rear_fit - (19.9935 - 0.013 / 6.0) / 2.0).abs() < 1e-3,
+        "unthreaded rear Ø20 should hit Ø20 h6 midpoint less half the feed marks, got {rear_fit}"
     );
     // Circumscribed nose polygon offset cancels out in the difference:
-    // (19.9935 - 19.968) / 2 = 0.01275 mm exact.
+    // (19.9935 - 19.968) / 2 = 0.01275 mm exact, less the pass's shift for the feed marks,
+    // a sixth of the 0.013 mm zone on the diameter (#448).
+    let expected = 0.01275 - 0.013 / 12.0;
     assert!(
-        ((rear_fit - front_crest) - 0.01275).abs() < 1e-6,
-        "radial difference should be 0.01275, got {}",
+        ((rear_fit - front_crest) - expected).abs() < 1e-6,
+        "radial difference should be {expected}, got {}",
         rear_fit - front_crest
     );
 }
