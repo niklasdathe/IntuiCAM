@@ -18,6 +18,7 @@ use intuicam_project::rework::{plan as plan_in, Clamping, Edit, End, Rework, Rew
 use intuicam_project::scan::{MeasuredProfile, Sample};
 use intuicam_project::scan_part::{ScanPartError, ScannedPart};
 use intuicam_project::{FitRequest, Settings};
+use intuicam_tooling::thread::MetricThread;
 
 const SIMULATED: &str = include_str!("../../../tests/reference/scan/collar_shaft_profile.json");
 const HELD: Clamping = Clamping {
@@ -588,6 +589,142 @@ fn a_radius_takes_the_square_less_the_quarter_disc() {
         ReworkError::NoEdge(..)
     ));
     assert!(matches!(refused(0, 0.0, End::Front), ReworkError::Size(_)));
+}
+
+// Reference: ISO 965-1 (M20×1.5-6g: es = −32 µm, so the crest is turned to Ø19.968) and
+// DIN 13-1 (d3 = d − 1.22687·P = Ø18.160, so the root is cut to Ø18.128); Pappus for the
+// chamfer the thread starts on.
+#[test]
+fn a_thread_is_cut_on_its_crest_behind_a_chamfer() {
+    let p = profile(60, |z| {
+        Some(match z {
+            z if z > -20.05 => 10.05,
+            z if z > -24.05 => 8.0,
+            _ => 15.0,
+        })
+    });
+    let part = ScannedPart::from_profile(&p).unwrap();
+    let thread = MetricThread::parse("M20x1.5-6g", false).unwrap();
+    let cut = |feature, length| Edit::Thread {
+        feature,
+        thread,
+        length,
+    };
+    for (faced, length) in [(0.0, None), (3.0, Some(8.0))] {
+        let mut edits = vec![cut(0, length)];
+        if faced > 0.0 {
+            edits.push(Edit::Face { depth: faced });
+        }
+        let r = change(&part, &edits);
+        let c = r.plan.operations.iter().find_map(|o| o.thread).unwrap();
+        assert!((c.pitch - 1.5).abs() < 1e-12);
+        let crest = r.contour.iter().filter(|p| p.z > -20.0);
+        let d = 2.0 * crest.map(|p| p.r).fold(0.0, f64::max);
+        assert!((d - 19.968).abs() < 1e-3, "crest Ø{d}");
+        // the simulation takes the thread down to its root
+        let left = r.plan.remaining_material();
+        let d = 2.0 * between(&left, -6.0, -5.0).unsigned_area();
+        assert!((d - 18.128).abs() < 2e-3, "root Ø{d}");
+        match length {
+            Some(l) => assert!((c.z_end + l).abs() < 1e-9, "{c:?}"),
+            // not into the shoulder behind the groove
+            None => assert!(c.z_end < -18.0 && c.z_end > -24.05, "{c:?}"),
+        }
+        // the chamfer reaches the root and is no larger than the next tenth
+        let w = 9.984 - r.contour[0].r;
+        assert!((0.92..1.05).contains(&w), "chamfer {w}");
+        let pi = std::f64::consts::PI;
+        let length = 20.05 - faced;
+        let want = pi * 10.051_f64.powi(2) * faced
+            + pi * (10.051_f64.powi(2) - 9.984_f64.powi(2)) * length
+            + pi * w * w * (9.984 - w / 3.0);
+        assert!(
+            (r.removed_mm3 - want).abs() < 0.01 * want,
+            "{} {want}",
+            r.removed_mm3
+        );
+        assert!(r.plan.verification.gouge_area < 1e-6);
+        let (program, _) = r.post(&Settings::default()).unwrap();
+        // synchronised passes, the last ones on the root
+        let (_, thread) = program.text.split_once("G33").unwrap();
+        assert!(thread.contains("K1.5") && thread.contains("X18.128"));
+    }
+    let refused = |edits: &[Edit]| plan(&Settings::default(), &part, HELD, edits).unwrap_err();
+    assert!(matches!(
+        refused(&[
+            cut(0, None),
+            Edit::Diameter {
+                feature: 0,
+                diameter: 19.0
+            }
+        ]),
+        ReworkError::Thread(..)
+    ));
+    let inside = Edit::Thread {
+        feature: 0,
+        thread: MetricThread::parse("M20x1.5", true).unwrap(),
+        length: None,
+    };
+    assert!(matches!(refused(&[inside]), ReworkError::Thread(..)));
+    let larger = Edit::Thread {
+        feature: 0,
+        thread: MetricThread::parse("M22", false).unwrap(),
+        length: None,
+    };
+    assert!(matches!(refused(&[larger]), ReworkError::TooLarge { .. }));
+    let in_front = |diameter| {
+        Inside::Bored(vec![Bore {
+            diameter,
+            z_front: 0.0,
+            z_back: Some(-15.0),
+        }])
+    };
+    // over a bore the root counts: Ø18.128 less Ø17 leaves 0.564 mm
+    let bored = in_front(17.0);
+    let r = plan_in(&sharp(), &part, HELD, &bored, &[cut(0, None)]).unwrap();
+    assert!(
+        (r.wall.unwrap().thickness - 0.564).abs() < 0.1,
+        "{:?}",
+        r.wall
+    );
+    let open = in_front(18.5);
+    assert!(matches!(
+        plan_in(&sharp(), &part, HELD, &open, &[cut(0, None)]).unwrap_err(),
+        ReworkError::IntoBore { .. }
+    ));
+}
+
+// Reference: DIN 13-1 and ISO 965-1 for the roots (d3 + es, 6g).
+#[test]
+fn a_thread_needs_a_way_in_and_a_groove_its_blade() {
+    let p = profile(60, |z| {
+        Some(match z {
+            z if z > -8.05 => 9.0,
+            z if z > -30.05 => 9.0 + 1.05,
+            _ => 15.0,
+        })
+    });
+    let part = ScannedPart::from_profile(&p).unwrap();
+    let m20 = |pitch: &str| Edit::Thread {
+        feature: 1,
+        thread: MetricThread::parse(&format!("M20x{pitch}"), false).unwrap(),
+        length: Some(10.0),
+    };
+    // the root of an M20×1.5 is Ø18.13, over the Ø18 in front; an M20×2's is Ø17.51
+    plan(&Settings::default(), &part, HELD, &[m20("1.5")]).unwrap();
+    let e = plan(&Settings::default(), &part, HELD, &[m20("2")]).unwrap_err();
+    assert!(matches!(e, ReworkError::Thread(..)), "{e}");
+    // one edit that can be cut does not hide a groove that cannot
+    let edits = [
+        Edit::Face { depth: 1.0 },
+        Edit::Groove {
+            z_front: -20.0,
+            z_back: -20.8,
+            diameter: 19.0,
+        },
+    ];
+    let e = plan(&Settings::default(), &part, HELD, &edits).unwrap_err();
+    assert!(matches!(e, ReworkError::NothingCut(_)), "{e}");
 }
 
 // Reference: closed form, as for the front edge; whether a tool gets there is its geometry
