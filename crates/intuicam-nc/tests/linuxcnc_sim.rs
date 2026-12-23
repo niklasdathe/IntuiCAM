@@ -684,7 +684,23 @@ fn intui_lathe_changes_tools_where_its_turret_may_turn() {
     );
     let stations = ToolStationMap::of_library(&tools, &machine);
     let prog = post(&p, &machine, PostDialect::LinuxCnc, &PostOptions::default());
-    let table = prog.linuxcnc_tool_table_at(&stations);
+    // tools in the axial bores (even stations) sit nearer to the disc's axis than the
+    // outside tools' tips, which machine X counts from
+    let g = machine.turret_geometry.unwrap();
+    let offset = format!(" X{} ", g.bore_radius - g.tip_radius);
+    let table: String = prog
+        .linuxcnc_tool_table_at(&stations)
+        .lines()
+        .map(|l| {
+            let axial = [2, 4, 6, 8].iter().any(|p| l.contains(&format!(" P{p} ")));
+            let l = if axial {
+                l.replacen(" X0 ", &offset, 1)
+            } else {
+                l.to_string()
+            };
+            l + "\n"
+        })
+        .collect();
     let nc = read(&prog.text, Dialect::LinuxCnc).unwrap();
     let lim = check_limits(&nc, &machine, None);
     assert!(lim.findings.is_empty(), "{:?}", lim.findings);
@@ -746,6 +762,12 @@ fn intui_lathe_changes_tools_where_its_turret_may_turn() {
         );
     }
     assert!(changes >= 4, "{changes} tool changes in {res:?}");
+    // the drill reached the spindle axis: its bore is 32 mm nearer to the disc's axis
+    let deepest = res.observed_x_min_mm.unwrap();
+    assert!(
+        (deepest - (g.bore_radius - g.tip_radius)).abs() < 0.01,
+        "{deepest}"
+    );
 
     let near: String = prog
         .text

@@ -4,12 +4,14 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use intuicam_cam::thread::RUN_IN_PITCHES;
 use intuicam_geom::lathe::Zr;
 use intuicam_project::hollow::{Bore, Inside};
 use intuicam_project::rework::{plan, Clamping, Edit, End, Rework};
 use intuicam_project::scan::MeasuredProfile;
 use intuicam_project::scan_part::ScannedPart;
 use intuicam_project::{FitRequest, Settings};
+use intuicam_tooling::thread::MetricThread;
 use intuicam_tooling::{builtin_material, MachineProfile, ToolLibrary, ToolStationMap};
 
 /// The options of `intuicam scan-features`.
@@ -51,6 +53,10 @@ pub struct ReworkArgs {
     /// (repeat for more).
     #[arg(long = "set", value_name = "N=SIZE")]
     pub set: Vec<String>,
+    /// Cut an outside metric thread on diameter N, as far as the insert gets or over a usable
+    /// length in mm: `2=M20x1.5`, `2=M20x1.5-6g:12` (repeat for more).
+    #[arg(long = "thread", value_name = "N=THREAD[:LENGTH]")]
+    pub threads: Vec<String>,
     /// Cut a groove between two z, down to a diameter: `z-8:z-12:d16` (repeat for more).
     #[arg(
         long = "groove",
@@ -193,6 +199,20 @@ fn parse_set(text: &str) -> Option<Edit> {
     FitRequest::parse(size).map(|fit| Edit::Fit { feature, fit })
 }
 
+/// `N=THREAD[:LENGTH]` with N from 1.
+fn parse_thread(text: &str) -> Option<Edit> {
+    let (n, thread) = text.split_once('=')?;
+    let (name, length) = match thread.split_once(':') {
+        Some((name, l)) => (name, Some(mm(l)?)),
+        None => (thread, None),
+    };
+    Some(Edit::Thread {
+        feature: n.trim().parse::<usize>().ok()?.checked_sub(1)?,
+        thread: MetricThread::parse(name, false).ok()?,
+        length,
+    })
+}
+
 /// A millimetre value.
 fn mm(text: &str) -> Option<f64> {
     let v: f64 = text.trim().replace(',', ".").parse().ok()?;
@@ -279,6 +299,12 @@ pub fn run(a: &ReworkArgs) -> Result<(), String> {
     let mut edits = Vec::new();
     for t in &a.set {
         edits.push(parse_set(t).ok_or_else(|| format!("--set {t}: expected N=SIZE"))?);
+    }
+    for t in &a.threads {
+        edits.push(
+            parse_thread(t)
+                .ok_or_else(|| format!("--thread {t}: expected 2=M20x1.5 or 2=M20:12"))?,
+        );
     }
     for t in &a.grooves {
         edits.push(parse_groove(t).ok_or_else(|| format!("--groove {t}: expected z-8:z-12:d16"))?);
@@ -459,6 +485,31 @@ pub fn svg(part: &ScannedPart, rework: Option<&Rework>) -> String {
         axis + 20.0,
         part.z_back
     );
+    // threads as ISO 6410-1 draws them: the root as a thin line, the end as a thick one
+    if let Some(r) = rework {
+        for (o, c) in r
+            .plan
+            .operations
+            .iter()
+            .filter_map(|o| Some((o, o.thread?)))
+        {
+            let root = c.crest_r - c.depth;
+            // on the scan's z, without the run-in
+            let front = c.z_start - RUN_IN_PITCHES * c.pitch - r.faced;
+            let back = c.z_end - r.faced;
+            let name = o.reason.split(" on ").next().unwrap_or_default();
+            let _ = write!(
+                s,
+                r##"<path d="M{0:.1},{1:.1}H{2:.1}V{3:.1}H{0:.1}Z" fill="{RED}" fill-opacity="0.35"/><path d="M{0:.1},{1:.1}H{2:.1}" stroke="#222" stroke-width="0.8"/><path d="M{0:.1},{3:.1}V{1:.1}" stroke="#222" stroke-width="1.8"/><text x="{4:.1}" y="{5:.1}" text-anchor="middle" fill="{RED}" font-weight="bold">{name}</text>"##,
+                x(back),
+                y(root),
+                x(front),
+                y(c.crest_r),
+                (x(back) + x(front)) / 2.0,
+                y(root) + 18.0
+            );
+        }
+    }
     if let Some(r) = rework.filter(|r| r.faced > 0.0) {
         let _ = write!(
             s,
