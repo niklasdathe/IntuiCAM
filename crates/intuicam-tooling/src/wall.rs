@@ -13,7 +13,9 @@
 //! - **the jaws**: a tube held in an `n`-jaw chuck is a ring under `n` equal radial loads,
 //!   Roark's *Formulas for Stress and Strain*, 7th ed., Table 9.2 case 5 (thin ring,
 //!   `k₂ = 1`). The load is the least clamping force that holds the cut (VDI 3106 torque
-//!   balance, as [`crate::workholding`] uses it).
+//!   balance, as [`crate::workholding`] uses it). A jaw bored to the part's diameter
+//!   presses over an arc instead of a line: [`ring_under_jaw_arcs`] superposes the same
+//!   ring case over that arc.
 //!
 //! Each formula is the reference's. Putting the plate on the shell (its radius `π/(2β)`,
 //! the load spread over half the cutting edge's engagement, the cutting force `F_c` taken
@@ -50,6 +52,57 @@ pub fn ring_under_jaws(n: u32, w: f64, r: f64) -> RingUnderJaws {
         moment_between: 0.5 * w * r * (1.0 / s - 1.0 / theta),
         hoop_force: 0.5 * w / s,
     }
+}
+
+/// The ring of [`ring_under_jaws`] with each load spread evenly over an arc of half angle
+/// `alpha` (rad) on either side of the jaw's centre: `w` (N) is the sum of the radial
+/// forces of one jaw, the quantity clamping forces are given in.
+///
+/// Superposition of Roark's Table 9.2 case 5 over the arc (the ring is linear): the mean of
+/// `cos x` over the load's positions replaces `cos x`. With `θ = π/n`,
+///
+/// - under the jaw's centre `M = W·R/2·(1/θ − (sin θ − sin(θ − α))/(α·sin θ))`,
+/// - between the jaws `M = W·R/2·(sin α/(α·sin θ) − 1/θ)`, `N = W·sin α/(2·α·sin θ)`.
+///
+/// `alpha → 0` is the point load; `alpha = θ` (jaws all the way round) is a uniform
+/// pressure without bending. `alpha` is held within `0..=θ`.
+#[must_use]
+pub fn ring_under_jaw_arcs(n: u32, w: f64, r: f64, alpha: f64) -> RingUnderJaws {
+    let theta = PI / f64::from(n.max(2));
+    let a = alpha.min(theta);
+    if a.is_nan() || a < 1e-6 {
+        return ring_under_jaws(n, w, r);
+    }
+    let s = theta.sin();
+    let between = a.sin() / (a * s);
+    let under = (s - (theta - a).sin()) / (a * s);
+    RingUnderJaws {
+        moment_at_load: 0.5 * w * r * (1.0 / theta - under).abs(),
+        moment_between: 0.5 * w * r * (between - 1.0 / theta).abs(),
+        hoop_force: 0.5 * w * between,
+    }
+}
+
+/// Half the angle (rad) a jaw `width` wide (mm) covers on a cylinder of radius `r_grip`
+/// (mm) it is bored to: `sin α = width/(2·r_grip)`, and no more than its `1/n` share of
+/// the circle.
+#[must_use]
+pub fn jaw_half_angle(n: u32, width: f64, r_grip: f64) -> f64 {
+    let share = PI / f64::from(n.max(2));
+    (0.5 * width.max(0.0) / r_grip.max(1e-9))
+        .min(1.0)
+        .asin()
+        .min(share)
+}
+
+/// [`tube_clamping_stress`] for jaws that press over an arc of half angle `alpha` (rad),
+/// from [`ring_under_jaw_arcs`].
+#[must_use]
+pub fn tube_clamping_stress_arcs(n: u32, f_total: f64, r: f64, t: f64, b: f64, alpha: f64) -> f64 {
+    let n = n.max(2);
+    let ring = ring_under_jaw_arcs(n, f_total / f64::from(n), r, alpha);
+    let m = ring.moment_at_load.max(ring.moment_between);
+    6.0 * m / (b * t * t) + ring.hoop_force / (b * t)
 }
 
 /// Largest fibre stress (N/mm²) in a tube wall of mean radius `r`, thickness `t` and
@@ -173,6 +226,53 @@ mod tests {
         assert!(many.moment_at_load / (w * rad) < 1e-3);
         let p = w / (rad * 2.0 * PI / 720.0);
         assert!(close(many.hoop_force, p * rad, 1e-4));
+    }
+
+    // Reference: Roark 7th ed., Table 9.2 case 5: numerical superposition of its point-load
+    // moment M(x) = W·R/2·(cos x/sin θ − 1/θ) over the arc, and its two limits, the point
+    // load (α → 0) and the uniform pressure p = W/(R·2θ) (α = θ: M = 0, N = p·R).
+    #[test]
+    fn spread_jaws_superpose_the_point_load() {
+        let (w, rad) = (1000.0, 20.0);
+        for n in [2_u32, 3, 6] {
+            let th = PI / f64::from(n);
+            for share in [0.1, 0.5, 0.9] {
+                let alpha = share * th;
+                let m = |x: f64| 0.5 * w * rad * (x.cos() / th.sin() - 1.0 / th);
+                let steps = 2000_u32;
+                let mean = |x_of: &dyn Fn(f64) -> f64| {
+                    (0..steps)
+                        .map(|i| {
+                            let s = alpha * ((f64::from(i) + 0.5) / f64::from(steps) * 2.0 - 1.0);
+                            m(x_of(s))
+                        })
+                        .sum::<f64>()
+                        / f64::from(steps)
+                };
+                let ring = ring_under_jaw_arcs(n, w, rad, alpha);
+                assert!(close(
+                    ring.moment_at_load,
+                    mean(&|s| th - s.abs()).abs(),
+                    1e-5
+                ));
+                assert!(close(ring.moment_between, mean(&|s| s).abs(), 1e-5));
+            }
+            let point = ring_under_jaws(n, w, rad);
+            let narrow = ring_under_jaw_arcs(n, w, rad, 1e-5);
+            assert!(close(narrow.moment_at_load, point.moment_at_load, 1e-4));
+            assert!(close(narrow.hoop_force, point.hoop_force, 1e-4));
+            let full = ring_under_jaw_arcs(n, w, rad, th);
+            assert!(full.moment_at_load < 1e-6 && full.moment_between < 1e-6);
+            assert!(close(full.hoop_force, w / (2.0 * th), 1e-12));
+        }
+    }
+
+    // Reference: closed form, a chord of width b on a circle of radius R spans
+    // 2·asin(b/2R): 30° either side for b = R; three jaws cover at most 60° either side.
+    #[test]
+    fn a_jaw_covers_its_chord() {
+        assert!(close(jaw_half_angle(3, 16.0, 16.0), PI / 6.0, 1e-12));
+        assert!(close(jaw_half_angle(3, 16.0, 5.0), PI / 3.0, 1e-12));
     }
 
     // Reference: Roark 7th ed., Table 9.2 case 5 and the straight-beam stresses
