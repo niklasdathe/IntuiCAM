@@ -457,8 +457,9 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   operations moved to a fixed grid (issue #322) changed its program by a few µm, and again at sim f45808c on 2026-12-14, after its
   header lost the manual toolpost's reload finding (issue #380), and at sim 7ae2f8d on
   2026-12-22, after the finishing moves of issues #445 to #448 and #450 and the
-  clamping finding in the header (#443), and at sim dedf137 on 2026-12-23, after the
-  contour passes were held to the spindle's power and the chuck (#485).
+  clamping finding in the header (#443), and at sim 5005093 on 2026-12-23, after the
+  contour passes (#485) and then the roughing passes (#479) were held to the spindle's
+  power and the chuck.
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM test input and output (proprietary, see `LICENSE`).
 - **Regenerate** when the corpus or the planner changes a program (the replay test says
@@ -489,9 +490,9 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   `collar_shaft_recorded_runs` and `fillet_head_recorded_run` in
   `crates/intuicam-project/tests/closed_loop_part.rs`, which also checks that the
   programs equal the ones posted today.
-- **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at dedf137 on
+- **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at 5005093 on
   LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), feed override 100 (`--feed-override 100`) (feed moves capped at the axes' 50 mm/s, so not valid for timing; issue #376), 2026-12-23
-  (recorded again after the contour passes of issue #485),
+  (recorded again after the feed limits of issues #485 and #479),
   saved by the live tests `collar_shaft_runs_live` and `fillet_head_runs_live` with
   `INTUICAM_KEEP_C4_TRACES=<dir>` (gzip level 9).
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
@@ -508,9 +509,9 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   on the jaw face). The reference of `crates/intuicam-project/tests/verify_threads.rs`.
 - **Source:** `intuicam verify assets/models/showcase_sleeve.intuicam --linuxcnc <lcnc>
   --lathe-sim <sim> --out <dir>` (its `program.ngc`, `tool.tbl`, `trace.csv`, then
-  `gzip -9 -n`), `niklasdathe/linuxcnc-lathe-sim` at dedf137 on LinuxCNC
+  `gzip -9 -n`), `niklasdathe/linuxcnc-lathe-sim` at 5005093 on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-23, recorded again after
-  the contour passes of issue #485 and the drilling thrust of #488. A run of 61.7 s.
+  the feed limits of issues #485 and #479 and the drilling thrust of #488. A run of 61.7 s.
 - **Licence:** LinuxCNC is GPL-2.0; the trace is program *output* for our input. The
   program is IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the sleeve or the post changes its program (the test says so).
@@ -540,9 +541,9 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   `runner/run_sim.py --ini configs/modulathe_v2/modulathe_v2_headless.ini --ngc <part>.ngc
   --tool-table <part>.tbl --g54-z <z> --g54-x 0 --feed-override 1 --timeout 260
   --trace <part>.csv` (the runs last longer than the runner's default limit of 30 s, #490)
-  of `niklasdathe/linuxcnc-lathe-sim` at dedf137 on LinuxCNC
+  of `niklasdathe/linuxcnc-lathe-sim` at 5005093 on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-23, recorded again after
-  the contour passes of issue #485 (then `gzip -9 -n`). Runs of 134.8 s and 72.1 s.
+  the feed limits of issues #485 and #479 (then `gzip -9 -n`). Runs of 140.9 s and 72.5 s.
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the planner or post changes the programs: the test reads the

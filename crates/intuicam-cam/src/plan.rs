@@ -1595,22 +1595,19 @@ fn plan_setup_with_relief(
         };
         evaluate_clamping(&wh_spec, &load).holding_ratio >= SAFETY_FRICTION
     };
-    // `path` with the contour pass that starts at its move `first` kept within the
-    // spindle's power and the chuck's grip, and that pass's peak cuts noted (#485)
-    let guard = |edges: &[Zr],
-                 c: &CuttingData,
-                 path: &Toolpath,
-                 first: usize,
-                 standing: &MultiPolygon<f64>| {
+    // `path` kept within the spindle's power and the chuck's grip, and its peak cuts noted
+    // (#485)
+    let guard = |edges: &[Zr], c: &CuttingData, path: &Toolpath, standing: &MultiPolygon<f64>| {
         let load = Load {
             edges,
             material: req.material,
             machine: req.machine,
             spindle: constant_speed(c),
             held: &held,
+            lips: 1.0,
         };
-        let path = load.limit(path, first, standing);
-        peak_cuts.set(load.peaks(&path, first, standing, kienzle_force(req.material, c)));
+        let path = load.limit(path, standing);
+        peak_cuts.set(load.peaks(&path, standing, kienzle_force(req.material, c)));
         path
     };
     // what each operation cuts so far (blade or insert outline and path), for a later
@@ -2358,13 +2355,11 @@ fn plan_setup_with_relief(
     };
     let chain = ops::contour_chain(&cs_r, r_start, wp.remnant_start() + 1.0)
         .ok_or_else(|| PlanError::NoContour("roughing".into()))?;
-    let mut contour_at = roughing.moves.len();
     if setup_opts.rework {
         let to_turn = faced.difference(&turned_around(allowance));
         roughing = filter_rough_passes(&roughing, 0.0, |p| {
             crate::rework::cuts_any(&kr, p, &to_turn)
         });
-        contour_at = roughing.moves.len();
         let excess = crate::simulate::remove(&to_turn, &[(kr.clone(), roughing.clone())]);
         if let Some(p) = crate::rework::contour_where_it_cuts(
             &cs_r,
@@ -2384,13 +2379,7 @@ fn plan_setup_with_relief(
             home,
         ));
     }
-    let roughing = guard(
-        &cutting_outline(gr),
-        &rough_data,
-        &roughing,
-        contour_at,
-        &faced,
-    );
+    let roughing = guard(&cutting_outline(gr), &rough_data, &roughing, &faced);
     let after_roughing = crate::simulate::remove(&faced, &[(kr.clone(), roughing.clone())]);
     push(
         OperationKind::RoughTurning,
@@ -2491,7 +2480,6 @@ fn plan_setup_with_relief(
         if let Some(m) = &to_turn {
             rest = filter_rough_passes(&rest, 0.0, |p| crate::rework::cuts_any(&kf, p, m));
         }
-        let contour_at = rest.moves.len();
         if let Some(chain) = ops::contour_chain(&cs_rest, r_start, wp.remnant_start() + 1.0) {
             let feed = rest_data.feed_per_rev;
             let pass = match &to_turn {
@@ -2507,13 +2495,7 @@ fn plan_setup_with_relief(
                 rest.append(&pass);
             }
         }
-        let rest = guard(
-            &cutting_outline(gf),
-            &rest_data,
-            &rest,
-            contour_at,
-            &after_roughing,
-        );
+        let rest = guard(&cutting_outline(gf), &rest_data, &rest, &after_roughing);
         push(
             OperationKind::RoughTurning,
             finish.tool,
@@ -2682,7 +2664,6 @@ fn plan_setup_with_relief(
             r_stop.min(-0.3)
         };
         let chain = bore_chain(&cs, &kbr, b_allow, r_start, z_end, r_stop);
-        let mut contour_at = rough_path.moves.len();
         let rough_bore_path = if wp.initial_stock.is_some() {
             let mut full = rough_path.clone();
             if let Some(ref ch) = chain {
@@ -2699,7 +2680,6 @@ fn plan_setup_with_relief(
                     let pass_swept = crate::simulate::swept(&kbr_real, &mirror_path(pass)).0;
                     excess.intersection(&pass_swept).unsigned_area() > 0.01
                 });
-                contour_at = filtered.moves.len();
                 if let Some(ref ch) = chain {
                     if let Some(contour) = trim_bore_contour(
                         &cs,
@@ -2733,7 +2713,6 @@ fn plan_setup_with_relief(
                 &mirror_outline(&cutting_outline(&gbr)),
                 &br_data,
                 &mirror_path(&path),
-                contour_at,
                 &crate::simulate::remove(&wp.stock(), &cut_log.borrow()),
             );
             push(
@@ -2799,7 +2778,7 @@ fn plan_setup_with_relief(
     };
     slow_down_on_fits(&mut finishing, gf.nose_radius, false, &outer_marks);
     let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
-    let finishing = guard(&cutting_outline(gf), &finish_data, &finishing, 0, &standing);
+    let finishing = guard(&cutting_outline(gf), &finish_data, &finishing, &standing);
     push(
         OperationKind::FinishTurning,
         finish.tool,
@@ -2870,13 +2849,7 @@ fn plan_setup_with_relief(
                 let mut path = mirror_path(&path);
                 slow_down_on_fits(&mut path, g.nose_radius, true, &inner_marks);
                 let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
-                let path = guard(
-                    &mirror_outline(&cutting_outline(&g)),
-                    &c,
-                    &path,
-                    0,
-                    &standing,
-                );
+                let path = guard(&mirror_outline(&cutting_outline(&g)), &c, &path, &standing);
                 push(
                     OperationKind::FinishBoring,
                     tool,
@@ -3882,14 +3855,15 @@ fn plan_setup_with_relief(
                     machine: req.machine,
                     spindle: constant_speed(&rc),
                     held: &held,
+                    lips: 1.0,
                 };
                 let before: Vec<(Vec<Zr>, Toolpath)> = operations[..=at]
                     .iter()
                     .map(|o| (o.outline.clone(), o.path.clone()))
                     .collect();
                 let before = crate::simulate::remove(&wp.stock(), &before);
-                let path = load.limit(&mirror_path(&path), 0, &before);
-                let peaks = load.peaks(&path, 0, &before, kienzle_force(req.material, &rc));
+                let path = load.limit(&mirror_path(&path), &before);
+                let peaks = load.peaks(&path, &before, kienzle_force(req.material, &rc));
                 if let Some(mut op) = make(
                     OperationKind::RestBoring,
                     rtool,

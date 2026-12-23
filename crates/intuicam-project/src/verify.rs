@@ -9,7 +9,7 @@
 //! | [`StageId::Plan`] | the plan's own findings | planner |
 //! | [`StageId::Program`] | the program as run, read back and simulated | readback |
 //! | [`StageId::Run`] | the trace: present, complete (every motion line reached), no missed servo period, no LinuxCNC error | C0 |
-//! | [`StageId::Machine`] | the machine, 3D (slides against chuck, headstock, tailstock), the tool and holder against bar and chuck (2D), the soft limits and the spindle along the trace | C3 |
+//! | [`StageId::Machine`] | the machine, 3D (slides against chuck, headstock, tailstock), the tool and holder against bar and chuck (2D), the soft limits, the spindle's turning and its load ([`intuicam_nc::spindle`]) along the trace | C3 |
 //! | [`StageId::Part`] | the part cut from the trace against the exact B-rep section (face deviations) and the PMI and general tolerances (ISO 14405-1 two-point size, ISO 14253-1:2017 decisions) | C2, C4 |
 //!
 //! Every finding carries the program line LinuxCNC was executing (`motion.program-line`,
@@ -43,8 +43,8 @@ use intuicam_cam::{
 use intuicam_geom::lathe::Zr;
 use intuicam_nc::trace::TRACE_SIMPLIFY_MM;
 use intuicam_nc::{
-    check_run, simulate_trace, MachineKinematics, MachineScene, MachineTrace, RunCheckOptions,
-    RunFinding, RunFindingKind, ToolTableEntry,
+    check_run, simulate_trace, spindle_load, MachineKinematics, MachineScene, MachineTrace,
+    NcProgram, RunCheckOptions, RunFinding, RunFindingKind, ToolTableEntry,
 };
 use intuicam_post::Program;
 use serde::{Deserialize, Serialize};
@@ -301,6 +301,23 @@ fn run_kind(k: RunFindingKind) -> &'static str {
         RunFindingKind::CutSpindleStopped => "cut_spindle_stopped",
         RunFindingKind::SoftLimit => "soft_limit",
         RunFindingKind::SpindleReversal => "spindle_reversal",
+        RunFindingKind::SpindleLoad => "spindle_load",
+    }
+}
+
+/// Two lists of run findings as one, in machine time.
+fn in_time<'a>(a: &'a [RunFinding], b: &'a [RunFinding]) -> Vec<&'a RunFinding> {
+    let mut all: Vec<&RunFinding> = a.iter().chain(b).collect();
+    all.sort_by(|p, q| p.t_s.total_cmp(&q.t_s));
+    all
+}
+
+/// The spindle's part of the machine stage's summary.
+fn spindle_summary(ratio: f64) -> String {
+    if ratio > 0.0 {
+        format!("spindle load up to {ratio:.1} times its power for a moment")
+    } else {
+        "spindle load within its power".into()
     }
 }
 
@@ -363,20 +380,25 @@ fn last_cut_near(trace: &MachineTrace, work_zero: Zr, at: Zr) -> Option<usize> {
         .next_back()
 }
 
-fn program_line_bounds(program: &Program) -> (i32, i32) {
+/// `program` read back; empty when it does not read, which the program stage reports.
+fn read_program(program: &Program) -> NcProgram {
     let dialect = match program.dialect {
         intuicam_post::Dialect::Fanuc => intuicam_nc::Dialect::Fanuc,
         intuicam_post::Dialect::LinuxCnc => intuicam_nc::Dialect::LinuxCnc,
     };
-    let nc = intuicam_nc::read(&program.text, dialect).ok();
+    intuicam_nc::read(&program.text, dialect).unwrap_or_default()
+}
+
+fn program_line_bounds(program: &Program) -> (i32, i32) {
+    let nc = read_program(program);
     let first_line = nc
-        .as_ref()
-        .and_then(|p| p.motions.first())
+        .motions
+        .first()
         .and_then(|m| i32::try_from(m.line).ok())
         .unwrap_or(1);
     let last_line = nc
-        .as_ref()
-        .and_then(|p| p.motions.last())
+        .motions
+        .last()
         .and_then(|m| i32::try_from(m.line).ok())
         .unwrap_or(first_line);
     (first_line, last_line)
@@ -631,7 +653,16 @@ fn verify_plan(
         &travel,
         &opts.run,
     );
-    for f in &run.findings {
+    let (load, peak) = spindle_load(
+        &plan,
+        &trace,
+        &tools,
+        input.work_zero,
+        &read_program(input.program),
+        &machine,
+        &job.settings.material,
+    );
+    for f in in_time(&run.findings, &load) {
         r.findings.push(VerifyFinding {
             setup: None,
             stage: StageId::Machine,
@@ -656,6 +687,7 @@ fn verify_plan(
         None => "3D check skipped: no machine meshes; tool, holder and chuck in 2D; soft limits"
             .into(),
     };
+    let summary = format!("{summary}; {}", spindle_summary(peak.worst_ratio));
     r.stage(StageId::Machine, run.machine.is_some(), summary, t0, t1);
 
     // ---- part
@@ -1128,7 +1160,16 @@ pub fn verify_multi_setup(
         &travel,
         &opts.run,
     );
-    for f in &run1.findings {
+    let (load1, peak1) = spindle_load(
+        &multi.op1.plan,
+        &t1_run.trace,
+        &tools1,
+        op1.work_zero,
+        &read_program(op1.program),
+        &machine,
+        &job.settings.material,
+    );
+    for f in in_time(&run1.findings, &load1) {
         r.findings.push(VerifyFinding {
             setup: Some(1),
             stage: StageId::Machine,
@@ -1155,7 +1196,16 @@ pub fn verify_multi_setup(
         &travel,
         &opts.run,
     );
-    for f in &run2.findings {
+    let (load2, peak2) = spindle_load(
+        &op2_actual_plan,
+        &t2_run.trace,
+        &tools2,
+        op2_in.work_zero,
+        &read_program(op2_in.program),
+        &machine,
+        &job.settings.material,
+    );
+    for f in in_time(&run2.findings, &load2) {
         r.findings.push(VerifyFinding {
             setup: Some(2),
             stage: StageId::Machine,
@@ -1181,6 +1231,8 @@ pub fn verify_multi_setup(
         _ => "3D check skipped: no machine meshes; tool, holder and chuck in 2D; soft limits"
             .into(),
     };
+    let peak = peak1.worst_ratio.max(peak2.worst_ratio);
+    let summary = format!("{summary}; {}", spindle_summary(peak));
     r.stage(StageId::Machine, machine_ran, summary, t0, t1);
 
     // ---- part
