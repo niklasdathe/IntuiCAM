@@ -53,6 +53,7 @@
 use std::fmt::Write as _;
 
 use intuicam_geom::Zr;
+use intuicam_tooling::iso::{Hand, HolderSpec};
 use intuicam_tooling::{Tool, ToolKind};
 use serde::{Deserialize, Serialize};
 
@@ -129,11 +130,19 @@ pub enum SettingKind {
 }
 
 impl SettingKind {
-    /// The kind of a library tool; `None` for inside grooving tools, which have no test cut
-    /// yet.
+    /// The kind of a library tool; `None` for tools that have no test cut yet: inside
+    /// grooving tools, and turning tools that cannot cut towards the chuck and leave a square
+    /// shoulder there (left-hand or neutral holders, cutting edge angle under 90°).
     #[must_use]
     pub fn of(tool: &Tool) -> Option<Self> {
-        let nose_radius = tool.geometry().ok()?.nose_radius;
+        let g = tool.geometry().ok()?;
+        let nose_radius = g.nose_radius;
+        if let ToolKind::Turning { holder, .. } = &tool.kind {
+            let right = HolderSpec::parse(holder).ok()?.hand == Hand::Right;
+            if !right || g.entering_angle_deg < 90.0 {
+                return None;
+            }
+        }
         Some(match &tool.kind {
             ToolKind::Turning { internal: true, .. } => Self::Bar { nose_radius },
             ToolKind::Turning { .. } => Self::Outside { nose_radius },
