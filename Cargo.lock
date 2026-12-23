@@ -1939,7 +1939,6 @@ dependencies = [
  "glam",
  "intuicam-geom",
  "intuicam-tooling",
- "log",
  "serde",
  "thiserror 2.0.21",
 ]

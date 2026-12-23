@@ -39,7 +39,7 @@ use intuicam_project::{
 };
 use intuicam_tooling::{
     builtin_material, builtin_materials, JawType, MachineProfile, MetricThread, StockForm,
-    ToolLibrary,
+    ToolLibrary, ToolStationMap,
 };
 
 #[derive(Parser)]
@@ -406,8 +406,25 @@ fn main() -> ExitCode {
                     println!();
                 }
                 println!("{}  {}", l.id, l.name);
-                for t in l.tools {
-                    println!("  T{:<3} {:<14} {}", t.number, t.id, t.name);
+                if l.stations.is_empty() {
+                    for t in l.tools {
+                        println!("  T{:<3} {:<14} {}", t.number, t.id, t.name);
+                    }
+                    continue;
+                }
+                let last = l.stations.iter().map(|a| a.pocket).max().unwrap_or(0);
+                for p in 1..=last {
+                    if l.at_station(p).next().is_none() {
+                        println!("  station {p}  free");
+                    }
+                    for (k, t) in l.at_station(p).enumerate() {
+                        let place = if k == 0 {
+                            format!("station {p}")
+                        } else {
+                            "  or swap".into()
+                        };
+                        println!("  {place:<10} T{:<3} {:<14} {}", t.number, t.id, t.name);
+                    }
                 }
             }
             Ok(())
@@ -847,7 +864,8 @@ fn run_single_setup(a: &PlanArgs, job: &mut Job) -> Result<(), String> {
         );
     }
     if let Some(out) = &a.tool_table {
-        write(out, &program.linuxcnc_tool_table())?;
+        let stations = ToolStationMap::of_library(&job.settings.tools, &job.settings.machine);
+        write(out, &program.linuxcnc_tool_table_at(&stations))?;
         println!("wrote {}", out.display());
     }
     if let (Some(out), Some(prog)) = (&a.job, &a.output) {
@@ -979,7 +997,8 @@ fn run_multi_setup(a: &PlanArgs, job: &mut Job, an: &PartAnalysis) -> Result<(),
             text: String::new(),
             tools: merged_tools,
         };
-        write(out, &merged.linuxcnc_tool_table())?;
+        let stations = ToolStationMap::of_library(&job.settings.tools, &job.settings.machine);
+        write(out, &merged.linuxcnc_tool_table_at(&stations))?;
         println!("wrote {}", out.display());
     }
     if let Some(out) = &a.step_nc {

@@ -28,7 +28,7 @@ use intuicam_nc::{
 use intuicam_post::{post, Dialect as PostDialect, PostOptions};
 use intuicam_tooling::{
     builtin_material, generate_sim_ini, LinuxCncIni, MachineDynamics, MachineProfile, MetricThread,
-    Quality, SimIniOptions, ToolLibrary,
+    Quality, SimIniOptions, ToolLibrary, ToolStationMap,
 };
 use serde::Deserialize;
 
@@ -638,6 +638,147 @@ fn example_lathes_run_clean_in_virtual_linuxcnc() {
         &["M20x1.5"],
         false,
         None,
+    );
+}
+
+// A nut with an M12 thread, made with the Intui tool set on the Intui lathe: every tool
+// change must happen where the simulated turret lets its disc turn (#501).
+// Reference: linuxcnc-lathe-sim `hal/intui_turret.py`, IntuiLATHE's turret sequence, which
+// refuses an M6 below machine X 52 (`[TURRET]SAFE_X`), run by live LinuxCNC. The same
+// program without its moves to machine X must be refused. The time of each change is
+// compared with `MachineProfile::tool_change_s` (IntuiLATHE `turret/calc.py`).
+#[test]
+fn intui_lathe_changes_tools_where_its_turret_may_turn() {
+    let Some((lcnc, sim)) = live_env() else {
+        eprintln!("skipped live virtual sim test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
+        return;
+    };
+    let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let machine = MachineProfile::intui_lathe();
+    let ini_path = sim_ini_path(&sim, &machine.id);
+    let tools = ToolLibrary::intui_standard();
+    let d1 = 12.0 - 1.25 * 3f64.sqrt() / 2.0 * 1.75; // ISO 68-1
+    let section =
+        [(0.0, d1), (0.0, 24.0), (-16.0, 24.0), (-16.0, d1)].map(|(z, d)| Zr::new(z, d / 2.0));
+    let nut = revolve(&section, 160, &Frame::default());
+    let a = analyze(&nut, &machine.chuck, &AnalysisOptions::default()).expect("analysis");
+    let p = plan(&PlanRequest {
+        profile: &a.profile,
+        features: &a.features,
+        stock: &a.stock,
+        material: &builtin_material("c45").unwrap(),
+        machine: &machine,
+        tools: &tools,
+        quality: Quality::default(),
+        threads: &[ThreadRequest {
+            thread: MetricThread::parse("M12-6H", true).unwrap(),
+            length: None,
+        }],
+        fits: &[],
+    })
+    .expect("plan");
+    assert!(
+        p.warnings.iter().all(|f| !f.is_critical()),
+        "{:?}",
+        p.warnings
+    );
+    let stations = ToolStationMap::of_library(&tools, &machine);
+    let prog = post(&p, &machine, PostDialect::LinuxCnc, &PostOptions::default());
+    // tools in the axial bores (even stations) sit nearer to the disc's axis than the
+    // outside tools' tips, which machine X counts from
+    let g = machine.turret_geometry.unwrap();
+    let offset = format!(" X{} ", g.bore_radius - g.tip_radius);
+    let table: String = prog
+        .linuxcnc_tool_table_at(&stations)
+        .lines()
+        .map(|l| {
+            let axial = [2, 4, 6, 8].iter().any(|p| l.contains(&format!(" P{p} ")));
+            let l = if axial {
+                l.replacen(" X0 ", &offset, 1)
+            } else {
+                l.to_string()
+            };
+            l + "\n"
+        })
+        .collect();
+    let nc = read(&prog.text, Dialect::LinuxCnc).unwrap();
+    let lim = check_limits(&nc, &machine, None);
+    assert!(lim.findings.is_empty(), "{:?}", lim.findings);
+    let fz = lim.feasible_z_zero.unwrap();
+    let g54 = Zr::new(0.5 * (fz.min + fz.max), 0.0);
+
+    let trace_path =
+        std::env::temp_dir().join(format!("intuicam-turret-{}.csv", std::process::id()));
+    let trace_arg = trace_path.to_string_lossy().to_string();
+    let run = |text: &str, args: &[&str]| {
+        run_virtual_sim_with_args(&lcnc, &ini_path, text, Some(&table), g54, 50.0, args)
+    };
+    let res = run(&prog.text, &["--trace", &trace_arg]);
+    assert!(
+        res.ok && !res.soft_limit_error && !res.timed_out && res.errors.is_empty(),
+        "{res:?}"
+    );
+    let csv = std::fs::read_to_string(&trace_path).expect("trace CSV");
+    let _ = std::fs::remove_file(&trace_path);
+    if let Ok(keep) = std::env::var("INTUICAM_KEEP_TURRET_TRACE") {
+        std::fs::write(&keep, &csv).unwrap();
+        std::fs::write(format!("{keep}.ngc"), &prog.text).unwrap();
+    }
+    let mut lines = csv.lines();
+    let header: Vec<&str> = lines.next().unwrap().split(',').collect();
+    let col = |name: &str| header.iter().position(|h| *h == name).unwrap();
+    let (cx, ct) = (col("x_mm"), col("tool"));
+    let rows: Vec<(f64, u32)> = lines
+        .map(|l| {
+            let v: Vec<&str> = l.split(',').collect();
+            (v[cx].parse().unwrap(), v[ct].parse().unwrap())
+        })
+        .collect();
+    let dt = res.servo_period_s.expect("servo period");
+    let x = machine.tool_change_position.unwrap().r;
+    let there = |k: usize| (rows[k].0 - x).abs() < 1e-3;
+    let mut changes = 0;
+    for k in 1..rows.len() {
+        let (from, to) = (rows[k - 1].1, rows[k].1);
+        if from == to || to == 0 {
+            continue;
+        }
+        changes += 1;
+        assert!(there(k), "T{from} to T{to} at machine X {}", rows[k].0);
+        if from == 0 {
+            continue; // the first tool: the turret may already stand at its station
+        }
+        // the slide stands still at X 60 from the end of the way out to the way back,
+        // with the new tool's way in Z in it (6 m/min) and the spindle's stop
+        let first = (0..k).rev().take_while(|&i| there(i)).last().unwrap_or(k);
+        let last = (k..rows.len()).take_while(|&i| there(i)).last().unwrap();
+        #[allow(clippy::cast_precision_loss)]
+        let stood = (last - first) as f64 * dt;
+        let want = machine.tool_change_s(stations.pocket_of(from), stations.pocket_of(to));
+        eprintln!("T{from} to T{to}: {stood:.2} s at X {x}, change {want:.2} s");
+        assert!(
+            (want - 0.2..want + 2.0).contains(&stood),
+            "T{from} to T{to}: {stood:.2} s at the change position, the change takes {want:.2} s"
+        );
+    }
+    assert!(changes >= 4, "{changes} tool changes in {res:?}");
+    // the drill reached the spindle axis: its bore is 32 mm nearer to the disc's axis
+    let deepest = res.observed_x_min_mm.unwrap();
+    assert!(
+        (deepest - (g.bore_radius - g.tip_radius)).abs() < 0.01,
+        "{deepest}"
+    );
+
+    let near: String = prog
+        .text
+        .lines()
+        .filter(|l| !l.contains("G53"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let refused = run(&near, &[]);
+    assert!(
+        !refused.ok || !refused.errors.is_empty(),
+        "the turret turned beside the part: {refused:?}"
     );
 }
 
@@ -1529,7 +1670,10 @@ fn posted_program_run_is_recorded_at_the_servo_rate() {
     let p = plan_part(&collar_shaft_mesh(), &machine, "c45", &[]);
     let prog = post(&p, &machine, PostDialect::LinuxCnc, &PostOptions::default());
     let nc = read(&prog.text, Dialect::LinuxCnc).unwrap();
-    assert_eq!(nc.path_tolerance_mm, Some(0.001));
+    assert_eq!(
+        nc.path_tolerance_mm,
+        Some(intuicam_post::LINUXCNC_PATH_TOLERANCE_MM)
+    );
     let lim = check_limits(&nc, &machine, None);
     let (fx, fz) = (lim.feasible_x_zero.unwrap(), lim.feasible_z_zero.unwrap());
     let g54 = Zr::new(0.5 * (fz.min + fz.max), 0.5 * (fx.min + fx.max));
@@ -2528,6 +2672,91 @@ fn mesh_distances_agree_with_open_cascade() {
         worst * 1e3,
         bound * 1e3
     );
+}
+
+/// How far (mm) a run's feed moves left the program's path, and the line where they were
+/// furthest off: each feed sample's distance from the nearest of the motions around the line LinuxCNC names (it
+/// names the next line from the middle of a blend on).
+fn furthest_from_path(
+    trace: &intuicam_nc::MachineTrace,
+    prog: &intuicam_nc::NcProgram,
+    g54: Zr,
+) -> (f64, i32) {
+    use intuicam_nc::MotionKind;
+    let distance = |m: &intuicam_nc::Motion, p: Zr| -> f64 {
+        let along = |a: Zr, b: Zr| {
+            let (dz, dr) = (b.z - a.z, b.r - a.r);
+            let l2 = dz * dz + dr * dr;
+            let t = if l2 > 0.0 {
+                (((p.z - a.z) * dz + (p.r - a.r) * dr) / l2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            p.distance(Zr::new(a.z + t * dz, a.r + t * dr))
+        };
+        let MotionKind::Arc {
+            clockwise, centre, ..
+        } = m.kind
+        else {
+            return along(m.from, m.to);
+        };
+        // the sweep from the start in the arc's own sense (G2 clockwise with Z to the
+        // right and X up, ISO 841)
+        let angle = |q: Zr| (q.r - centre.r).atan2(q.z - centre.z);
+        let sense = if clockwise { -1.0 } else { 1.0 };
+        let sweep = |q: Zr| (sense * (angle(q) - angle(m.from))).rem_euclid(std::f64::consts::TAU);
+        if sweep(p) <= sweep(m.to) {
+            (p.distance(centre) - m.from.distance(centre)).abs()
+        } else {
+            p.distance(m.from).min(p.distance(m.to))
+        }
+    };
+    let mut worst = (0.0_f64, 0);
+    for s in &trace.samples {
+        // LinuxCNC's motion types 2 (feed) and 3 (arc)
+        if s.line <= 0 || !matches!(s.motion_type, 2 | 3) {
+            continue;
+        }
+        let p = Zr::new(s.z_mm - g54.z, s.x_mm - g54.r);
+        let line = usize::try_from(s.line).unwrap();
+        let at = prog.motions.partition_point(|m| m.line < line);
+        let end = prog.motions.partition_point(|m| m.line <= line);
+        let near = &prog.motions[at.saturating_sub(2)..(end + 2).min(prog.motions.len())];
+        let d = near
+            .iter()
+            .map(|m| distance(m, p))
+            .fold(f64::INFINITY, f64::min);
+        if d > worst.0 {
+            worst = (d, s.line);
+        }
+    }
+    worst
+}
+
+// Reference: LinuxCNC's own trajectory of the posted programs (`tests/reference/SOURCE.md`,
+// "playback"), against the path the program's words describe. The bound is the last digit
+// of those words, 1 µm: a run that leaves the path by less cuts what the program says.
+// With `G64 P0.001` LinuxCNC left arcs before a tangent line by up to 15 µm (#467).
+#[test]
+fn recorded_playback_runs_stay_on_the_programmed_path() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/playback");
+    for stem in ["collar_shaft", "threaded_sleeve"] {
+        let program = std::fs::read_to_string(root.join(format!("{stem}.ngc"))).unwrap();
+        let prog = read(&program, Dialect::LinuxCnc).unwrap();
+        let g54 = std::fs::read_to_string(root.join(format!("{stem}.g54"))).unwrap();
+        let g54: Vec<f64> = g54.split_whitespace().map(|v| v.parse().unwrap()).collect();
+        let csv = gunzip(&root.join(format!("{stem}.csv.gz")));
+        let trace = intuicam_nc::MachineTrace::parse(&csv).unwrap();
+        let (d, line) = furthest_from_path(&trace, &prog, Zr::new(g54[0], g54[1]));
+        eprintln!(
+            "{stem}: furthest from the path {:.2} µm, line {line}",
+            d * 1e3
+        );
+        assert!(
+            d <= 0.001,
+            "{stem}: LinuxCNC left the path by {d} mm at line {line}"
+        );
+    }
 }
 
 // Machining playback P0 (docs/plans/machining-playback.md): when each program line

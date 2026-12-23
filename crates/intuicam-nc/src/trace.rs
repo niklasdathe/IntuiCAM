@@ -285,7 +285,7 @@ impl MachineKinematics {
 }
 
 /// Largest distance (mm) a simplified trace may stand off the recorded samples: far below
-/// the 1 µm the program's words are written to and the `G64 P0.001` path tolerance, so the
+/// the 1 µm the program's words are written to, so the
 /// removal swept along it differs from the one swept along every sample by at most this.
 pub const TRACE_SIMPLIFY_MM: f64 = 0.0005;
 

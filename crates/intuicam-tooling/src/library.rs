@@ -4,6 +4,7 @@ use crate::drill_holder::{
     AdapterKind, DrillHolder, DrillHolderKind, ErColletSize, ErNutType, StationMountKind,
 };
 use crate::holder::HolderBody;
+use crate::station::StationAssignment;
 use crate::tool::{Tool, ToolKind};
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +18,12 @@ pub struct ToolLibrary {
     pub name: String,
     /// Tools.
     pub tools: Vec<Tool>,
+    /// The turret station each tool belongs in, when the set is made for one turret.
+    /// Tools that share a station are swap parts: they share its holder, one is in it at
+    /// a time and the operator changes them by hand. The first one listed is the one that
+    /// normally stands there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stations: Vec<StationAssignment>,
 }
 
 impl ToolLibrary {
@@ -32,6 +39,24 @@ impl ToolLibrary {
         f: impl Fn(&Tool) -> bool + 'a,
     ) -> impl Iterator<Item = &'a Tool> + 'a {
         self.tools.iter().filter(move |t| f(t))
+    }
+
+    /// The station tool number `tool` belongs in ([`Self::stations`]).
+    #[must_use]
+    pub fn station_of(&self, tool: u32) -> Option<u32> {
+        self.stations
+            .iter()
+            .find(|a| a.tool == tool)
+            .map(|a| a.pocket)
+    }
+
+    /// The tools of station `pocket`: the one that normally stands there, then its swap
+    /// parts.
+    pub fn at_station(&self, pocket: u32) -> impl Iterator<Item = &Tool> {
+        self.stations
+            .iter()
+            .filter(move |a| a.pocket == pocket)
+            .filter_map(|a| self.tools.iter().find(|t| t.number == a.tool))
     }
 
     /// Drills, smallest first.
@@ -51,7 +76,23 @@ impl ToolLibrary {
             Self::paulimot_12mm(),
             Self::default_lathe(),
             Self::paulimot_12mm_with_drills(),
+            Self::intui_standard(),
         ]
+    }
+
+    /// The Intui lathe's standard set: seven tools that stay in its eight-place turret,
+    /// and the drills and thread tools swapped in to suit the hole or thread
+    /// ([`Self::stations`]). Generated from IntuiLATHE's `mechanics/params/tools.yaml`,
+    /// which names the source of every dimension (makers' data, some assumed, none
+    /// measured); see `assets/tools/standard/README.md`.
+    ///
+    /// # Panics
+    ///
+    /// Never: the built-in file is read by a test.
+    #[must_use]
+    pub fn intui_standard() -> Self {
+        serde_json::from_str(include_str!("../../../assets/tools/standard/library.json"))
+            .expect("the built-in standard library")
     }
 
     /// The built-in library with this id.
@@ -96,6 +137,7 @@ impl ToolLibrary {
             l2,
             source: PHOTO.into(),
             plan: plan.to_vec(),
+            round: false,
         };
         let turning =
             |id: &str, name: &str, number, insert: &str, holder: &str, body: HolderBody| Tool {
@@ -111,6 +153,7 @@ impl ToolLibrary {
                 },
             };
         let mut lib = Self {
+            stations: Vec::new(),
             id: "paulimot-12mm".into(),
             name: "Paulimot 12 mm set (9 tools)".into(),
             tools: vec![
@@ -276,6 +319,7 @@ impl ToolLibrary {
                                 [13.0, 3.45, 15.45],
                                 [105.8, 3.45, 15.45],
                             ],
+                            round: false,
                         }),
                     },
                 },
@@ -383,6 +427,7 @@ impl ToolLibrary {
                                 [48.23, 5.73, 20.63],
                                 [107.98, 5.73, 20.63],
                             ],
+                            round: false,
                         }),
                     },
                 },
@@ -421,6 +466,7 @@ impl ToolLibrary {
             },
         };
         Self {
+            stations: Vec::new(),
             id: "generic-25mm".into(),
             name: "Generic 25 mm turret tools".into(),
             tools: vec![
@@ -719,6 +765,7 @@ impl ToolLibrary {
             });
         }
         Self {
+            stations: Vec::new(),
             id: "paulimot-12mm-drills".into(),
             name: "Paulimot 12 mm set + MK2/ER drills".into(),
             tools,
@@ -840,6 +887,103 @@ mod tests {
         }
         assert_eq!(ToolLibrary::builtin()[0].id, "paulimot-12mm");
         assert!(ToolLibrary::builtin_by_id("generic-25mm").is_some());
+    }
+
+    // References: IntuiLATHE `mechanics/tools/README.md` (seven tools in the turret, T2
+    // free, the order round the disc, which part swaps into which place); ISO 5608 holder
+    // code (12 x 12 shank, κr 93°), ISO 1832 insert code; DIN 1897:2006-11 Table 1 (43 mm
+    // flute for Ø10.2); and closed form for the round bar: with the tip at the wall of the
+    // smallest bore, Ø10, a point of a circle of radius a about e lies at most |e| + a from
+    // the axis, so the 8 mm bar and its head stay inside.
+    #[test]
+    fn intui_standard_set() {
+        let lib = ToolLibrary::builtin_by_id("intui-standard").unwrap();
+        let first: Vec<_> = (1..=8)
+            .map(|p| lib.at_station(p).next().map(|t| t.number))
+            .collect();
+        let order = [3, 7, 1, 5, 0, 6, 4, 8].map(|t| (t > 0).then_some(t));
+        assert_eq!(first, order);
+        let swaps = |p| -> Vec<_> { lib.at_station(p).skip(1).map(|t| t.number).collect() };
+        assert_eq!(swaps(6), [11, 12, 13, 14, 15, 16]);
+        assert_eq!(swaps(7), [31]);
+        assert_eq!(swaps(8), [21, 22, 23, 24]);
+        assert_eq!(lib.stations.len(), lib.tools.len());
+        let t = lib.get("is-turn").unwrap();
+        assert!((t.geometry().unwrap().entering_angle_deg - 93.0).abs() < 1e-9);
+        let ToolKind::Turning { holder, .. } = &t.kind else {
+            panic!("turning tool")
+        };
+        assert_eq!(
+            crate::iso::HolderSpec::parse(holder).unwrap().shank,
+            Some((12.0, 12.0))
+        );
+        assert!(!t.holder_parts().is_empty());
+        let ToolKind::Drill {
+            diameter,
+            flute_length,
+            ..
+        } = lib.get("is-drill").unwrap().kind
+        else {
+            panic!("drill")
+        };
+        assert_eq!((diameter, flute_length), (10.2, 43.0));
+        let bore = lib.get("is-bore").unwrap();
+        let ToolKind::Turning {
+            min_bore_diameter, ..
+        } = bore.kind
+        else {
+            panic!("bar")
+        };
+        assert!(min_bore_diameter <= diameter);
+        let r_tip = min_bore_diameter / 2.0 - 0.4;
+        // the head and the bar; the sleeve's collar stays outside
+        let parts = bore.boring_bar_parts(r_tip);
+        for p in parts.iter().filter(|p| p.iter().all(|q| q.z < 31.7)) {
+            let far = p.iter().map(|q| q.r).fold(f64::MIN, f64::max) + r_tip;
+            assert!(far < min_bore_diameter / 2.0, "{far}");
+        }
+    }
+
+    // Reference: ISO 724 minor diameters D1 = D − 1.0825·P of the coarse threads of ISO 261:
+    // for each one the set covers, a drill no larger than D1 with a drilled wall at most
+    // 6H-wide of it, and an inside thread tool of the pitch that enters D1. Outside: a tool
+    // for each pitch. The gaps are the ones IntuiLATHE names (M18 inside, M2.5 outside).
+    #[test]
+    fn intui_standard_set_threads() {
+        let lib = ToolLibrary::intui_standard();
+        let tool = |pitch: f64, inside: bool, bore: f64| {
+            lib.tools.iter().find(|t| {
+                matches!(t.kind, ToolKind::Threading { min_pitch, max_pitch, internal, min_bore_diameter, .. }
+                    if internal == inside && (min_pitch..=max_pitch).contains(&pitch) && (!inside || min_bore_diameter <= bore))
+            })
+        };
+        for (d, p) in [
+            (3.0, 0.5),
+            (4.0, 0.7),
+            (5.0, 0.8),
+            (6.0, 1.0),
+            (8.0, 1.25),
+            (10.0, 1.5),
+            (12.0, 1.75),
+            (16.0, 2.0),
+            (20.0, 2.5),
+            (24.0, 3.0),
+        ] {
+            let d1 = d - 1.082_532 * p;
+            assert!(tool(p, true, d1).is_some(), "M{d}");
+            let drill = lib
+                .drills()
+                .into_iter()
+                .rev()
+                .map(super::drill_diameter)
+                .find(|x| *x <= d1 + 0.35 * p);
+            assert!(drill.is_some(), "M{d}: no drill");
+        }
+        assert!(tool(2.5, true, 18.0 - 1.082_532 * 2.5).is_none(), "M18");
+        for (d, p) in [(2.0, 0.4), (3.0, 0.5), (12.0, 1.75), (24.0, 3.0)] {
+            assert!(tool(p, false, 0.0).is_some(), "M{d}");
+        }
+        assert!(tool(0.45, false, 0.0).is_none(), "M2.5");
     }
 
     // References: Paulimot 2285 (Ø17 minimum bore), 11038 (Ø17–18 collet),

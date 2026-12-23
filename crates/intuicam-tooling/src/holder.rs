@@ -41,6 +41,12 @@ pub struct HolderBody {
     /// only describe the holder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plan: Vec<[f64; 3]>,
+    /// `true` for a bar of round section (a boring bar `A08H`, a collar on it): across the
+    /// spindle axis each row's `[c_lo, c_hi]` is then the diameter of a circle, not the
+    /// side of a rectangle of height `h`. Ignored for external tools, whose projection is
+    /// the plan whatever the section.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub round: bool,
 }
 
 /// `f` of ISO 5610 offset-shank holders by shank width `b`, and whether a source this
@@ -104,6 +110,7 @@ impl HolderBody {
             l1,
             l2: 4.0 / 3.0 * b,
             plan: Vec::new(),
+            round: false,
             source: format!(
                 "from the ISO 5608 code {}; unverified: {}",
                 spec.code,
@@ -119,7 +126,9 @@ impl HolderBody {
     /// axis. The bar's axis is parallel to the spindle axis, its cross-section the
     /// rectangle `h × b`: along the radial direction `c ∈ [c_lo, c_hi]` of the measured
     /// [`HolderBody::plan`] (or `[f − b, f]` and `s ∈ [0, l1]` without one), `h` at centre
-    /// height (ISO 5608:2012 §3.6.1: `h1 = h`, the tip at `y = 0`). A point `(x, y)` lies
+    /// height (ISO 5608:2012 §3.6.1: `h1 = h`, the tip at `y = 0`); for a
+    /// [`HolderBody::round`] bar the circle on that diameter instead
+    /// ([`circle_radial_interval`]). A point `(x, y)` lies
     /// `√(x² + y²)` from the axis ([`rect_radial_interval`]): the part spans from the
     /// nearest edge (0 where the bar crosses the axis) to the farthest corner. The insert
     /// is not included. Empty for `r_tip ≤ 0` or no dimensions.
@@ -141,7 +150,13 @@ impl HolderBody {
         };
         let hh = self.h / 2.0;
         // the radial position x = r_tip − c: the tip is at c = 0, the bar at c > 0
-        let ends = |r: &[f64; 3]| rect_radial_interval(r_tip - r[2], r_tip - r[1], hh);
+        let ends = |r: &[f64; 3]| {
+            if self.round {
+                circle_radial_interval(r_tip - (r[1] + r[2]) / 2.0, (r[2] - r[1]) / 2.0)
+            } else {
+                rect_radial_interval(r_tip - r[2], r_tip - r[1], hh)
+            }
+        };
         rows.windows(2)
             .filter(|w| w[1][0] - w[0][0] >= 1e-9)
             .map(|w| {
@@ -689,6 +704,7 @@ mod tests {
             l2: 11.0,
             source: String::new(),
             plan: Vec::new(),
+            round: false,
         };
         let o = body.outline(&g, Hand::Neutral);
         for r in [0.0, 2.0, 5.0, 10.0, 10.9, 11.0, 30.0, 99.0] {
