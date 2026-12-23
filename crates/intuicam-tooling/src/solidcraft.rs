@@ -377,6 +377,7 @@ pub fn measured_body(
         l2: l2 - re,
         source: source.into(),
         plan,
+        round: false,
     })
 }
 
