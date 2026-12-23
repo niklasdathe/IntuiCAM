@@ -28,7 +28,7 @@ use intuicam_nc::{
 use intuicam_post::{post, Dialect as PostDialect, PostOptions};
 use intuicam_tooling::{
     builtin_material, generate_sim_ini, LinuxCncIni, MachineDynamics, MachineProfile, MetricThread,
-    Quality, SimIniOptions, ToolLibrary,
+    Quality, SimIniOptions, ToolLibrary, ToolStationMap,
 };
 use serde::Deserialize;
 
@@ -638,6 +638,125 @@ fn example_lathes_run_clean_in_virtual_linuxcnc() {
         &["M20x1.5"],
         false,
         None,
+    );
+}
+
+// A nut with an M12 thread, made with the Intui tool set on the Intui lathe: every tool
+// change must happen where the simulated turret lets its disc turn (#501).
+// Reference: linuxcnc-lathe-sim `hal/intui_turret.py`, IntuiLATHE's turret sequence, which
+// refuses an M6 below machine X 52 (`[TURRET]SAFE_X`), run by live LinuxCNC. The same
+// program without its moves to machine X must be refused. The time of each change is
+// compared with `MachineProfile::tool_change_s` (IntuiLATHE `turret/calc.py`).
+#[test]
+fn intui_lathe_changes_tools_where_its_turret_may_turn() {
+    let Some((lcnc, sim)) = live_env() else {
+        eprintln!("skipped live virtual sim test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
+        return;
+    };
+    let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let machine = MachineProfile::intui_lathe();
+    let ini_path = sim_ini_path(&sim, &machine.id);
+    let tools = ToolLibrary::intui_standard();
+    let d1 = 12.0 - 1.25 * 3f64.sqrt() / 2.0 * 1.75; // ISO 68-1
+    let section =
+        [(0.0, d1), (0.0, 24.0), (-16.0, 24.0), (-16.0, d1)].map(|(z, d)| Zr::new(z, d / 2.0));
+    let nut = revolve(&section, 160, &Frame::default());
+    let a = analyze(&nut, &machine.chuck, &AnalysisOptions::default()).expect("analysis");
+    let p = plan(&PlanRequest {
+        profile: &a.profile,
+        features: &a.features,
+        stock: &a.stock,
+        material: &builtin_material("c45").unwrap(),
+        machine: &machine,
+        tools: &tools,
+        quality: Quality::default(),
+        threads: &[ThreadRequest {
+            thread: MetricThread::parse("M12-6H", true).unwrap(),
+            length: None,
+        }],
+        fits: &[],
+    })
+    .expect("plan");
+    assert!(
+        p.warnings.iter().all(|f| !f.is_critical()),
+        "{:?}",
+        p.warnings
+    );
+    let stations = ToolStationMap::of_library(&tools);
+    let prog = post(&p, &machine, PostDialect::LinuxCnc, &PostOptions::default());
+    let table = prog.linuxcnc_tool_table_at(&stations);
+    let nc = read(&prog.text, Dialect::LinuxCnc).unwrap();
+    let lim = check_limits(&nc, &machine, None);
+    assert!(lim.findings.is_empty(), "{:?}", lim.findings);
+    let fz = lim.feasible_z_zero.unwrap();
+    let g54 = Zr::new(0.5 * (fz.min + fz.max), 0.0);
+
+    let trace_path =
+        std::env::temp_dir().join(format!("intuicam-turret-{}.csv", std::process::id()));
+    let trace_arg = trace_path.to_string_lossy().to_string();
+    let run = |text: &str, args: &[&str]| {
+        run_virtual_sim_with_args(&lcnc, &ini_path, text, Some(&table), g54, 50.0, args)
+    };
+    let res = run(&prog.text, &["--trace", &trace_arg]);
+    assert!(
+        res.ok && !res.soft_limit_error && !res.timed_out && res.errors.is_empty(),
+        "{res:?}"
+    );
+    let csv = std::fs::read_to_string(&trace_path).expect("trace CSV");
+    let _ = std::fs::remove_file(&trace_path);
+    if let Ok(keep) = std::env::var("INTUICAM_KEEP_TURRET_TRACE") {
+        std::fs::write(&keep, &csv).unwrap();
+        std::fs::write(format!("{keep}.ngc"), &prog.text).unwrap();
+    }
+    let mut lines = csv.lines();
+    let header: Vec<&str> = lines.next().unwrap().split(',').collect();
+    let col = |name: &str| header.iter().position(|h| *h == name).unwrap();
+    let (cx, ct) = (col("x_mm"), col("tool"));
+    let rows: Vec<(f64, u32)> = lines
+        .map(|l| {
+            let v: Vec<&str> = l.split(',').collect();
+            (v[cx].parse().unwrap(), v[ct].parse().unwrap())
+        })
+        .collect();
+    let dt = res.servo_period_s.expect("servo period");
+    let x = machine.tool_change_position.unwrap().r;
+    let there = |k: usize| (rows[k].0 - x).abs() < 1e-3;
+    let mut changes = 0;
+    for k in 1..rows.len() {
+        let (from, to) = (rows[k - 1].1, rows[k].1);
+        if from == to || to == 0 {
+            continue;
+        }
+        changes += 1;
+        assert!(there(k), "T{from} to T{to} at machine X {}", rows[k].0);
+        if from == 0 {
+            continue; // the first tool: the turret may already stand at its station
+        }
+        // the slide stands still at X 60 from the end of the way out to the way back,
+        // with the new tool's way in Z in it (6 m/min) and the spindle's stop
+        let first = (0..k).rev().take_while(|&i| there(i)).last().unwrap_or(k);
+        let last = (k..rows.len()).take_while(|&i| there(i)).last().unwrap();
+        #[allow(clippy::cast_precision_loss)]
+        let stood = (last - first) as f64 * dt;
+        let want = machine.tool_change_s(stations.pocket_of(from), stations.pocket_of(to));
+        eprintln!("T{from} to T{to}: {stood:.2} s at X {x}, change {want:.2} s");
+        assert!(
+            (want - 0.2..want + 2.0).contains(&stood),
+            "T{from} to T{to}: {stood:.2} s at the change position, the change takes {want:.2} s"
+        );
+    }
+    assert!(changes >= 4, "{changes} tool changes in {res:?}");
+
+    let near: String = prog
+        .text
+        .lines()
+        .filter(|l| !l.contains("G53"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let refused = run(&near, &[]);
+    assert!(
+        !refused.ok || !refused.errors.is_empty(),
+        "the turret turned beside the part: {refused:?}"
     );
 }
 

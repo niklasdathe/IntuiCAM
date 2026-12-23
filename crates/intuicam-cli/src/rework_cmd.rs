@@ -9,7 +9,7 @@ use intuicam_project::rework::{plan, Clamping, Edit, Rework};
 use intuicam_project::scan::MeasuredProfile;
 use intuicam_project::scan_part::ScannedPart;
 use intuicam_project::{FitRequest, Settings};
-use intuicam_tooling::{builtin_material, MachineProfile, ToolLibrary};
+use intuicam_tooling::{builtin_material, MachineProfile, ToolLibrary, ToolStationMap};
 
 /// The options of `intuicam scan-features`.
 #[derive(clap::Args)]
@@ -230,7 +230,8 @@ pub fn run(a: &ReworkArgs) -> Result<(), String> {
         println!("read back, {}: {f}", f.severity.label());
     }
     if let Some(p) = &a.tool_table {
-        write(p, &program.linuxcnc_tool_table())?;
+        let stations = ToolStationMap::of_library(&settings.tools);
+        write(p, &program.linuxcnc_tool_table_at(&stations))?;
     }
     let Some(out) = &a.output else { return Ok(()) };
     write(out, &program.text)?;

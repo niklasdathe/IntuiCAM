@@ -4078,7 +4078,7 @@ fn plan_setup_with_relief(
         &operations,
     ));
     let cycle = operations.iter().map(|o| o.time_s).sum::<f64>()
-        + crate::stations::tool_change_seconds(&operations, req.tools, req.machine);
+        + crate::stations::tool_change_seconds(&operations, req.tools, req.machine, tool_change.r);
     Ok((
         Plan {
             workpiece: wp,

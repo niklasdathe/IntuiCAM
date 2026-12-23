@@ -60,13 +60,18 @@ pub fn plan_stations(
 }
 
 /// Seconds the tool changes of the operations take, the first tool included
-/// ([`MachineProfile::tool_change_s`]).
+/// ([`MachineProfile::tool_change_s`]), and the way from the radius `clear_r` out to the
+/// machine's tool-change X and back at the rapid rate ([`MachineProfile::tool_change_x`]).
 #[must_use]
 pub fn tool_change_seconds(
     operations: &[Operation],
     library: &ToolLibrary,
     machine: &MachineProfile,
+    clear_r: f64,
 ) -> f64 {
+    let way = machine
+        .tool_change_x(clear_r)
+        .map_or(0.0, |x| (x - clear_r) / machine.rapid_rate * 60.0);
     let map = plan_stations(operations, library, machine).map;
     let mut last: Option<&Operation> = None;
     let mut sum = 0.0;
@@ -76,6 +81,8 @@ pub fn tool_change_seconds(
                 last.and_then(|l| map.pocket_of(l.tool_number)),
                 map.pocket_of(o.tool_number),
             );
+            // out with the last tool, back in with the new one
+            sum += if last.is_some() { 2.0 * way } else { way };
         }
         last = Some(o);
     }
