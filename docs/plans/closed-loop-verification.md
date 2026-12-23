@@ -135,7 +135,10 @@ waits for a real machine.
 Cycle time with `G64 P0.001`: +0.3 % on the arc-heavy collar shaft (174.1 s against
 173.6 s). No dropped samples; row count equals elapsed time / 1 ms within 0.5 %. The
 post now writes `G64 P0.001` (`LINUXCNC_PATH_TOLERANCE_MM`, #228) and the reader reports
-`path_tolerance_mm`. The sim repo replays recorded traces on every push and runs the
+`path_tolerance_mm`. **Since #467 it writes `G64 P0.0001`:** where an arc meets a line
+almost tangentially, LinuxCNC left the path by up to 20 µm despite `P0.001`; with
+`P0.0001` it stays within 0.4 µm over 80 such corners (simulated,
+`docs/images/issues/467/`). The sim repo replays recorded traces on every push and runs the
 live gate on its LinuxCNC job; IntuiCAM's live test checks a posted program's trace
 (`posted_program_run_is_recorded_at_the_servo_rate`).
 

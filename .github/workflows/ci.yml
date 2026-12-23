@@ -27,8 +27,9 @@ jobs:
         os: ${{ fromJSON((github.event_name != 'push' || github.ref == 'refs/heads/main') && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v7
+      - name: Rust, at the version of rust-toolchain.toml
+        run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - name: Linux libraries for the app
         if: runner.os == 'Linux'
@@ -67,10 +68,9 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
+      - uses: actions/checkout@v7
+      - name: Rust, at the version of rust-toolchain.toml
+        run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: |
           grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f
@@ -85,8 +85,9 @@ jobs:
       SOLIDCRAFT: "0.62.0"
       SOLIDCRAFT_SHA256: 95b8edbcf85d2e3674d302a0110df48987f32159c89395dffd6dd4b6f1bdb464
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v7
+      - name: Rust, at the version of rust-toolchain.toml
+        run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - name: Fetch SolidCraft's CLI (release asset, checked against its SHA-256)
         run: |
@@ -109,7 +110,7 @@ jobs:
           done
       - name: The committed B-rep tool models (step/, drawn by the app) are SolidCraft's current output
         run: SOLIDCRAFT_OUT=$PWD/out cargo test -p intuicam-io --test solidcraft_step --locked
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: solidcraft-tool-models
           path: out/
@@ -118,10 +119,9 @@ jobs:
     name: wasm (core and app)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+      - uses: actions/checkout@v7
+      - name: Rust, at the version of rust-toolchain.toml
+        run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - name: The host-independent core builds for the browser
         run: >
@@ -133,7 +133,7 @@ jobs:
         run: |
           cargo install --locked trunk
           cd crates/intuicam-app && trunk build --release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: (github.event_name != 'push' || github.ref == 'refs/heads/main')
         with:
           name: intuicam-web
@@ -143,7 +143,7 @@ jobs:
         run: |
           cargo install --locked wasm-tools
           crates/intuicam-plugin/build-package.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: (github.event_name != 'push' || github.ref == 'refs/heads/main')
         with:
           name: intuicam-lathe-plugin
@@ -156,8 +156,9 @@ jobs:
     if: (github.event_name != 'push' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v7
+      - name: Rust, at the version of rust-toolchain.toml
+        run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - name: Build LinuxCNC's rs274 (no GUI)
         run: |
@@ -227,8 +228,9 @@ jobs:
     if: (github.event_name != 'push' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v7
+      - name: Rust, at the version of rust-toolchain.toml
+        run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - name: CI profiles of tests/reference/bench/corpus.json
         # Every known failure is printed, raised as a warning annotation and listed in
@@ -236,7 +238,7 @@ jobs:
         run: >
           cargo run --locked --release -p intuicam-bench --
           corpus --ci --github --failures 0 --out bench-ci.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: bench-ci
