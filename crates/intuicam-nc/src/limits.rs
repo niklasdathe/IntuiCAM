@@ -234,7 +234,9 @@ pub fn tool_envelopes(program: &NcProgram) -> Vec<ToolEnvelope> {
             let mut r_min = f64::INFINITY;
             let mut r_max = f64::NEG_INFINITY;
             let mut any = false;
-            for m in program.motions.iter().filter(|m| m.tool == Some(tool)) {
+            // a G53 move's radius is no part coordinate; the move before it gave its start
+            let moves = program.motions.iter().filter(|m| m.tool == Some(tool));
+            for m in moves.filter(|m| !m.machine_x) {
                 let (z0, z1, r0, r1) = motion_bounds(m);
                 z_min = z_min.min(z0);
                 z_max = z_max.max(z1);
@@ -414,6 +416,11 @@ fn check_soft_limits(
         if let Some(xl) = x_limits {
             let x_lo = setup.work_zero.r + r0 + ox;
             let x_hi = setup.work_zero.r + r1 + ox;
+            let (x_lo, x_hi) = if m.machine_x {
+                (m.to.r, m.to.r)
+            } else {
+                (x_lo, x_hi)
+            };
             if x_lo < xl.min - LIMIT_TOL {
                 report_once(
                     tool,
@@ -520,6 +527,7 @@ pub fn check_program_3d_clearance(
     let mut findings = Vec::new();
     let mut prev_tool: Option<u32> = None;
     let mut prev_end: Option<Zr> = None;
+    let mut prev_machine_x = false;
     let mut index_warned = false;
     let mut move_warned = false;
 
@@ -532,7 +540,11 @@ pub fn check_program_3d_clearance(
             if prev != tool && !index_warned {
                 let (ox, oz) = setup.offset_for(prev);
                 let tc_prog = prev_end.unwrap_or(m.from);
-                let tc_mach_x = setup.work_zero.r + tc_prog.r + ox;
+                let tc_mach_x = if prev_machine_x {
+                    tc_prog.r
+                } else {
+                    setup.work_zero.r + tc_prog.r + ox
+                };
                 let tc_mach_z = setup.work_zero.z + tc_prog.z + oz;
                 let rep = assembly.check_turret_index(
                     tc_mach_x,
@@ -567,6 +579,7 @@ pub fn check_program_3d_clearance(
         }
         prev_tool = Some(tool);
         prev_end = Some(m.to);
+        prev_machine_x = m.machine_x;
 
         if move_warned {
             continue;

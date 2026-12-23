@@ -29,6 +29,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::drill_holder::StationMountKind;
+use crate::library::ToolLibrary;
 use crate::linuxcnc::LinuxCncToolEntry;
 use crate::machine::{MachineProfile, ToolChanger};
 use crate::tool::Tool;
@@ -54,7 +55,8 @@ pub enum StationKind {
     /// Toolpost block: radial tools, or an axial holder clamped in a block
     /// (acceptance of axial holders is unverified).
     ToolpostBlock,
-    /// Gang-plate slot.
+    /// Gang-plate slot: tool blocks side by side on the cross slide, for turning tools and
+    /// for bars and drills along Z alike (no outside reference read, **unverified**).
     GangSlot,
 }
 
@@ -70,7 +72,7 @@ impl StationKind {
             Self::ToolpostBlock => {
                 matches!(mount, M::Toolpost | M::TurretRadial | M::TurretAxial)
             }
-            Self::GangSlot => matches!(mount, M::GangSlot | M::TurretRadial),
+            Self::GangSlot => matches!(mount, M::GangSlot | M::TurretRadial | M::TurretAxial),
         }
     }
 
@@ -92,8 +94,8 @@ impl StationKind {
     /// stations free in the default assignment).
     const fn breadth(self) -> u8 {
         match self {
-            Self::Od | Self::Id | Self::Axial | Self::Radial | Self::GangSlot => 1,
-            Self::Universal | Self::ToolpostBlock => 2,
+            Self::Od | Self::Id | Self::Axial | Self::Radial => 1,
+            Self::Universal | Self::ToolpostBlock | Self::GangSlot => 2,
         }
     }
 }
@@ -136,11 +138,25 @@ impl StationLayout {
         Self { kinds }
     }
 
+    /// The Intui lathe's turret: slots for 12 x 12 mm outside tools at the odd stations,
+    /// 20 mm bores for bars and drills at the even ones (IntuiLATHE
+    /// `mechanics/params/turret.yaml`).
+    #[must_use]
+    pub fn intui_lathe() -> Self {
+        Self {
+            kinds: [StationKind::Radial, StationKind::Axial].repeat(4),
+        }
+    }
+
     /// The layout of a machine profile.
     #[must_use]
     pub fn for_machine(machine: &MachineProfile) -> Self {
-        if machine.id == "haas-desktop-lathe" {
+        if !machine.tool_changer.is_turret() {
+            Self::for_changer(&machine.tool_changer)
+        } else if machine.id == "haas-desktop-lathe" {
             Self::haas_desktop()
+        } else if machine.id == "intui-lathe" {
+            Self::intui_lathe()
         } else {
             Self::for_changer(&machine.tool_changer)
         }
@@ -272,12 +288,15 @@ pub struct ToolStationMap {
 }
 
 /// Tools of a plan that the default assignment could not place.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DerivedStations {
     /// The assignment found.
     pub map: ToolStationMap,
     /// Tool numbers that fit in no free compatible station.
     pub unplaced: Vec<u32>,
+    /// Tools whose station already holds another tool of the program: swap parts that the
+    /// operator has to change by hand while the program runs.
+    pub hand_swaps: Vec<StationAssignment>,
 }
 
 impl ToolStationMap {
@@ -288,6 +307,19 @@ impl ToolStationMap {
             .iter()
             .find(|a| a.tool == tool)
             .map(|a| a.pocket)
+    }
+
+    /// The stations a library gives its tools ([`ToolLibrary::stations`]) on `machine`.
+    /// They are stations of a turret: none on a toolpost or a gang plate, where the tools
+    /// of the same set stand as the operator puts them.
+    #[must_use]
+    pub fn of_library(library: &ToolLibrary, machine: &MachineProfile) -> Self {
+        if !machine.tool_changer.is_turret() {
+            return Self::default();
+        }
+        Self {
+            assignments: library.stations.clone(),
+        }
     }
 
     /// The map of a LinuxCNC tool table: `T` is the tool, `P` its pocket.
@@ -375,6 +407,58 @@ impl ToolStationMap {
         library: &[Tool],
         used: &[u32],
     ) -> DerivedStations {
+        Self::fill(Self::default(), Vec::new(), layout, library, used)
+    }
+
+    /// The map of a library whose tools have their own stations
+    /// ([`ToolLibrary::stations`]): each of the `used` tools (in the order of use) where
+    /// the library puts it, if the machine has such a station there; the others as
+    /// [`Self::derive_default`] places them, and so are all on a toolpost or gang plate. When two used tools share a station, the
+    /// first is mounted and the other is a [`DerivedStations::hand_swaps`].
+    #[must_use]
+    pub fn for_library(
+        layout: &StationLayout,
+        library: &ToolLibrary,
+        used: &[u32],
+    ) -> DerivedStations {
+        let mut map = Self::default();
+        let mut hand_swaps: Vec<StationAssignment> = Vec::new();
+        let mut rest = Vec::new();
+        for &tool in used {
+            if map.pocket_of(tool).is_some() || hand_swaps.iter().any(|a| a.tool == tool) {
+                continue;
+            }
+            let mount = library
+                .tools
+                .iter()
+                .find(|t| t.number == tool)
+                .map(Tool::station_mount);
+            let home = library.station_of(tool).filter(|&p| {
+                layout.kind(p).is_some_and(|kind| {
+                    let turret =
+                        !matches!(kind, StationKind::GangSlot | StationKind::ToolpostBlock);
+                    turret && mount.is_some_and(|m| kind.accepts(m))
+                })
+            });
+            match home {
+                Some(pocket) if map.assignments.iter().any(|a| a.pocket == pocket) => {
+                    hand_swaps.push(StationAssignment { tool, pocket });
+                }
+                Some(pocket) => map.assignments.push(StationAssignment { tool, pocket }),
+                None => rest.push(tool),
+            }
+        }
+        Self::fill(map, hand_swaps, layout, &library.tools, &rest)
+    }
+
+    /// Places `used` in the stations `map` leaves free.
+    fn fill(
+        mut map: Self,
+        hand_swaps: Vec<StationAssignment>,
+        layout: &StationLayout,
+        library: &[Tool],
+        used: &[u32],
+    ) -> DerivedStations {
         let mut wanted: Vec<(u32, StationMountKind)> = Vec::new();
         let mut unplaced = Vec::new();
         for &u in used.iter().collect::<BTreeSet<_>>() {
@@ -390,8 +474,9 @@ impl ToolStationMap {
         }
         let options = |m: StationMountKind| layout.kinds.iter().filter(|k| k.accepts(m)).count();
         wanted.sort_by_key(|&(u, m)| (options(m), u));
-        let mut taken = vec![false; layout.len()];
-        let mut map = Self::default();
+        let mut taken: Vec<bool> = (1..=layout.len())
+            .map(|p| map.assignments.iter().any(|a| a.pocket as usize == p))
+            .collect();
         for (tool, mount) in wanted {
             let best = layout
                 .kinds
@@ -411,6 +496,10 @@ impl ToolStationMap {
         }
         map.assignments.sort_by_key(|a| a.pocket);
         unplaced.sort_unstable();
-        DerivedStations { map, unplaced }
+        DerivedStations {
+            map,
+            unplaced,
+            hand_swaps,
+        }
     }
 }

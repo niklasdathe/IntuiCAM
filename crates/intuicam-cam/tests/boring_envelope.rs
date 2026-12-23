@@ -37,6 +37,7 @@ fn bar_h5() -> Tool {
             l2: 10.0,
             source: "closed-form test".into(),
             plan: Vec::new(),
+            round: false,
         });
     }
     t
