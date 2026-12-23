@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use intuicam_analysis::{StockForm, StockSpec, TurnProfile};
+use intuicam_analysis::{recognize_features, StockForm, StockSpec, TurnProfile};
 use intuicam_cam::neighbours::StationedTool;
 use intuicam_cam::render::Scene;
 use intuicam_cam::{
@@ -50,7 +50,7 @@ fn render(out: &Path, name: &str, len: f64) {
     let p = plan_setup(
         &PlanRequest {
             profile: &prof,
-            features: &[],
+            features: &recognize_features(&prof),
             stock: &stock,
             material: &builtin_material("c45").unwrap(),
             machine: &machine,
@@ -69,7 +69,7 @@ fn render(out: &Path, name: &str, len: f64) {
         .operations
         .iter()
         .find(|o| o.kind == OperationKind::Threading)
-        .expect("threading");
+        .unwrap_or_else(|| panic!("no threading: {:?}", p.warnings));
     // the pose with the tool nearest to the jaws
     let at = op
         .path

@@ -207,3 +207,37 @@ fn every_model_stands_on_its_insert_outline() {
     }
     assert!(bad.is_empty(), "{bad:?}");
 }
+
+/// A nut whose bore is drawn at the tap drill's size or rounded, not at exactly D1, is
+/// drilled through and threaded all the same.
+/// Reference: DIN 336 tap drill Ø10.2 for M12 and the limits of the minor diameter 6H,
+/// 10.106 to 10.441 (ISO 965-2); the drilled depth is the nut's 16 mm.
+#[test]
+fn a_bore_drawn_at_the_tap_drill_size_is_drilled_and_threaded() {
+    for d in [10.12, 10.2] {
+        let mut j = job(
+            &part(&[(-16.0, 12.0)], d / 2.0),
+            Some(("M12-6H", true)),
+            false,
+        );
+        let p = j.plan().unwrap();
+        let kinds: Vec<_> = p.operations.iter().map(|o| o.kind).collect();
+        assert!(
+            kinds.contains(&OperationKind::Threading),
+            "Ø{d}: {kinds:?} {:?}",
+            p.warnings
+        );
+        let drill = p
+            .operations
+            .iter()
+            .find(|o| o.kind == OperationKind::Drilling)
+            .unwrap();
+        let tip = drill.path.moves.iter().map(|m| m.to.z).fold(0.0, f64::min);
+        assert!(tip < -16.0, "Ø{d}: the drill stops at {tip}");
+        assert!(
+            p.warnings.iter().all(|f| f.severity < Severity::Incomplete),
+            "{:?}",
+            p.warnings
+        );
+    }
+}

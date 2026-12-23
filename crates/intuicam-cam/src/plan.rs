@@ -1394,6 +1394,14 @@ fn plan_setup_with_relief(
             format!("{reason}; {}", fits.join(", "))
         }
     };
+    // the bore as it is made, with threads and fits at their own size, not as the model
+    // draws it: a drill or bar chosen for a wider bore would stop at its mouth. The hole
+    // for the tailstock centre is not a bore.
+    let bore = if centre_hole.is_some() {
+        req.profile
+    } else {
+        &profile
+    };
     let mut wp = Workpiece::new(&profile, req.stock, parting_width);
     wp.centre_hole = centre_hole;
     wp.back_face_allowance = setup_opts.back_face_allowance.max(0.0);
@@ -1721,7 +1729,7 @@ fn plan_setup_with_relief(
                 .as_ref()
                 .map_or(flute_length, |h| h.effective_stickout(flute_length));
             let cone = drill_point_height(d, point_angle_deg);
-            let target = if req.profile.through_bore {
+            let target = if bore.through_bore {
                 -wp.length - cone - 1.0
             } else {
                 f64::NEG_INFINITY
@@ -1754,14 +1762,14 @@ fn plan_setup_with_relief(
                     &holder_parts,
                 )
             };
-            let mut depth_hint = if req.profile.through_bore {
+            let mut depth_hint = if bore.through_bore {
                 wp.length + cone
             } else {
-                -req.profile.inner.last().map_or(0.0, |p| p.z)
+                -bore.inner.last().map_or(0.0, |p| p.z)
             };
             if stepped {
                 // a narrower section stops the full diameter: the hole is that deep, no more
-                depth_hint = depth_hint.min(-drill_reach_z(&req.profile.inner, d, point_angle_deg));
+                depth_hint = depth_hint.min(-drill_reach_z(&bore.inner, d, point_angle_deg));
             }
             // Rule of thumb (unverified): twist drills clear chips without pecking up
             // to about 3×D; deeper holes are pecked every 1.5×D.
@@ -1779,7 +1787,7 @@ fn plan_setup_with_relief(
                 target,
                 peck,
                 c.feed_per_rev,
-                !req.profile.through_bore,
+                !bore.through_bore,
             );
             let min_cut_z = |p: &Toolpath| {
                 p.moves
@@ -1798,7 +1806,7 @@ fn plan_setup_with_relief(
                     target,
                     peck,
                     c.feed_per_rev,
-                    !req.profile.through_bore,
+                    !bore.through_bore,
                 );
                 match (min_cut_z(&drill_only_path), z_actual) {
                     (Some(z_full), Some(z_act)) if z_act > z_full + 0.05 => {
@@ -1868,7 +1876,7 @@ fn plan_setup_with_relief(
     let mut holes: Vec<Hole> = Vec::new(); // drills actually run
     let mut bore_unmade = false;
     let mut threads_without_tool: Vec<String> = Vec::new();
-    if let Some(r_bore) = min_bore_radius(req.profile) {
+    if let Some(r_bore) = min_bore_radius(bore) {
         let tube_r = wp.stock_inner_radius;
         let tube_admits_bar =
             tube_r > 0.5 && internal.iter().any(|b| b.min_bore <= 2.0 * tube_r + 1e-9);
@@ -1881,16 +1889,16 @@ fn plan_setup_with_relief(
         } else if tube_admits_bar {
             // Hollow tube already admits a boring bar cleanly without pilot drilling.
             // Still bore whenever any stepped/larger bore section exceeds the tube ID.
-            let max_bore_r = req.profile.inner.iter().map(|p| p.r).fold(r_bore, f64::max);
+            let max_bore_r = bore.inner.iter().map(|p| p.r).fold(r_bore, f64::max);
             if max_bore_r > tube_r + MODEL_TOL {
                 bore_from = Some(tube_r);
             }
         } else {
             let tol = req.quality.tolerance_at(2.0 * r_bore);
-            let plain = bore_is_plain(req.profile);
+            let plain = bore_is_plain(bore);
             // one diameter, optionally with a mouth chamfer: one drill, as ever
-            let single = plain || bore_is_plain_with_mouth_chamfer(req.profile, r_bore);
-            let sections = bore_sections(req.profile);
+            let single = plain || bore_is_plain_with_mouth_chamfer(bore, r_bore);
+            let sections = bore_sections(bore);
             let mut drills: Vec<(&Tool, f64)> = req
                 .tools
                 .tools
@@ -1917,8 +1925,7 @@ fn plan_setup_with_relief(
                 .iter()
                 .find(|(_, d)| *d <= 2.0 * r_bore - 1.0 + MODEL_TOL && bar_admits(*d));
             let exact_chamfered = drills.iter().find(|(_, d)| {
-                bore_is_plain_with_mouth_chamfer(req.profile, r_bore)
-                    && (d - 2.0 * r_bore).abs() <= tol
+                bore_is_plain_with_mouth_chamfer(bore, r_bore) && (d - 2.0 * r_bore).abs() <= tol
             });
             // a stepped bore: the smallest section, when a cylindrical wall, is finished
             // by a drill of its diameter; else the largest drill that leaves 0.5 mm
@@ -2098,7 +2105,7 @@ fn plan_setup_with_relief(
                 // a hole that is not there (#290: a Ø14 drill at a Ø6 mouth, then boring
                 // passes that ran out to X2000)
                 let narrowed =
-                    !single && drill_reach_z(&req.profile.inner, d, ev.point_angle_deg).is_finite();
+                    !single && drill_reach_z(&bore.inner, d, ev.point_angle_deg).is_finite();
                 if narrowed && ev.z_actual.is_none_or(|z| z + ev.cone > -MODEL_TOL) {
                     warnings.push(Finding::incomplete(format!(
                         "Drilling: the Ø{d:.1} drill ({}) is left out, the bore narrows in \
@@ -2124,7 +2131,7 @@ fn plan_setup_with_relief(
                     cone: ev.cone,
                     holder_limited: ev.holder_limited,
                     geometry_limited: !single
-                        && drill_reach_z(&req.profile.inner, d, ev.point_angle_deg).is_finite(),
+                        && drill_reach_z(&bore.inner, d, ev.point_angle_deg).is_finite(),
                 });
                 push(
                     OperationKind::Drilling,
@@ -2173,7 +2180,7 @@ fn plan_setup_with_relief(
 
     // a through bore that was drilled through leaves only the annular wall to part: the
     // blade needs to reach that, not the centre
-    let through_open_r = if req.profile.through_bore {
+    let through_open_r = if bore.through_bore {
         holes
             .iter()
             .filter(|h| h.cleared && h.z_actual.is_some_and(|z| z + h.cone <= -wp.length + 1e-6))
@@ -2443,7 +2450,7 @@ fn plan_setup_with_relief(
     // envelope, clear the wall of every section it has to bore
     let mut bars: Vec<&Turning<'_>> = Vec::new();
     if let Some(r0) = bore_from {
-        let to_bore: Vec<_> = bore_sections(req.profile)
+        let to_bore: Vec<_> = bore_sections(bore)
             .into_iter()
             .filter(|s| s.radius > r0 + MODEL_TOL)
             .collect();
@@ -2453,7 +2460,7 @@ fn plan_setup_with_relief(
             match crate::bore::bar_section_conflict(
                 b.tool,
                 b.geometry.nose_radius,
-                &req.profile.inner,
+                &bore.inner,
                 &to_bore,
                 z_floor,
             ) {
@@ -2551,7 +2558,7 @@ fn plan_setup_with_relief(
         };
     let mut bore_finish = None;
     if let Some((r0, (br_tool, gbr), (bf_tool, gbf))) = bar_pair {
-        let d_bore = 2.0 * min_bore_radius(req.profile).unwrap_or(r0);
+        let d_bore = 2.0 * min_bore_radius(bore).unwrap_or(r0);
         let br_data = data_over(OperationKind::RoughBoring, br_tool, d_bore, false);
         let bf_data = data_over(OperationKind::FinishBoring, bf_tool, d_bore, false);
         let b_allow = bf_data.depth_of_cut.min(br_data.depth_of_cut / 2.0);
@@ -2572,7 +2579,7 @@ fn plan_setup_with_relief(
         let rb = wp.front_bore_radius;
         let face = (wp.front_outer_radius - rb).max(0.0);
         let r_start = -(rb + face.min(2.0) / 2.0);
-        let (raw_z_end, r_stop) = if req.profile.through_bore {
+        let (raw_z_end, r_stop) = if bore.through_bore {
             (-wp.length - gbr.nose_radius - 0.5, f64::INFINITY)
         } else {
             (wp.remnant_start(), -0.3)
@@ -2775,7 +2782,7 @@ fn plan_setup_with_relief(
                 Some(ops::contour_pass(&cs, &chain, c.feed_per_rev, bhome))
             };
             if let Some(path) = finish_bore_path.filter(|p| !p.moves.is_empty()) {
-                let d_bore = 2.0 * min_bore_radius(req.profile).unwrap_or(r0);
+                let d_bore = 2.0 * min_bore_radius(bore).unwrap_or(r0);
                 let c = data_for(OperationKind::FinishBoring, tool, d_bore);
                 let mut path = mirror_path(&path);
                 slow_down_on_fits(&mut path, g.nose_radius, true, &inner_marks);
@@ -2808,7 +2815,7 @@ fn plan_setup_with_relief(
                     ),
                 );
             } else if wp.initial_stock.is_none() {
-                let d_bore = 2.0 * min_bore_radius(req.profile).unwrap_or(r0);
+                let d_bore = 2.0 * min_bore_radius(bore).unwrap_or(r0);
                 let _ = data_for(OperationKind::FinishBoring, tool, d_bore);
             }
         } else {
@@ -3772,7 +3779,7 @@ fn plan_setup_with_relief(
             let cs = ConfigSpace::new(&boring_obstacle(0.0), &k);
             if let Some(chain) = bore_chain(&cs, &k, 0.0, r_start, z_end, r_stop) {
                 let bhome = Zr::new(home.z, -r0 + rg.nose_radius + CLEARANCE);
-                let d_bore = 2.0 * min_bore_radius(req.profile).unwrap_or(r0);
+                let d_bore = 2.0 * min_bore_radius(bore).unwrap_or(r0);
                 let rc = data(OperationClass::Finishing, rtool, d_bore);
                 let path = crate::bore::rest_pass(
                     &cs,

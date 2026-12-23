@@ -187,6 +187,7 @@ impl Playback {
     /// # Errors
     ///
     /// When the program does not read back.
+    #[allow(clippy::too_many_arguments)] // one call, from the app
     pub fn new(
         program: &Program,
         plan: &Plan,
