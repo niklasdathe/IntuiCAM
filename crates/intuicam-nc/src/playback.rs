@@ -29,7 +29,7 @@ use intuicam_cam::plan::COLLISION_DEPTH;
 use intuicam_cam::simulate::{remove, Cut, Verification};
 use intuicam_cam::{Plan, Toolpath};
 use intuicam_geom::lathe::Zr;
-use intuicam_tooling::{MachineProfile, ToolChanger};
+use intuicam_tooling::{MachineProfile, ToolChanger, ToolStationMap};
 use serde::{Deserialize, Serialize};
 
 use crate::check::{arc_points, reference, ToolTableEntry};
@@ -168,8 +168,19 @@ impl Timeline {
     /// clock ([`Timeline::operator_s`]), so playback shows the machine's own time.
     #[must_use]
     pub fn from_program(program: &NcProgram, machine: &MachineProfile) -> Timeline {
+        Self::from_program_at(program, machine, &ToolStationMap::default())
+    }
+
+    /// [`Self::from_program`] with the turret station of each tool known, for the time of
+    /// its tool changes.
+    #[must_use]
+    pub fn from_program_at(
+        program: &NcProgram,
+        machine: &MachineProfile,
+        stations: &ToolStationMap,
+    ) -> Timeline {
         let mut steps = Vec::new();
-        let report = walk(program, machine, Some(&mut steps));
+        let report = walk(program, machine, stations, Some(&mut steps));
         let by_hand = matches!(machine.tool_changer, ToolChanger::Toolpost { .. });
         let mut operator_s = 0.0;
         if by_hand {
@@ -946,6 +957,42 @@ mod tests {
             assert!(!p.cutting);
         }
         assert_eq!(tl.pose_at(10.0).tool_at, Zr::new(-100.0, 0.0));
+    }
+
+    // Reference: IntuiLATHE `mechanics/turret/README.md`: 6.5 s to the next station, 9.2 s
+    // seven stations on, always the same way round. T1 stands in station 1, T2 in 2.
+    #[test]
+    fn a_tool_change_takes_the_time_of_its_stations() {
+        use intuicam_tooling::StationAssignment;
+        let prog = read(
+            "G7 G18 G21 G40 G80 G90 G94\nT1 M06 G43\nG0 X10 Z5\nT2 M06 G43\nG0 X20 Z5\nT1 M06 G43\nG0 X10 Z5\nM2\n",
+            Dialect::LinuxCnc,
+        )
+        .unwrap();
+        let m = MachineProfile::intui_lathe();
+        let at = |tool| StationAssignment { tool, pocket: tool };
+        let map = ToolStationMap {
+            assignments: vec![at(1), at(2)],
+        };
+        let changes: Vec<f64> = Timeline::from_program_at(&prog, &m, &map)
+            .items
+            .iter()
+            .filter(|i| {
+                matches!(
+                    i.kind,
+                    ItemKind::Wait {
+                        kind: WaitKind::ToolChange,
+                        ..
+                    }
+                )
+            })
+            .map(|i| i.duration_s)
+            .collect();
+        assert_eq!(changes.len(), 3, "{changes:?}");
+        assert!((changes[1] - 6.5).abs() < 0.05, "{changes:?}");
+        assert!((changes[2] - 9.2).abs() < 0.05, "{changes:?}");
+        let est = crate::timing::estimate_cycle_time_at(&prog, &m, &map);
+        assert!((est.tool_change_s - changes.iter().sum::<f64>()).abs() < 1e-9);
     }
 
     // Reference: triangular rest-to-rest motion, d = 4 mm < v²/a = 5 mm: T = 2·√(d/a) =

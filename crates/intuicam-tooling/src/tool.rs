@@ -208,14 +208,22 @@ impl Tool {
             ToolKind::Threading {
                 profile_angle_deg,
                 internal,
+                body,
                 ..
             } => {
                 let half = profile_angle_deg / 2.0;
+                // a small thread bar's tooth ends at its neck, which the plan starts at
+                let tooth = body
+                    .as_ref()
+                    .filter(|_| *internal)
+                    .and_then(|b| b.plan.first())
+                    .map(|r| (r[1] + 0.05) / half.to_radians().cos())
+                    .filter(|l| *l > 0.05);
                 CuttingGeometry {
                     nose_radius: 0.05,
                     entering_angle_deg: 90.0 - half,
                     included_angle_deg: *profile_angle_deg,
-                    edge_length: 3.0,
+                    edge_length: tooth.map_or(3.0, |l| l.min(3.0)),
                     width: 0.0,
                     internal: *internal,
                 }
@@ -700,6 +708,7 @@ mod tests {
             l2: 13.0,
             source: "closed-form test".into(),
             plan: Vec::new(),
+            round: false,
         };
         for (r_tip, near, far) in [
             (15.0, 5.0, 15.0_f64.hypot(5.0)), // e = 10

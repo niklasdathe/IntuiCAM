@@ -653,6 +653,60 @@ fn linuxcnc_reads_what_we_read() {
     }
 }
 
+// The Intui lathe moves X clear in machine coordinates before each tool change (#501).
+// Reference: LinuxCNC's interpreter on the same program (differential), and its G-code
+// reference, "G53 Move in Machine Coordinates". The interpreter starts at machine X0 Z0,
+// where the reader knows no position, so its first move is LinuxCNC's alone.
+#[test]
+fn tool_change_moves_read_like_linuxcnc() {
+    let machine = MachineProfile::intui_lathe();
+    let x = machine.tool_change_position.unwrap().r;
+    for p in [shaft(&machine), sleeve(&machine)] {
+        let prog = post(
+            &p,
+            &machine,
+            intuicam_post::Dialect::LinuxCnc,
+            &PostOptions::default(),
+        );
+        let lines: Vec<&str> = prog.text.lines().collect();
+        let changes: Vec<usize> = (0..lines.len())
+            .filter(|&i| lines[i].contains("M06"))
+            .collect();
+        assert!(changes.len() > 2);
+        for &i in &changes {
+            assert_eq!(lines[i - 1], "G00 G53 X120.", "before line {}", i + 1);
+        }
+        let nc = read(&prog.text, Dialect::LinuxCnc).unwrap();
+        let clear: Vec<_> = nc.motions.iter().filter(|m| m.machine_x).collect();
+        assert_eq!(clear.len(), changes.len() - 1);
+        for m in clear {
+            // X alone, outwards
+            assert!((m.to.r - x).abs() < 1e-9 && m.from.r < x);
+            assert!((m.to.z - m.from.z).abs() < 1e-12);
+        }
+        let r = check(
+            &p,
+            &prog.text,
+            Dialect::LinuxCnc,
+            &machine,
+            &table(&prog),
+            PostOptions::default().deviation(),
+        );
+        assert!(
+            r.findings.iter().all(|f| f.severity != Severity::Critical),
+            "{:?}",
+            r.findings
+        );
+        let Some(lc) = rs274(&prog.text, &prog.linuxcnc_tool_table()) else {
+            eprintln!("skipped: set LINUXCNC_RS274");
+            continue;
+        };
+        let lc = canon(&lc.expect("LinuxCNC reads the program"));
+        assert_eq!(lc[0], (0, (0.0, x), None));
+        same(&ours(&prog.text), &lc[1..]).unwrap();
+    }
+}
+
 // Reference: LinuxCNC's interpreter (differential). Programs mutated word by word: what
 // LinuxCNC refuses, the reader must refuse; what both accept, they must read alike.
 #[test]
