@@ -1,5 +1,5 @@
 //! Keeps a contour pass within the spindle's power (#447) and finds the cuts that load the
-//! chuck more than its depth of cut tells (#465).
+//! chuck and bend the work more than its depth of cut tells (#465, #484).
 //!
 //! The cutting data of a finishing pass is chosen for its depth of cut. Running along the
 //! spindle axis into a shoulder, an insert whose edge stands almost parallel to that
@@ -41,6 +41,27 @@ pub struct PeakCut {
     pub at: Zr,
     /// Cutting force `F_c` (N).
     pub force_n: f64,
+    /// Force (N) with which the edge pushes the work in the `(z, r)` plane, each part of
+    /// the edge along its own normal ([`in_plane_ratio`]): towards the chuck `z < 0`, away
+    /// from the tool `r < 0`.
+    #[serde(default)]
+    pub push_n: Zr,
+}
+
+/// Feed and passive force together over the cutting force for chips `h` (mm) thick:
+/// `√(F_f² + F_p²) / F_c`.
+///
+/// Reference: Dubbel, *Taschenbuch für den Maschinenbau 2* (2020), Tab. 41.3, p. 924,
+/// turning Ck 45 N at κ 70°: `kc1.1` 1659, `1−mc` 0.79; `kf1.1` 521, `1−mf` 0.51; `kp1.1`
+/// 309, `1−mp` 0.60 (N/mm²). Both forces lie in the plane of the tool and, the chip flowing
+/// square to the edge, their sum stands on the edge whatever its angle. The rule of thumb
+/// of the same book (p. 885) is 0.65 to 0.75. Taken for every material (**unverified** for
+/// others than steel); below `h` 0.05 mm Kienzle's law is an extrapolation and the ratio
+/// stays at its value there.
+#[must_use]
+pub fn in_plane_ratio(h: f64) -> f64 {
+    let h = h.max(0.05);
+    (521.0 * h.powf(0.51)).hypot(309.0 * h.powf(0.60)) / (1659.0 * h.powf(0.79))
 }
 
 impl PeakCut {
@@ -109,10 +130,12 @@ impl Load<'_> {
         let n = self.edges.len();
         let at = p + dir * (0.5 * f); // the middle of the chip
         let (mut total, mut torque, mut along) = (0.0, 0.0, 0.0); // N, N·mm, N·mm
+        let mut push = Zr::new(0.0, 0.0);
         for i in 0..n {
             let (a, b) = (self.edges[i], self.edges[(i + 1) % n]);
             let u = (b - a).normalized();
-            let h = f * Zr::new(u.r, -u.z).dot(dir);
+            let normal = Zr::new(u.r, -u.z);
+            let h = f * normal.dot(dir);
             if h <= 1e-9 {
                 continue;
             }
@@ -121,11 +144,13 @@ impl Load<'_> {
                 total += force;
                 torque += force * m.r.abs();
                 along += force * m.z;
+                push = push + normal * (force * in_plane_ratio(h));
             }
         }
         (total > 0.0).then(|| PeakCut {
             at: Zr::new(along / total, torque / total),
             force_n: total,
+            push_n: push,
         })
     }
 
@@ -160,17 +185,27 @@ impl Load<'_> {
             .collect()
     }
 
-    /// The cuts of `path` into `standing` (the material before the pass) with a force
-    /// above `above` (N), without those another one covers.
+    /// The cuts of `path` from its move `first` on into `standing` (the material before the
+    /// path) with a force above `above` (N), without those another one covers.
     #[must_use]
-    pub fn peaks(&self, path: &Toolpath, standing: &MultiPolygon<f64>, above: f64) -> Vec<PeakCut> {
+    pub fn peaks(
+        &self,
+        path: &Toolpath,
+        first: usize,
+        standing: &MultiPolygon<f64>,
+        above: f64,
+    ) -> Vec<PeakCut> {
         let mut wp = standing.clone();
         let mut done = Vec::new(); // sweeps not yet taken off `wp`
         let mut out: Vec<PeakCut> = Vec::new();
-        for (from, m) in path.segments() {
+        for (i, (from, m)) in path.segments().enumerate() {
             let MoveKind::Feed { feed } = m.kind else {
                 continue;
             };
+            if i < first {
+                done.push(sweep(self.edges, from, m.to));
+                continue;
+            }
             let find = |wp: &MultiPolygon<f64>, out: &[PeakCut]| {
                 let boundary = self.boundary(from, m.to, feed, wp);
                 let dir = (m.to - from).normalized();
@@ -233,17 +268,23 @@ impl Load<'_> {
 
     /// `path` with its feed lowered where the cut into `standing` (the material before
     /// the pass) needs more power than the spindle gives. The positions stay: a move is
-    /// divided where its feed changes.
+    /// divided where its feed changes. The moves before `first` are left alone: roughing
+    /// levels, whose depth and feed were chosen for the spindle's power.
     #[must_use]
-    pub fn limit(&self, path: &Toolpath, standing: &MultiPolygon<f64>) -> Toolpath {
+    pub fn limit(&self, path: &Toolpath, first: usize, standing: &MultiPolygon<f64>) -> Toolpath {
         let mut wp = standing.clone();
         let mut done = Vec::new(); // sweeps not yet taken off `wp`
         let mut out = Toolpath::new(path.start);
-        for (from, m) in path.segments() {
+        for (i, (from, m)) in path.segments().enumerate() {
             let MoveKind::Feed { feed } = m.kind else {
                 out.moves.push(*m);
                 continue;
             };
+            if i < first {
+                done.push(sweep(self.edges, from, m.to));
+                out.moves.push(*m);
+                continue;
+            }
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let n = (from.distance(m.to) / STEP).ceil().max(1.0) as usize;
             // material already cut only adds load: it is taken off where that matters
@@ -318,7 +359,7 @@ mod tests {
         let mut path = Toolpath::new(Zr::new(2.0, 10.0));
         path.feed(Zr::new(-20.0, 10.0), 0.15);
         path.feed(Zr::new(-20.0, 18.0), 0.15);
-        let got = load.limit(&path, &stock);
+        let got = load.limit(&path, 0, &stock);
         let feeds: Vec<(Zr, f64)> = got
             .moves
             .iter()
@@ -357,12 +398,28 @@ mod tests {
         path.feed(Zr::new(-20.0, 10.0), 0.15);
         path.feed(Zr::new(-20.0, 18.0), 0.15);
         let per_mm = material.kc11 * 0.15_f64.powf(1.0 - material.mc);
-        let got = load.peaks(&path, &stock, 0.4 * per_mm * 1.001);
+        let got = load.peaks(&path, 0, &stock, 0.4 * per_mm * 1.001);
         assert_eq!(got.len(), 1, "{got:?}");
         assert!((got[0].force_n - 6.0 * per_mm).abs() < 1e-3 * got[0].force_n);
         assert!((got[0].at.r - 13.0).abs() < 1e-6, "{got:?}");
         assert!((-20.1..=-19.5).contains(&got[0].at.z), "{got:?}");
+        // the edge stands parallel to the shoulder: it pushes straight at the chuck
+        assert!((got[0].push_n.z + in_plane_ratio(0.15) * got[0].force_n).abs() < 1e-6);
+        assert!(got[0].push_n.r.abs() < 1e-6, "{got:?}");
+        // the moves before `first` only take material off: none left to cut from there
+        assert!(load.peaks(&path, 1, &stock, 1.0).is_empty());
         // a limit above the shoulder's force leaves nothing
-        assert!(load.peaks(&path, &stock, 6.1 * per_mm).is_empty());
+        assert!(load.peaks(&path, 0, &stock, 6.1 * per_mm).is_empty());
+    }
+
+    // Reference: Dubbel 2 (2020), p. 885: feed and passive force together are 0.65 to
+    // 0.75 of the cutting force, a rule of thumb the coefficients of Tab. 41.3 meet at the
+    // chips of finishing (0.07 to 0.1 mm); at h 1 mm the ratio is that of the constants.
+    #[test]
+    fn feed_and_passive_force_follow_the_published_coefficients() {
+        for h in [0.07, 0.085, 0.1] {
+            assert!((0.65..=0.75).contains(&in_plane_ratio(h)), "{h}");
+        }
+        assert!((in_plane_ratio(1.0) - 521.0_f64.hypot(309.0) / 1659.0).abs() < 1e-12);
     }
 }
