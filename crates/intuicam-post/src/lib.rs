@@ -35,11 +35,14 @@ use intuicam_tooling::MachineProfile;
 use serde::{Deserialize, Serialize};
 
 /// Path tolerance the LinuxCNC post sets with `G64 P` (LinuxCNC G-code reference, "G64
-/// Path Blending": the controlled point stays within P of the programmed path). 1 µm:
-/// the trace of the virtual ModuLathe then passes every corner within 1.1 µm (√2·P for a
-/// 90° corner) for +0.3 % cycle time (#228). Not from a standard; ISO 6983-1 does not
-/// define the word (unverified).
-pub const LINUXCNC_PATH_TOLERANCE_MM: f64 = 0.001;
+/// Path Blending": the controlled point stays within P of the programmed path). 0.1 µm,
+/// a tenth of the program's last digit, because LinuxCNC does not hold P where an arc and
+/// a line meet almost tangentially, as arcs with rounded words do (#467): over 80 such
+/// corners on the virtual ModuLathe (R 0.2 to 3 mm, up to 1° off tangent, 200 to
+/// 1500 mm/min) it left the path by up to 20.3 µm with P 0.001, 1.2 µm with P 0.0002 and
+/// 0.4 µm with P 0.0001, which took 0.7 % longer than P 0.001 (exact stops with `G61`:
+/// 7 %). Not from a standard; ISO 6983-1 does not define the word (unverified).
+pub const LINUXCNC_PATH_TOLERANCE_MM: f64 = 0.0001;
 
 /// G-code dialect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

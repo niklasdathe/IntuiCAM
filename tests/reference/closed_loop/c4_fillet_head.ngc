@@ -15,7 +15,7 @@
 (QUALITY: 1 sharp edge<s> of the back face are left as parted off: break)
 (them in a second setup or by hand <ISO 13715 -0.1 / -0.3>)
 G7 G18 G21 G40 G80 G90 G95
-G64 P0.001
+G64 P0.0001
 (OP1 Facing - facing_rough - 1.00 mm face allowance in passes of <= 0.87)
 (mm with the roughing tool, 0.40 mm left for finishing)
 (T1 SCLCR1212-06 right, turning, facing, chamfering - r0.4 orientation 2)

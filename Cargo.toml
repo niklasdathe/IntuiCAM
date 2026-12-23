@@ -21,7 +21,6 @@ rust-version = "1.85"
 license = "LicenseRef-Proprietary"
 publish = false
 repository = "https://github.com/niklasdathe/IntuiCAM"
-authors = ["IntuiCAM contributors"]
 
 [workspace.dependencies]
 # Internal crates
@@ -34,7 +33,6 @@ intuicam-post = { path = "crates/intuicam-post" }
 intuicam-nc = { path = "crates/intuicam-nc" }
 intuicam-project = { path = "crates/intuicam-project" }
 intuicam-view = { path = "crates/intuicam-view" }
-intuicam-plugin = { path = "crates/intuicam-plugin" }
 intuicam-perf = { path = "crates/intuicam-perf" }
 intuicam-theme = { path = "crates/intuicam-theme" }
 intuicam-job = { path = "crates/intuicam-job" }
@@ -62,12 +60,10 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 geo = { version = "0.34", default-features = false }
 # the Boolean engine under geo, used directly for unions on a fixed grid (#322)
 i_overlay = { version = "9.2", default-features = false }
-bytemuck = { version = "1", features = ["derive"] }
 
 # UI / rendering
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "persistence", "x11", "wayland", "clipboard", "links", "accesskit"] }
 egui = "0.38"
-egui-wgpu = "0.38"
 rfd = "0.18"
 env_logger = "0.11"
 wasm-bindgen-futures = "0.4"
