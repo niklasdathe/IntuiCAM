@@ -14,10 +14,17 @@ the bar and its scan are computed from the recorded slide positions.
 | Tool | Mark | X from | Z from |
 |---|---|---|---|
 | Outside turning | land that ends in a shoulder | the land | the shoulder |
-| Boring bar | the same, on the far side of the axis with `M4` | the land | the shoulder |
-| Threading, outside and inside | shallow land, the inside bar on the far side | the land | the middle of the land |
+| Threading, outside | shallow land | the land | the middle of the land |
 | Grooving, parting | groove | its floor | its wall on the chuck side; its width gives the blade's |
 | Drill, centre drill | rim on a nose turned thinner than the drill | not found | the rim, less the length of the point |
+| Boring bar, inside threading bar | the front end of a cone (below) | the cone's radius at its new front end | the front end after facing it |
+
+**Bars.** The scanner cannot look into a bore, so the bore is made to show outside. A drill
+makes a hole and the first tool turns a 15° cone around it. Where the bar's bore meets the cone
+the wall is gone, so the bar now ends where the cone's radius is the radius of the bore. That
+gives X. Then the bar faces the front from the hole outwards, which gives Z; a threading tooth
+does that with its flank. The spindle turns the normal way and the slide stays on its own side
+of the axis. By hand, measure the bore and the distance of the front end.
 
 With the offset `o` in use, a tool sent to `c` that stood at `t` needs `o + c − t`.
 
@@ -26,23 +33,28 @@ With the offset `o` in use, a tool sent to `c` that stood at `t` needs `o + c �
 1. The first outside turning tool finds the bar. Its Z offset stays as it is and is the
    reference for all others.
 2. It turns the bar to size, and the other tools take their first cut.
-3. Measure, store, repeat until every tool has cut. A tool that did not reach the bar goes
-   deeper the next time, never by more than its largest depth of cut.
+3. The bars come last, one at a time, with one reading for X and one for Z.
+4. Measure, store, repeat until every tool has cut. Each tool cuts in passes no deeper than it
+   may, and the last one cuts even if the tool stands back as far as was stated.
 
-The seven tools of the Intui set, preset to ±0.5 mm (drills ±1 mm in Z), took six rounds.
-Presetting them closer saves rounds. Only one drill and one boring bar can be read per round.
+The seven tools of the Intui set took seven rounds, preset to ±0.5 mm (drills ±1 mm in Z, bars
+±0.2 mm in X, because they stand in a bore of the turret). A scan per round is enough.
 
 ## What limits it
 
 - **Z:** one sample spacing of the scan, 0.05 mm in the example. Scan with a smaller spacing for better.
+- **Bars:** the end of the cone is known to one spacing, which is 0.013 mm of radius in X and
+  0.075 mm in Z at a spacing of 0.05 mm. At 0.01 mm it is 0.003 and 0.015 mm.
+- **Inside threading, Z:** the flank is taken as that of a sharp tooth. A rounded tip of radius r
+  adds up to 0.6 r.
 - **X:** the scan's uncertainty. The scanner reads turned marks at their mean line and a
   micrometer on their peaks: 8.6 µm of diameter apart at Ra 1.6 (IntuiSCAN's simulation). The
   scan file's surface term corrects it when it is given.
 - **Bending:** the offset contains what bends under the light cut. A heavier or lighter cut
   differs, so check the first part.
 - **Drills:** X is not found.
-- **The reversed cut** with a boring bar on the outside of the bar has no source and has to be
-  tried on metal first.
+- **The thin edge** that a bore leaves on the cone may bend or carry a burr. It has to be tried
+  on metal first.
 - **Shape of the tool:** the corner radius and the drill's point angle are taken from the tool
   library. An error in them goes into Z.
 
