@@ -29,6 +29,7 @@
 
 mod frame;
 mod layout;
+mod lettering;
 mod pdf;
 
 use intuicam_analysis::features::Side;

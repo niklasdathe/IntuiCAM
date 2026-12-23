@@ -84,7 +84,8 @@ No single standard fixes a measurement report. These govern its parts:
 | geometrical tolerances, datums | ISO 1101:2017, ISO 5459, ISO 7083 | frames and symbols applied, **unverified** against the texts; the datum axis is a least-squares line |
 | limits | ISO 286-1/-2, ISO 2768-1 | followed |
 | title block | ISO 7200:2004 | all mandatory fields, 180 mm wide |
-| drawing | ISO 128-2:2022, 128-3:2022, 129-1:2018 | applied and checked against the texts (DIN EN ISO editions of 2022 to 2024); lettering is Roboto instead of ISO 3098 type B |
+| drawing | ISO 128-2:2022, 128-3:2022, 129-1:2018 | applied and checked against the texts (DIN EN ISO editions of 2022 to 2024) |
+| lettering of drawing and title block | ISO 3098-1:1974 Table 2, ISO 3098-2:2000 clause 4 | type B, vertical, 2.5 and 1.8 mm high; checked against the publisher's previews. Characters the standard does not show are drawn on the same grid; a word with a letter that is missing is in Roboto, like text and tables |
 | sheet, scale, threads | ISO 5457, 5455, 6410-1 | applied, **unverified** against the texts |
 
 Not listed and not checked: chamfers, radii, cones, edge breaks, and geometrical tolerances

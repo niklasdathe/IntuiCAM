@@ -20,11 +20,11 @@ fn value(t: &GeometricTolerance) -> (String, bool) {
 fn compartments(fonts: &Fonts, h: f64, t: &GeometricTolerance) -> Vec<f64> {
     let (v, axis) = value(t);
     let marked = if axis { 2.1 * h } else { 0.0 };
-    std::iter::once(fonts.width(false, h, &v) + marked + h)
+    std::iter::once(fonts.letter_width(h, &v) + marked + h)
         .chain(
             t.datums
                 .iter()
-                .map(|d| (fonts.width(false, h, d) + h).max(2.0 * h)),
+                .map(|d| (fonts.letter_width(h, d) + h).max(2.0 * h)),
         )
         .collect()
 }
@@ -47,23 +47,15 @@ pub fn tolerance_frame(p: &mut Page<'_>, x: f64, y: f64, h: f64, t: &GeometricTo
         let base = y - 0.5 * h;
         if n == 0 {
             let (v, axis) = value(t);
-            p.text(left + 0.5 * h, base, h, false, Anchor::Start, BLACK, &v);
+            p.letter(left + 0.5 * h, base, h, Anchor::Start, BLACK, &v);
             if axis {
                 let (cx, cy) = (left + w - 1.35 * h, y - h);
                 p.circle(cx, cy, 0.8 * h, None, Some(BLACK));
-                p.text(
-                    cx,
-                    cy + 0.37 * h,
-                    0.74 * h,
-                    false,
-                    Anchor::Middle,
-                    BLACK,
-                    "A",
-                );
+                p.letter(cx, cy + 0.36 * h, 0.72 * h, Anchor::Middle, BLACK, "A");
             }
         } else {
             let mid = left + 0.5 * w;
-            p.text(mid, base, h, false, Anchor::Middle, BLACK, &t.datums[n - 1]);
+            p.letter(mid, base, h, Anchor::Middle, BLACK, &t.datums[n - 1]);
         }
         left += w;
     }
@@ -76,9 +68,9 @@ pub fn datum(p: &mut Page<'_>, x: f64, y: f64, h: f64, letter: &str) {
     p.fill(&[(x - 0.45 * h, y), (x + 0.45 * h, y), (x, tip)], BLACK);
     let top = y + 1.0 * h;
     p.line(&[(x, tip), (x, top)], NARROW, BLACK, &[]);
-    let w = (p.fonts().width(false, h, letter) + h).max(2.0 * h);
+    let w = (p.fonts().letter_width(h, letter) + h).max(2.0 * h);
     p.frame(x - 0.5 * w, top, w, 2.0 * h, NARROW, BLACK);
-    p.text(x, top + 1.5 * h, h, false, Anchor::Middle, BLACK, letter);
+    p.letter(x, top + 1.5 * h, h, Anchor::Middle, BLACK, letter);
 }
 
 /// The symbol of a characteristic within `a` of `(x, y)` (ISO 1101:2017 Table 1,
