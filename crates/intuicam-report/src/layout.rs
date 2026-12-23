@@ -94,11 +94,10 @@ fn mark(p: &mut Page<'_>, x: f64, y: f64, d: Decision) {
 /// The number of a characteristic in its circle.
 fn balloon(p: &mut Page<'_>, x: f64, y: f64, no: usize) {
     p.circle(x, y, 2.1, Some(WHITE), Some(BLACK));
-    p.text(
+    p.letter(
         x,
         y + 0.5 * SMALL,
         SMALL,
-        true,
         Anchor::Middle,
         BLACK,
         &no.to_string(),
@@ -155,9 +154,9 @@ fn split(label: &str) -> (String, Option<[String; 2]>) {
 /// Width of a dimension as [`dimension`] writes it.
 fn dimension_width(fonts: &Fonts, label: &str) -> f64 {
     let (value, deviations) = split(label);
-    let w = fonts.width(false, DIM, &value);
+    let w = fonts.letter_width(DIM, &value);
     deviations.map_or(w, |d| {
-        let d = d.map(|d| fonts.width(false, DIM, &d));
+        let d = d.map(|d| fonts.letter_width(DIM, &d));
         w + 1.0 + d[0].max(d[1])
     })
 }
@@ -166,23 +165,15 @@ fn dimension_width(fonts: &Fonts, label: &str) -> f64 {
 /// the line `y` (ISO 129-1:2018 §4.1.7).
 fn dimension(p: &mut Page<'_>, x: f64, y: f64, label: &str) {
     let (value, deviations) = split(label);
-    p.text(x, y, DIM, false, Anchor::Start, BLACK, &value);
+    p.letter(x, y, DIM, Anchor::Start, BLACK, &value);
     if let Some([up, lo]) = deviations {
         // decimal signs over each other: aligned at the comma or where it would be
         let fonts = p.fonts();
-        let head = |d: &str| fonts.width(false, DIM, d.split(',').next().unwrap_or(d));
-        let left = x + fonts.width(false, DIM, &value) + 1.0;
+        let head = |d: &str| fonts.letter_width(DIM, d.split(',').next().unwrap_or(d));
+        let left = x + fonts.letter_width(DIM, &value) + 1.0;
         let (hu, hl) = (head(&up), head(&lo));
         for (d, h, y) in [(&up, hu, y - DIM - 0.8), (&lo, hl, y)] {
-            p.text(
-                left + hu.max(hl) - h,
-                y,
-                DIM,
-                false,
-                Anchor::Start,
-                BLACK,
-                d,
-            );
+            p.letter(left + hu.max(hl) - h, y, DIM, Anchor::Start, BLACK, d);
         }
     }
 }
@@ -442,7 +433,7 @@ impl<'a> Book<'a> {
         let box_w = above
             .iter()
             .map(|i| {
-                let result = fonts.width(false, DIM, &result(i));
+                let result = fonts.letter_width(DIM, &result(i));
                 let size = match &i.geometry {
                     // the leader, the frame, the number
                     Some(c) => frame::width(fonts, DIM, &c.tolerance) + 1.5,
@@ -547,20 +538,18 @@ impl<'a> Book<'a> {
         let up = |rad: f64| axis - k * rad;
         let down = |rad: f64| axis + k * rad;
         let p = self.pages.last_mut().expect("begun");
-        p.text(
+        p.letter(
             LEFT + 4.0,
             top + 5.0,
             SMALL,
-            true,
             Anchor::Start,
             BLACK,
             &format!("Scale {scale}"),
         );
-        p.text(
+        p.letter(
             LEFT + WIDTH - 4.0,
             top + 5.0,
             SMALL,
-            false,
             Anchor::End,
             GREY,
             "Dimensions in mm. Numbers in circles: see the list of results.",
@@ -669,11 +658,10 @@ impl<'a> Book<'a> {
                 frame::datum(p, sx + box_w - DIM - 0.3, line, DIM, letter);
             }
             mark(p, sx + 2.4, line + 2.2, i.decision);
-            p.text(
+            p.letter(
                 sx + 5.4,
                 line + 3.4,
                 DIM,
-                false,
                 Anchor::Start,
                 colour(i.decision),
                 &result(i),
@@ -702,7 +690,7 @@ impl<'a> Book<'a> {
             let size_w = dimension_width(fonts, &i.label);
             let measured_w = measured
                 .as_ref()
-                .map_or(0.0, |m| fonts.width(false, DIM, m) + 2.0);
+                .map_or(0.0, |m| fonts.letter_width(DIM, m) + 2.0);
             let w = 5.0 + size_w + measured_w + 5.0;
             // over the line, or over its extension when it is too short (§5.7.3 a)
             let inside = b - a > 6.0;
@@ -743,11 +731,10 @@ impl<'a> Book<'a> {
             balloon(p, tx + 2.1, y - 2.6, i.no);
             dimension(p, tx + 5.0, y - GAP, &i.label);
             if let Some(m) = &measured {
-                p.text(
+                p.letter(
                     tx + 5.0 + size_w + 2.0,
                     y - GAP,
                     DIM,
-                    false,
                     Anchor::Start,
                     colour(i.decision),
                     m,
@@ -760,15 +747,7 @@ impl<'a> Book<'a> {
                 "{} more lengths are in the list of results.",
                 lengths.len() - listed.len()
             );
-            p.text(
-                LEFT + 4.0,
-                bottom - 2.0,
-                SMALL,
-                false,
-                Anchor::Start,
-                GREY,
-                &more,
-            );
+            p.letter(LEFT + 4.0, bottom - 2.0, SMALL, Anchor::Start, GREY, &more);
         }
     }
 
@@ -943,7 +922,7 @@ impl<'a> Book<'a> {
         }
         self.paragraph(&format!("Limits: ISO 286-2 for tolerance classes, the drawing's own limits where given, otherwise the general tolerance {}. Lengths are taken from the front face, because the model does not say how the drawing dimensions them.", r.general_tolerance), true);
 
-        self.paragraph("Drawing: ISO 128-2, 128-3 and 129-1, but lettered in Roboto, not in ISO 3098 type B. Numbers in circles, measured values and marks are additional information (ISO 129-1 §5.10).", true);
+        self.paragraph("Drawing: ISO 128-2, 128-3 and 129-1, lettered to ISO 3098 type B, vertical. Numbers in circles, measured values and marks are additional information (ISO 129-1 §5.10).", true);
 
         self.heading("What limits this report");
         if r.simulated == Some(true) {
@@ -1052,27 +1031,15 @@ impl<'a> Book<'a> {
                 let y = y + row as f64 * TITLE / 3.0;
                 for (x, w, name, value) in *cells {
                     p.frame(LEFT + x, y, *w, TITLE / 3.0, NARROW, BLACK);
-                    p.text(
-                        LEFT + x + 1.5,
-                        y + 2.9,
-                        1.5,
-                        false,
-                        Anchor::Start,
-                        GREY,
-                        name,
-                    );
+                    p.letter(LEFT + x + 1.5, y + 3.0, SMALL, Anchor::Start, GREY, name);
                     let missing = value.trim().is_empty();
                     let c = if missing { GREY } else { BLACK };
-                    let shown = self.fonts.fit(!missing, 2.0, given(value), w - 3.0);
-                    p.text(
-                        LEFT + x + 1.5,
-                        y + 7.1,
-                        2.0,
-                        !missing,
-                        Anchor::Start,
-                        c,
-                        &shown,
-                    );
+                    // a long value in the next smaller height, before it is cut
+                    let value = given(value);
+                    let long = self.fonts.letter_width(NORMAL, value) > w - 3.0;
+                    let high = if long { SMALL } else { NORMAL };
+                    let shown = self.fonts.letter_fit(high, value, w - 3.0);
+                    p.letter(LEFT + x + 1.5, y + 7.4, high, Anchor::Start, c, &shown);
                 }
             }
             p.frame(LEFT, y, WIDTH, TITLE, 0.7, BLACK);
