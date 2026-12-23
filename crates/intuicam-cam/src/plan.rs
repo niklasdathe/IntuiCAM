@@ -238,6 +238,10 @@ pub struct Plan {
     /// ([`Plan::hand_changes`]).
     #[serde(default)]
     pub shared_stations: Vec<StationAssignment>,
+    /// Stations the setup before leaves with another tool than this one needs first, each
+    /// with the tool it must hold: the program asks for it before its first move.
+    #[serde(default)]
+    pub left_by_setup_before: Vec<StationAssignment>,
     /// Things the user should look at, each with its weight: a critical one (a gouge, a
     /// rapid through material) keeps the program from being released as verified.
     pub warnings: Vec<Finding>,
@@ -277,6 +281,22 @@ impl Plan {
             assignments: self.shared_stations.clone(),
         }
         .hand_changes(self.operations.iter().map(|o| o.tool_number))
+    }
+
+    /// The tools the operator has to check before the first move, each with its station:
+    /// the setup before, or the last run of this program, left another one there.
+    #[must_use]
+    pub fn check_at_start(&self) -> Vec<StationAssignment> {
+        let mut out = self.left_by_setup_before.clone();
+        for c in self.hand_changes() {
+            if out.iter().all(|a| a.pocket != c.pocket) {
+                out.push(StationAssignment {
+                    tool: c.out,
+                    pocket: c.pocket,
+                });
+            }
+        }
+        out
     }
 }
 
@@ -4207,6 +4227,7 @@ fn plan_setup_with_relief(
             verification,
             cycle_time_s: cycle,
             shared_stations,
+            left_by_setup_before: Vec::new(),
             warnings,
             thread_zones,
             drilled_bores,

@@ -4,8 +4,8 @@
 //! [`intuicam_tooling::station`] for the T/P model (LinuxCNC tool table) and sources.
 
 use intuicam_tooling::{
-    DerivedStations, MachineProfile, StationAssignment, StationLayout, Tool, ToolLibrary,
-    ToolStationMap,
+    DerivedStations, HandChange, MachineProfile, StationAssignment, StationLayout, Tool,
+    ToolLibrary, ToolStationMap,
 };
 
 use crate::finding::Finding;
@@ -109,6 +109,27 @@ pub fn shared_stations(
     let mut all = d.with_swaps().assignments;
     all.retain(|a| shared(a.pocket));
     all
+}
+
+/// The tools to change by hand between two setups: the stations that `first` leaves with
+/// another tool than `second` calls there first. `before` counts from the start of `first`.
+#[must_use]
+pub fn changes_between(
+    first: &[Operation],
+    second: &[Operation],
+    library: &ToolLibrary,
+    machine: &MachineProfile,
+) -> Vec<HandChange> {
+    let both: Vec<Operation> = first.iter().chain(second).cloned().collect();
+    let map = plan_stations(&both, library, machine).with_swaps();
+    let used = |ops: &[Operation], pocket: u32| {
+        ops.iter()
+            .any(|o| map.pocket_of(o.tool_number) == Some(pocket))
+    };
+    let mut changes = map.hand_changes(both.iter().map(|o| o.tool_number));
+    // from the first call in `second` on, its own program stops for the change
+    changes.retain(|c| c.before >= first.len() && !used(&both[first.len()..c.before], c.pocket));
+    changes
 }
 
 /// What the turret means for the plan: tools that fit in no station, swap parts to mount

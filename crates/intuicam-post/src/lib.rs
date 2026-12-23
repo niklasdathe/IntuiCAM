@@ -602,20 +602,17 @@ pub fn post_with_notes(
     }
 
     let hand_changes = plan.hand_changes();
-    if !hand_changes.is_empty() {
-        // the last run of this program left another tool in the shared station
-        let mut asked = Vec::new();
-        for c in &hand_changes {
-            if !asked.contains(&c.pocket) {
-                asked.push(c.pocket);
-                let name = plan.operations.iter().find(|o| o.tool_number == c.out);
-                w.comment(&format!(
-                    "STATION {} MUST HOLD T{} {}",
-                    c.pocket,
-                    c.out,
-                    name.map_or("", |o| o.tool_name.as_str())
-                ));
-            }
+    let check = plan.check_at_start();
+    if !check.is_empty() {
+        // the setup before, or the last run of this program, left another tool there
+        for a in &check {
+            let op = plan.operations.iter().find(|o| o.tool_number == a.tool);
+            w.comment(&format!(
+                "STATION {} MUST HOLD T{} {}",
+                a.pocket,
+                a.tool,
+                op.map_or("", |o| o.tool_name.as_str())
+            ));
         }
         w.comment("CHECK, THEN CYCLE START");
         w.line("M00");
