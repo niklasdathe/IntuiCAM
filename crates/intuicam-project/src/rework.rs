@@ -108,6 +108,14 @@ pub enum Edit {
         #[serde(default)]
         end: End,
     },
+    /// Leave a fillet where a diameter turned smaller meets the shoulder behind it. Turning
+    /// adds nothing, so it has to fit into what the other edits would take away there.
+    Fillet {
+        /// Index into [`ScannedPart::features`]: the diameter in front of the shoulder.
+        feature: usize,
+        /// Its radius (mm).
+        radius: f64,
+    },
     /// Move the shoulder at the front end of a diameter towards the chuck, square to the
     /// spindle, down to the surface in front of it. A small depth cleans the face and takes
     /// away the step a smaller diameter in front of it leaves (#495).
@@ -239,6 +247,9 @@ pub enum ReworkError {
     /// The shoulder cannot be moved.
     #[error("the shoulder in front of {0} cannot be moved: {1}")]
     Shoulder(String, String),
+    /// The fillet cannot be left there.
+    #[error("no fillet can be left behind {0}: {1}")]
+    Fillet(String, String),
     /// The thread cannot be cut there.
     #[error("the thread cannot be cut on {0}: {1}")]
     Thread(String, String),
@@ -320,6 +331,8 @@ struct Window {
     ridge: bool,
     /// The feature it gives another diameter.
     of: Option<usize>,
+    /// A piece of a fillet, which runs into the surfaces beside it.
+    fillet: bool,
 }
 
 impl Window {
@@ -332,6 +345,7 @@ impl Window {
             groove,
             ridge: false,
             of: None,
+            fillet: false,
         }
     }
 
@@ -344,6 +358,7 @@ impl Window {
             groove: false,
             ridge: false,
             of: None,
+            fillet: false,
         }
     }
 
@@ -905,6 +920,7 @@ fn windows(
         let (feature, diameter, groove) = match e {
             Edit::Chamfer { .. }
             | Edit::Round { .. }
+            | Edit::Fillet { .. }
             | Edit::Shoulder { .. }
             | Edit::Face { .. } => continue,
             Edit::Diameter { feature, diameter } => (*feature, *diameter, None),
@@ -991,6 +1007,11 @@ fn windows(
             out.push(w);
         }
     }
+    for e in edits {
+        if let Edit::Fillet { feature, radius } = e {
+            fillet(part, &mut out, edits, *feature, *radius)?;
+        }
+    }
     let turned = out.clone();
     let mut starts = Vec::new();
     for (feature, t) in threads(edits) {
@@ -1031,6 +1052,87 @@ fn windows(
         }
     }
     Ok(out)
+}
+
+/// Leaves a fillet of `radius` in the corner behind feature `index`, which `turned` turns
+/// smaller: the cylinder there ends where the quarter circle begins.
+fn fillet(
+    part: &ScannedPart,
+    turned: &mut Vec<Window>,
+    edits: &[Edit],
+    index: usize,
+    radius: f64,
+) -> Result<(), ReworkError> {
+    let f = part
+        .features
+        .get(index)
+        .ok_or(ReworkError::NoFeature(index))?;
+    let not = |why: String| ReworkError::Fillet(f.label(), why);
+    if !(radius.is_finite() && radius > 0.0) {
+        return Err(ReworkError::Size(format!("R{radius}")));
+    }
+    if threads(edits).any(|(i, _)| i == index) {
+        return Err(not("a thread runs out there".into()));
+    }
+    let Some(own) = turned.iter().copied().find(|w| w.of == Some(index)) else {
+        return Err(not(
+            "turning adds no material, so the diameter has to be turned smaller too".into(),
+        ));
+    };
+    let r = own.r_back;
+    // the corner: behind the cylinder, or where a moved shoulder ends
+    let mut corner = own.z_back;
+    while let Some(w) = turned
+        .iter()
+        .find(|w| (w.r_front - r).abs() < 1e-9 && w.z_front >= corner - 1e-9 && w.z_back < corner)
+    {
+        corner = w.z_back;
+    }
+    let (start, high) = (corner + radius, part.radius_at(corner - 1e-3));
+    if start > own.z_front - MIN_WIDTH || r + radius > high + 1e-3 {
+        return Err(not(format!(
+            "R{radius} is larger than the step or the surface beside it"
+        )));
+    }
+    // the material under the quarter circle has to be there
+    let arc = |z: f64| {
+        let along = start - z;
+        r + radius - (radius * radius - along * along).max(0.0).sqrt()
+    };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let n = (std::f64::consts::FRAC_PI_4 / (1.0 - ARC_SAG / radius).clamp(0.0, 1.0).acos())
+        .ceil()
+        .max(2.0) as u32;
+    let z_at = |i: u32| {
+        let turn = std::f64::consts::FRAC_PI_2 * f64::from(i) / f64::from(n);
+        start - radius * turn.sin()
+    };
+    let missing = (0..n)
+        .map(|i| f64::midpoint(z_at(i), z_at(i + 1)))
+        .any(|z| part.radius_at(z) < arc(z) - 1e-3);
+    if missing {
+        return Err(not(format!(
+            "the part has no material left for R{radius} there: move the shoulder behind it back \
+             by about as much, or turn the diameter further down"
+        )));
+    }
+    turned.retain_mut(|w| {
+        let in_corner =
+            (w.r_front - r).abs() < 1e-9 && w.slope() == 0.0 && w.z_back < start && !w.groove;
+        if in_corner && w.z_back >= corner - 1e-9 {
+            w.z_back = start;
+            w.ridge = false;
+        }
+        w.z_front - w.z_back > MIN_WIDTH
+    });
+    turned.extend((0..n).map(|i| {
+        let (a, b) = (z_at(i), z_at(i + 1));
+        Window {
+            fillet: true,
+            ..Window::cone(a, b, arc(a), arc(b))
+        }
+    }));
+    Ok(())
 }
 
 /// The threads asked for, each with its feature.
@@ -1696,7 +1798,7 @@ fn cones_in_air(target: &[Piece], stock: &[Piece], windows: &[Window]) -> Vec<Pi
             .collect()
     };
     let mut out = target.to_vec();
-    for w in windows.iter().filter(|w| w.slope() != 0.0) {
+    for w in windows.iter().filter(|w| w.slope() != 0.0 && !w.fillet) {
         let (front, back) = (w.z_front + AIR, w.z_back - AIR);
         let before = Window::cone(front, w.z_front, w.at(front), w.r_front);
         let behind = Window::cone(w.z_back, back, w.r_back, w.at(back));
