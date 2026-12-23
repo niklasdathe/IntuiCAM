@@ -174,10 +174,15 @@ fn the_sleeve_shows_its_features_with_no_finding_but_its_clamping() {
     assert!(m.final_gouge_area < 1e-4 && m.final_leftover_area < 0.15);
     let f = findings(&mut job);
     assert!(f.iter().all(|(s, _)| *s != Severity::Critical), "{f:?}");
-    // the bench chuck holds the sleeve with less than VDI 3106 asks for (#443)
+    // the bench chuck holds the sleeve with less than VDI 3106 asks for (#443), and at its
+    // full force would yield the wall in setup 2's jaws (#439)
     let issues: Vec<_> = f
         .iter()
-        .filter(|(s, m)| *s != Severity::Info && !m.contains("workholding: VDI 3106 asks for"))
+        .filter(|(s, m)| {
+            *s != Severity::Info
+                && !m.contains("workholding: VDI 3106 asks for")
+                && !m.contains("yields in the soft jaws")
+        })
         .collect();
     assert!(issues.is_empty(), "{issues:?}");
 }

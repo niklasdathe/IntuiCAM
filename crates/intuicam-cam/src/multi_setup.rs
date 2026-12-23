@@ -1530,9 +1530,9 @@ mod tests {
                 && w.message.contains("Ø22.000 bore that opens at the back")));
     }
 
-    /// Ø30 × 30, Ø36 × 15, Ø24 × 15 with a flat-bottomed blind bore of radius `rb`, 28 deep,
-    /// in the Ø30 end, in two setups.
-    fn cup_plan(rb: f64) -> MultiSetupPlan {
+    /// Ø30 × 30, Ø36 × 15, Ø24 × 15 with a blind bore of radius `rb`, 28 deep, in the Ø30
+    /// end, in two setups. Its bottom runs `tip` deeper towards the axis (0: flat).
+    fn cup_plan(rb: f64, tip: f64) -> MultiSetupPlan {
         let p = Zr::new;
         let prof = TurnProfile {
             outer: vec![
@@ -1545,7 +1545,7 @@ mod tests {
                 p(-60.0, 12.0),
                 p(-60.0, 0.0),
             ],
-            inner: vec![p(0.0, rb), p(-28.0, rb), p(-28.0, 0.0)],
+            inner: vec![p(0.0, rb), p(-28.0, rb), p(-28.0 - tip, 0.0)],
             length: 60.0,
             max_radius: 18.0,
             ..TurnProfile::default()
@@ -1579,7 +1579,7 @@ mod tests {
     #[test]
     fn a_wide_flat_bottomed_bore_is_bored_to_the_axis_and_no_further() {
         for rb in [13.0, 14.0] {
-            let op1 = cup_plan(rb).op1.plan;
+            let op1 = cup_plan(rb, 0.0).op1.plan;
             assert!(op1
                 .operations
                 .iter()
@@ -1603,6 +1603,88 @@ mod tests {
                 .unsigned_area();
             assert!(left < 1e-3, "{left} mm² left in the bore");
         }
+    }
+
+    // Reference: Roark 7th ed., Table 9.2 case 5, spread over 16 mm wide jaws (integral of
+    // the case over the arc, checked in `intuicam_tooling::wall`), and the C45 yield strength
+    // of the material table. Grip Ø30 over a Ø28 bore: θ = 60°, α = asin(8/15) = 32.2°,
+    // R 14.5, t 1, largest between the jaws: M = W·R/2·(sin α/(α·sin θ) − 1/θ),
+    // N = W·sin α/(2α·sin θ), σ = 6M/(b·t²) + N/(b·t).
+    // By hand for the chuck's F = 3W = 58 000 N and b 21: 6104 N/mm², so it yields (340) at
+    // 58 000·340/6104 = 3231 N. A 5 mm
+    // wall (Ø20 bore) carries the same force at 294 N/mm² (issue #439).
+    #[test]
+    fn soft_jaws_over_a_thin_walled_bore_are_checked() {
+        let about = |rb: f64| -> Vec<Finding> {
+            let plan = cup_plan(rb, 0.0).op2.expect("a second setup").plan;
+            plan.warnings
+                .into_iter()
+                .filter(|w| w.message.contains("mm wall of the"))
+                .collect()
+        };
+        let thin = about(14.0);
+        assert_eq!(thin.len(), 1, "{thin:?}");
+        assert!(
+            thin[0]
+                .message
+                .contains("1.00 mm wall of the Ø30.0 grip over the Ø28.0 bore")
+                && thin[0].message.contains("above about 3231 N"),
+            "{thin:?}"
+        );
+        assert!(about(10.0).is_empty());
+    }
+
+    // Reference: closed form. A 118° drill point (ISO 235 / DIN 338 type N) leaves the cone
+    // z = −28 − (rb − |r|)/tan 59° on both sides of the axis; no feed move may run with the
+    // insert on the far one (issue #463: the pass turned back out along it).
+    #[test]
+    fn the_insert_does_not_feed_along_the_far_side_of_a_drilled_cone() {
+        let rb = 11.0;
+        let tan = 59.0_f64.to_radians().tan();
+        let plan = cup_plan(rb, rb / tan).op1.plan;
+        let bored: Vec<_> = plan
+            .operations
+            .iter()
+            .filter(|o| {
+                matches!(
+                    o.kind,
+                    OperationKind::RoughBoring | OperationKind::FinishBoring
+                )
+            })
+            .collect();
+        assert!(bored.len() == 2, "{}", bored.len());
+        for o in bored {
+            let gap = |at: Zr| {
+                o.outline
+                    .iter()
+                    .map(|q| Zr::new(at.z + q.z, at.r + q.r))
+                    .filter(|q| q.r < 0.0 && q.r > -rb)
+                    .map(|q| q.z + 28.0 + (rb + q.r) / tan)
+                    .fold(f64::INFINITY, f64::min)
+            };
+            let finishing = o.kind == OperationKind::FinishBoring;
+            let limit = if finishing { 0.01 } else { 0.5 };
+            let mut at = o.path.start;
+            let mut reached = f64::INFINITY;
+            for m in &o.path.moves {
+                assert!(
+                    gap(at) > limit || gap(m.to) > limit,
+                    "{:?}: {at:?} to {:?} along the far wall",
+                    o.kind,
+                    m.to
+                );
+                at = m.to;
+                reached = reached.min(gap(at));
+            }
+            // the near wall is followed until the heel arrives at the far one
+            assert!(!finishing || reached < 0.01, "{reached}");
+        }
+        let v = &plan.verification;
+        assert!(
+            v.gouge_area < 1e-4 && v.rapid_collision_area < 1e-4,
+            "{v:?}"
+        );
+        assert!(plan.warnings.iter().all(|w| !w.is_critical()));
     }
 
     #[test]
