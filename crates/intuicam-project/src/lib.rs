@@ -24,6 +24,7 @@ pub mod scan;
 pub mod scan_part;
 pub mod scan_stops;
 mod solved;
+pub mod tool_setting;
 pub mod verify;
 
 pub use intuicam_analysis::edges::{ChamferRequest, EdgeFinish, FinishedProfile, RoundRequest};
