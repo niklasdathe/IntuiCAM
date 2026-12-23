@@ -64,6 +64,8 @@ pub struct Context<'a> {
     pub finish_nose: f64,
     /// Cutting data for a class, tool and diameter.
     pub data: &'a dyn Fn(OperationClass, &Tool, f64) -> CuttingData,
+    /// Whether the work stays in the chuck under a cut at a spindle speed (rpm).
+    pub held: &'a dyn Fn(&crate::load::PeakCut, f64) -> bool,
     /// The `z` behind which the next setup turns the outside
     /// ([`crate::SetupPlanOptions::next_setup_from`]); `None` when no setup follows.
     pub next_setup_from: Option<f64>,
@@ -769,6 +771,7 @@ pub fn apply(
         material: ctx.req.material,
         machine: ctx.req.machine,
         spindle,
+        held: ctx.held,
     };
     let path = load.limit(&path, 0, &before);
     let peak_cuts = load.peaks(
