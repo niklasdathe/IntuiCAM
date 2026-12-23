@@ -355,23 +355,31 @@ fn library_tools_know_how_they_are_set() {
     }
 }
 
-// Reference: IntuiLATHE `mechanics/params/tools.yaml` (makers' pages): smallest bores 10 and
-// 8 mm, centre drill 20 mm and drill 47 mm out of their holders.
+// Reference: the bars' smallest bores, Paulimot article 2285 (17 mm) and the owner's model of
+// LN12R-04 (22.6 mm). No outside reference for the drills: regression only, they have to stand
+// out further than they cut.
 #[test]
-fn the_intui_set_from_the_library_can_be_set() {
-    let lib = intuicam_tooling::ToolLibrary::intui_standard();
-    let tools: Vec<SettingTool> = [1, 3, 4, 5, 6, 7, 8]
-        .iter()
-        .filter_map(|n| lib.tools.iter().find(|t| t.number == *n))
-        .filter_map(|t| SettingTool::of(t, Zr::new(0.0, 0.0)))
-        .collect();
-    assert_eq!(tools.len(), 7);
-    let find = |n| tools.iter().find(|t| t.number == n).unwrap();
+fn library_tools_bring_what_setting_them_needs() {
+    let lib = intuicam_tooling::ToolLibrary::paulimot_12mm_with_drills();
+    let offset = Zr::new(1.0, -2.0);
+    let of = |n: u32| {
+        let t = lib.tools.iter().find(|t| t.number == n).unwrap();
+        SettingTool::of(t, offset).unwrap()
+    };
+    assert_eq!((of(6).min_bore, of(9).min_bore), (Some(17.0), Some(22.6)));
+    assert!(of(6).reach.is_some() && of(9).reach.is_some());
     assert_eq!(
-        (find(7).min_bore, find(8).min_bore),
-        (Some(10.0), Some(8.0))
+        (of(1).number, of(1).offset, of(1).min_bore),
+        (1, offset, None)
     );
-    assert_eq!((find(5).reach, find(6).reach), (Some(20.0), Some(47.0)));
+    // a drill is set along Z only and needs its length
+    let drills = lib.tools.iter().filter_map(|t| SettingTool::of(t, offset));
+    for d in drills.filter(|t| t.kind.axial()) {
+        assert!(d.reach.is_some_and(|r| r > d.max_depth), "{d:?}");
+        assert!(d.unsure_z >= 1.0, "{d:?}");
+    }
+    // the set's turning, parting and threading tools together make a plan
+    let tools = vec![of(1), of(2), of(7), of(8)];
     assert!(ToolSetting::new(stub(), tools, None).is_ok());
 }
 
