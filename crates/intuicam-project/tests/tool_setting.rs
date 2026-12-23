@@ -338,6 +338,26 @@ fn library_tools_know_how_they_are_set() {
     assert!(kinds.contains(&SettingKind::Thread) && kinds.contains(&SettingKind::ThreadBar));
 }
 
+// Reference: IntuiLATHE `mechanics/params/tools.yaml` (makers' pages): smallest bores 10 and
+// 8 mm, centre drill 20 mm and drill 47 mm out of their holders.
+#[test]
+fn the_intui_set_from_the_library_can_be_set() {
+    let lib = intuicam_tooling::ToolLibrary::intui_standard();
+    let tools: Vec<SettingTool> = [1, 3, 4, 5, 6, 7, 8]
+        .iter()
+        .filter_map(|n| lib.tools.iter().find(|t| t.number == *n))
+        .filter_map(|t| SettingTool::of(t, Zr::new(0.0, 0.0)))
+        .collect();
+    assert_eq!(tools.len(), 7);
+    let find = |n| tools.iter().find(|t| t.number == n).unwrap();
+    assert_eq!(
+        (find(7).min_bore, find(8).min_bore),
+        (Some(10.0), Some(8.0))
+    );
+    assert_eq!((find(5).reach, find(6).reach), (Some(20.0), Some(47.0)));
+    assert!(ToolSetting::new(stub(), tools, None).is_ok());
+}
+
 // No outside reference: what is refused is a choice of this module.
 #[test]
 fn what_cannot_be_right_is_refused() {
