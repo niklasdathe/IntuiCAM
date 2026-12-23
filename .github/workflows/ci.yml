@@ -195,6 +195,8 @@ jobs:
           LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim" LINUXCNC_RS274="$PWD/rs274.sh" \
             INTUICAM_KEEP_TRACE="$PWD/posted.trace.csv" \
             cargo test -p intuicam-tooling -p intuicam-nc -p intuicam-post --locked
+          LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim" \
+            cargo test -p intuicam-project --test tool_setting --locked -- --nocapture on_linuxcnc
       - name: Machine twin follows Vismach on the posted program's live trace (closed loop C1)
         run: |
           test -s posted.trace.csv
