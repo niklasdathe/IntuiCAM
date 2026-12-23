@@ -252,8 +252,8 @@ fn linuxcnc_program_sets_a_path_tolerance_before_any_move() {
     let lines: Vec<&str> = prog.text.lines().collect();
     let g64 = lines
         .iter()
-        .position(|l| *l == "G64 P0.001")
-        .expect("G64 P0.001");
+        .position(|l| *l == "G64 P0.0001")
+        .expect("G64 P0.0001");
     let first_move = lines
         .iter()
         .position(|l| l.starts_with("G0") || l.starts_with("G1"))
@@ -379,8 +379,8 @@ fn run_in_linuxcnc(name: &str, p: &Plan, machine: &MachineProfile) {
         // an explicit path tolerance before the first move (#228): LinuxCNC's canonical
         // SET_MOTION_CONTROL_MODE(CANON_CONTINUOUS, P) for G64 P
         let mode = text
-            .find("SET_MOTION_CONTROL_MODE(CANON_CONTINUOUS, 0.001000)")
-            .unwrap_or_else(|| panic!("no G64 P0.001 in the canon:\n{text}"));
+            .find("SET_MOTION_CONTROL_MODE(CANON_CONTINUOUS, 0.000100)")
+            .unwrap_or_else(|| panic!("no G64 P0.0001 in the canon:\n{text}"));
         assert!(mode < text.find("STRAIGHT_").unwrap(), "{text}");
         assert!(
             text.contains(&format!("SET_SPINDLE_MODE(0 {:.4})", machine.max_rpm)),
