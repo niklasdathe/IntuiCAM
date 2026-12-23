@@ -306,6 +306,14 @@ impl ToolStationMap {
             .map(|a| a.pocket)
     }
 
+    /// The stations a library gives its tools ([`ToolLibrary::stations`]).
+    #[must_use]
+    pub fn of_library(library: &ToolLibrary) -> Self {
+        Self {
+            assignments: library.stations.clone(),
+        }
+    }
+
     /// The map of a LinuxCNC tool table: `T` is the tool, `P` its pocket.
     #[must_use]
     pub fn from_tool_table(entries: &[LinuxCncToolEntry]) -> Self {

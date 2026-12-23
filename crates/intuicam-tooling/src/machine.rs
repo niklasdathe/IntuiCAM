@@ -640,7 +640,10 @@ impl MachineProfile {
                 workholding: None,
             },
             chuck_max_rpm: Some(3500.0),
-            tool_change_position: None,
+            // X: the disc turns only from machine X 52 outwards (linuxcnc-lathe-sim
+            // `[TURRET]SAFE_X`: the largest part's radius of 50 and room for the corners).
+            // The position is `toolchange_gui.inc`'s `TOOL_CHANGE_POSITION = 60 0 120`
+            tool_change_position: Some(Zr::new(120.0, 60.0)),
             turret_envelope: None,
             spindle_envelope: Some(SpindleEnvelope::from_max_torque(
                 Self::INTUI_MOTOR_KW * Self::INTUI_MOTOR_OIL_SEAL,
@@ -662,6 +665,18 @@ impl MachineProfile {
             post: "linuxcnc".into(),
             coolant: true,
         }
+    }
+
+    /// The machine X (radius, mm) a program moves to before each tool change:
+    /// [`Self::tool_change_position`]'s, for a LinuxCNC machine and only where that is not
+    /// nearer to the axis than `clear_r`, the radius the tool already stands at. Z stays:
+    /// how far in front of the part the slide may go depends on the work zero.
+    #[must_use]
+    pub fn tool_change_x(&self, clear_r: f64) -> Option<f64> {
+        self.tool_change_position
+            .filter(|_| self.post == "linuxcnc")
+            .map(|p| p.r)
+            .filter(|&r| r >= clear_r)
     }
 
     /// Time (s) of a tool change from the turret station `from` to `to` (pocket numbers).
