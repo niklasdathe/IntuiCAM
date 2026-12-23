@@ -5030,9 +5030,9 @@ fn shoulder_findings(
         let error = shoulder_size_error(&beam, support, z - wp.chuck_face, d, cut);
         let what = |limit: String| {
             Finding::quality(format!(
-                "shoulder at z {z:.2}: the edge meets it over its height at once, with \
-                 {:.0} N, and the part bends so that Ø{d:.2} comes out {:.4} mm {} there, \
-                 more than {limit}; finish the shoulder with a lower feed or less allowance",
+                "heavy finishing cut at z {z:.2}: much of the edge is in the material at \
+                 once, with {:.0} N, and the part bends so that Ø{d:.2} comes out {:.4} mm {} there, \
+                 more than {limit}; finish it with a lower feed or less allowance",
                 cut.force_n,
                 error.abs(),
                 if error > 0.0 { "larger" } else { "smaller" },
