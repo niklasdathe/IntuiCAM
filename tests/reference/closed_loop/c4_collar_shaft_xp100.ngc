@@ -19,6 +19,9 @@
 (no matching drill: none of D12.009 +/- 0.200, and no bar can open it>)
 (NOTE: 1-position toolpost <manual change> stops the program 3 times for)
 (the operator to change tools)
+(QUALITY: workholding: VDI 3106 asks for 24806 N of clamping force with)
+(its safety factors, the chuck gives 14000 N <391 N cut on D16.9, 68.0 mm)
+(in front of the jaws>)
 (NOTE: edges: 3 sharp edge<s> broken 0.2 x 45deg <ISO 13715 -0.1 / -0.3>)
 (QUALITY: 1 sharp edge<s> of the back face are left as parted off: break)
 (them in a second setup or by hand <ISO 13715 -0.1 / -0.3>)
@@ -97,8 +100,9 @@ X36.
 Z3.
 Z2.286
 X15.2
-G01 Z0.286
-X17.198
+G01 Z0.386
+Z0.286 F0.1348
+X17.198 F0.2
 G03 X18.172 Z0.085 I-0.004 K-0.698
 G01 X20.163 Z-0.915
 G03 X20.564 Z-1.401 I-0.498 K-0.49
@@ -106,8 +110,9 @@ G01 Z-21.201
 X20.562 Z-21.221
 X20.253 Z-24.167
 G03 X20.564 Z-24.601 I-0.527 K-0.434
-G01 Z-29.714
-X28.798
+G01 Z-29.517
+Z-29.714 F0.083
+X28.798 F0.2
 G03 X29.771 Z-29.915 I-0.004 K-0.698
 G01 X30.171 Z-30.115
 G03 X30.573 Z-30.601 I-0.498 K-0.49
