@@ -5,7 +5,7 @@ usage: python3 load.py load.png
 The CSV files next to this script hold the power `intuicam_nc::spindle_load` works out for
 each 0.1 mm of feed (calculated for a sharp tool, not measured): the collar shaft on the
 ModuLathe v2 as planned (`planned`) and with the first seven roughing passes deleted by hand
-(`edited`), and the showcase sleeve's program before and after the planner fix.
+(`edited`), and the showcase sleeve's program before and after the planner fix (#520). Only the lines drawn are kept.
 """
 
 import csv
