@@ -22,7 +22,7 @@ use intuicam_geom::lathe::Zr;
 use intuicam_tooling::iso::{Hand, HolderSpec};
 use intuicam_tooling::{CuttingData, OperationClass, Tool, ToolKind};
 
-use crate::config::{rect, ConfigSpace};
+use crate::config::{rect, ConfigSpace, FreeSpace, PieceSpace};
 use crate::finding::Finding;
 use crate::ops::{self, CLEARANCE, RETRACT};
 use crate::path::Toolpath;
@@ -235,7 +235,7 @@ struct Pass {
 struct Planner<'a> {
     /// Obstacles to the insert and (for the part's shadow) the holder, grown by the
     /// roughing allowance and not grown, without the standing material.
-    base_rough: MultiPolygon<f64>,
+    base_rough: ConfigSpace,
     base_finish: MultiPolygon<f64>,
     holder: &'a [Vec<Zr>],
     rn: f64,
@@ -264,6 +264,11 @@ impl Planner<'_> {
         ConfigSpace::from_obstacle(obstacle)
     }
 
+    /// [`Self::space`] over the roughing obstacle, unmerged: for testing a few lines.
+    fn pieces(&self, standing: &MultiPolygon<f64>, removed: &MultiPolygon<f64>) -> PieceSpace<'_> {
+        PieceSpace::new(&self.base_rough, &standing.difference(removed), self.holder)
+    }
+
     /// What the insert sweeps along level `rc` from `z_from` to `z_to`.
     fn swept(&self, rc: f64, z_from: f64, z_to: f64) -> MultiPolygon<f64> {
         MultiPolygon(vec![crate::simulate::sweep(
@@ -288,7 +293,7 @@ impl Planner<'_> {
     }
 
     /// Moves to `to` at the safe radius, only where that stays free.
-    fn traverse(&self, cs: &ConfigSpace, p: &mut Toolpath, to: Zr) -> bool {
+    fn traverse(&self, cs: &impl FreeSpace, p: &mut Toolpath, to: Zr) -> bool {
         let from = p.end();
         let (a, b) = (Zr::new(from.z, self.top), Zr::new(to.z, self.top));
         if from.r < self.top - 1e-9 && !cs.segment_is_free(from, a) {
@@ -373,7 +378,7 @@ impl Planner<'_> {
     /// along the pass (which is free, the tool has just cut it) to where it is.
     fn leave(
         &self,
-        cs: &ConfigSpace,
+        cs: &impl FreeSpace,
         standing: &MultiPolygon<f64>,
         p: &mut Toolpath,
         from: usize,
@@ -418,11 +423,7 @@ impl Planner<'_> {
             let start = bb.max().x + self.rn + 0.3;
             let end_nominal = bb.min().x - self.rn - 0.3;
             // where the tool may stand, the insert having cut its way (nominal)
-            let nominal = self.space(
-                &self.base_rough,
-                standing,
-                &self.swept(rc, start, end_nominal),
-            );
+            let nominal = self.pieces(standing, &self.swept(rc, start, end_nominal));
             for (lo, hi) in nominal.free_intervals_at_r(rc, end_nominal - 5.0, start + 5.0) {
                 if hi <= end_nominal + 1e-3 || lo >= start - 1e-3 {
                     continue;
@@ -432,7 +433,7 @@ impl Planner<'_> {
                 let mut z_in = start.min(hi - 1e-4);
                 let mut found = None;
                 while z_in > end + 1e-3 {
-                    let cs = self.space(&self.base_rough, standing, &self.swept(rc, z_in, end));
+                    let cs = self.pieces(standing, &self.swept(rc, z_in, end));
                     if cs.segment_is_free(Zr::new(z_in, self.top), Zr::new(z_in, rc))
                         && cs.segment_is_free(Zr::new(z_in, rc), Zr::new(end, rc))
                     {
@@ -617,7 +618,7 @@ fn plan_pass(
     };
     let top = wp.stock_radius + rn + CLEARANCE;
     let planner = Planner {
-        base_rough: base(allowance),
+        base_rough: ConfigSpace::from_obstacle(base(allowance)),
         base_finish: base(0.0),
         holder: &parts_mirror,
         rn,

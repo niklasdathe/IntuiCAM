@@ -148,6 +148,7 @@ cargo run --release -p intuicam-cli -- scan-features profile.json     # an exist
 cargo run --release -p intuicam-cli -- rework profile.json --chuck-face -50 --gripped 25 --set 2=19.6 -o part.ngc  # change it, cutting only the difference
 cargo run --release -p intuicam-cli -- scan-stops part.step  # where that scan has to stop for form and run-out
 cargo run --release -p intuicam-cli -- measurement-report part.step --watch scans/ --header report.toml  # a PDF measurement report for every scanned part (docs/measurement-report.md)
+scripts/app_screenshot.sh out.png part.step                                   # screenshot of the app without a screen
 cd crates/intuicam-app && trunk serve --release                               # web app (docs/web-app.md)
 ```
 
