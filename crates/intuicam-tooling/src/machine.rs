@@ -168,6 +168,30 @@ pub struct TurretEnvelope {
     pub index_clearance_radius: f64,
 }
 
+/// Time of a tool change on a turret that always turns the same way, by the number of
+/// stations it passes: `base_s + n · per_station_s`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ToolIndexing {
+    /// Unlocking, lifting, seating and locking (s): what every change costs.
+    pub base_s: f64,
+    /// Turning on by one station (s).
+    pub per_station_s: f64,
+}
+
+/// Where a turret that indexes about an axis parallel to `Z` holds its tools. Lengths in
+/// mm; `z` is counted from the turret's tool plane, positive away from the chuck.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TurretGeometry {
+    /// From the index axis to the cutting corner of an outside tool.
+    pub tip_radius: f64,
+    /// From the index axis to the axis of a bore for bars and drills.
+    pub bore_radius: f64,
+    /// The slot face the back of an outside tool's shank lies on.
+    pub slot_floor_z: f64,
+    /// The disc's front face, which the collar of a sleeve or chuck in a bore meets.
+    pub face_z: f64,
+}
+
 /// Spindle motor torque–speed curve: constant torque `max_torque_nm` below
 /// [`Self::base_rpm`], transitioning smoothly along `P = 2π·n·M` to constant rated
 /// power above [`Self::base_rpm`], scaled by mechanical efficiency `η`.
@@ -403,7 +427,17 @@ pub struct MachineProfile {
     /// Highest cutting feed rate (mm/min).
     pub max_feed_rate: f64,
     /// Time for one tool change (s).
+    ///
+    /// The time by number of stations is in [`Self::tool_indexing`], when known; this
+    /// value then stands for a change between stations nobody named.
     pub tool_change_time: f64,
+    /// How the time of a tool change grows with the stations passed, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_indexing: Option<ToolIndexing>,
+    /// Where the turret holds its tools, when known: lets the plan check the tools that
+    /// stand beside the cutting one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turret_geometry: Option<TurretGeometry>,
     /// How tools are held and changed (a turret unless configured otherwise).
     #[serde(default)]
     pub tool_changer: ToolChanger,
@@ -450,6 +484,8 @@ impl MachineProfile {
             rapid_rate: 20000.0,
             max_feed_rate: 5000.0,
             tool_change_time: 1.5,
+            tool_indexing: None,
+            turret_geometry: None,
             tool_changer: ToolChanger::Turret {
                 stations: 12,
                 index_axis: IndexAxis::ParallelToZ,
@@ -499,6 +535,8 @@ impl MachineProfile {
             rapid_rate: 3000.0,
             max_feed_rate: 1500.0,
             tool_change_time: 5.0,
+            tool_indexing: None,
+            turret_geometry: None,
             tool_changer: ToolChanger::default(),
             travel: None,
             chuck: Chuck {
@@ -562,8 +600,20 @@ impl MachineProfile {
             // 5 mm lead screws at 1200 rpm: assumed, the axis motors are not sized yet
             rapid_rate: 6000.0,
             max_feed_rate: 3000.0,
-            // assumed, **unverified**
-            tool_change_time: 2.0,
+            // the mean of one to seven stations
+            tool_change_time: 7.9,
+            // IntuiLATHE `mechanics/turret` (calculated there, not measured): `calc.times`,
+            // and `params/turret.yaml` with `model.tip`
+            tool_indexing: Some(ToolIndexing {
+                base_s: 6.09,
+                per_station_s: 0.45,
+            }),
+            turret_geometry: Some(TurretGeometry {
+                tip_radius: 90.0,
+                bore_radius: 58.0,
+                slot_floor_z: 16.0,
+                face_z: 8.0,
+            }),
             tool_changer: ToolChanger::Turret {
                 stations: 8,
                 index_axis: IndexAxis::ParallelToZ,
@@ -614,6 +664,25 @@ impl MachineProfile {
         }
     }
 
+    /// Time (s) of a tool change from the turret station `from` to `to` (pocket numbers).
+    ///
+    /// With [`Self::tool_indexing`] the turret always turns the same way, towards higher
+    /// station numbers: from station 3 to station 2 of eight it passes seven. Where a
+    /// station is not known, or the tool is changed by hand in the same station, it is
+    /// [`Self::tool_change_time`].
+    #[must_use]
+    pub fn tool_change_s(&self, from: Option<u32>, to: Option<u32>) -> f64 {
+        let n = self.tool_changer.stations();
+        match (self.tool_indexing, from, to) {
+            (Some(i), Some(a), Some(b))
+                if a != b && (1..=n).contains(&a) && (1..=n).contains(&b) =>
+            {
+                i.base_s + i.per_station_s * f64::from((b + n - a) % n)
+            }
+            _ => self.tool_change_time,
+        }
+    }
+
     /// The Haas Desktop Lathe, a benchtop teaching lathe for plastics, wax and soft
     /// metals, with a six-station drum turret (three OD, three ID stations).
     ///
@@ -640,6 +709,8 @@ impl MachineProfile {
             rapid_rate: 2500.0,
             max_feed_rate: 1000.0,
             tool_change_time: 2.0,
+            tool_indexing: None,
+            turret_geometry: None,
             tool_changer: ToolChanger::Turret {
                 stations: 6,
                 // the model's drum indexes about an axis parallel to the spindle, at
@@ -709,6 +780,8 @@ impl MachineProfile {
             max_feed_rate: 1500.0,
             // the operator swaps the tool
             tool_change_time: 60.0,
+            tool_indexing: None,
+            turret_geometry: None,
             tool_changer: ToolChanger::Toolpost { positions: 1 },
             // Soft limits of the virtual machine (linuxcnc-lathe-sim configs/modulathe_v2,
             // machine zero = tool tip on the axis at the stock face, jaw face at Z -40):
@@ -1066,6 +1139,24 @@ mod tests {
         assert!(m.effective_max_rpm() * ratio <= 6000.0, "motor's top speed");
         // no fallback to a share of the rated power at low speed: 100 rpm gives 64 W
         assert!(m.available_power_kw(100.0) < 0.065);
+    }
+
+    // Reference: IntuiLATHE `mechanics/turret/README.md`, results table (calculated by
+    // `turret.calc.times`): 6.5 s to the next station, 9.2 s seven stations on, the disc
+    // always turning the same way.
+    #[test]
+    fn a_tool_change_takes_as_long_as_the_stations_it_passes() {
+        let m = MachineProfile::intui_lathe();
+        let t = |a, b| m.tool_change_s(Some(a), Some(b));
+        assert!((t(1, 2) - 6.5).abs() < 0.05, "{}", t(1, 2));
+        assert!((t(8, 1) - 6.5).abs() < 0.05);
+        assert!((t(2, 1) - 9.2).abs() < 0.05, "{}", t(2, 1));
+        // unknown stations: the single value, between the two
+        assert_eq!(m.tool_change_s(None, Some(1)), m.tool_change_time);
+        assert!(t(1, 2) < m.tool_change_time && m.tool_change_time < t(2, 1));
+        // a machine without the figures keeps its single value
+        let b = MachineProfile::bench_linuxcnc();
+        assert_eq!(b.tool_change_s(Some(1), Some(2)), b.tool_change_time);
     }
 
     // Reference: Hare & Forbes Machineryhouse product sheet, code C202 (Ø125 three-jaw

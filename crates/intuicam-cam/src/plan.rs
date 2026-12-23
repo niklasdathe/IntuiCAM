@@ -3166,6 +3166,11 @@ fn plan_setup_with_relief(
     let mut thread_zones = Vec::new();
     for (t, p) in &placed {
         let th = &t.thread;
+        // how deep the bar goes into the bore: the cylinder, or the thread's own length
+        let bar_reach = |t: &ThreadRequest, p: &threading::Placement| {
+            t.length
+                .map_or(p.front - p.back, |l| l.min(p.front - p.back))
+        };
         let fits = |tool: &&Tool| match tool.kind {
             ToolKind::Threading {
                 profile_angle_deg,
@@ -3179,6 +3184,7 @@ fn plan_setup_with_relief(
                     && (min_pitch - 1e-9..=max_pitch + 1e-9).contains(&th.pitch)
                     && internal == th.internal
                     && (!internal || min_bore_diameter <= th.cut_diameters().0 + 1e-9)
+                    && threading::bar_clearance(tool, th, bar_reach(t, p)).is_some()
             }
             _ => false,
         };
@@ -3193,9 +3199,10 @@ fn plan_setup_with_relief(
             threads_without_tool.push(th.to_string());
             warnings.push(Finding::incomplete(if th.internal {
                 format!(
-                    "{th}: no internal 60° threading tool for pitch {} that enters Ø{:.3}",
+                    "{th}: no internal 60° threading tool for pitch {} that enters Ø{:.3} {:.1} mm deep",
                     th.pitch,
-                    th.cut_diameters().0
+                    th.cut_diameters().0,
+                    bar_reach(t, p)
                 )
             } else {
                 format!("{th}: no 60° threading tool for pitch {}", th.pitch)
@@ -3323,10 +3330,12 @@ fn plan_setup_with_relief(
             })
         };
         let wanted = z_end;
-        let mut cycle = threading::cycle_for(th, z_start, z_end, rn, 1.0);
+        let clearance =
+            threading::bar_clearance(tool, th, bar_reach(t, p)).unwrap_or(threading::CLEARANCE);
+        let mut cycle = threading::cycle_for(th, z_start, z_end, rn, clearance);
         while touches(&cycle) && z_end <= p.front - th.pitch {
             z_end += 0.1;
-            cycle = threading::cycle_for(th, z_start, z_end, rn, 1.0);
+            cycle = threading::cycle_for(th, z_start, z_end, rn, clearance);
         }
         if z_end > p.front - th.pitch {
             warnings.push(Finding::incomplete(format!(
@@ -4004,11 +4013,11 @@ fn plan_setup_with_relief(
         req.machine.tool_changer,
         intuicam_tooling::ToolChanger::Turret { .. }
     ) {
-        warnings.extend(crate::stations::station_findings(
+        warnings.extend(crate::stations::turret_findings(
             &operations,
-            &req.tools.tools,
-            &intuicam_tooling::StationLayout::for_machine(req.machine),
-            None,
+            req.tools,
+            req.machine,
+            &wp,
         ));
     }
     let bored = operations.iter().any(|o| {
@@ -4058,15 +4067,8 @@ fn plan_setup_with_relief(
         &outer_zones,
         &operations,
     ));
-    let mut cycle = 0.0;
-    let mut last: Option<&str> = None;
-    for o in &operations {
-        if last != Some(o.tool_id.as_str()) {
-            cycle += req.machine.tool_change_time;
-        }
-        last = Some(o.tool_id.as_str());
-        cycle += o.time_s;
-    }
+    let cycle = operations.iter().map(|o| o.time_s).sum::<f64>()
+        + crate::stations::tool_change_seconds(&operations, req.tools, req.machine);
     Ok((
         Plan {
             workpiece: wp,

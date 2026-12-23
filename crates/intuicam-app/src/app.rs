@@ -581,6 +581,7 @@ impl IntuiCamApp {
                     }
                 }
             });
+        turret_ui(ui, &s.tools);
         ui.separator();
         let r = ui.label("Surface roughness Ra (µm, ISO 21920-2)");
         self.tips.attach(r, TipId::SurfaceRoughness);
@@ -2381,6 +2382,7 @@ impl IntuiCamApp {
                     &p,
                     plan,
                     &machine,
+                    &self.job.settings.tools,
                     self.setup2,
                     readback.as_ref(),
                     theme,
@@ -2754,6 +2756,35 @@ fn tool_changer_ui(ui: &mut Ui, tc: &mut intuicam_tooling::ToolChanger) {
     if new != *tc {
         *tc = new;
     }
+}
+
+/// The turret of a set made for one: each station with its tool and, below it, the parts
+/// that swap into its place by hand.
+fn turret_ui(ui: &mut Ui, tools: &ToolLibrary) {
+    let Some(last) = tools.stations.iter().map(|a| a.pocket).max() else {
+        return;
+    };
+    egui::CollapsingHeader::new("Turret stations")
+        .id_salt("turret_stations")
+        .show(ui, |ui| {
+            for p in 1..=last {
+                let mut at = tools.at_station(p);
+                let Some(usual) = at.next() else {
+                    ui.weak(format!("{p}  free"));
+                    continue;
+                };
+                ui.label(format!("{p}  T{} {}", usual.number, usual.name));
+                let swaps: Vec<&intuicam_tooling::Tool> = at.collect();
+                if !swaps.is_empty() {
+                    ui.indent(("swap", p), |ui| {
+                        ui.weak("swapped in by hand:");
+                        for t in swaps {
+                            ui.weak(format!("T{} {}", t.number, t.name));
+                        }
+                    });
+                }
+            }
+        });
 }
 
 /// What a file is, by its extension.

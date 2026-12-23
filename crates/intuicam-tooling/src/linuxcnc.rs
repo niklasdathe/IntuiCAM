@@ -395,6 +395,8 @@ impl LinuxCncIni {
             rapid_rate,
             max_feed_rate,
             tool_change_time: 5.0,
+            tool_indexing: None,
+            turret_geometry: None,
             tool_changer: ToolChanger::default(),
             travel: Some(travel),
             chuck: Chuck {

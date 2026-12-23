@@ -17,6 +17,7 @@ pub mod fit;
 pub mod grid;
 pub mod load;
 pub mod multi_setup;
+pub mod neighbours;
 pub mod ops;
 pub mod overrides;
 pub mod path;

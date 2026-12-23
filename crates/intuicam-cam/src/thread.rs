@@ -18,7 +18,7 @@ use intuicam_analysis::features::Side;
 use intuicam_analysis::profile::TurnProfile;
 use intuicam_analysis::{Feature, FeatureKind};
 use intuicam_geom::lathe::Zr;
-use intuicam_tooling::MetricThread;
+use intuicam_tooling::{MetricThread, Tool};
 use serde::{Deserialize, Serialize};
 
 use crate::path::Toolpath;
@@ -262,6 +262,60 @@ pub fn end_z(p: &Placement, depth: f64, nose_radius: f64) -> (f64, Option<String
                 )),
             )
         }
+    }
+}
+
+/// Drive-line clearance (mm) where there is room for it. Regression value, no outside
+/// reference.
+pub const CLEARANCE: f64 = 1.0;
+
+/// Gap (mm) behind a thread bar that leaves [`CLEARANCE`] as it is. No outside reference.
+const BACK_GAP: f64 = 0.25;
+
+/// Smallest gap (mm) a thread bar keeps to the wall behind it when it pulls out. No
+/// outside reference.
+const MIN_BACK_GAP: f64 = 0.05;
+
+/// How far (mm) an inside thread bar may stand off the crest between passes without its
+/// back touching the opposite wall: [`CLEARANCE`], or less in a small bore, where the room
+/// left is shared evenly between the crest and the back. `None` when the bar does not go
+/// `reach` mm deep into the bore of this thread at all.
+///
+/// Closed form: the bar's section lies on the bore's diameter through the tip and spans `w`
+/// of it (widest section within `reach` of the tip, tip included); pulled out by
+/// `clearance` plus the `K − d` of the first pass, its back keeps
+/// `D1 − w − clearance − (K − d)` to the wall. External tools and bars without a known
+/// plan keep [`CLEARANCE`].
+#[must_use]
+pub fn bar_clearance(tool: &Tool, thread: &MetricThread, reach: f64) -> Option<f64> {
+    let Some(plan) = tool
+        .body()
+        .map(|b| &b.plan)
+        .filter(|p| thread.internal && p.len() >= 2)
+    else {
+        return Some(CLEARANCE);
+    };
+    let nose = tool.nose_radius();
+    let mut width = 0.0_f64;
+    for w in plan.windows(2) {
+        let ([s0, _, c0], [s1, _, c1]) = (w[0], w[1]);
+        if s0 >= reach - 1e-9 {
+            break;
+        }
+        let end = s1.min(reach);
+        let at_end = if s1 - s0 < 1e-9 {
+            c1
+        } else {
+            c0 + (c1 - c0) * (end - s0) / (s1 - s0)
+        };
+        width = width.max(c0.max(at_end) + nose);
+    }
+    let cycle = cycle_for(thread, 0.0, -reach, nose, CLEARANCE);
+    let room = thread.cut_diameters().0 - width - (cycle.depth - cycle.depths()[0]);
+    if room >= CLEARANCE + BACK_GAP {
+        Some(CLEARANCE)
+    } else {
+        (room >= 2.0 * MIN_BACK_GAP).then_some(room / 2.0)
     }
 }
 
