@@ -461,12 +461,12 @@ pub fn svg(part: &ScannedPart, rework: Option<&Rework>) -> String {
     if let Some(r) = rework.filter(|r| r.faced > 0.0) {
         let _ = write!(
             s,
-            r##"<path d="M{0:.1},{1:.1}V{2:.1}" stroke="{RED}" stroke-width="1.5"/><text x="{3:.1}" y="{4:.1}" text-anchor="end" fill="{RED}">Program zero: the new face, {5:.2} mm further back</text>"##,
+            r##"<path d="M{0:.1},{1:.1}V{2:.1}" stroke="{RED}" stroke-width="2"/><text x="{3:.1}" y="{4:.1}" text-anchor="end" fill="{RED}">Program zero (red mark): the new face, {5:.2} mm behind z 0</text>"##,
             x(-r.faced),
-            axis - 6.0,
-            axis + 30.0,
-            x(-r.faced) - 6.0,
-            axis + 36.0,
+            axis - 8.0,
+            axis + 8.0,
+            width - right,
+            axis + 38.0,
             r.faced
         );
     }
