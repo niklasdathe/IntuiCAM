@@ -9,8 +9,8 @@
 (all risk.)
 (NOTE: 1-position toolpost <manual change> stops the program 3 times for)
 (the operator to change tools)
-(QUALITY: workholding: VDI 3106 asks for 27613 N of clamping force with)
-(its safety factors, the chuck gives 14000 N <373 N cut on D22.0, 49.0 mm)
+(QUALITY: workholding: VDI 3106 asks for 34272 N of clamping force with)
+(its safety factors, the chuck gives 14000 N <517 N cut on D14.3, 48.3 mm)
 (in front of the jaws>)
 G7 G18 G21 G40 G80 G90 G95
 G64 P0.001
@@ -54,10 +54,21 @@ X26.
 Z3.
 Z2.318
 X12.4
-G01 Z0.318
-X14.372
-G03 X16.02 Z-0.029 I0.009 K-1.131
-G01 X20.02 Z-2.029
+G01 Z0.418
+Z0.318 F0.0869
+X14.372 F0.3
+G03 X15.169 Z0.25 I0.004 K-1.17
+G01 X15.273 Z0.23 F0.2002
+X15.374 Z0.206 F0.161
+X15.486 Z0.175 F0.1467
+X15.583 Z0.148 F0.1501
+X15.677 Z0.118 F0.1372
+X15.766 Z0.084 F0.1268
+X15.857 Z0.047 F0.1219
+X15.941 Z0.01 F0.1216
+X16.02 Z-0.029 F0.1141
+X17.951 Z-0.995 F0.1171
+X20.02 Z-2.029 F0.3
 G03 X20.636 Z-2.814 I-0.824 K-0.777
 G01 Z-40.814
 Z-43.3
@@ -80,8 +91,9 @@ X26.
 Z3.4
 Z2.318
 X13.2
-G01 Z0.318 F0.2
-X15.225
+G01 Z0.418 F0.2
+Z0.318 F0.1592
+X15.225 F0.2
 G03 X16.235 Z0.098 I-0.019 K-0.733
 G01 X20.235 Z-1.902
 G03 X20.636 Z-2.414 I-0.533 K-0.504

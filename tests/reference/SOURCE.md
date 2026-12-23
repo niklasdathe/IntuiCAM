@@ -457,7 +457,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   operations moved to a fixed grid (issue #322) changed its program by a few µm, and again at sim f45808c on 2026-12-14, after its
   header lost the manual toolpost's reload finding (issue #380), and at sim 7ae2f8d on
   2026-12-22, after the finishing moves of issues #445 to #448 and #450 and the
-  clamping finding in the header (#443).
+  clamping finding in the header (#443), and at sim 8f427e0 on 2026-12-23, after the
+  contour passes were held to the spindle's power and the chuck (#485).
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM test input and output (proprietary, see `LICENSE`).
 - **Regenerate** when the corpus or the planner changes a program (the replay test says
