@@ -43,7 +43,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           git init lathe-sim && cd lathe-sim
-          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git dedf137490ce3675d552ff2ffa439b845aeb0b92
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 50050939e3c8ea8ad20d9d39a54d74cf920d66b5
           git checkout FETCH_HEAD
       - name: Recorded LinuxCNC runs against the ModuLathe meshes (closed loop C2, C3)
         if: runner.os == 'Linux'
@@ -186,7 +186,7 @@ jobs:
           # the virtual LinuxCNC machines and the run_sim.py / read_ini.py harness live in
           # their own repo; bump this commit to pick up sim changes
           git init lathe-sim && cd lathe-sim
-          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git dedf137490ce3675d552ff2ffa439b845aeb0b92
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 50050939e3c8ea8ad20d9d39a54d74cf920d66b5
           git checkout FETCH_HEAD
       - name: Posted programs and machine limits match LinuxCNC
         run: |
@@ -196,7 +196,7 @@ jobs:
             INTUICAM_KEEP_TRACE="$PWD/posted.trace.csv" \
             cargo test -p intuicam-tooling -p intuicam-nc -p intuicam-post --locked
           LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim" \
-            cargo test -p intuicam-project --test tool_setting --locked -- --nocapture on_linuxcnc
+            cargo test -p intuicam-project --test tool_setting --test touch_setter --locked -- --nocapture on_linuxcnc
       - name: Machine twin follows Vismach on the posted program's live trace (closed loop C1)
         run: |
           test -s posted.trace.csv
