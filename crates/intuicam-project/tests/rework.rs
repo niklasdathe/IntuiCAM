@@ -591,6 +591,72 @@ fn a_radius_takes_the_square_less_the_quarter_disc() {
     assert!(matches!(refused(0, 0.0, End::Front), ReworkError::Size(_)));
 }
 
+// Reference: closed form (Pappus). A fillet of radius q in the corner between a shaft of
+// radius r and a shoulder leaves the square less the quarter disc, A = q²(1 − π/4), its
+// centroid q·(10 − 3π)/(12 − 3π) over the shaft.
+#[test]
+fn a_fillet_leaves_the_square_less_the_quarter_disc() {
+    let p = profile(60, |z| Some(if z > -20.05 { 10.0 } else { 15.0 }));
+    let part = ScannedPart::from_profile(&p).unwrap();
+    let pi = std::f64::consts::PI;
+    let turn = Edit::Diameter {
+        feature: 0,
+        diameter: 18.0,
+    };
+    let shoulder = Edit::Shoulder {
+        feature: 1,
+        depth: 3.0,
+    };
+    let without = change(&part, &[turn.clone(), shoulder.clone()]).removed_mm3;
+    for q in [0.8, 2.0, 3.0] {
+        let edits = [
+            turn.clone(),
+            shoulder.clone(),
+            Edit::Fillet {
+                feature: 0,
+                radius: q,
+            },
+        ];
+        let r = change(&part, &edits);
+        let area = q * q * (1.0 - pi / 4.0);
+        let want = 2.0 * pi * area * (9.0 + q * (10.0 - 3.0 * pi) / (12.0 - 3.0 * pi));
+        let kept = without - r.removed_mm3;
+        // the straight pieces lie up to 1 µm off the arc, q·π/2 long
+        let slack = 2.0 * pi * (9.0 + q) * q * pi / 2.0 * 1e-3;
+        assert!((kept - want).abs() < slack, "R{q}: {kept} {want}");
+        assert!(r.plan.verification.gouge_area < 1e-6, "R{q}");
+        // cut as an arc about its centre
+        let (z, x) = (-23.05 + q, 9.0 + q);
+        let on: Vec<f64> = r
+            .contour
+            .iter()
+            .filter(|p| p.z < z - 1e-6 && p.z > -23.05 + 1e-6)
+            .map(|p| (p.z - z).hypot(p.r - x))
+            .collect();
+        assert!(
+            on.len() > 5 && on.iter().all(|d| (d - q).abs() < 2e-3),
+            "R{q}: {on:?}"
+        );
+        let left = r.plan.remaining_material();
+        let middle = q * std::f64::consts::FRAC_1_SQRT_2;
+        let at = between(&left, z - middle - 0.005, z - middle + 0.005).unsigned_area() / 0.01;
+        assert!((at - (x - middle)).abs() < 0.02, "R{q}: {at}");
+        let (program, _) = r.post(&Settings::default()).unwrap();
+        assert!(program.text.contains("G02"), "R{q}");
+    }
+    let refused = |edits: &[Edit]| plan(&Settings::default(), &part, HELD, edits).unwrap_err();
+    let fillet = |radius| Edit::Fillet { feature: 0, radius };
+    // nothing turned; no material where the shoulder stays; larger than the step
+    for edits in [
+        vec![fillet(1.0)],
+        vec![turn.clone(), fillet(3.0)],
+        vec![turn, shoulder, fillet(7.0)],
+    ] {
+        let e = refused(&edits);
+        assert!(matches!(e, ReworkError::Fillet(..)), "{e}");
+    }
+}
+
 // Reference: ISO 965-1 (M20×1.5-6g: es = −32 µm, so the crest is turned to Ø19.968) and
 // DIN 13-1 (d3 = d − 1.22687·P = Ø18.160, so the root is cut to Ø18.128); Pappus for the
 // chamfer the thread starts on.
