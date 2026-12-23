@@ -310,3 +310,44 @@ fn drills_that_share_a_station_stop_the_program() {
     assert!((timeline.operator_s - by_hand).abs() < 1e-9);
     assert!((timeline.total_s() + by_hand - shared.total_s).abs() < 1e-6);
 }
+
+/// The first setup drills with T6 and leaves it in station 6, the second drills with T14
+/// from the same station: its program asks for it before its first move (#522).
+/// Reference: IntuiLATHE `mechanics/params/tools.yaml` (T6 and T14 share station 6);
+/// ISO 6983-1 `M00` program stop.
+#[test]
+fn the_second_setup_asks_for_its_tool_in_a_shared_station() {
+    let section = [
+        (0.0, 5.1),
+        (0.0, 11.0),
+        (-40.0, 11.0),
+        (-40.0, 2.5),
+        (-30.0, 2.5),
+        (-30.0, 0.0),
+        (-12.0, 0.0),
+        (-12.0, 5.1),
+    ]
+    .map(|(z, r)| Zr::new(z, r));
+    let mut j = job(&section, None, false);
+    j.settings.release_unverified = true; // the flat bottoms are not made, not looked at here
+    let m = j.setups().unwrap().clone();
+    let tools = |p: &intuicam_cam::Plan| -> BTreeSet<u32> {
+        p.operations.iter().map(|o| o.tool_number).collect()
+    };
+    let op2 = &m.op2.as_ref().expect("second setup").plan;
+    assert!(tools(&m.op1.plan).contains(&6) && !tools(op2).contains(&6));
+    assert!(tools(op2).contains(&14), "{:?}", tools(op2));
+    assert!(m.op1.plan.check_at_start().is_empty() && op2.hand_changes().is_empty());
+    assert!(op2
+        .warnings
+        .iter()
+        .any(|w| w.contains("setup 1 leaves T6 in station 6")));
+    let program = j.setup_program(2).unwrap().text.clone();
+    let lines: Vec<&str> = program.lines().collect();
+    let first_motion = lines.iter().position(|l| l.starts_with("G00")).unwrap();
+    let ask = lines
+        .iter()
+        .position(|l| l.contains("STATION 6 MUST HOLD T14"))
+        .expect("asks for T14");
+    assert!(ask < first_motion && lines[ask..first_motion].contains(&"M00"));
+}
