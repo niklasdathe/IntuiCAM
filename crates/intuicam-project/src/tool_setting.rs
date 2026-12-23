@@ -53,6 +53,7 @@
 use std::fmt::Write as _;
 
 use intuicam_geom::Zr;
+use intuicam_tooling::iso::{Hand, HolderSpec};
 use intuicam_tooling::{Tool, ToolKind};
 use serde::{Deserialize, Serialize};
 
@@ -129,11 +130,19 @@ pub enum SettingKind {
 }
 
 impl SettingKind {
-    /// The kind of a library tool; `None` for inside grooving tools, which have no test cut
-    /// yet.
+    /// The kind of a library tool; `None` for tools that have no test cut yet: inside
+    /// grooving tools, and turning tools that cannot cut towards the chuck and leave a square
+    /// shoulder there (left-hand or neutral holders, cutting edge angle under 90°).
     #[must_use]
     pub fn of(tool: &Tool) -> Option<Self> {
-        let nose_radius = tool.geometry().ok()?.nose_radius;
+        let g = tool.geometry().ok()?;
+        let nose_radius = g.nose_radius;
+        if let ToolKind::Turning { holder, .. } = &tool.kind {
+            let right = HolderSpec::parse(holder).ok()?.hand == Hand::Right;
+            if !right || g.entering_angle_deg < 90.0 {
+                return None;
+            }
+        }
         Some(match &tool.kind {
             ToolKind::Turning { internal: true, .. } => Self::Bar { nose_radius },
             ToolKind::Turning { .. } => Self::Outside { nose_radius },
@@ -260,6 +269,51 @@ impl SettingTool {
             reach: None,
             min_bore: None,
         }
+    }
+
+    /// A library tool as it is after presetting by eye: off by up to 0.5 mm, a bar's X by
+    /// 0.2 mm because it stands in a bore, and Z of drills by 1 mm (own choices; set
+    /// `unsure_x` and `unsure_z` where more is known). Of a bar only the length of its head
+    /// counts as standing out. `None` for tools without a test cut ([`SettingKind::of`]).
+    #[must_use]
+    pub fn of(tool: &Tool, offset: Zr) -> Option<Self> {
+        let kind = SettingKind::of(tool)?;
+        let (unsure_x, unsure_z) = (
+            if kind.inside() { 0.2 } else { 0.5 },
+            if kind.axial() { 1.0 } else { 0.5 },
+        );
+        let mut s = Self::new(tool.number, kind, offset, unsure_x, unsure_z);
+        match &tool.kind {
+            ToolKind::Turning {
+                internal: true,
+                min_bore_diameter,
+                body,
+                ..
+            }
+            | ToolKind::Threading {
+                internal: true,
+                min_bore_diameter,
+                body,
+                ..
+            } => {
+                s.reach = body.as_ref().map(|b| b.l2);
+                s.min_bore = (*min_bore_diameter > 0.0).then_some(*min_bore_diameter);
+            }
+            ToolKind::Drill {
+                flute_length,
+                holder,
+                ..
+            } => {
+                s.reach = Some(
+                    holder
+                        .as_ref()
+                        .map_or(*flute_length, |h| h.effective_stickout(*flute_length)),
+                );
+            }
+            ToolKind::CentreDrill { stickout, .. } => s.reach = Some(*stickout),
+            _ => {}
+        }
+        Some(s)
     }
 
     /// The same tool, standing `mm` out of its holder.

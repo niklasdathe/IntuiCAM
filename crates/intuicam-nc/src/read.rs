@@ -154,6 +154,11 @@ pub struct Motion {
     pub spindle: Spindle,
     /// How its feed is read.
     pub feed_mode: FeedMode,
+    /// `true` for a `G53` move: the radius of `to` is a machine coordinate, which no work
+    /// zero or tool offset shifts. It is the part's radius too when `X` 0 is on the
+    /// spindle axis for the tool (ISO 841), which is how it is drawn and timed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub machine_x: bool,
 }
 
 /// A program stop (`M0`, `M1`) and how many motions came before it.
@@ -219,6 +224,8 @@ enum MotionMode {
 struct State {
     dialect: Dialect,
     pos: (Option<f64>, Option<f64>), // (z, radius)
+    /// The last move was `G53 X`: a tool change leaves the slide at that `X`.
+    machine_x: bool,
     motion: Option<MotionMode>,
     feed: f64,
     feed_mode: Option<FeedMode>,
@@ -250,6 +257,7 @@ pub fn read(text: &str, dialect: Dialect) -> Result<NcProgram, ReadError> {
     let mut st = State {
         dialect,
         pos: (None, None),
+        machine_x: false,
         motion: None,
         feed: 0.0,
         feed_mode: None,
@@ -404,6 +412,7 @@ struct Block {
     diameter: Option<bool>,
     tool_length: Option<u32>,
     work_offset: Option<u32>,
+    machine: bool,
     path_mode: Option<u32>,
     g50: bool,
     dwell: bool,
@@ -476,6 +485,7 @@ fn block(
                     (7, true) => set(&mut b.diameter, true, "diameter mode")?,
                     (8, true) => set(&mut b.diameter, false, "diameter mode")?,
                     (43 | 49, true) => set(&mut b.tool_length, g, "tool length")?,
+                    (53, true) => b.machine = true,
                     (54..=59, _) => set(&mut b.work_offset, g, "work coordinate system")?,
                     // LinuxCNC G-code reference, "G61, G61.1 Exact Path Mode" and
                     // "G64 Path Blending" (G61.1 has a decimal and is not read)
@@ -644,8 +654,9 @@ fn block(
         // LinuxCNC stops the spindle for a tool change (STOP_SPINDLE_TURNING before
         // CHANGE_TOOL): it must be started again
         st.spindle_on = false;
-        // the tool changer moved the tool: its position is unknown until both axes are given
-        st.pos = (None, None);
+        // the new tool's position is unknown until both axes are given, except for the
+        // machine X that the program moved to before the change
+        st.pos = (None, st.pos.1.filter(|_| st.machine_x));
     }
     // 4. spindle
     match b.spindle {
@@ -690,7 +701,10 @@ fn block(
     if let Some(m) = b.motion {
         st.motion = Some(m);
     }
-    if has_axes || b.motion.is_some_and(|m| m != MotionMode::Cancelled) {
+    if b.machine {
+        machine_move(st, out, line, axes)?;
+    } else if has_axes || b.motion.is_some_and(|m| m != MotionMode::Cancelled) {
+        st.machine_x = false;
         motion(st, out, line, &b, axes)?;
     }
     // 7. stop
@@ -703,6 +717,42 @@ fn block(
         Some(_) => st.ended = true,
         None => {}
     }
+    Ok(())
+}
+
+/// `G0 G53 X`: a rapid of X alone to a machine coordinate (LinuxCNC G-code reference,
+/// "G53 Move in Machine Coordinates": not modal, G0 or G1 must be active). The way the
+/// post moves the slide clear before a tool change; other `G53` moves are not read.
+fn machine_move(
+    st: &mut State,
+    out: &mut NcProgram,
+    line: usize,
+    (z, x): (Option<f64>, Option<f64>),
+) -> Result<(), String> {
+    let (None, Some(x), Some(MotionMode::Rapid)) = (z, x, st.motion) else {
+        return Err("G53 is read only as a rapid (G0) of X alone".into());
+    };
+    if !(st.plane_set && st.units_set && st.distance_set) {
+        return Err("G53 before the program set its plane, units and distance mode".into());
+    }
+    let (Some(diameter), Some(feed_mode)) = (st.diameter, st.feed_mode) else {
+        return Err("G53 before the program set its diameter and feed modes".into());
+    };
+    let r = if diameter { 0.5 * x } else { x };
+    if let (Some(z), Some(from_r)) = st.pos {
+        out.motions.push(Motion {
+            line,
+            tool: st.tool,
+            from: Zr::new(z, from_r),
+            to: Zr::new(z, r),
+            kind: MotionKind::Rapid,
+            spindle: spindle(st),
+            feed_mode,
+            machine_x: true,
+        });
+    }
+    st.pos.1 = Some(r);
+    st.machine_x = true;
     Ok(())
 }
 
@@ -847,6 +897,7 @@ fn motion(
                 kind: MotionKind::ThreadCycle(c),
                 spindle: spindle(st),
                 feed_mode,
+                machine_x: false,
             });
             st.pos = (Some(end.z), Some(end.r));
             // the next motion must name its code
@@ -863,6 +914,7 @@ fn motion(
         kind,
         spindle: spindle(st),
         feed_mode,
+        machine_x: false,
     });
     st.pos = (Some(tz), Some(tr));
     Ok(())
@@ -959,6 +1011,30 @@ mod tests {
             Zr::new(1.0, 10.0)
         );
         assert!(read("G21 G18 G40 G97 G99\nG0 X20. Z1. ;\nM30\n", Dialect::Fanuc).is_err());
+    }
+
+    // Reference: LinuxCNC G-code reference, "G53 Move in Machine Coordinates": not modal,
+    // an error unless G0 or G1 is active; only the way the post writes it is read.
+    #[test]
+    fn a_machine_coordinate_move_is_a_rapid_of_x_alone() {
+        let p = lcnc("G0 X20. Z1.\nG0 G53 X120.\nX20.\n").unwrap();
+        assert_eq!(p.motions[1].to, Zr::new(1.0, 60.0));
+        let flags: Vec<bool> = p.motions.iter().map(|m| m.machine_x).collect();
+        assert_eq!(flags, [false, true, false]);
+        for bad in [
+            "G1 G53 X120. F0.2\n",
+            "G0 G53 X120. Z1.\n",
+            "G0 G53 Z1.\n",
+            "G0 G53\n",
+        ] {
+            assert!(lcnc(&format!("G0 X20. Z1.\n{bad}")).is_err(), "{bad}");
+        }
+        // Fanuc's G53 is not written, so it is not read
+        assert!(read("G21 G18 G40 G97 G99\nG00 G53 X120.\nM30\n", Dialect::Fanuc).is_err());
+        // after a tool change X is still known, Z is not
+        let change = lcnc("G0 G53 X120.\nT2 M6\nG0 Z5.\nX20.\n").unwrap();
+        assert_eq!(change.motions[0].to, Zr::new(5.0, 60.0));
+        assert!(lcnc("G0 X20. Z1.\nT2 M6\nG0 Z5.\n").is_err());
     }
 
     // Reference: LinuxCNC G-code reference, G7: X is a diameter; the canonical

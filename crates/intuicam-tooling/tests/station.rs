@@ -2,7 +2,8 @@
 
 use intuicam_tooling::linuxcnc::parse_tool_table;
 use intuicam_tooling::{
-    MachineProfile, StationIssue, StationKind, StationLayout, Tool, ToolLibrary, ToolStationMap,
+    MachineProfile, StationIssue, StationKind, StationLayout, Tool, ToolChanger, ToolLibrary,
+    ToolStationMap,
 };
 
 fn lib() -> Vec<Tool> {
@@ -194,4 +195,54 @@ fn library_exceeds_the_turret_but_mounted_tools_fit() {
     assert!(d.map.pocket_of(10).is_none(), "quill drill takes no pocket");
     let without_post: Vec<u32> = all.iter().copied().filter(|&n| n != 14).collect();
     assert!(d.map.validate(&l, &tools, &without_post).is_empty());
+}
+
+/// Reference: IntuiLATHE `mechanics/params/turret.yaml` (odd stations take 12 x 12 mm
+/// outside tools, even ones bars and drills) and `params/tools.yaml` (`stations`, and the
+/// swap parts' place `t`).
+#[test]
+fn the_intui_set_goes_where_the_lathe_puts_it() {
+    let lib = ToolLibrary::intui_standard();
+    let l = StationLayout::for_machine(&MachineProfile::intui_lathe());
+    let d = ToolStationMap::for_library(&l, &lib, &[1, 5, 6, 7, 8, 4, 3]);
+    assert!(d.unplaced.is_empty() && d.hand_swaps.is_empty(), "{d:?}");
+    for (tool, pocket) in [(3, 1), (7, 2), (1, 3), (5, 4), (6, 6), (4, 7), (8, 8)] {
+        assert_eq!(d.map.pocket_of(tool), Some(pocket), "T{tool}");
+    }
+    // a swap part takes its place ...
+    let d = ToolStationMap::for_library(&l, &lib, &[1, 15, 23, 3]);
+    assert_eq!(d.map.pocket_of(15), Some(6));
+    assert!(d.hand_swaps.is_empty());
+    // ... and two parts of one place mean a change by hand
+    let d = ToolStationMap::for_library(&l, &lib, &[1, 6, 15, 6, 3]);
+    assert_eq!(d.map.pocket_of(6), Some(6));
+    assert_eq!(d.hand_swaps.len(), 1);
+    assert_eq!((d.hand_swaps[0].tool, d.hand_swaps[0].pocket), (15, 6));
+}
+
+/// The Intui set is not tied to a turret: on a lathe with a gang plate or a toolpost its
+/// tools take the free places in the order of use, and swap parts are tools like others.
+/// Reference: none outside; regression test. The set's stations are those of
+/// `the_intui_set_goes_where_the_lathe_puts_it`.
+#[test]
+fn the_intui_set_also_works_without_a_turret() {
+    let lib = ToolLibrary::intui_standard();
+    let mut m = MachineProfile::intui_lathe();
+    assert_eq!(ToolStationMap::of_library(&lib, &m).pocket_of(1), Some(3));
+    let used = [1, 6, 15, 3]; // T6 and T15 share a station of the turret
+    for changer in [
+        ToolChanger::Gang { slots: 5 },
+        ToolChanger::Toolpost { positions: 4 },
+    ] {
+        m.tool_changer = changer;
+        let l = StationLayout::for_machine(&m);
+        assert_eq!(l.len(), changer.stations() as usize);
+        let d = ToolStationMap::for_library(&l, &lib, &used);
+        assert!(d.hand_swaps.is_empty() && d.unplaced.is_empty(), "{d:?}");
+        assert!(ToolStationMap::of_library(&lib, &m).assignments.is_empty());
+        assert_eq!(
+            m.tool_change_s(Some(1), Some(2)).to_bits(),
+            m.tool_change_time.to_bits()
+        );
+    }
 }
