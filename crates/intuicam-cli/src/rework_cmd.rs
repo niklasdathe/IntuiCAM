@@ -72,6 +72,10 @@ pub struct ReworkArgs {
     /// (repeat for more).
     #[arg(long = "round", value_name = "N[:back]=RADIUS")]
     pub rounds: Vec<String>,
+    /// Leave a fillet in the corner behind diameter N, which `--set` turns smaller: `4=1`
+    /// (repeat for more).
+    #[arg(long = "fillet", value_name = "N=RADIUS")]
+    pub fillets: Vec<String>,
     /// Take this much off the shoulder in front of diameter N, `5=0.1`: cleans its face, or
     /// moves it towards the chuck (repeat for more).
     #[arg(long = "shoulder", value_name = "N=DEPTH")]
@@ -326,6 +330,12 @@ pub fn run(a: &ReworkArgs) -> Result<(), String> {
             radius,
             end,
         });
+    }
+    for t in &a.fillets {
+        let (feature, _, radius) = parse_at_edge(t)
+            .filter(|(_, end, _)| *end == End::Front)
+            .ok_or_else(|| format!("--fillet {t}: expected 4=1"))?;
+        edits.push(Edit::Fillet { feature, radius });
     }
     for t in &a.shoulders {
         let (feature, _, depth) = parse_at_edge(t)
