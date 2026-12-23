@@ -1529,7 +1529,10 @@ fn posted_program_run_is_recorded_at_the_servo_rate() {
     let p = plan_part(&collar_shaft_mesh(), &machine, "c45", &[]);
     let prog = post(&p, &machine, PostDialect::LinuxCnc, &PostOptions::default());
     let nc = read(&prog.text, Dialect::LinuxCnc).unwrap();
-    assert_eq!(nc.path_tolerance_mm, Some(0.001));
+    assert_eq!(
+        nc.path_tolerance_mm,
+        Some(intuicam_post::LINUXCNC_PATH_TOLERANCE_MM)
+    );
     let lim = check_limits(&nc, &machine, None);
     let (fx, fz) = (lim.feasible_x_zero.unwrap(), lim.feasible_z_zero.unwrap());
     let g54 = Zr::new(0.5 * (fz.min + fz.max), 0.5 * (fx.min + fx.max));
@@ -2528,6 +2531,91 @@ fn mesh_distances_agree_with_open_cascade() {
         worst * 1e3,
         bound * 1e3
     );
+}
+
+/// How far (mm) a run's feed moves left the program's path, and the line where they were
+/// furthest off: each feed sample's distance from the nearest of the motions around the line LinuxCNC names (it
+/// names the next line from the middle of a blend on).
+fn furthest_from_path(
+    trace: &intuicam_nc::MachineTrace,
+    prog: &intuicam_nc::NcProgram,
+    g54: Zr,
+) -> (f64, i32) {
+    use intuicam_nc::MotionKind;
+    let distance = |m: &intuicam_nc::Motion, p: Zr| -> f64 {
+        let along = |a: Zr, b: Zr| {
+            let (dz, dr) = (b.z - a.z, b.r - a.r);
+            let l2 = dz * dz + dr * dr;
+            let t = if l2 > 0.0 {
+                (((p.z - a.z) * dz + (p.r - a.r) * dr) / l2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            p.distance(Zr::new(a.z + t * dz, a.r + t * dr))
+        };
+        let MotionKind::Arc {
+            clockwise, centre, ..
+        } = m.kind
+        else {
+            return along(m.from, m.to);
+        };
+        // the sweep from the start in the arc's own sense (G2 clockwise with Z to the
+        // right and X up, ISO 841)
+        let angle = |q: Zr| (q.r - centre.r).atan2(q.z - centre.z);
+        let sense = if clockwise { -1.0 } else { 1.0 };
+        let sweep = |q: Zr| (sense * (angle(q) - angle(m.from))).rem_euclid(std::f64::consts::TAU);
+        if sweep(p) <= sweep(m.to) {
+            (p.distance(centre) - m.from.distance(centre)).abs()
+        } else {
+            p.distance(m.from).min(p.distance(m.to))
+        }
+    };
+    let mut worst = (0.0_f64, 0);
+    for s in &trace.samples {
+        // LinuxCNC's motion types 2 (feed) and 3 (arc)
+        if s.line <= 0 || !matches!(s.motion_type, 2 | 3) {
+            continue;
+        }
+        let p = Zr::new(s.z_mm - g54.z, s.x_mm - g54.r);
+        let line = usize::try_from(s.line).unwrap();
+        let at = prog.motions.partition_point(|m| m.line < line);
+        let end = prog.motions.partition_point(|m| m.line <= line);
+        let near = &prog.motions[at.saturating_sub(2)..(end + 2).min(prog.motions.len())];
+        let d = near
+            .iter()
+            .map(|m| distance(m, p))
+            .fold(f64::INFINITY, f64::min);
+        if d > worst.0 {
+            worst = (d, s.line);
+        }
+    }
+    worst
+}
+
+// Reference: LinuxCNC's own trajectory of the posted programs (`tests/reference/SOURCE.md`,
+// "playback"), against the path the program's words describe. The bound is the last digit
+// of those words, 1 µm: a run that leaves the path by less cuts what the program says.
+// With `G64 P0.001` LinuxCNC left arcs before a tangent line by up to 15 µm (#467).
+#[test]
+fn recorded_playback_runs_stay_on_the_programmed_path() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/playback");
+    for stem in ["collar_shaft", "threaded_sleeve"] {
+        let program = std::fs::read_to_string(root.join(format!("{stem}.ngc"))).unwrap();
+        let prog = read(&program, Dialect::LinuxCnc).unwrap();
+        let g54 = std::fs::read_to_string(root.join(format!("{stem}.g54"))).unwrap();
+        let g54: Vec<f64> = g54.split_whitespace().map(|v| v.parse().unwrap()).collect();
+        let csv = gunzip(&root.join(format!("{stem}.csv.gz")));
+        let trace = intuicam_nc::MachineTrace::parse(&csv).unwrap();
+        let (d, line) = furthest_from_path(&trace, &prog, Zr::new(g54[0], g54[1]));
+        eprintln!(
+            "{stem}: furthest from the path {:.2} µm, line {line}",
+            d * 1e3
+        );
+        assert!(
+            d <= 0.001,
+            "{stem}: LinuxCNC left the path by {d} mm at line {line}"
+        );
+    }
 }
 
 // Machining playback P0 (docs/plans/machining-playback.md): when each program line
