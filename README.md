@@ -46,8 +46,9 @@ Windows, macOS, Linux and in the browser (WebAssembly).
 
 ## Screenshots
 
-The default machine is the Intui lathe with its 1.5 kW spindle; the screenshots below use
-the ModuLathe v2 (its Ø125 three-jaw chuck, 1-position toolpost), with the Paulimot 12 mm set plus MK2/ER drills.
+The app's screenshots show the default machine, the Intui lathe with its 1.5 kW spindle and
+eight-tool turret, with the Paulimot 12 mm set plus MK2/ER drills. The machine model, the
+back turning drawing and the bench drawings show the ModuLathe v2.
 
 **The machine as a native B-rep.** The complete ModuLathe v2, every part of the MIT
 FreeCAD assembly, the 32 parts it leaves out (X stepper, display and electronics, head-to-bed
@@ -66,15 +67,16 @@ The **shaft** is made in two setups: a stepped blind bore (Ø12 then Ø8.5 drill
 from the PMI, R1 roundovers, a DIN 76 undercut and M24×1.5 cut in setup 2 after the flip
 into bored soft jaws, and an edited finishing feed. It is planned **with a warning**: its
 k5 bearing seat is IT5, finer than finish turning holds, so the plan asks for a fine
-finishing or grinding step. The **sleeve** is planned **with no finding**: a stepped through bore
+finishing or grinding step. The **sleeve** has no warning of that kind: a stepped through bore
 with M24×1 inside, a groove, chamfers on the front edges and on the back edge (made in
 setup 2), Ø30 g6 from the PMI, an edited roughing depth, and a program of straight moves.
 (`cargo run --release -p intuicam-cli -- plan assets/models/showcase_shaft.intuicam --multi-setup auto`;
-the CLI's default single setup shows the shaft's back turning instead.)
+the CLI's default single setup shows the shaft's back turning instead.) Both are also flagged
+for needing more clamping force than the chuck gives with VDI 3106's safety factors.
 
 ![Sample 1, the shaft: setup 1 with its IT5 warning, and setup 2](docs/images/sample-shaft.png)
 
-![Sample 2, the sleeve: both setups, no finding](docs/images/sample-sleeve.png)
+![Sample 2, the sleeve: both setups, with the clamping findings](docs/images/sample-sleeve.png)
 
 **Pick a feature in 3D.** Open the collar shaft (`assets/models/collar_shaft.step`), click its Ø30 collar and choose an ISO 261
 thread (M30×1.5-6g); the plan gains a threading pass with the LW1212R-04 60° holder and a DIN 76-1
@@ -82,11 +84,10 @@ run-out note, and every sharp edge is broken to ISO 13715.
 
 ![Part view: a picked cylinder threaded M30×1.5](docs/images/part-3d-thread.png)
 
-**Seven operations, planned automatically, each one editable.** Select an operation to
-see its passes in the lathe half-plane with the insert, its holder and the ModuLathe's
-stepped jaw, and change its tool, vc, fn or ap in the Edit panel; every edit re-plans,
-re-simulates and reads the program back. The simulation checks every cut: no gouge, 0.067 mm² of
-material left.
+**Every operation planned automatically, each one editable.** Select an operation to
+see its passes in the lathe half-plane with the insert and its holder, and change its tool, vc, fn or ap in the Edit panel; every edit re-plans,
+re-simulates and reads the program back. The simulation checks every cut: no gouge, 1.76 mm² of
+material left, where no grooving blade fits the 3 mm groove.
 
 ![Toolpaths: rough turning with the Edit panel](docs/images/toolpath-edit.png)
 
@@ -104,15 +105,15 @@ tailstock and leaves 0.035 mm², the nose-radius corner `r²(1 − π/4)` (botto
 ![Back turning: right-hand tools only, then the left-hand pass](docs/images/back-turning.png)
 
 **Partial parting off when the blade is too short.** With the Paulimot 12 mm set, the
-QA1212R-03 blade reaches 9.5 mm but the Ø32 bar needs 16 mm: it plunges as deep as it
-reaches, and the program is released with an orange warning that a Ø13 web remains at
+QA1212R-03 blade reaches 13.9 mm but the Ø32 bar needs 16 mm: it plunges as deep as it
+reaches, and the program is released with an orange warning that a Ø4.2 web remains at
 z −60 to be sawn off by hand.
 
 ![Toolpaths: partial parting off with the Paulimot set](docs/images/partial-parting.png)
 
-**G-code that has been read back.** The LinuxCNC program for the ModuLathe is parsed by an
-independent reader and simulated again: 168 motions, no problems. The cycle time is 589 s,
-including the seven stops for manual tool changes.
+**G-code that has been read back.** The LinuxCNC program for the Intui lathe is parsed by an
+independent reader and simulated again: 128 motions, no problems. The cycle time is 101 s;
+the turret changes the tools without a stop.
 
 ![G-code view: read back and simulated, no problems](docs/images/gcode-verified.png)
 
