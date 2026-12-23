@@ -150,9 +150,9 @@ pub struct Timeline {
     pub stops: Vec<StopMark>,
     /// Where the tool is before the first motion.
     pub start_at: Zr,
-    /// Operator time left out of the run: the hand tool changes of a manual toolpost,
-    /// done while the program stands at its `M0` (s; in the cycle time, not on the
-    /// clock).
+    /// Operator time left out of the run: the hand tool changes of a manual toolpost and
+    /// of tools that share a turret station, done while the program stands at its `M0`
+    /// (s; in the cycle time, not on the clock).
     pub operator_s: f64,
     total_s: f64,
 }
@@ -172,7 +172,8 @@ impl Timeline {
     }
 
     /// [`Self::from_program`] with the turret station of each tool known, for the time of
-    /// its tool changes.
+    /// its tool changes. Tools that share a station are changed by hand at the program's
+    /// stops; that time is left off the clock too.
     #[must_use]
     pub fn from_program_at(
         program: &NcProgram,
@@ -182,7 +183,8 @@ impl Timeline {
         let mut steps = Vec::new();
         let report = walk(program, machine, stations, Some(&mut steps));
         let by_hand = matches!(machine.tool_changer, ToolChanger::Toolpost { .. });
-        let mut operator_s = 0.0;
+        // the changes by hand in a turret station, at the program's own stops
+        let mut operator_s = report.hand_change_s;
         if by_hand {
             steps.retain(|s| match s {
                 Step::Wait {

@@ -687,6 +687,10 @@ impl MachineProfile {
             .filter(|&r| r >= clear_r)
     }
 
+    /// Time (s) for the operator to change one tool for another by hand while the program
+    /// stands. Assumed, no outside reference.
+    pub const HAND_CHANGE_S: f64 = 60.0;
+
     /// Time (s) of a tool change from the turret station `from` to `to` (pocket numbers).
     ///
     /// With [`Self::tool_indexing`] the turret always turns the same way, towards higher
@@ -803,7 +807,7 @@ impl MachineProfile {
             rapid_rate: 3000.0,
             max_feed_rate: 1500.0,
             // the operator swaps the tool
-            tool_change_time: 60.0,
+            tool_change_time: Self::HAND_CHANGE_S,
             tool_indexing: None,
             turret_geometry: None,
             tool_changer: ToolChanger::Toolpost { positions: 1 },
