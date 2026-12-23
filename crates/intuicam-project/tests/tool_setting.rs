@@ -336,6 +336,23 @@ fn library_tools_know_how_they_are_set() {
     assert!(kinds.iter().any(|k| matches!(k, SettingKind::Bar { .. })));
     assert!(kinds.iter().any(|k| matches!(k, SettingKind::Drill { .. })));
     assert!(kinds.contains(&SettingKind::Thread) && kinds.contains(&SettingKind::ThreadBar));
+
+    // Reference: ISO 5608:2012, the holder code's hand and tool style: a left-hand holder cuts
+    // away from the chuck, styles N (63 degrees) and S (45 degrees) leave no square shoulder
+    for t in &lib.tools {
+        let intuicam_tooling::ToolKind::Turning { holder, .. } = &t.kind else {
+            continue;
+        };
+        if ["SDNCN", "SSSCR", "SCLCL"]
+            .iter()
+            .any(|h| holder.starts_with(h))
+        {
+            assert_eq!(SettingKind::of(t), None, "{holder}");
+        }
+        if holder.starts_with("SCLCR") || holder.starts_with("SDJCR") {
+            assert!(SettingKind::of(t).is_some(), "{holder}");
+        }
+    }
 }
 
 // Reference: IntuiLATHE `mechanics/params/tools.yaml` (makers' pages): smallest bores 10 and
