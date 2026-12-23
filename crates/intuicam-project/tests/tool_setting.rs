@@ -336,6 +336,51 @@ fn library_tools_know_how_they_are_set() {
     assert!(kinds.iter().any(|k| matches!(k, SettingKind::Bar { .. })));
     assert!(kinds.iter().any(|k| matches!(k, SettingKind::Drill { .. })));
     assert!(kinds.contains(&SettingKind::Thread) && kinds.contains(&SettingKind::ThreadBar));
+
+    // Reference: ISO 5608:2012, the holder code's hand and tool style: a left-hand holder cuts
+    // away from the chuck, styles N (63 degrees) and S (45 degrees) leave no square shoulder
+    for t in &lib.tools {
+        let intuicam_tooling::ToolKind::Turning { holder, .. } = &t.kind else {
+            continue;
+        };
+        if ["SDNCN", "SSSCR", "SCLCL"]
+            .iter()
+            .any(|h| holder.starts_with(h))
+        {
+            assert_eq!(SettingKind::of(t), None, "{holder}");
+        }
+        if holder.starts_with("SCLCR") || holder.starts_with("SDJCR") {
+            assert!(SettingKind::of(t).is_some(), "{holder}");
+        }
+    }
+}
+
+// Reference: the bars' smallest bores, Paulimot article 2285 (17 mm) and the owner's model of
+// LN12R-04 (22.6 mm). No outside reference for the drills: regression only, they have to stand
+// out further than they cut.
+#[test]
+fn library_tools_bring_what_setting_them_needs() {
+    let lib = intuicam_tooling::ToolLibrary::paulimot_12mm_with_drills();
+    let offset = Zr::new(1.0, -2.0);
+    let of = |n: u32| {
+        let t = lib.tools.iter().find(|t| t.number == n).unwrap();
+        SettingTool::of(t, offset).unwrap()
+    };
+    assert_eq!((of(6).min_bore, of(9).min_bore), (Some(17.0), Some(22.6)));
+    assert!(of(6).reach.is_some() && of(9).reach.is_some());
+    assert_eq!(
+        (of(1).number, of(1).offset, of(1).min_bore),
+        (1, offset, None)
+    );
+    // a drill is set along Z only and needs its length
+    let drills = lib.tools.iter().filter_map(|t| SettingTool::of(t, offset));
+    for d in drills.filter(|t| t.kind.axial()) {
+        assert!(d.reach.is_some_and(|r| r > d.max_depth), "{d:?}");
+        assert!(d.unsure_z >= 1.0, "{d:?}");
+    }
+    // the set's turning, parting and threading tools together make a plan
+    let tools = vec![of(1), of(2), of(7), of(8)];
+    assert!(ToolSetting::new(stub(), tools, None).is_ok());
 }
 
 // No outside reference: what is refused is a choice of this module.
