@@ -31,15 +31,18 @@
 use intuicam_cam::{Finding, MoveKind, Operation, OperationKind, Plan, Spindle, Toolpath};
 use intuicam_geom::arc_fit::{fit_arcs, Arc, Piece};
 use intuicam_geom::lathe::Zr;
-use intuicam_tooling::MachineProfile;
+use intuicam_tooling::{MachineProfile, ToolStationMap};
 use serde::{Deserialize, Serialize};
 
 /// Path tolerance the LinuxCNC post sets with `G64 P` (LinuxCNC G-code reference, "G64
-/// Path Blending": the controlled point stays within P of the programmed path). 1 µm:
-/// the trace of the virtual ModuLathe then passes every corner within 1.1 µm (√2·P for a
-/// 90° corner) for +0.3 % cycle time (#228). Not from a standard; ISO 6983-1 does not
-/// define the word (unverified).
-pub const LINUXCNC_PATH_TOLERANCE_MM: f64 = 0.001;
+/// Path Blending": the controlled point stays within P of the programmed path). 0.1 µm,
+/// a tenth of the program's last digit, because LinuxCNC does not hold P where an arc and
+/// a line meet almost tangentially, as arcs with rounded words do (#467): over 80 such
+/// corners on the virtual ModuLathe (R 0.2 to 3 mm, up to 1° off tangent, 200 to
+/// 1500 mm/min) it left the path by up to 20.3 µm with P 0.001, 1.2 µm with P 0.0002 and
+/// 0.4 µm with P 0.0001, which took 0.7 % longer than P 0.001 (exact stops with `G61`:
+/// 7 %). Not from a standard; ISO 6983-1 does not define the word (unverified).
+pub const LINUXCNC_PATH_TOLERANCE_MM: f64 = 0.0001;
 
 /// G-code dialect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,11 +181,20 @@ impl Program {
     /// offsets to be touched off on the machine.
     #[must_use]
     pub fn linuxcnc_tool_table(&self) -> String {
+        self.linuxcnc_tool_table_at(&ToolStationMap::default())
+    }
+
+    /// [`Self::linuxcnc_tool_table`] with each tool's station in `stations` as its pocket
+    /// `P`: the station an automatic turret turns to for `T n M6` (LinuxCNC user manual,
+    /// "Tool Table"). A tool that is not in `stations` gets its own number.
+    #[must_use]
+    pub fn linuxcnc_tool_table_at(&self, stations: &ToolStationMap) -> String {
         let mut s = String::new();
         for t in &self.tools {
             s.push_str(&format!(
-                "T{n} P{n} X0 Z0 D{d} Q{q} ;{name}\n",
+                "T{n} P{p} X0 Z0 D{d} Q{q} ;{name}\n",
                 n = t.number,
+                p = stations.pocket_of(t.number).unwrap_or(t.number),
                 d = format_number(2.0 * t.nose_radius, 4),
                 q = t.orientation,
                 name = ascii(&t.name)
@@ -591,6 +603,7 @@ pub fn post_with_notes(
 
     let mut current_tool: Option<u32> = None;
     let mut centre_in = false;
+    let mut clear: Option<f64> = None;
     for (i, op) in plan.operations.iter().enumerate() {
         let point = opts.programmed_point;
         let o = orientation(op, point);
@@ -629,6 +642,19 @@ pub fn post_with_notes(
                 format_number(op.nose_radius, 3),
                 o
             ));
+            // clear the turret or toolpost before the change: X alone, outwards, in machine
+            // coordinates, so that no tool's offset shifts it (LinuxCNC G-code reference,
+            // "G53 Move in Machine Coordinates")
+            clear = machine
+                .tool_change_x(plan.tool_change.r)
+                .filter(|_| dialect == Dialect::LinuxCnc);
+            if let Some(r) = clear {
+                w.line(&format!(
+                    "G00 G53 X{}",
+                    format_number(2.0 * r, w.opts.decimals)
+                ));
+                w.motion = Some(0);
+            }
             if !machine.tool_changer.automatic() {
                 // a toolpost changed by hand: stop the spindle and the program for the
                 // operator (ISO 6983-1 M05, M00); the next block starts it again
@@ -669,7 +695,19 @@ pub fn post_with_notes(
                 pp.web_diameter, pp.cut_z
             ));
         }
-        w.motion(0, control_point(op, op.path.start, point), None);
+        let start = control_point(op, op.path.start, point);
+        if clear.take().is_some() {
+            // back in: Z while X is still clear, then X. Both are written, because the
+            // part's X and the machine's need not be the same
+            w.line(&format!("G00 Z{}", format_number(start.z, w.opts.decimals)));
+            w.line(&format!(
+                "X{}",
+                format_number(2.0 * start.r, w.opts.decimals)
+            ));
+            w.motion = Some(0);
+            w.pos = Some(start);
+        }
+        w.motion(0, start, None);
         // with G76, the moves the cycle makes are written as one line
         let cycle = op
             .thread

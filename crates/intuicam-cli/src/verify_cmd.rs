@@ -180,7 +180,7 @@ pub fn twin_scene(meshes: &[(String, Moves, TriMesh)]) -> Result<MachineScene, S
 fn run_live(
     lcnc: &Path,
     sim: &Path,
-    machine_id: &str,
+    settings: &intuicam_project::Settings,
     program: &intuicam_post::Program,
     g54: Zr,
     g55: Option<Zr>,
@@ -188,6 +188,7 @@ fn run_live(
     out: &Path,
     suffix: &str,
 ) -> Result<(String, Vec<String>), String> {
+    let machine_id = &settings.machine.id;
     let runner_path = sim.join("runner/run_sim.py");
     if g55.is_some() {
         let runner_text = std::fs::read_to_string(&runner_path)
@@ -204,7 +205,7 @@ fn run_live(
             .map_err(|e| format!("{}: {e}", sim.join("machines.json").display()))?,
     )
     .map_err(|e| e.to_string())?;
-    let ini = index["machines"][machine_id]["ini"]
+    let ini = index["machines"][machine_id.as_str()]["ini"]
         .as_str()
         .ok_or_else(|| format!("the lathe sim has no LinuxCNC config for '{machine_id}'"))?;
     let ini = sim.join(ini);
@@ -227,7 +228,10 @@ fn run_live(
     );
     let result = (|| {
         std::fs::write(&ngc, &program.text).map_err(|e| e.to_string())?;
-        std::fs::write(&tbl, program.linuxcnc_tool_table()).map_err(|e| e.to_string())?;
+        let stations =
+            intuicam_tooling::ToolStationMap::of_library(&settings.tools, &settings.machine);
+        std::fs::write(&tbl, program.linuxcnc_tool_table_at(&stations))
+            .map_err(|e| e.to_string())?;
         let mut cmd = Command::new("python3");
         cmd.arg(&runner_path)
             .args(["--linuxcnc-dir".as_ref(), lcnc.as_os_str()])
@@ -361,7 +365,7 @@ pub fn run(
             let (t, e) = run_live(
                 l,
                 s,
-                &job.settings.machine.id,
+                &job.settings,
                 &prog1,
                 work_zero,
                 None,
@@ -386,7 +390,7 @@ pub fn run(
                 let (t, e) = run_live(
                     l,
                     s,
-                    &job.settings.machine.id,
+                    &job.settings,
                     p2,
                     work_zero,
                     Some(g55),
@@ -458,7 +462,7 @@ pub fn run(
             let (t, e) = run_live(
                 l,
                 s,
-                &job.settings.machine.id,
+                &job.settings,
                 &program,
                 work_zero,
                 None,

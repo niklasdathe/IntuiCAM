@@ -187,10 +187,12 @@ impl Playback {
     /// # Errors
     ///
     /// When the program does not read back.
+    #[allow(clippy::too_many_arguments)] // one call, from the app
     pub fn new(
         program: &Program,
         plan: &Plan,
         machine: &MachineProfile,
+        tools: &intuicam_tooling::ToolLibrary,
         setup2: bool,
         readback: Option<&intuicam_nc::CheckReport>,
         theme: &intuicam_theme::Theme,
@@ -203,7 +205,11 @@ impl Playback {
         let read = intuicam_nc::read(&program.text, dialect).map_err(|e| e.to_string())?;
         let timeline = match recorded {
             Some(r) => Timeline::from_trace(&r.trace, r.g54),
-            None => Timeline::from_program(&read, machine),
+            None => Timeline::from_program_at(
+                &read,
+                machine,
+                &intuicam_cam::stations::plan_stations(&plan.operations, tools, machine).map,
+            ),
         };
         if timeline.items.is_empty() {
             return Err("the run has no motion".into());
@@ -623,7 +629,7 @@ impl Machine3d {
                             else {
                                 continue;
                             };
-                            if solids.fit_mm < 0.05 {
+                            if solids.fit_mm < intuicam_io::tool_model::MAX_FIT {
                                 log::info!(
                                     "T{number}: insert fit {:.3} mm, holder {:.3} mm",
                                     solids.fit_mm,
@@ -778,7 +784,7 @@ impl Machine3d {
                     return true;
                 };
                 if let (Ok(s), Some(tool)) = (solids, tools.iter_mut().find(|t| t.0 == *number)) {
-                    if s.fit_mm < 0.05 {
+                    if s.fit_mm < intuicam_io::tool_model::MAX_FIT {
                         *tool = (
                             *number,
                             PartMesh::new(&s.holder, v.holder.c()),
