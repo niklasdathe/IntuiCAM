@@ -18,6 +18,7 @@
 
 pub mod gdt;
 pub mod handoff;
+pub mod hollow;
 pub mod rework;
 pub mod samples;
 pub mod scan;
