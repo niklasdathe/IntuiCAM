@@ -19,6 +19,7 @@ use intuicam_geom::lathe::Zr;
 use intuicam_tooling::cutting::CuttingRequest;
 use intuicam_tooling::iso::{Hand, HolderSpec};
 use intuicam_tooling::slenderness::{youngs_modulus, Beam, Support, MAX_UNSUPPORTED_SLENDERNESS};
+use intuicam_tooling::workholding::SAFETY_FRICTION;
 use intuicam_tooling::{
     evaluate_clamping, recommend, Chuck, ClampingEvaluation, ClampingLoad, CuttingData, LiveCentre,
     MachineProfile, Material, OperationClass, Quality, StockForm, Tool, ToolKind, ToolLibrary,
@@ -30,7 +31,7 @@ use crate::bore::{bore_sections, drill_point_height, drill_reach_z};
 use crate::config::ConfigSpace;
 use crate::finding::Finding;
 use crate::grid::GridOps;
-use crate::load::Load;
+use crate::load::{in_plane_ratio, Load, PeakCut};
 use crate::ops::{self, CLEARANCE};
 use crate::overrides::{self, PlanOverrides, RoughingStrategy};
 use crate::path::{MoveKind, Spindle, Toolpath};
@@ -211,7 +212,7 @@ pub struct Operation {
     /// Cuts of a finishing pass heavier than its depth of cut tells: into a shoulder the
     /// edge cuts the allowance over most of its height at once ([`crate::load`], #465).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub peak_cuts: Vec<crate::load::PeakCut>,
+    pub peak_cuts: Vec<PeakCut>,
 }
 
 /// The result of planning.
@@ -1343,6 +1344,7 @@ fn plan_setup_with_relief(
                 outer_zones.push(FitZone {
                     name: fit.to_string(),
                     z_front: f.z_front,
+                    z_back: f.z_back,
                     width: hi - lo,
                 });
             }
@@ -1569,6 +1571,48 @@ fn plan_setup_with_relief(
     };
     // the peak cuts of the contour pass pushed next
     let peak_cuts = std::cell::Cell::new(Vec::new());
+    let wh_spec = setup_opts
+        .workholding
+        .unwrap_or_else(|| effective_chuck.workholding_or_default());
+    // whether the jaws hold a turning cut with the guideline's safety factor on friction
+    let grip = ClampingLoad {
+        grip_diameter_mm: (2.0 * grip_radius).max(1.0),
+        grip_length_mm: wp.grip_length.max(0.0),
+        material_friction_factor: intuicam_tooling::material_friction_factor(req.material),
+        supported: wp.centre_hole.is_some(),
+        ..NO_LOAD
+    };
+    let chuck_face = wp.chuck_face;
+    let held = |c: &PeakCut, rpm: f64| {
+        let load = ClampingLoad {
+            overhang_length_mm: (c.at.z - chuck_face).max(0.0),
+            spindle_rpm: rpm,
+            cutting_force_tangential_n: c.force_n,
+            cutting_force_axial_n: c.push_n.z.abs(),
+            cutting_force_passive_n: PASSIVE * c.force_n,
+            cutting_diameter_mm: 2.0 * c.at.r,
+            ..grip
+        };
+        evaluate_clamping(&wh_spec, &load).holding_ratio >= SAFETY_FRICTION
+    };
+    // `path` with the contour pass that starts at its move `first` kept within the
+    // spindle's power and the chuck's grip, and that pass's peak cuts noted (#485)
+    let guard = |edges: &[Zr],
+                 c: &CuttingData,
+                 path: &Toolpath,
+                 first: usize,
+                 standing: &MultiPolygon<f64>| {
+        let load = Load {
+            edges,
+            material: req.material,
+            machine: req.machine,
+            spindle: constant_speed(c),
+            held: &held,
+        };
+        let path = load.limit(path, first, standing);
+        peak_cuts.set(load.peaks(&path, first, standing, kienzle_force(req.material, c)));
+        path
+    };
     // what each operation cuts so far (blade or insert outline and path), for a later
     // operation to plan against the material actually left (parting, #394)
     let cut_log: std::cell::RefCell<Vec<(Vec<Zr>, Toolpath)>> = std::cell::RefCell::new(Vec::new());
@@ -1778,8 +1822,33 @@ fn plan_setup_with_relief(
             } else {
                 f64::INFINITY
             };
-            let c = data_over(OperationKind::Drilling, tool, d, record);
+            let mut c = data_over(OperationKind::Drilling, tool, d, record);
             let rpm = req.machine.rpm_for(c.cutting_speed, d);
+            let mut findings = Vec::new();
+            let edited = ov
+                .for_kind(OperationKind::Drilling)
+                .is_some_and(|o| o.enabled && o.changes_data());
+            let grip = ClampingLoad {
+                spindle_rpm: rpm,
+                ..grip
+            };
+            if let Some(f) = held_drill_feed(
+                &wh_spec,
+                &grip,
+                req.material,
+                (d, point_angle_deg),
+                c.feed_per_rev,
+            )
+            .filter(|_| !edited)
+            {
+                findings.push(Finding::info(format!(
+                    "{}: feed lowered from {:.3} to {f:.3} mm/rev so that the jaws hold its \
+                     thrust",
+                    tool.name, c.feed_per_rev
+                )));
+                c.power_kw *= (f / c.feed_per_rev).powf(1.0 - req.material.mc);
+                c.feed_per_rev = f;
+            }
             let path = ops::drill(
                 &cs,
                 face_allowance,
@@ -1797,7 +1866,7 @@ fn plan_setup_with_relief(
                     .reduce(f64::min)
             };
             let z_actual = min_cut_z(&path);
-            let (mut cleared, mut holder_limited, mut findings) = (true, false, Vec::new());
+            let (mut cleared, mut holder_limited) = (true, false);
             if !holder_parts.is_empty() {
                 let drill_only_path = ops::drill(
                     &cs_drill_only,
@@ -2289,11 +2358,13 @@ fn plan_setup_with_relief(
     };
     let chain = ops::contour_chain(&cs_r, r_start, wp.remnant_start() + 1.0)
         .ok_or_else(|| PlanError::NoContour("roughing".into()))?;
+    let mut contour_at = roughing.moves.len();
     if setup_opts.rework {
         let to_turn = faced.difference(&turned_around(allowance));
         roughing = filter_rough_passes(&roughing, 0.0, |p| {
             crate::rework::cuts_any(&kr, p, &to_turn)
         });
+        contour_at = roughing.moves.len();
         let excess = crate::simulate::remove(&to_turn, &[(kr.clone(), roughing.clone())]);
         if let Some(p) = crate::rework::contour_where_it_cuts(
             &cs_r,
@@ -2313,6 +2384,13 @@ fn plan_setup_with_relief(
             home,
         ));
     }
+    let roughing = guard(
+        &cutting_outline(gr),
+        &rough_data,
+        &roughing,
+        contour_at,
+        &faced,
+    );
     let after_roughing = crate::simulate::remove(&faced, &[(kr.clone(), roughing.clone())]);
     push(
         OperationKind::RoughTurning,
@@ -2413,6 +2491,7 @@ fn plan_setup_with_relief(
         if let Some(m) = &to_turn {
             rest = filter_rough_passes(&rest, 0.0, |p| crate::rework::cuts_any(&kf, p, m));
         }
+        let contour_at = rest.moves.len();
         if let Some(chain) = ops::contour_chain(&cs_rest, r_start, wp.remnant_start() + 1.0) {
             let feed = rest_data.feed_per_rev;
             let pass = match &to_turn {
@@ -2428,6 +2507,13 @@ fn plan_setup_with_relief(
                 rest.append(&pass);
             }
         }
+        let rest = guard(
+            &cutting_outline(gf),
+            &rest_data,
+            &rest,
+            contour_at,
+            &after_roughing,
+        );
         push(
             OperationKind::RoughTurning,
             finish.tool,
@@ -2596,6 +2682,7 @@ fn plan_setup_with_relief(
             r_stop.min(-0.3)
         };
         let chain = bore_chain(&cs, &kbr, b_allow, r_start, z_end, r_stop);
+        let mut contour_at = rough_path.moves.len();
         let rough_bore_path = if wp.initial_stock.is_some() {
             let mut full = rough_path.clone();
             if let Some(ref ch) = chain {
@@ -2612,6 +2699,7 @@ fn plan_setup_with_relief(
                     let pass_swept = crate::simulate::swept(&kbr_real, &mirror_path(pass)).0;
                     excess.intersection(&pass_swept).unsigned_area() > 0.01
                 });
+                contour_at = filtered.moves.len();
                 if let Some(ref ch) = chain {
                     if let Some(contour) = trim_bore_contour(
                         &cs,
@@ -2641,13 +2729,20 @@ fn plan_setup_with_relief(
         };
         if let Some(path) = rough_bore_path.filter(|p| !p.moves.is_empty()) {
             let br_data = data_for(OperationKind::RoughBoring, br_tool, d_bore);
+            let path = guard(
+                &mirror_outline(&cutting_outline(&gbr)),
+                &br_data,
+                &mirror_path(&path),
+                contour_at,
+                &crate::simulate::remove(&wp.stock(), &cut_log.borrow()),
+            );
             push(
                 OperationKind::RoughBoring,
                 br_tool,
                 true,
                 br_data,
                 constant_speed(&br_data),
-                mirror_path(&path),
+                path,
                 mirror_outline(&kbr),
                 gbr.nose_radius,
                 format!(
@@ -2703,20 +2798,8 @@ fn plan_setup_with_relief(
         ops::contour_pass(&cs_f, &chain, finish_data.feed_per_rev, fhome)
     };
     slow_down_on_fits(&mut finishing, gf.nose_radius, false, &outer_marks);
-    let edges = cutting_outline(gf);
-    let load = Load {
-        edges: &edges,
-        material: req.material,
-        machine: req.machine,
-        spindle: constant_speed(&finish_data),
-    };
     let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
-    let finishing = load.limit(&finishing, &standing);
-    peak_cuts.set(load.peaks(
-        &finishing,
-        &standing,
-        kienzle_force(req.material, &finish_data),
-    ));
+    let finishing = guard(&cutting_outline(gf), &finish_data, &finishing, 0, &standing);
     push(
         OperationKind::FinishTurning,
         finish.tool,
@@ -2786,16 +2869,14 @@ fn plan_setup_with_relief(
                 let c = data_for(OperationKind::FinishBoring, tool, d_bore);
                 let mut path = mirror_path(&path);
                 slow_down_on_fits(&mut path, g.nose_radius, true, &inner_marks);
-                let edges = mirror_outline(&cutting_outline(&g));
-                let load = Load {
-                    edges: &edges,
-                    material: req.material,
-                    machine: req.machine,
-                    spindle: constant_speed(&c),
-                };
                 let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
-                let path = load.limit(&path, &standing);
-                peak_cuts.set(load.peaks(&path, &standing, kienzle_force(req.material, &c)));
+                let path = guard(
+                    &mirror_outline(&cutting_outline(&g)),
+                    &c,
+                    &path,
+                    0,
+                    &standing,
+                );
                 push(
                     OperationKind::FinishBoring,
                     tool,
@@ -3794,17 +3875,33 @@ fn plan_setup_with_relief(
                      left (r²(1 − π/4) each at a square shoulder), cut with rε {:.1}",
                     rg.nose_radius
                 );
-                if let Some(op) = make(
+                let edges = mirror_outline(&cutting_outline(&rg));
+                let load = Load {
+                    edges: &edges,
+                    material: req.material,
+                    machine: req.machine,
+                    spindle: constant_speed(&rc),
+                    held: &held,
+                };
+                let before: Vec<(Vec<Zr>, Toolpath)> = operations[..=at]
+                    .iter()
+                    .map(|o| (o.outline.clone(), o.path.clone()))
+                    .collect();
+                let before = crate::simulate::remove(&wp.stock(), &before);
+                let path = load.limit(&mirror_path(&path), 0, &before);
+                let peaks = load.peaks(&path, 0, &before, kienzle_force(req.material, &rc));
+                if let Some(mut op) = make(
                     OperationKind::RestBoring,
                     rtool,
                     true,
                     rc,
                     constant_speed(&rc),
-                    mirror_path(&path),
+                    path,
                     mirror_outline(&k),
                     rg.nose_radius,
                     note,
                 ) {
+                    op.peak_cuts = peaks;
                     operations.insert(at + 1, op);
                     let cuts: Vec<Cut> = operations.iter().map(Operation::cut).collect();
                     (verification, standing) = verify_with(
@@ -3829,6 +3926,7 @@ fn plan_setup_with_relief(
             finish_nose: gf.nose_radius,
             data: &data,
             next_setup_from: setup_opts.next_setup_from,
+            held: &held,
         },
         &mut operations,
         &mut verification,
@@ -4056,9 +4154,6 @@ fn plan_setup_with_relief(
             })
             .collect()
     };
-    let wh_spec = setup_opts
-        .workholding
-        .unwrap_or_else(|| effective_chuck.workholding_or_default());
     let clamping = clamping_check(
         &wp,
         req.material,
@@ -4142,9 +4237,11 @@ impl ClampingCheck {
 /// Each end of a cutting move is one load: the operation's Kienzle force (a thread's from
 /// its V-shaped chip section) at that diameter
 /// (the uncut one, a depth of cut outside the tool point), that distance from the jaws
-/// and that spindle speed. The feed force is `0.35·F_c` (shop estimate, **unverified**)
-/// and the passive force `0.4·F_c` (the ratio in both worked examples of the guideline).
-/// A grooving or parting blade cuts over its whole width and feeds radially; a drill
+/// and that spindle speed. The feed force is feed and passive force together
+/// ([`in_plane_ratio`]), what it comes to for an edge square to the axis, and
+/// the passive force `0.4·F_c` (the ratio in both worked examples of the guideline).
+/// A grooving or parting blade cuts over its whole width and feeds radially, so that its
+/// feed force is the passive one; a drill
 /// loads the jaws with its torque and thrust ([`drilling_load`]). A finishing pass adds
 /// its [`Operation::peak_cuts`], the turns into its shoulders.
 #[must_use]
@@ -4198,12 +4295,14 @@ pub fn clamping_check(
             }) => Some(drilling_load(
                 material,
                 *diameter,
+                *diameter,
                 *point_angle_deg,
                 op.cutting.feed_per_rev,
             )),
             Some(ToolKind::CentreDrill { hole, .. }) => Some(drilling_load(
                 material,
                 hole.diameter,
+                hole.pilot_diameter,
                 120.0,
                 op.cutting.feed_per_rev,
             )),
@@ -4224,6 +4323,11 @@ pub fn clamping_check(
         if f_c <= 0.0 && drill.is_none() {
             continue;
         }
+        // a thread's chips are thinner than any the ratio is known for
+        let in_plane = in_plane_ratio(match op.thread {
+            Some(_) => 0.0,
+            None => op.cutting.feed_per_rev,
+        });
         let ends = op
             .path
             .segments()
@@ -4233,13 +4337,13 @@ pub fn clamping_check(
                 let r = (at.r.abs() + op.cutting.depth_of_cut).min(wp.stock_radius);
                 // a blade's far corner stands its width in front of the reference point
                 let z = (at.z + blade.unwrap_or(0.0)).min(wp.stock_front);
-                (f_c, r, z, op.spindle.rpm_at(at.r))
+                (f_c, r, z, op.spindle.rpm_at(at.r), in_plane)
             });
-        let peaks = op
-            .peak_cuts
-            .iter()
-            .map(|c| (c.force_n, c.at.r, c.at.z, op.spindle.rpm_at(c.at.r)));
-        for (f_c, r, z, rpm) in ends.chain(peaks) {
+        let peaks = op.peak_cuts.iter().map(|c| {
+            let axial = c.push_n.z.abs() / c.force_n;
+            (c.force_n, c.at.r, c.at.z, op.spindle.rpm_at(c.at.r), axial)
+        });
+        for (f_c, r, z, rpm, in_plane) in ends.chain(peaks) {
             let cut = ClampingLoad {
                 overhang_length_mm: (z - wp.chuck_face).max(0.0),
                 spindle_rpm: rpm.min(top),
@@ -4255,8 +4359,12 @@ pub fn clamping_check(
             } else {
                 ClampingLoad {
                     cutting_force_tangential_n: f_c,
-                    cutting_force_axial_n: if blade.is_some() { 0.0 } else { 0.35 * f_c },
-                    cutting_force_passive_n: 0.4 * f_c,
+                    cutting_force_axial_n: if blade.is_some() { 0.0 } else { in_plane * f_c },
+                    cutting_force_passive_n: if blade.is_some() {
+                        in_plane.max(PASSIVE) * f_c
+                    } else {
+                        PASSIVE * f_c
+                    },
                     cutting_diameter_mm: 2.0 * r,
                     ..cut
                 }
@@ -4403,26 +4511,103 @@ fn chip_force(material: &Material, h: f64) -> f64 {
 }
 
 /// Torque (N·m) and thrust (N) of a twist drill of `diameter` (mm) at `feed` (mm/rev) into
-/// solid material.
+/// solid material; `pilot` is the diameter its web belongs to, smaller than `diameter`
+/// only for a centre drill.
 ///
-/// Closed form with Kienzle's force: each of the two lips cuts a chip `f/2` wide in the
-/// feed direction over the radius `d/2`, `h = f/2·sin(σ/2)` thick, and its force acts at
-/// `d/4`: `M = kc·d²·f/8`, thrust `0.5·kc·(d/2)·f·sin(σ/2)`. The factor 0.5 and leaving
-/// the chisel edge out are **unverified**; a hole opened up from a smaller one loads
-/// the jaws less.
+/// - Torque, closed form with Kienzle's force: each of the two lips cuts a chip `f/2` wide
+///   in the feed direction over the radius `d/2`, `h = f/2·sin(σ/2)` thick, and its force
+///   acts at `d/4`: `M = kc·d²·f/8` (Böge, *Handbuch Maschinenbau* (2021), eq. 58.77,
+///   p. 1216).
+/// - Thrust with the chisel edge: *Machinery's Handbook*, 31st ed., "Estimating drilling
+///   thrust, torque, and power", pages 1151 to 1153: `T = 2·K_d·F_f·F_T·B + K_d·D²·J` in
+///   lb and inch, with `F_f = f^0.8`, `F_T = D^0.8` and, for a drill of standard design
+///   (chisel edge 0.18·D), `B` 1.355 and `J` 0.030.
+///   `K_d` is 24 000 lb/in² for steel of 200 BHN; it is taken here in proportion to
+///   `kc1.1` from C45 (1500 N/mm²), an assumption that has not been checked for every
+///   material.
+///
+/// The drill is sharp: the handbook multiplies both by 1.3 for ordinary wear, which the
+/// guideline's safety factor on the cutting force covers. A split point or thinned web
+/// pushes less, and so does a drill that opens up a hole.
 fn drilling_load(
     material: &Material,
     diameter: f64,
+    pilot: f64,
     point_angle_deg: f64,
     feed: f64,
 ) -> (f64, f64) {
+    const N_PER_LB: f64 = 4.448_222;
+    const INCH: f64 = 25.4;
     let f = feed.max(0.0);
+    if f <= 0.0 {
+        return (0.0, 0.0);
+    }
     let sin = (point_angle_deg.to_radians() / 2.0).sin();
     let kc = material.specific_cutting_force((0.5 * f * sin).max(0.01));
+    let kd = 24_000.0 * material.kc11 / 1500.0;
+    let lips = 2.0 * (f / INCH).powf(0.8) * (diameter / INCH).powf(0.8) * 1.355;
+    let chisel = (pilot / INCH).powi(2) * 0.030;
     (
         kc * diameter * diameter * f / 8000.0,
-        0.25 * kc * diameter * f * sin,
+        N_PER_LB * kd * (lips + chisel),
     )
+}
+
+/// Passive force over cutting force, as both worked examples of VDI 3106:2004-04 take it.
+const PASSIVE: f64 = 0.4;
+
+/// A clamping load with nothing in it.
+const NO_LOAD: ClampingLoad = ClampingLoad {
+    grip_diameter_mm: 0.0,
+    grip_length_mm: 0.0,
+    overhang_length_mm: 0.0,
+    spindle_rpm: 0.0,
+    cutting_force_tangential_n: 0.0,
+    cutting_force_axial_n: 0.0,
+    cutting_force_passive_n: 0.0,
+    cutting_diameter_mm: 0.0,
+    material_friction_factor: 1.0,
+    drilling_torque_nm: 0.0,
+    supported: false,
+};
+
+/// Smallest feed (mm/rev) a drill is slowed down to: below it the lips rub instead of
+/// cutting. The finishing feed's floor, a planning choice.
+const MIN_DRILL_FEED: f64 = crate::load::MIN_FEED;
+
+/// The feed (mm/rev) below `feed` at which the jaws just hold a drill of `(diameter,
+/// point angle)` with VDI 3106's safety factor on friction
+/// ([`SAFETY_FRICTION`]); `None` where they hold it at `feed`, or not even at
+/// [`MIN_DRILL_FEED`] (the clamping check then reports it).
+fn held_drill_feed(
+    spec: &WorkholdingSpec,
+    grip: &ClampingLoad,
+    material: &Material,
+    (d, angle): (f64, f64),
+    feed: f64,
+) -> Option<f64> {
+    let held = |f: f64| {
+        let (torque, thrust) = drilling_load(material, d, d, angle, f);
+        let load = ClampingLoad {
+            drilling_torque_nm: torque,
+            cutting_force_axial_n: thrust,
+            ..*grip
+        };
+        evaluate_clamping(spec, &load).holding_ratio >= SAFETY_FRICTION
+    };
+    if feed <= MIN_DRILL_FEED || held(feed) || !held(MIN_DRILL_FEED) {
+        return None;
+    }
+    let (mut lo, mut hi) = (MIN_DRILL_FEED, feed);
+    for _ in 0..30 {
+        let m = 0.5 * (lo + hi);
+        if held(m) {
+            lo = m;
+        } else {
+            hi = m;
+        }
+    }
+    Some(lo)
 }
 
 /// Largest Kienzle force (N) of the passes of a 60° thread (ISO 68-1).
@@ -4446,7 +4631,7 @@ fn thread_force(material: &Material, cycle: &crate::thread::ThreadCycle) -> f64 
 
 /// Kienzle cutting force `F_c = kc(h)·ap·f` (N) of an operation, as
 /// [`clamping_check`] takes it (`h ≈ f`, `κr` near 90°); 0 for plunging tools.
-fn kienzle_force(material: &Material, cutting: &CuttingData) -> f64 {
+pub(crate) fn kienzle_force(material: &Material, cutting: &CuttingData) -> f64 {
     let ap = cutting.depth_of_cut.max(0.0);
     let f = cutting.feed_per_rev.max(0.0);
     if ap <= 1e-6 || f <= 1e-6 {
@@ -4740,6 +4925,8 @@ pub struct FitZone {
     pub name: String,
     /// Front end of the cylinder (setup z, mm), where it bends most.
     pub z_front: f64,
+    /// Back end of the cylinder (setup z, mm).
+    pub z_back: f64,
     /// Width of the zone on the diameter (mm).
     pub width: f64,
 }
@@ -4758,9 +4945,15 @@ pub struct FitZone {
 ///   is only reported ([`Finding::quality`]): the load is an upper bound, and a fit is
 ///   brought to size by measuring.
 ///
-/// The radial load is taken as the tangential force `Fc = kc·ap·f`: the passive force of
-/// a finishing cut with κr ≥ 45° is smaller (an upper bound, **unverified**: Kienzle
-/// gives no passive-force constants in the ISCAR table this crate uses).
+/// - In the turns into a shoulder the cut is heavier ([`Operation::peak_cuts`]) and pushes
+///   along the axis: [`shoulder_size_error`] judges it where it acts, against the
+///   tolerance of the diameter in front of the shoulder (#484). It is only reported
+///   ([`Finding::quality`]): the error stays within that last cut.
+///
+/// The radial load along the shaft is taken as the tangential force `Fc = kc·ap·f`, an
+/// upper bound: feed and passive force together are 0.65 to 0.75 of it (Dubbel 2 (2020),
+/// p. 885), and only the passive force bends the part directly, the cutting force in
+/// second order (Denkena/Tönshoff, *Spanen* (2011), p. 62).
 #[must_use]
 pub fn slenderness_findings(
     wp: &Workpiece,
@@ -4783,7 +4976,122 @@ pub fn slenderness_findings(
             force = force.max(material.specific_cutting_force(h) * ap * f);
         }
     }
-    slender_findings_under(wp, material, quality, fits, force)
+    let mut out = slender_findings_under(wp, material, quality, fits, force);
+    if !out.iter().any(Finding::is_critical) {
+        let peaks: Vec<&PeakCut> = operations
+            .iter()
+            .filter(|o| {
+                matches!(
+                    o.kind,
+                    OperationKind::FinishTurning | OperationKind::BackTurning
+                )
+            })
+            .flat_map(|o| &o.peak_cuts)
+            .collect();
+        out.extend(shoulder_findings(wp, material, quality, fits, &peaks));
+    }
+    out
+}
+
+/// The part and the bar behind it up to the jaws as a beam, with its outer diameter and
+/// bore (mm) at setup `z`.
+fn part_diameters(wp: &Workpiece, z: f64) -> (f64, f64) {
+    let d_bar = 2.0 * wp.stock_radius;
+    if z < -wp.length {
+        return (d_bar, 2.0 * wp.stock_inner_radius);
+    }
+    let rs = section_crossings(&wp.section, z.min(-1e-9));
+    match (rs.first(), rs.last()) {
+        (Some(&lo), Some(&hi)) if hi > lo + 1e-9 => (2.0 * hi, 2.0 * lo.max(0.0)),
+        (_, Some(&hi)) => (2.0 * hi, 0.0),
+        _ => (d_bar, 0.0),
+    }
+}
+
+/// How much larger (mm, negative: smaller) the diameter `d` in front of a shoulder comes
+/// out because the part bends under `cut`, the heaviest cut into that shoulder.
+///
+/// - The push across the axis bends the part straight away from the tool: `+2·δ`.
+/// - The push along the axis acts beside it, at the radius of the cut, and turns the part
+///   with the moment `F·r`: a push at the chuck towards the tool, one at the tailstock
+///   (back turning) away from it.
+/// - The cutting force bends it square to both, which moves the surface by the second
+///   order only: `δ²/d` on the radius (Pythagoras), `+2·δ²/d`.
+fn shoulder_size_error(beam: &Beam, support: Support, x: f64, d: f64, cut: &PeakCut) -> f64 {
+    let across = beam.deflection_at(-cut.push_n.r, x, support);
+    let along = beam.deflection_by_moment(cut.push_n.z * cut.at.r, x, support);
+    let side = beam.deflection_at(cut.force_n, x, support);
+    2.0 * (across + along + side * side / d.max(0.1))
+}
+
+/// The findings of [`shoulder_size_error`] for the cuts `peaks`: the worst against the
+/// general tolerance and the worst on each fit.
+fn shoulder_findings(
+    wp: &Workpiece,
+    material: &Material,
+    quality: &Quality,
+    fits: &[FitZone],
+    peaks: &[&PeakCut],
+) -> Vec<Finding> {
+    /// Distance (mm) from the cut within which the diameter in front of its shoulder is
+    /// looked for: wider than the finishing allowance. A planning choice, no standard.
+    const NEAR: f64 = 1.0;
+    let reach = -wp.chuck_face;
+    if reach <= 1e-6 || wp.stock_radius <= 0.0 {
+        return Vec::new();
+    }
+    let (e, _) = youngs_modulus(material);
+    let beam = Beam::sample(reach, e, 800, |x| part_diameters(wp, wp.chuck_face + x));
+    let support = if wp.centre_hole.is_some() {
+        Support::Tailstock
+    } else {
+        Support::ChuckOnly
+    };
+    // per limit: (share of it, finding)
+    let mut general: Option<(f64, Finding)> = None;
+    let mut on_fit: Vec<Option<(f64, Finding)>> = vec![None; fits.len()];
+    for cut in peaks {
+        let z = cut.at.z.clamp(-wp.length, 0.0);
+        let d = (-10..=10)
+            .map(|i| z + NEAR * f64::from(i) / 10.0)
+            .filter(|z| (-wp.length..=0.0).contains(z))
+            .map(|z| part_diameters(wp, z).0)
+            .fold(f64::INFINITY, f64::min);
+        if !d.is_finite() {
+            continue;
+        }
+        let error = shoulder_size_error(&beam, support, z - wp.chuck_face, d, cut);
+        let what = |limit: String| {
+            Finding::quality(format!(
+                "heavy finishing cut at z {z:.2}: much of the edge is in the material at \
+                 once, with {:.0} N, and the part bends so that Ø{d:.2} comes out {:.4} mm {} there, \
+                 more than {limit}; finish it with a lower feed or less allowance",
+                cut.force_n,
+                error.abs(),
+                if error > 0.0 { "larger" } else { "smaller" },
+            ))
+        };
+        let tol = quality.tolerance_at(d);
+        let share = error.abs() / tol;
+        if share > 1.0 && general.as_ref().is_none_or(|g| share > g.0) {
+            general = Some((share, what(format!("its ±{tol:.3} mm tolerance"))));
+        }
+        for (fit, worst) in fits.iter().zip(&mut on_fit) {
+            let share = error.abs() / (fit.width / 2.0);
+            if (fit.z_back - NEAR..=fit.z_front + NEAR).contains(&z)
+                && share > 1.0
+                && worst.as_ref().is_none_or(|w| share > w.0)
+            {
+                let limit = format!("half the {:.4} mm zone of {}", fit.width, fit.name);
+                *worst = Some((share, what(limit)));
+            }
+        }
+    }
+    general
+        .into_iter()
+        .chain(on_fit.into_iter().flatten())
+        .map(|(_, f)| f)
+        .collect()
 }
 
 /// [`slenderness_findings`] for a given peak finishing force `force` (N).
@@ -4803,17 +5111,7 @@ fn slender_findings_under(
     let overhang = (wp.stock_front - wp.chuck_face).max(reach);
     let ratio = overhang / d_bar;
     let length = wp.length;
-    let diameters = |z: f64| -> (f64, f64) {
-        if z < -length {
-            return (d_bar, 2.0 * wp.stock_inner_radius);
-        }
-        let rs = section_crossings(&wp.section, z.min(-1e-9));
-        match (rs.first(), rs.last()) {
-            (Some(&lo), Some(&hi)) if hi > lo + 1e-9 => (2.0 * hi, 2.0 * lo.max(0.0)),
-            (_, Some(&hi)) => (2.0 * hi, 0.0),
-            _ => (d_bar, 0.0),
-        }
-    };
+    let diameters = |z: f64| part_diameters(wp, z);
     let (e, e_source) = youngs_modulus(material);
     let beam = Beam::sample(reach, e, 800, |x| diameters(wp.chuck_face + x));
     // the thinnest finished diameter holds the tightest general tolerance
@@ -5245,7 +5543,8 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     // Reference: closed form of Kienzle's force. Per mm of edge kc1.1·h^(1−mc); a Ø10 drill
-    // with a 118° point at 0.2 mm/rev: h = 0.1·sin 59° and M = kc·d²·f/8.
+    // with a 118° point at 0.2 mm/rev: h = 0.1·sin 59° and M = kc·d²·f/8 (Böge, Handbuch
+    // Maschinenbau (2021), eq. 58.77, p. 1216).
     #[test]
     fn blades_and_drills_load_the_jaws_by_kienzle() {
         let m = intuicam_tooling::builtin_material("c45").unwrap();
@@ -5254,9 +5553,121 @@ mod tests {
         assert_eq!(super::chip_force(&m, 0.0), 0.0);
         let sin = 59.0_f64.to_radians().sin();
         let kc = m.kc11 * (0.1 * sin).powf(-m.mc);
-        let (torque, thrust) = super::drilling_load(&m, 10.0, 118.0, 0.2);
+        let (torque, _) = super::drilling_load(&m, 10.0, 10.0, 118.0, 0.2);
         assert!((torque - kc * 100.0 * 0.2 / 8000.0).abs() < 1e-9 * torque);
-        assert!((thrust - 0.5 * kc * 5.0 * 0.2 * sin).abs() < 1e-9 * thrust);
+    }
+
+    // Reference: Machinery's Handbook, 31st ed., worked example on page 1153: a 7/8 in
+    // drill of standard design in steel of 200 BHN at 0.008 in/rev needs a thrust of
+    // 2313 lb with a wear factor of 1.30, so 1779 lb sharp.
+    #[test]
+    fn drilling_thrust_is_that_of_the_handbook_example() {
+        let m = intuicam_tooling::builtin_material("c45").unwrap();
+        let (_, thrust) = super::drilling_load(&m, 0.875 * 25.4, 0.875 * 25.4, 118.0, 0.2032);
+        let want = 2313.0 / 1.3 * 4.448_222;
+        assert!((thrust - want).abs() < 0.005 * want, "{thrust} for {want}");
+    }
+
+    // Reference: VDI 3106:2004-04 eqs. 5 and 6, slip without tipping: a part with friction
+    // µ both ways holds a drill while S_µ·√((2M/(d·µ))² + (T/µ)²) ≤ F. The feed found meets
+    // that with equality; one the chuck holds is left alone.
+    #[test]
+    fn a_drill_is_fed_as_fast_as_the_jaws_hold_it() {
+        let m = intuicam_tooling::builtin_material("c45").unwrap();
+        let mut spec = intuicam_tooling::WorkholdingSpec {
+            friction_coeff: Some(0.25),
+            jaw_mass_kg: 0.0,
+            static_clamping_force_n: 14_000.0,
+            ..Default::default()
+        };
+        let grip = super::ClampingLoad {
+            grip_diameter_mm: 32.0,
+            grip_length_mm: 15.0,
+            ..super::NO_LOAD
+        };
+        let f = super::held_drill_feed(&spec, &grip, &m, (18.0, 118.0), 0.2).unwrap();
+        let (torque, thrust) = super::drilling_load(&m, 18.0, 18.0, 118.0, f);
+        let need = 1.3 * (2000.0 * torque / (32.0 * 0.25)).hypot(thrust / 0.25);
+        assert!((need - 14_000.0).abs() < 1.0, "{need} at {f}");
+        spec.static_clamping_force_n = 100_000.0;
+        assert!(super::held_drill_feed(&spec, &grip, &m, (18.0, 118.0), 0.2).is_none());
+    }
+
+    // Reference: Dubbel, Taschenbuch für den Maschinenbau 2 (2020), Tab. 41.4, p. 925:
+    // measured feed force of drilling Ck 60, kf1.1 1170 ± 100 N/mm², 1−mf 0.57, taken for
+    // each of the two lips, b = d/(2·sin 59°), h = f/2·sin 59°. A second, independent
+    // source for the same force; Ck 60 (group 4) is set at its own kc1.1. The two agree
+    // within 20 % over the drills and feeds of a small lathe.
+    #[test]
+    fn drilling_thrust_agrees_with_measured_coefficients() {
+        let mut m = intuicam_tooling::builtin_material("c45").unwrap();
+        m.kc11 = intuicam_tooling::material::material_group(4)
+            .unwrap()
+            .kc11
+            .unwrap();
+        let sin = 59.0_f64.to_radians().sin();
+        for (d, f) in [(5.0, 0.1), (8.0, 0.15), (10.0, 0.2), (13.0, 0.25)] {
+            let want = 2.0 * d / (2.0 * sin) * (0.5 * f * sin).powf(0.57) * 1170.0;
+            let (_, thrust) = super::drilling_load(&m, d, d, 118.0, f);
+            assert!(
+                (thrust / want - 1.0).abs() < 0.2,
+                "Ø{d}: {thrust} for {want}"
+            );
+        }
+    }
+
+    // Reference: closed forms of a uniform cantilever (Roark 7th ed. Table 8.1): a force F
+    // at a bends it F·a³/(3EI), a moment M there M·a²/(2EI). A 1000 N push at the chuck at
+    // r 15 turns the part towards the tool, one at the tailstock away from it; 1000 N of
+    // cutting force moves the surface by √(r² + δ²) − r ≈ δ²/d.
+    #[test]
+    fn a_shoulder_cut_bends_the_part_by_its_moment() {
+        use intuicam_tooling::slenderness::{second_moment, Beam, Support};
+        let ei = 210_000.0 * second_moment(20.0, 0.0);
+        let beam = Beam::uniform(100.0, ei, 400);
+        let a = 60.0_f64;
+        let cut = |force_n: f64, z: f64, r: f64| super::PeakCut {
+            at: Zr::new(-40.0, 15.0),
+            force_n,
+            push_n: Zr::new(z, r),
+        };
+        let error = |c| super::shoulder_size_error(&beam, Support::ChuckOnly, a, 20.0, &c);
+        let turn = 2.0 * 15_000.0 * a * a / (2.0 * ei);
+        assert!((error(cut(0.0, -1000.0, 0.0)) + turn).abs() < 1e-6 * turn);
+        assert!((error(cut(0.0, 1000.0, 0.0)) - turn).abs() < 1e-6 * turn);
+        let away = 1000.0 * a.powi(3) / (3.0 * ei);
+        assert!((error(cut(0.0, 0.0, -1000.0)) - 2.0 * away).abs() < 1e-6 * away);
+        let second = 2.0 * (10.0_f64.hypot(away) - 10.0);
+        assert!((error(cut(1000.0, 0.0, 0.0)) - second).abs() < 1e-4 * second);
+    }
+
+    // Reference: the closed form above on a Ø20 bar 50 mm out of the chuck: 1500 N at the
+    // chuck, 14 mm beside the axis, 30 mm out: 2·M·a²/(2EI) = 0.0115 mm smaller. Half of a
+    // 13 µm zone is less than that, half of a 33 µm zone and ±0.1 mm are more.
+    #[test]
+    fn a_shoulder_is_reported_on_the_fit_it_bends_out_of() {
+        let c45 = intuicam_tooling::material::builtin_material("c45").unwrap();
+        let q = Quality::default();
+        let wp = bar(50.0);
+        let cut = super::PeakCut {
+            at: Zr::new(wp.chuck_face + 30.0, 14.0),
+            force_n: 0.0,
+            push_n: Zr::new(-1500.0, 0.0),
+        };
+        let say = |width: f64, z_front: f64| {
+            let fit = FitZone {
+                name: "Ø20 h6".into(),
+                z_front,
+                z_back: z_front - 10.0,
+                width,
+            };
+            super::shoulder_findings(&wp, &c45, &q, &[fit], &[&cut])
+        };
+        let got = say(0.013, cut.at.z + 10.0);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].message.contains("0.0115 mm smaller"), "{got:?}");
+        assert!(say(0.033, cut.at.z + 10.0).is_empty());
+        assert!(say(0.013, cut.at.z - 5.0).is_empty(), "behind the fit");
     }
 
     // Reference: closed form. With degression 2 a sharp V would remove the same section in
@@ -5367,6 +5778,7 @@ mod tests {
             let fit = FitZone {
                 name: "Ø20 h6".into(),
                 z_front,
+                z_back: -30.0,
                 width,
             };
             slender_findings_under(&bar(50.0), &c45, &q, &[fit], 200.0)
@@ -5389,6 +5801,7 @@ mod tests {
         let fit = FitZone {
             name: "Ø20 h6".into(),
             z_front: 0.0,
+            z_back: -30.0,
             width: 0.013,
         };
         let held = slender_findings_under(&held, &c45, &q, &[fit], 200.0);
