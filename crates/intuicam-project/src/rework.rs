@@ -19,13 +19,15 @@ use intuicam_analysis::{recognize_features, FeatureKind, StockSpec, TurnProfile}
 use intuicam_cam::config::polygon;
 use intuicam_cam::grid::GridOps;
 use intuicam_cam::multi_setup::pappus_volume_mm3;
+use intuicam_cam::thread::place;
 use intuicam_cam::{
-    plan_setup, Finding, FitRequest, Plan, PlanRequest, SetupPlanOptions, Severity,
+    plan_setup, Finding, FitRequest, Plan, PlanRequest, SetupPlanOptions, Severity, ThreadRequest,
 };
 use intuicam_geom::Zr;
 use intuicam_job::Manifest;
 use intuicam_nc::CheckReport;
 use intuicam_post::{PostOptions, Program};
+use intuicam_tooling::thread::MetricThread;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
@@ -62,6 +64,18 @@ pub enum Edit {
         feature: usize,
         /// The class, such as `Ø19 h6`.
         fit: FitRequest,
+    },
+    /// Turn a diameter to the crest of an outside metric thread and cut the thread
+    /// (ISO 68-1, ISO 965-1). It starts on a 45° chamfer down to the root, unless another
+    /// chamfer or radius is asked for on that edge.
+    Thread {
+        /// Index into [`ScannedPart::features`].
+        feature: usize,
+        /// The thread, such as `M20x1.5-6g`.
+        thread: MetricThread,
+        /// Its usable length from the front end (mm); `None`: as far as the insert gets.
+        #[serde(default)]
+        length: Option<f64>,
     },
     /// Cut a new groove into a diameter.
     Groove {
@@ -225,6 +239,9 @@ pub enum ReworkError {
     /// The shoulder cannot be moved.
     #[error("the shoulder in front of {0} cannot be moved: {1}")]
     Shoulder(String, String),
+    /// The thread cannot be cut there.
+    #[error("the thread cannot be cut on {0}: {1}")]
+    Thread(String, String),
     /// The front face cannot be cut like this.
     #[error("the front face cannot be cut: {0}")]
     Face(String),
@@ -301,6 +318,8 @@ struct Window {
     groove: bool,
     /// Ends [`SHOULDER_GAP`] in front of a shoulder.
     ridge: bool,
+    /// The feature it gives another diameter.
+    of: Option<usize>,
 }
 
 impl Window {
@@ -312,6 +331,7 @@ impl Window {
             r_back: r,
             groove,
             ridge: false,
+            of: None,
         }
     }
 
@@ -323,6 +343,7 @@ impl Window {
             r_back,
             groove: false,
             ridge: false,
+            of: None,
         }
     }
 
@@ -352,6 +373,22 @@ impl Window {
         // the first pieces of a radius lie too flat for a share to say anything
         let skin = UNCUT_SKIN * front.distance(back);
         stands < (UNCUT_SHARE * over.unsigned_area()).max(skin)
+    }
+
+    /// Whether no more than a sliver of `left` stands in this groove up to `top`.
+    fn is_empty_in(&self, left: &geo::MultiPolygon<f64>, top: f64) -> bool {
+        let r = self.r_front.max(self.r_back);
+        let ring = [
+            Zr::new(self.z_back, r),
+            Zr::new(self.z_front, r),
+            Zr::new(self.z_front, top),
+            Zr::new(self.z_back, top),
+        ];
+        let stands = geo::MultiPolygon(vec![polygon(&ring)])
+            .intersection(left)
+            .unsigned_area();
+        // the corners the blade's radii leave
+        stands < UNCUT_SHARE * (self.z_front - self.z_back) * (top - r).min(1.0)
     }
 
     /// What of it lies behind `z`.
@@ -519,7 +556,17 @@ fn plan_but(
         .opened(&solid_stock, stock_back)
         .map_err(ReworkError::Inside)?];
     let mut walls = Vec::new();
-    for w in &windows {
+    // a thread leaves the wall over the bore its root leaves
+    let roots = windows.iter().flat_map(|w| {
+        threads(edits)
+            .filter(|(f, _)| w.of == Some(*f))
+            .map(|(_, t)| Window {
+                r_front: t.thread.cut_diameters().1 / 2.0,
+                r_back: t.thread.cut_diameters().1 / 2.0,
+                ..*w
+            })
+    });
+    for w in windows.iter().copied().chain(roots) {
         let (front, back) = (Zr::new(w.z_front, w.r_front), Zr::new(w.z_back, w.r_back));
         let Some(wall) = inside.wall(front, back, stock_back) else {
             continue;
@@ -554,7 +601,13 @@ fn plan_but(
         .iter()
         .filter_map(|p| p.behind(0.0))
         .collect();
-    let target = cones_in_air(&in_air(&wanted, chuck_face_z), &stock, &windows);
+    let ways_in: Vec<(f64, f64)> = threads(edits)
+        .filter_map(|(f, t)| {
+            let own = windows.iter().find(|w| w.of == Some(f))?;
+            Some((own.z_front, t.thread.cut_diameters().1 / 2.0))
+        })
+        .collect();
+    let target = cones_in_air(&in_air(&wanted, chuck_face_z, &ways_in), &stock, &windows);
     let top = stock.iter().map(|l| l.r_front).fold(0.0, f64::max);
     let profile = turn_profile(&steps(&target), stock_back);
     // a recess between surfaces that stay is no groove: only one asked for is cut with a
@@ -603,7 +656,7 @@ fn plan_but(
             machine: &settings.machine,
             tools: &settings.tools,
             quality: settings.quality,
-            threads: &[],
+            threads: &threads(edits).map(|(_, t)| t).collect::<Vec<_>>(),
             fits: &[],
         },
         &SetupPlanOptions {
@@ -626,6 +679,26 @@ fn plan_but(
             .collect();
         return Err(ReworkError::NothingCut(why.join("; ")));
     }
+    for (feature, t) in threads(edits) {
+        let not = |why: String| ReworkError::Thread(part.features[feature].label(), why);
+        let own = windows.iter().find(|w| w.of == Some(feature));
+        let on = place(&t, &features).map_err(not)?;
+        if !own.is_some_and(|w| on.front > w.z_back && on.back < w.z_front) {
+            return Err(not(format!("{} fits another surface better", t.thread)));
+        }
+        let cut = plan.operations.iter().any(|o| {
+            o.thread
+                .is_some_and(|c| c.z_end < on.front && c.z_end > on.back - 1.0)
+        });
+        if !cut {
+            let name = t.thread.to_string();
+            let why = plan.warnings.iter().find(|w| w.message.starts_with(&name));
+            return Err(not(why.map_or_else(
+                || format!("no operation of the plan cuts {name}"),
+                |w| w.message.clone(),
+            )));
+        }
+    }
     let left = plan.remaining_material();
     let uncut = |w: &&Window| {
         w.behind(-faced)
@@ -633,6 +706,20 @@ fn plan_but(
     };
     if let Some(w) = asked.iter().filter(|w| w.slope() != 0.0).find(uncut) {
         return Err(ReworkError::ChamferNotCut((w.z_front + w.z_back) / 2.0));
+    }
+    if let Some(w) = asked
+        .iter()
+        .filter(|w| w.groove)
+        .find(|w| !w.moved(faced).is_empty_in(&left, top))
+    {
+        let why = plan
+            .warnings
+            .iter()
+            .find(|f| f.severity == Severity::Incomplete && f.message.contains("groove"));
+        return Err(ReworkError::NothingCut(why.map_or_else(
+            || format!("the groove at z {:.2}…{:.2}", w.z_front, w.z_back),
+            |f| f.message.clone(),
+        )));
     }
     let breaks: Vec<&Window> = breaks.iter().filter(|w| w.slope() != 0.0).collect();
     if sharp.is_empty() && breaks.iter().copied().any(|w| uncut(&w)) {
@@ -827,6 +914,14 @@ fn windows(
                     .ok_or_else(|| ReworkError::Size(fit.to_string()))?,
                 None,
             ),
+            Edit::Thread {
+                feature,
+                thread,
+                length,
+            } => {
+                threadable(part, edits, *feature, thread, *length)?;
+                (*feature, thread.cut_diameters().0, None)
+            }
             Edit::Groove {
                 z_front,
                 z_back,
@@ -867,7 +962,10 @@ fn windows(
         let r = diameter / 2.0;
         let w = match groove {
             Some((z_front, z_back)) => Window::cylinder(z_front, z_back, r, true),
-            None => whole(part, f, r),
+            None => Window {
+                of: Some(feature),
+                ..whole(part, f, r)
+            },
         };
         if w.z_front - w.z_back < MIN_WIDTH {
             return Err(ReworkError::Size(f.label()));
@@ -894,7 +992,26 @@ fn windows(
         }
     }
     let turned = out.clone();
-    for e in edits {
+    let mut starts = Vec::new();
+    for (feature, t) in threads(edits) {
+        let own = edits.iter().any(|e| match e {
+            Edit::Chamfer {
+                feature: f, end, ..
+            }
+            | Edit::Round {
+                feature: f, end, ..
+            } => *f == feature && *end == End::Front,
+            _ => false,
+        });
+        if !own {
+            starts.push(Edit::Chamfer {
+                feature,
+                width: thread_start(part, &turned, edits, feature, &t.thread, faced)?,
+                end: End::Front,
+            });
+        }
+    }
+    for e in edits.iter().chain(&starts) {
         let (feature, end, size, round) = match e {
             Edit::Chamfer {
                 feature,
@@ -914,6 +1031,116 @@ fn windows(
         }
     }
     Ok(out)
+}
+
+/// The threads asked for, each with its feature.
+fn threads(edits: &[Edit]) -> impl Iterator<Item = (usize, ThreadRequest)> + '_ {
+    edits.iter().filter_map(|e| match e {
+        Edit::Thread {
+            feature,
+            thread,
+            length,
+        } => Some((
+            *feature,
+            ThreadRequest {
+                thread: *thread,
+                length: *length,
+            },
+        )),
+        _ => None,
+    })
+}
+
+/// The diameter an edit gives feature `index`; a thread's is its crest, `d + es`.
+fn new_diameter(edits: &[Edit], index: usize) -> Option<f64> {
+    edits.iter().find_map(|e| match e {
+        Edit::Diameter { feature, diameter } if *feature == index => Some(*diameter),
+        Edit::Fit { feature, fit } if *feature == index => fit.target(),
+        Edit::Thread {
+            feature, thread, ..
+        } if *feature == index => Some(thread.cut_diameters().0),
+        _ => None,
+    })
+}
+
+/// Whether `thread` can be asked for on feature `index` at all.
+fn threadable(
+    part: &ScannedPart,
+    edits: &[Edit],
+    index: usize,
+    thread: &MetricThread,
+    length: Option<f64>,
+) -> Result<(), ReworkError> {
+    let f = part
+        .features
+        .get(index)
+        .ok_or(ReworkError::NoFeature(index))?;
+    let not = |why: &str| Err(ReworkError::Thread(f.label(), why.into()));
+    if f.kind != FeatureKind::Diameter {
+        return not("only a diameter carries a thread");
+    }
+    if thread.internal {
+        return not("the scanner sees the outside only, so only outside threads can be added");
+    }
+    if length.is_some_and(|l| !(l.is_finite() && l > 0.0)) {
+        return not("its length is not a usable size");
+    }
+    let sizes = edits.iter().filter(|e| match e {
+        Edit::Diameter { feature, .. } | Edit::Fit { feature, .. } => *feature == index,
+        Edit::Thread { feature, .. } => *feature == index,
+        _ => false,
+    });
+    if sizes.count() > 1 {
+        return not("the thread sets the diameter, so nothing else can be asked of it");
+    }
+    Ok(())
+}
+
+/// Width of the chamfer `thread` starts on: down to its root, and over a chamfer the part
+/// has there, whose shape the scan only estimates.
+fn thread_start(
+    part: &ScannedPart,
+    turned: &[Window],
+    edits: &[Edit],
+    index: usize,
+    thread: &MetricThread,
+    faced: f64,
+) -> Result<f64, ReworkError> {
+    /// Steps (mm) the width is given in.
+    const STEP: f64 = 0.1;
+    let f = &part.features[index];
+    let crest = thread.cut_diameters().0 / 2.0;
+    let edge = moved_edge(part, edits, index, End::Front, faced);
+    let beside = beside(part, turned, edge, End::Front, faced);
+    // the insert runs in over everything in front of the thread
+    let widest = part
+        .contour
+        .iter()
+        .flat_map(|p| [p.z + 1e-6, p.z - 1e-6])
+        .filter(|z| *z > edge + 1e-3 && *z < -faced)
+        .map(|z| left_at(part, turned, z))
+        .fold(beside, f64::max);
+    if crest - widest < thread.depth() - 1e-3 {
+        return Err(ReworkError::Thread(
+            f.label(),
+            format!(
+                "the part in front of it (Ø{:.2}) is wider than the root of {thread} (Ø{:.2}), so \
+                 the insert cannot run in",
+                2.0 * widest,
+                thread.cut_diameters().1
+            ),
+        ));
+    }
+    let old = part
+        .contour
+        .iter()
+        .map(|p| p.z - 1e-6)
+        .chain([edge - 1e-6])
+        .filter(|z| *z < edge && *z > f.z_front - 1e-3)
+        .map(|z| crest + (edge - z) - left_at(part, turned, z))
+        .fold(0.0, f64::max);
+    let width = ((thread.depth().max(old) + 0.02) / STEP).ceil() * STEP;
+    Ok(width.min(crest - beside))
 }
 
 /// What the edits take off the front face (mm).
@@ -1020,6 +1247,24 @@ fn edge_of(part: &ScannedPart, f: &ScannedFeature, end: End) -> f64 {
         })
         .find(|(z, _)| (z - near).abs() < 1e-3)
         .map_or(near, |(_, far)| far)
+}
+
+/// [`edge_of`] feature `index` as the edits leave it.
+fn moved_edge(part: &ScannedPart, edits: &[Edit], index: usize, end: End, faced: f64) -> f64 {
+    let moved = edits.iter().find_map(|e| match e {
+        Edit::Shoulder { feature, depth } if *feature == index && end == End::Front => Some(*depth),
+        _ => None,
+    });
+    (edge_of(part, &part.features[index], end) - moved.unwrap_or(0.0)).min(-faced)
+}
+
+/// Radius of the part beyond the edge at `edge`; 0 on the front face.
+fn beside(part: &ScannedPart, turned: &[Window], edge: f64, end: End, faced: f64) -> f64 {
+    if edge > -faced - 1e-6 {
+        0.0
+    } else {
+        left_at(part, turned, edge + end.sign() * 1e-3)
+    }
 }
 
 /// The shoulder in front of feature `index` moved back by `depth`, down to the surface in
@@ -1195,26 +1440,12 @@ fn broken(
         }));
     }
     let s = end.sign();
-    let new = edits.iter().find_map(|e| match e {
-        Edit::Diameter { feature, diameter } if *feature == index => Some(*diameter),
-        Edit::Fit { feature, fit } if *feature == index => fit.target(),
-        _ => None,
-    });
-    let r = new.unwrap_or(m.diameter_mm) / 2.0;
-    let moved = edits.iter().find_map(|e| match e {
-        Edit::Shoulder { feature, depth } if *feature == index && end == End::Front => Some(*depth),
-        _ => None,
-    });
+    let r = new_diameter(edits, index).unwrap_or(m.diameter_mm) / 2.0;
     if f.z_back > -faced - MIN_WIDTH {
         return Err(gone(&f.label(), faced));
     }
-    let edge = (edge_of(part, f, end) - moved.unwrap_or(0.0)).min(-faced);
-    let beside = if edge > -faced - 1e-6 {
-        0.0
-    } else {
-        left_at(part, turned, edge + s * 1e-3)
-    };
-    let step = r - beside;
+    let edge = moved_edge(part, edits, index, end, faced);
+    let step = r - beside(part, turned, edge, end, faced);
     if step < 1e-3 {
         return Err(ReworkError::NoEdge(f.label(), end));
     }
@@ -1490,10 +1721,20 @@ fn cones_in_air(target: &[Piece], stock: &[Piece], windows: &[Window]) -> Vec<Pi
 
 /// The contour the planner follows: the edited stretches as wanted, and between them
 /// [`AIR`] above the old surface, over its valleys and never above the edited stretch
-/// beside it where the old surface lies below that.
-fn in_air(wanted: &[Piece], chuck_face_z: f64) -> Vec<Piece> {
+/// beside it where the old surface lies below that. In front of the z of each of `ways_in`
+/// it stays within that radius, a thread's root, where the old surface does.
+fn in_air(wanted: &[Piece], chuck_face_z: f64, ways_in: &[(f64, f64)]) -> Vec<Piece> {
     let n = wanted.len();
-    let mut cap = vec![f64::INFINITY; n];
+    let mut cap: Vec<f64> = wanted
+        .iter()
+        .map(|p| {
+            ways_in
+                .iter()
+                .filter(|(z, root)| p.z_back >= z - MIN_WIDTH && p.r_front <= *root)
+                .map(|(_, root)| *root)
+                .fold(f64::INFINITY, f64::min)
+        })
+        .collect();
     let mut below_neighbour = |order: &mut dyn Iterator<Item = usize>, back: bool| {
         let mut level = f64::NEG_INFINITY;
         for i in order {

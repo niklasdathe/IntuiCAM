@@ -625,13 +625,14 @@ impl MachineProfile {
                 stations: 8,
                 index_axis: IndexAxis::ParallelToZ,
             },
-            // IntuiLATHE layout of 2026-12-22, provisional: tool tip X -27 .. 65, tool plane
-            // 82 .. 352 mm from the spindle nose. Machine zero lies 100 mm in front of the
+            // IntuiLATHE layout of 2026-12-23, provisional: tool tip X -35 .. 65 (a drill in
+            // an axial bore stands on the spindle axis at -32), tool plane 82 .. 335 mm from
+            // the spindle nose. Machine zero lies 100 mm in front of the
             // jaw face (linuxcnc-lathe-sim configs/intui_lathe), so the jaw face is at
             // Z -100.
             travel: Some(Travel::from_limits(
-                AxisLimits::new(-27.0, 65.0),
-                AxisLimits::new(-102.0, 168.0),
+                AxisLimits::new(-35.0, 65.0),
+                AxisLimits::new(-102.0, 151.0),
             )),
             // Paulimot 4031, Ø100 three-jaw chuck: clamps 2-90 mm, 3500 rpm (seller's page).
             // Depth 62 mm and jaws 22 mm proud are assumed in IntuiLATHE; grip length and
