@@ -9,9 +9,11 @@ use intuicam_project::tool_setting::SettingKind;
 /// Grid of the bar along z (mm).
 const GRID: f64 = 0.005;
 
-/// The outside of a bar, z 0 on its front face.
+/// A bar, z 0 on its front face: its outside and, once drilled, its hole. Where the hole
+/// reaches the outside nothing is left (radius 0).
 pub struct Bar {
-    r: Vec<f64>,
+    outside: Vec<f64>,
+    hole: Vec<f64>,
 }
 
 /// A stretch of tool path, the real tip's position in the work frame.
@@ -23,10 +25,20 @@ pub struct Stroke {
     pub rapid: bool,
 }
 
+/// What the tip profile leaves at a distance `d` (mm, towards the tailstock) from the tip.
+enum Leaves {
+    /// Nothing outside this radius.
+    Inner(f64),
+    /// Nothing inside this radius.
+    Outer(f64),
+}
+
 impl Bar {
     pub fn new(diameter: f64, length: f64) -> Self {
+        let n = (length / GRID).round() as usize;
         Self {
-            r: vec![diameter / 2.0; (length / GRID).round() as usize],
+            outside: vec![diameter / 2.0; n],
+            hole: vec![0.0; n],
         }
     }
 
@@ -35,7 +47,12 @@ impl Bar {
     }
 
     pub fn radius(&self, z: f64) -> f64 {
-        self.r[(-z / GRID) as usize]
+        self.outside[(-z / GRID) as usize]
+    }
+
+    /// Radius of the hole at `z`.
+    pub fn hole(&self, z: f64) -> f64 {
+        self.hole[(-z / GRID) as usize]
     }
 
     /// Cuts along a stroke; the largest radial depth taken off anywhere at once.
@@ -64,40 +81,47 @@ impl Bar {
         if p.z + lo > 0.0 {
             return 0.0;
         }
-        // the tip of a bar works on the far side, every other tool on the near one
-        let side = if kind.far_side() { -p.r } else { p.r };
+        // the other side of a bar has to fit in the hole: smallest bores of the Intui set
+        let wide = match kind {
+            SettingKind::Bar { .. } => Some(10.0),
+            SettingKind::ThreadBar => Some(8.0),
+            _ => None,
+        };
         let first = ((-(p.z + hi)) / GRID).max(0.0) as usize;
-        let last = (((-(p.z + lo)) / GRID) as usize + 1).min(self.r.len());
+        let last = (((-(p.z + lo)) / GRID) as usize + 1).min(self.outside.len());
         let mut deepest: f64 = 0.0;
-        for i in first..last {
+        let cells = self.outside.iter_mut().zip(&mut self.hole).enumerate();
+        for (i, (outside, hole)) in cells.take(last).skip(first) {
             let d = Self::z(i) - p.z;
-            if d < lo || d > hi {
+            if d < lo || d > hi || *outside <= 0.0 {
                 continue;
             }
-            let left = match kind {
-                // tip at the corner of its two tangents; the edge behind it
-                // rises at 180 - 93 - 55 = 32 degrees
-                SettingKind::Outside { nose_radius } | SettingKind::Bar { nose_radius } => {
-                    side + nose(d, nose_radius, 32.0)
+            if let (Some(w), true) = (wide, d > 0.0) {
+                assert!(
+                    w - p.r <= *hole + 1e-9,
+                    "{kind:?} at {p:?} does not fit in {hole}"
+                );
+            }
+            let leaves = match kind {
+                // the edge behind the corner rises at 180 - 93 - 55 = 32 degrees
+                SettingKind::Outside { nose_radius } => {
+                    Leaves::Inner(p.r + nose(d, nose_radius, 32.0))
                 }
-                SettingKind::Thread | SettingKind::ThreadBar => {
-                    // a flat of 0.05 mm at the tip
-                    side + (d.abs() - 0.025).max(0.0) / 30f64.to_radians().tan()
-                }
+                // and at 180 - 95 - 80 = 5 degrees in the bar
+                SettingKind::Bar { nose_radius } => Leaves::Outer(p.r - nose(d, nose_radius, 5.0)),
+                // a flat of 0.05 mm at the tip
+                SettingKind::Thread => Leaves::Inner(p.r + tooth(d)),
+                SettingKind::ThreadBar => Leaves::Outer(p.r - tooth(d)),
                 SettingKind::Blade {
                     width,
                     corner_radius: c,
-                } => side + nose(d.min(width - d).min(c), c, 0.0),
+                } => Leaves::Inner(p.r + nose(d.min(width - d).min(c), c, 0.0)),
                 SettingKind::Drill {
                     diameter,
                     point_deg,
                 } => {
                     let cone = d * (point_deg / 2.0).to_radians().tan();
-                    if self.r[i] <= cone.min(diameter / 2.0) {
-                        0.0
-                    } else {
-                        self.r[i]
-                    }
+                    Leaves::Outer(cone.min(diameter / 2.0))
                 }
                 SettingKind::Centre {
                     pilot,
@@ -106,18 +130,24 @@ impl Bar {
                 } => {
                     let point = (d * 59f64.to_radians().tan()).min(pilot / 2.0);
                     let cone = diameter / 2.0 - (depth - d) * 30f64.to_radians().tan();
-                    if self.r[i] <= point.max(cone) {
-                        0.0
-                    } else {
-                        self.r[i]
-                    }
+                    Leaves::Outer(point.max(cone))
                 }
             };
-            if left < self.r[i] {
-                if !kind.axial() {
-                    deepest = deepest.max(self.r[i] - left);
+            match leaves {
+                Leaves::Inner(r) if r < *outside => {
+                    deepest = deepest.max(*outside - r);
+                    *outside = r;
                 }
-                self.r[i] = left.max(0.0);
+                Leaves::Outer(r) if r > *hole => {
+                    if !kind.axial() {
+                        deepest = deepest.max(r.min(*outside) - *hole);
+                    }
+                    *hole = r;
+                }
+                _ => {}
+            }
+            if *hole >= *outside {
+                *outside = 0.0;
             }
         }
         deepest
@@ -129,7 +159,7 @@ impl Bar {
     pub fn scan(&self, dz: f64, beam: f64, noise: f64) -> MeasuredProfile {
         let per = (dz / GRID).round() as usize;
         let mut rows: Vec<(f64, f64, u32)> = Vec::new();
-        for (k, c) in self.r.chunks(per).enumerate() {
+        for (k, c) in self.outside.chunks(per).enumerate() {
             let seen: Vec<f64> = c.iter().copied().filter(|r| *r > 0.0).collect();
             if seen.is_empty() {
                 continue;
@@ -156,6 +186,11 @@ impl Bar {
             "dz": dz, "samples": samples});
         MeasuredProfile::from_json(&text.to_string()).unwrap()
     }
+}
+
+/// Height over the tip of a 60 degree tooth with a flat of 0.05 mm.
+fn tooth(d: f64) -> f64 {
+    (d.abs() - 0.025).max(0.0) / 30f64.to_radians().tan()
 }
 
 /// Height over the imaginary tip of a rounded corner at distance `d` behind it, with an edge

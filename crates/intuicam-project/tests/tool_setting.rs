@@ -32,6 +32,7 @@ fn stub() -> Stub {
         vc_drill: 20.0,
         feed: 0.05,
         feed_drill: 0.1,
+        hole: None,
         max_rpm: 2500.0,
         change: Zr::new(60.0, 60.0),
     }
@@ -42,11 +43,15 @@ fn stub() -> Stub {
 fn intui_set() -> Vec<(SettingTool, Zr)> {
     let t = |n, kind, ux: f64, uz: f64, ex: f64, ez: f64| {
         let preset = Zr::new(1.5 * f64::from(n) - 4.0, 0.7 - 0.2 * f64::from(n));
+        // stick-outs of the set: centre drill 20, drill 47, boring bar 32, threading bar 29
+        let out = [0.0, 0.0, 0.0, 0.0, 0.0, 20.0, 47.0, 32.0, 29.0][n as usize];
         (
-            SettingTool::new(n, kind, preset, ux, uz),
+            SettingTool::new(n, kind, preset, ux, uz).standing_out(out),
             Zr::new(preset.z + ez, preset.r + ex),
         )
     };
+    // smallest bores; bars stand in a bore of the turret, so X is known better than for shanks
+    let inside = |(t, truth): (SettingTool, Zr), bore| (t.entering(bore), truth);
     vec![
         t(1, TURN, 0.5, 0.5, -0.31, 0.0),
         t(
@@ -84,8 +89,8 @@ fn intui_set() -> Vec<(SettingTool, Zr)> {
             0.0,
             0.91,
         ),
-        t(7, BORE, 0.5, 0.5, 0.38, 0.41),
-        t(8, SettingKind::ThreadBar, 0.5, 0.5, -0.29, -0.36),
+        inside(t(7, BORE, 0.2, 0.5, 0.17, 0.41), 10.0),
+        inside(t(8, SettingKind::ThreadBar, 0.2, 0.5, -0.16, -0.36), 8.0),
     ]
 }
 
@@ -122,7 +127,12 @@ fn strokes(
 fn cut(bar: &mut Bar, strokes: &[Stroke], deepest_allowed: f64) {
     for s in strokes {
         let d = bar.cut(s);
-        assert!(!(s.rapid && d > 0.0), "a rapid cuts {d} mm: {s:?}");
+        // a rapid may slide along what the tool has just cut
+        assert!(!(s.rapid && d > 1e-3), "a rapid cuts {d} mm: {s:?}");
+        // a bar that faces from the inside out cuts along z, not radially
+        if s.kind.inside() && (s.to.r - s.from.r).abs() > 1e-6 {
+            continue;
+        }
         assert!(d <= deepest_allowed + 1e-9, "{d} mm deep: {s:?}");
     }
 }
@@ -146,8 +156,9 @@ fn run(
         cutter(&round, &now, &truth, &mut bar);
         for o in look(&mut s, &round, &bar) {
             match o {
-                Outcome::Set(r) => now.get_mut(&r.tool).unwrap().offset = r.offset,
-                Outcome::Deeper(_) => {}
+                Outcome::Set(r) | Outcome::Half(r) => {
+                    now.get_mut(&r.tool).unwrap().offset = r.offset
+                }
                 Outcome::Refused(e) => panic!("{e}"),
             }
         }
@@ -176,6 +187,13 @@ fn check(s: &ToolSetting, set: &[(SettingTool, Zr)], tol_x: f64, tol_z: f64) {
             r.u_x,
             r.u_z
         );
+        // a bar's X is read on a cone of 15 degrees, whose end is known to one sample spacing of
+        // 0.05: 0.05 tan 15 = 0.0134; its Z is that spacing and half a one for the shoulder
+        let (tol_x, tol_z) = if t.kind.inside() {
+            (tol_x + 0.0134, tol_z + 0.025)
+        } else {
+            (tol_x, tol_z)
+        };
         if let Some(u) = r.u_x {
             assert!((r.offset.r - truth.r).abs() <= tol_x, "T{} X", t.number);
             assert!(u > 0.0);
@@ -250,10 +268,22 @@ fn a_caliper_does_instead_of_the_scanner() {
             .marks
             .iter()
             .map(|m| {
+                if m.kind.inside() {
+                    // the bore's diameter, or the distance of the front face from the shoulder
+                    let z = near[0].0;
+                    return HandReading {
+                        tool: m.tool,
+                        diameter: show(2.0 * bar.hole(z - 0.5)),
+                        front: Some(show(z + 0.005 - end)),
+                        back: None,
+                        u_diameter: 0.03,
+                        u_distance: 0.03,
+                    };
+                }
                 let z = match m.kind {
                     k if k.axial() => near[0].0,
                     SettingKind::Blade { width, .. } => (m.front + m.back + width) / 2.0,
-                    SettingKind::Outside { .. } | SettingKind::Bar { .. } => m.back + 1.6,
+                    SettingKind::Outside { .. } => m.back + 1.6,
                     _ => (m.front + m.back) / 2.0,
                 };
                 let (f, b) = if m.kind.axial() {
@@ -311,7 +341,11 @@ fn library_tools_know_how_they_are_set() {
 // No outside reference: what is refused is a choice of this module.
 #[test]
 fn what_cannot_be_right_is_refused() {
-    let t = |n, k| SettingTool::new(n, k, Zr::new(0.0, 0.0), 0.5, 0.5);
+    let t = |n, k| {
+        SettingTool::new(n, k, Zr::new(0.0, 0.0), 0.5, 0.5)
+            .standing_out(47.0)
+            .entering(8.0)
+    };
     let new = |v| ToolSetting::new(stub(), v, None).err();
     assert_eq!(new(vec![t(7, BORE)]), Some(SettingError::NoTurningTool));
     assert_eq!(
@@ -335,6 +369,29 @@ fn what_cannot_be_right_is_refused() {
         Err(SettingError::TooShort { .. })
     ));
 
+    // bars need a hole they enter: from a drill in the list or in the bar already
+    let hole = |d| Stub { hole: d, ..stub() };
+    let bars = |h, reach: f64| {
+        let m3 = SettingTool::new(8, SettingKind::ThreadBar, Zr::new(0.0, 0.0), 0.1, 0.2);
+        let list = vec![t(1, TURN), m3.standing_out(reach).entering(2.1)];
+        ToolSetting::new(hole(h), list, None).err()
+    };
+    assert!(matches!(
+        bars(None, 11.0),
+        Some(SettingError::NoHole { tool: 8, .. })
+    ));
+    assert_eq!(bars(Some(2.5), 11.0), None);
+    assert!(matches!(
+        bars(Some(2.5), 3.0),
+        Some(SettingError::TooShortTool { tool: 8, .. })
+    ));
+    let mut unknown = t(7, BORE);
+    unknown.reach = None;
+    assert_eq!(
+        ToolSetting::new(hole(Some(12.0)), vec![t(1, TURN), unknown], None).err(),
+        Some(SettingError::NoReach(7))
+    );
+
     // a tool that is missing never cuts, and the search ends
     let mut s = ToolSetting::new(stub(), vec![t(1, TURN)], None).unwrap();
     let bar = Bar::new(22.0, 60.0);
@@ -351,8 +408,8 @@ fn what_cannot_be_right_is_refused() {
 fn a_tool_further_off_than_stated_is_refused() {
     let mut set = intui_set();
     set.truncate(1);
-    // stands 0.6 mm too far out, stated 0.5
-    set[0].1.r = set[0].0.offset.r - 0.6;
+    // stands 0.6 mm too far in, stated 0.5
+    set[0].1.r = set[0].0.offset.r + 0.6;
     let truth = BTreeMap::from([(1, set[0].1)]);
     let now = BTreeMap::from([(1, set[0].0.clone())]);
     let mut s = ToolSetting::new(stub(), vec![set[0].0.clone()], None).unwrap();
@@ -361,12 +418,11 @@ fn a_tool_further_off_than_stated_is_refused() {
     for k in strokes(&round, &now, &truth) {
         bar.cut(&k);
     }
-    // the sign: a tip nearer to the axis than commanded, or one that did not reach the bar
     let o = s.read(&round, &bar.scan(0.05, BEAM, 0.0005));
     assert!(
         matches!(
             o[..],
-            [Outcome::Refused(ReadingError::TooFar { tool: 1, .. }) | Outcome::Deeper(1)]
+            [Outcome::Refused(ReadingError::TooFar { tool: 1, .. })]
         ),
         "{o:?}"
     );
@@ -484,7 +540,7 @@ fn the_standard_set_is_set_on_linuxcnc() {
         kept.push(serde_json::json!({
             "round": round.number,
             "path": path.iter().step_by(20).map(|s| (s.kind, s.to.z, s.to.r)).collect::<Vec<_>>(),
-            "bar": (0..5900).map(|i| { let z = -0.005 - 0.01 * f64::from(i); (z, bar.radius(z)) }).collect::<Vec<_>>(),
+            "bar": (0..5900).map(|i| { let z = -0.005 - 0.01 * f64::from(i); (z, bar.radius(z), bar.hole(z)) }).collect::<Vec<_>>(),
         }));
     };
     let (_, s) = run(&set, live, |s, round, bar| {

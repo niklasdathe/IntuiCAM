@@ -14,9 +14,10 @@
 //!
 //! * **Outside turning tools** turn a short land that ends in a shoulder: the land gives X,
 //!   the shoulder Z.
-//! * **Boring bars and inside threading bars** turn an *outside* land on the far side of the
-//!   axis (X negative) with the spindle reversed (`M4`). There the bar's edge points at the
-//!   axis, its body stays outside the work, and its rake face meets the cut as in a bore.
+//! * **Boring bars and inside threading bars** bore into the front of an *outside* cone. The
+//!   wall disappears where the bore meets the cone, so the radius of the cone at the new front
+//!   end is the radius of the bore: X. Then the bar faces that front from the inside out: Z. A
+//!   threading tooth faces with its flank, whose slope is known.
 //! * **Threading tools** turn a shallow land. Their tooth is symmetric, so its middle is the
 //!   middle of the land whatever the depth and the tooth's angle are.
 //! * **Grooving and parting blades** cut a groove: floor for X, the wall on the chuck side
@@ -46,7 +47,8 @@
 //! automatic corrections off until the scanner is proven, so a front end has to ask first.
 //!
 //! Status: checked against closed forms and on the virtual LinuxCNC lathe. No scanner, lathe
-//! or cut of this kind exists yet; the reversed cut with a boring bar is **unverified** on metal.
+//! or cut of this kind exists yet; the thin edge that a bore leaves on the cone is **unverified**
+//! on metal.
 
 use std::fmt::Write as _;
 
@@ -62,6 +64,17 @@ const LAND: f64 = 3.0;
 const CLEAR: f64 = 2.0;
 /// Least depth (mm, radial) that counts as a cut: thinner than this a tool may rub.
 const LEAST_CUT: f64 = 0.05;
+/// Slope of the cone that bars are set on: tan 15°. A sample spacing of 0.05 mm moves its radius
+/// by 0.013 mm, below the step at which IntuiSCAN flags samples.
+const CONE: f64 = 0.267_949_192_431_122_7;
+/// Thickness (mm) of the wall between the hole and the cone's front end.
+const WALL: f64 = 0.3;
+/// Length (mm) of cone left behind the last bore, for reading it.
+const REST: f64 = 2.0;
+/// Clearance (mm) of a bar's tip from the bore on its way out.
+const LIFT: f64 = 0.2;
+/// Depth (mm, along z) of one pass when a bar faces the front.
+const FACE: f64 = 0.2;
 /// How far (mm) the radius may stray inside a land: IntuiSCAN's own shoulder threshold.
 const STEP: f64 = crate::scan::STEP_MM;
 /// Depth (mm, radial) of one pass when the stub is prepared.
@@ -81,14 +94,14 @@ pub enum SettingKind {
         /// Corner radius (mm), `RE` in ISO 13399.
         nose_radius: f64,
     },
-    /// Boring bar, used outside on the far side of the axis.
+    /// Boring bar.
     Bar {
         /// Corner radius (mm).
         nose_radius: f64,
     },
     /// Outside threading tool.
     Thread,
-    /// Inside threading bar, used outside on the far side of the axis.
+    /// Inside threading bar with a 60° tooth.
     ThreadBar,
     /// Grooving or parting blade; its reference corner is on the chuck side.
     Blade {
@@ -116,8 +129,8 @@ pub enum SettingKind {
 }
 
 impl SettingKind {
-    /// The kind of a library tool; `None` for tools that cannot leave a mark outside
-    /// (inside grooving tools: their blade would cut on its back).
+    /// The kind of a library tool; `None` for inside grooving tools, which have no test cut
+    /// yet.
     #[must_use]
     pub fn of(tool: &Tool) -> Option<Self> {
         let nose_radius = tool.geometry().ok()?.nose_radius;
@@ -153,15 +166,15 @@ impl SettingKind {
         matches!(self, Self::Drill { .. } | Self::Centre { .. })
     }
 
-    /// `true` for bars, which cut on the far side of the axis with the spindle reversed.
+    /// `true` for tools that work inside: boring and inside threading bars.
     #[must_use]
-    pub fn far_side(self) -> bool {
+    pub fn inside(self) -> bool {
         matches!(self, Self::Bar { .. } | Self::ThreadBar)
     }
 
-    /// `true` for tools that come in from the front face and end at a shoulder.
+    /// `true` for tools that come from the front and turn along the bar to a shoulder.
     fn enters(self) -> bool {
-        matches!(self, Self::Outside { .. } | Self::Bar { .. })
+        matches!(self, Self::Outside { .. })
     }
 
     /// How far (mm) the wall this tool cuts stands back from its tip at height `h` over the
@@ -220,6 +233,11 @@ pub struct SettingTool {
     pub unsure_z: f64,
     /// Deepest cut (mm, radial) the tool may take while its offset is unknown.
     pub max_depth: f64,
+    /// How far (mm) a bar or drill stands out of its holder. Needed for them, not used for the
+    /// others.
+    pub reach: Option<f64>,
+    /// Smallest bore (mm, diameter) a bar enters. Needed for bars.
+    pub min_bore: Option<f64>,
 }
 
 impl SettingTool {
@@ -239,7 +257,23 @@ impl SettingTool {
             unsure_x,
             unsure_z,
             max_depth,
+            reach: None,
+            min_bore: None,
         }
+    }
+
+    /// The same tool, standing `mm` out of its holder.
+    #[must_use]
+    pub fn standing_out(mut self, mm: f64) -> Self {
+        self.reach = Some(mm);
+        self
+    }
+
+    /// The same bar, entering bores from diameter `mm`.
+    #[must_use]
+    pub fn entering(mut self, mm: f64) -> Self {
+        self.min_bore = Some(mm);
+        self
     }
 }
 
@@ -260,6 +294,9 @@ pub struct Stub {
     pub feed: f64,
     /// Feed of drills (mm/rev).
     pub feed_drill: f64,
+    /// Diameter (mm) of a hole the bar already has along its axis; bars are set in it when no
+    /// drill in the list makes one that they enter.
+    pub hole: Option<f64>,
     /// Highest spindle speed (1/min).
     pub max_rpm: f64,
     /// Machine position for tool changes: `z`, and `r` for X as a radius (mm).
@@ -278,6 +315,27 @@ pub enum SettingError {
     /// An uncertainty or depth makes no safe cut.
     #[error("T{0}: the offset's uncertainty and the depth of cut have to be positive numbers, the depth above {LEAST_CUT} mm")]
     Bounds(u32),
+    /// A bar or drill without its length.
+    #[error("T{0}: how far it stands out of its holder, and the smallest bore a bar enters, have to be known")]
+    NoReach(u32),
+    /// Bars need a hole.
+    #[error("T{tool} needs a hole of at least Ø{need:.1}: add a drill that wide, or use a bar with such a hole")]
+    NoHole {
+        /// Tool number.
+        tool: u32,
+        /// Smallest diameter (mm).
+        need: f64,
+    },
+    /// The holder would meet the bar.
+    #[error("T{tool} has to stand {need:.1} mm out of its holder here, it has {reach:.1}")]
+    TooShortTool {
+        /// Tool number.
+        tool: u32,
+        /// Needed (mm).
+        need: f64,
+        /// Given (mm).
+        reach: f64,
+    },
     /// The stub is too thin.
     #[error("the bar has to be thicker than Ø{0:.1} for these tools")]
     TooThin(f64),
@@ -309,9 +367,23 @@ pub enum ReadingError {
         /// Largest expected (mm).
         unsure: f64,
     },
-    /// Nothing was cut although the tool went as deep as its uncertainty allows.
+    /// Nothing was cut although even the shortest tool would have.
     #[error("T{0}: it never touched the bar: check that it is in its place and not broken")]
     NeverCut(u32),
+}
+
+/// How a mark is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarkKind {
+    /// A land or groove on the outside.
+    Outside,
+    /// The rim a drill left on its nose.
+    Rim,
+    /// The front end of the cone after a bore: X of a bar.
+    Bore,
+    /// The front end of the cone after facing it from the inside: Z of a bar.
+    Face,
 }
 
 /// A cut that a scan will find.
@@ -321,13 +393,16 @@ pub struct Mark {
     pub tool: u32,
     /// What the tool is.
     pub kind: SettingKind,
-    /// Commanded radius (mm, positive also on the far side); the nose's for axial tools.
+    /// How it is read.
+    pub read: MarkKind,
+    /// Commanded radius (mm) of the last pass; the nose's for axial tools.
     pub radius: f64,
     /// Commanded z of the cut's front end (mm); for axial tools of the point.
     pub front: f64,
-    /// Commanded z of the cut's back end (mm); for axial tools of the point.
+    /// Commanded z of the cut's back end (mm); for axial tools of the point; for the face of a
+    /// bar the last pass.
     pub back: f64,
-    /// Radius of the bar before the cut (mm).
+    /// Radius of the bar before the cut (mm); for bars the cone's at its front end.
     pub before: f64,
 }
 
@@ -354,11 +429,11 @@ pub struct ToolReading {
     /// What changes against the offset in use (mm).
     pub change: Zr,
     /// Expanded uncertainty (k = 2, mm) of X as a radius, from the scan alone; `None` for
-    /// axial tools, whose X is not found.
+    /// axial tools, whose X is not found. For bars one sample spacing on the cone is in it.
     pub u_x: Option<f64>,
     /// Largest error (mm) of Z against the first tool, from the reading alone: one sample
-    /// spacing of the scan, half for the tool's edge and half for the first tool's shoulder;
-    /// `None` for the first tool when its Z was taken as the reference.
+    /// spacing of the scan, half for the tool's edge and half for the first tool's shoulder,
+    /// one and a half for bars; `None` for the first tool when its Z was taken as the reference.
     pub u_z: Option<f64>,
     /// Width of a blade as cut (mm).
     pub width: Option<f64>,
@@ -369,8 +444,8 @@ pub struct ToolReading {
 pub enum Outcome {
     /// Its offset was found.
     Set(ToolReading),
-    /// It did not reach the bar; the next round goes deeper.
-    Deeper(u32),
+    /// X of a bar was found; Z follows with the next round. The offset is to be stored too.
+    Half(ToolReading),
     /// The reading was refused.
     Refused(ReadingError),
 }
@@ -386,8 +461,8 @@ struct Place {
 struct Slot {
     tool: SettingTool,
     place: Place,
-    /// Commanded radius of the last try, `None` before the first.
-    tried: Option<f64>,
+    /// X of a bar, once found.
+    half: Option<ToolReading>,
     done: Option<ToolReading>,
     failed: bool,
 }
@@ -406,9 +481,25 @@ pub struct ToolSetting {
     prepared: bool,
     /// Radius (mm) of the stretch that tools coming from the front cut in turn.
     front_radius: f64,
+    cone: Option<Cone>,
     /// Scanner z minus work z (mm).
     beam: Option<f64>,
     rounds: usize,
+}
+
+/// The drilled front of the bar with its cone, where bars are set.
+#[derive(Debug, Clone, Copy)]
+struct Cone {
+    /// Radius (mm) of the hole at the front, widened by every bore.
+    hole: f64,
+    /// z (mm) of the front end and the cone's radius there.
+    front: f64,
+    radius: f64,
+    /// z (mm) where the cone ends.
+    end: f64,
+    /// The drill that makes the hole, unless the bar came with one.
+    drill: Option<u32>,
+    cut: bool,
 }
 
 /// A run of samples on one level.
@@ -477,17 +568,21 @@ impl ToolSetting {
         let (mut axial, others): (Vec<_>, Vec<_>) = rest.into_iter().partition(|t| t.kind.axial());
         let nose = |t: &SettingTool| t.kind.nose().unwrap_or(0.0);
         axial.sort_by(|a, b| nose(a).total_cmp(&nose(b)));
+        let (mut bars, others): (Vec<_>, Vec<_>) =
+            others.into_iter().partition(|t| t.kind.inside());
         let (entering, plunging): (Vec<_>, Vec<_>) =
             others.into_iter().partition(|t| t.kind.enters());
+        bars.sort_by(|a, b| {
+            b.min_bore
+                .unwrap_or(0.0)
+                .total_cmp(&a.min_bore.unwrap_or(0.0))
+        });
 
         // the prepared bar lies below everything the first tool may cut while it is unknown
         let bar = stub.diameter / 2.0;
-        let body = bar - 2.0 * master.max_depth - PASS / 2.0;
+        let body = bar - 2.0 * master.unsure_x - LEAST_CUT - PASS / 2.0;
         // noses, entering tools one after the other and plunges all have to fit in it
-        let depth: f64 = entering
-            .iter()
-            .map(|t| 2.0 * t.unsure_x + t.max_depth)
-            .sum();
+        let depth: f64 = entering.iter().map(Self::depth).sum();
         let need = axial.last().map_or(0.0, |t| nose(t) / 2.0).max(1.0) + depth + PASS;
         if body < need {
             return Err(SettingError::TooThin(2.0 * (need + bar - body)));
@@ -496,7 +591,7 @@ impl ToolSetting {
         let slot = |tool: SettingTool, front: f64, back: f64| Slot {
             tool,
             place: Place { front, back },
-            tried: None,
+            half: None,
             done: None,
             failed: false,
         };
@@ -508,6 +603,11 @@ impl ToolSetting {
             z -= len;
         }
         let shoulder = z;
+        let cone = Self::plan_cone(&stub, &slots, &bars, shoulder, body)?;
+        if let Some(c) = cone {
+            z = c.end;
+        }
+        let start = z;
         // the first entering tool goes furthest back, the next stops short of its shoulder
         let step = |t: &SettingTool| 2.0 * t.unsure_z + 1.0;
         let total: f64 = LAND + entering.iter().map(step).sum::<f64>();
@@ -517,11 +617,11 @@ impl ToolSetting {
         for t in entering {
             let s = step(&t);
             let stop = back + t.unsure_z;
-            slots.push(slot(t, shoulder, stop));
+            slots.push(slot(t, start, stop));
             back += s;
         }
         if !has_entering {
-            z = shoulder;
+            z = start;
         }
         for t in plunging {
             let width = match t.kind {
@@ -532,6 +632,29 @@ impl ToolSetting {
             let back = front - LAND.max(width);
             z = back - 1.0 - t.unsure_z;
             slots.push(slot(t, front, back));
+        }
+        for t in bars {
+            slots.push(slot(t, shoulder, shoulder));
+        }
+        for s in slots.iter().filter(|s| s.tool.kind.axial()) {
+            let t = &s.tool;
+            let reach = t.reach.ok_or(SettingError::NoReach(t.number))?;
+            let nose = t.kind.nose().unwrap_or(0.0);
+            // one drill goes on to make the hole
+            let point = match cone {
+                Some(c) if c.drill == Some(t.number) => {
+                    c.end - 1.0 - t.unsure_z - t.kind.point_to_rim(2.0 * c.hole)
+                }
+                _ => s.place.front - PASS - 2.0 * t.unsure_z - t.kind.point_to_rim(nose),
+            };
+            let need = stub.front - point + CLEAR;
+            if reach < need {
+                return Err(SettingError::TooShortTool {
+                    tool: t.number,
+                    need,
+                    reach,
+                });
+            }
         }
         let end = z - LAND;
         let need = stub.front - end + CLEAR + master.unsure_z;
@@ -550,9 +673,83 @@ impl ToolSetting {
             shoulder,
             prepared: false,
             front_radius: body,
+            cone,
             beam,
             rounds: 0,
         })
+    }
+
+    /// Radial depth (mm) a tool cuts if it stands out as far as it may: enough for a cut if it
+    /// stands back as far as it may.
+    fn depth(t: &SettingTool) -> f64 {
+        2.0 * t.unsure_x + LEAST_CUT
+    }
+
+    /// The hole and cone for the bars, if there are any.
+    fn plan_cone(
+        stub: &Stub,
+        axial: &[Slot],
+        bars: &[SettingTool],
+        shoulder: f64,
+        body: f64,
+    ) -> Result<Option<Cone>, SettingError> {
+        let Some(widest) = bars.first() else {
+            return Ok(None);
+        };
+        // the tip may stand back by all its uncertainty on the first pass, and lifts off the
+        // bore: the bar's other side needs that much more room
+        let mut need: f64 = 0.0;
+        for t in bars {
+            let bore = t.min_bore.ok_or(SettingError::NoReach(t.number))?;
+            need = need.max(bore + (2.0 * t.unsure_x + LIFT - t.max_depth).max(0.0));
+        }
+        let drill = axial
+            .iter()
+            .filter_map(|s| match s.tool.kind {
+                SettingKind::Drill { diameter, .. } if diameter >= need => {
+                    Some((diameter, Some(s.tool.number)))
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((diameter, drill)) = drill.or(stub.hole.filter(|h| *h >= need).map(|h| (h, None)))
+        else {
+            return Err(SettingError::NoHole {
+                tool: widest.number,
+                need,
+            });
+        };
+        let hole = diameter / 2.0;
+        let radius = hole + WALL;
+        // every bar bores and faces its way along the cone
+        let mut grow = REST * CONE;
+        for t in bars {
+            let one = Self::depth(t) + (2.0 * t.unsure_z + 2.0 * FACE) * CONE;
+            // the bore goes on past where it meets the cone
+            let need = Self::depth(t) / CONE + 1.0 + 2.0 * t.unsure_z + CLEAR;
+            let reach = t.reach.ok_or(SettingError::NoReach(t.number))?;
+            if reach < need {
+                return Err(SettingError::TooShortTool {
+                    tool: t.number,
+                    need,
+                    reach,
+                });
+            }
+            grow += one;
+        }
+        if radius + grow > body {
+            return Err(SettingError::TooThin(
+                stub.diameter + 2.0 * (radius + grow - body),
+            ));
+        }
+        Ok(Some(Cone {
+            hole,
+            front: shoulder,
+            radius,
+            end: shoulder - grow / CONE,
+            drill,
+            cut: false,
+        }))
     }
 
     /// The offsets found so far.
@@ -582,8 +779,8 @@ impl ToolSetting {
         }
         if self.slots[0].done.is_none() {
             let before = self.stub.diameter / 2.0;
-            let m = Self::mark(&mut self.slots[0], before);
-            out.select(&self.slots[0].tool, 2.0 * m.radius);
+            let m = Self::mark(&self.slots[0], before);
+            out.select(&self.slots[0].tool, 2.0 * m.before);
             out.enter(&self.slots[0].tool, &m);
             marks.push(m);
         } else {
@@ -597,8 +794,8 @@ impl ToolSetting {
                 self.prepared = true;
             }
             let (mut axial, mut entering) = (false, false);
-            for s in &mut self.slots[1..] {
-                if s.done.is_some() || s.failed {
+            for s in &self.slots[1..] {
+                if s.done.is_some() || s.failed || s.tool.kind.inside() {
                     continue;
                 }
                 let kind = s.tool.kind;
@@ -624,9 +821,9 @@ impl ToolSetting {
                     };
                     Self::mark(s, before)
                 };
-                out.select(&s.tool, 2.0 * m.before.max(m.radius));
+                out.select(&s.tool, 2.0 * m.before);
                 if kind.axial() {
-                    out.drill(&s.tool, &m);
+                    out.drill(m.front);
                 } else if kind.enters() {
                     out.enter(&s.tool, &m);
                 } else {
@@ -636,7 +833,8 @@ impl ToolSetting {
             }
         }
         if marks.is_empty() {
-            return None;
+            // the bars come last: their hole goes through the drills' noses
+            marks.push(self.inside(&mut out)?);
         }
         self.rounds += 1;
         Some(Round {
@@ -647,32 +845,89 @@ impl ToolSetting {
         })
     }
 
-    /// The next try of a tool that turns: as deep as its largest depth if it stands out as far
-    /// as it may, and deeper by what a try without a cut has ruled out.
-    fn mark(s: &mut Slot, before: f64) -> Mark {
+    /// The mark of a tool that cuts outside. Its last pass cuts even if it stands back as far
+    /// as it may; the passes before it keep each cut below its largest depth.
+    fn mark(s: &Slot, before: f64) -> Mark {
         let t = &s.tool;
-        let radius = match s.tried {
-            None => before + t.unsure_x - t.max_depth,
-            Some(r) => r - (t.max_depth - LEAST_CUT),
-        };
-        s.tried = Some(radius);
         Mark {
             tool: t.number,
             kind: t.kind,
-            radius,
+            read: MarkKind::Outside,
+            radius: before - t.unsure_x - LEAST_CUT,
             front: s.place.front,
             back: s.place.back,
             before,
         }
     }
 
-    fn drill_mark(s: &mut Slot) -> Mark {
+    /// The next cut of the next bar that is not set.
+    fn inside(&mut self, out: &mut Gcode) -> Option<Mark> {
+        let i = self
+            .slots
+            .iter()
+            .position(|s| s.tool.kind.inside() && s.done.is_none() && !s.failed)?;
+        let mut c = self.cone?;
+        if !c.cut {
+            if let Some(d) = c.drill {
+                let d = &self.slots.iter().find(|s| s.tool.number == d)?.tool;
+                out.select(d, 2.0 * c.hole);
+                out.drill(c.end - 1.0 - d.kind.point_to_rim(2.0 * c.hole));
+            }
+            let t = &self.slots[0].tool;
+            out.select(t, 2.0 * self.body);
+            out.cone(t, &c, self.body);
+            c.cut = true;
+            self.cone = Some(c);
+        }
+        let s = &self.slots[i];
+        let t = &s.tool;
+        out.select(t, 2.0 * c.radius);
+        let m = if s.half.is_none() {
+            let radius = c.radius + t.unsure_x + LEAST_CUT;
+            let back = c.front - (radius + t.unsure_x - c.radius) / CONE - 1.0 - t.unsure_z;
+            let m = Mark {
+                tool: t.number,
+                kind: t.kind,
+                read: MarkKind::Bore,
+                radius,
+                front: c.front,
+                back,
+                before: c.radius,
+            };
+            out.bore(t, &m, c.hole);
+            m
+        } else {
+            let back = c.front - t.unsure_z - FACE;
+            // past the cone's outside at the deepest place this can reach
+            // with all of the corner's arc
+            let corner = match t.kind {
+                SettingKind::Bar { nose_radius } => nose_radius,
+                _ => 0.0,
+            };
+            let over =
+                c.radius + (c.front - back + t.unsure_z) * CONE + t.unsure_x + LEAST_CUT + corner;
+            let m = Mark {
+                tool: t.number,
+                kind: t.kind,
+                read: MarkKind::Face,
+                radius: over,
+                front: c.front,
+                back,
+                before: c.radius,
+            };
+            out.face(t, &m, c.hole);
+            m
+        };
+        Some(m)
+    }
+
+    fn drill_mark(s: &Slot) -> Mark {
         let nose = s.tool.kind.nose().unwrap_or(0.0);
-        s.tried = Some(nose / 2.0);
         let point = s.place.front - PASS - s.tool.unsure_z - s.tool.kind.point_to_rim(nose);
         Mark {
             tool: s.tool.number,
             kind: s.tool.kind,
+            read: MarkKind::Rim,
             radius: nose / 2.0,
             front: point,
             back: point,
@@ -723,13 +978,16 @@ impl ToolSetting {
             let unsure_z = self.slots[i].tool.unsure_z;
             // until the first tool has tied the scanner to the machine its land is the front
             // of the bar, as are the noses
+            if matches!(m.read, MarkKind::Bore | MarkKind::Face) {
+                let end = cone_from_front(&samples, dz, lift);
+                out.push(self.settle_inside(i, m, end));
+                continue;
+            }
             let land = match self.beam {
-                Some(shift) if !m.kind.axial() => {
+                Some(shift) if m.read == MarkKind::Outside => {
                     // a place that every possible position of the cut covers
                     let at = match m.kind {
-                        SettingKind::Outside { .. } | SettingKind::Bar { .. } => {
-                            m.back + unsure_z + LAND / 2.0
-                        }
+                        SettingKind::Outside { .. } => m.back + unsure_z + LAND / 2.0,
                         SettingKind::Blade { width, .. } => (m.front + m.back + width) / 2.0,
                         _ => (m.front + m.back) / 2.0,
                     };
@@ -750,6 +1008,31 @@ impl ToolSetting {
             let Some(i) = self.slots.iter().position(|s| s.tool.number == m.tool) else {
                 continue;
             };
+            if matches!(m.read, MarkKind::Bore | MarkKind::Face) {
+                let end = readings.iter().find(|h| h.tool == m.tool).and_then(|h| {
+                    let z = match m.read {
+                        // the bore itself is measured; it meets the cone there
+                        MarkKind::Bore => {
+                            let c = self.cone?;
+                            c.front - (h.diameter / 2.0 - c.radius) / CONE
+                        }
+                        _ => self.end + h.front?,
+                    };
+                    let c = self.cone?;
+                    Some(ConeEnd {
+                        z,
+                        radius: if m.read == MarkKind::Bore {
+                            h.diameter / 2.0
+                        } else {
+                            c.radius + (c.front - z) * CONE
+                        },
+                        u: h.u_diameter / 2.0,
+                        u_z: h.u_distance,
+                    })
+                });
+                out.push(self.settle_inside(i, m, end));
+                continue;
+            }
             let first = i == 0;
             let land = readings.iter().find(|h| h.tool == m.tool).and_then(|h| {
                 let (front, back) = match m.kind {
@@ -758,9 +1041,7 @@ impl ToolSetting {
                         let f = self.end + h.front?;
                         (f, f)
                     }
-                    SettingKind::Thread | SettingKind::ThreadBar => {
-                        (self.end + h.front?, self.end + h.back?)
-                    }
+                    SettingKind::Thread => (self.end + h.front?, self.end + h.back?),
                     _ => {
                         let b = self.end + h.back?;
                         (h.front.map_or(f64::NAN, |f| self.end + f), b)
@@ -808,11 +1089,7 @@ impl ToolSetting {
         match &o {
             Outcome::Set(r) => {
                 if m.kind.enters() && i > 0 {
-                    self.front_radius = if m.kind.far_side() {
-                        m.radius + r.change.r
-                    } else {
-                        m.radius - r.change.r
-                    };
+                    self.front_radius = m.radius - r.change.r;
                 }
                 s.done = Some(*r);
                 s.tool.offset = r.offset;
@@ -821,9 +1098,91 @@ impl ToolSetting {
                 s.tool.unsure_z = LEFT.z.min(s.tool.unsure_z);
             }
             Outcome::Refused(_) => s.failed = true,
-            Outcome::Deeper(_) => {}
+            Outcome::Half(_) => {}
         }
         o
+    }
+
+    /// Judges the cone's front end after a bar's cut and keeps what follows from it.
+    fn settle_inside(&mut self, i: usize, m: &Mark, end: Option<ConeEnd>) -> Outcome {
+        let o = self.judge_inside(i, m, end);
+        let s = &mut self.slots[i];
+        match &o {
+            Outcome::Half(r) => {
+                s.half = Some(*r);
+                s.tool.offset = r.offset;
+                s.tool.unsure_x = LEFT.r.min(s.tool.unsure_x);
+            }
+            Outcome::Set(r) => {
+                s.done = Some(*r);
+                s.tool.offset = r.offset;
+            }
+            Outcome::Refused(_) => s.failed = true,
+        }
+        o
+    }
+
+    fn judge_inside(&mut self, i: usize, m: &Mark, end: Option<ConeEnd>) -> Outcome {
+        let t = self.slots[i].tool.clone();
+        let refuse = Outcome::Refused;
+        let (Some(end), Some(c)) = (end, self.cone) else {
+            return refuse(ReadingError::NotSeen(t.number));
+        };
+        let front = end.z - self.beam.unwrap_or(0.0);
+        let too_far = |off: f64, unsure: f64| {
+            refuse(ReadingError::TooFar {
+                tool: t.number,
+                off: off.abs(),
+                unsure,
+            })
+        };
+        if front > c.front - FACE / 2.0 {
+            return refuse(ReadingError::NeverCut(t.number));
+        }
+        // the cut is there whether the reading is believed or not
+        let old = c;
+        if let Some(c) = &mut self.cone {
+            c.front = front;
+            c.radius = end.radius;
+        }
+        if m.read == MarkKind::Bore {
+            let dx = m.radius - end.radius;
+            if let Some(c) = &mut self.cone {
+                c.hole = end.radius;
+            }
+            if dx.abs() > t.unsure_x + SLACK {
+                return too_far(dx, t.unsure_x);
+            }
+            return Outcome::Half(ToolReading {
+                tool: t.number,
+                offset: Zr::new(t.offset.z, t.offset.r + dx),
+                change: Zr::new(0.0, dx),
+                u_x: Some(end.u),
+                u_z: None,
+                width: None,
+            });
+        }
+        // a tooth faces with its flank: at the cone's outside it stands back from the tooth's
+        // middle by tan 30° of what the tip is past it
+        let back = if m.kind == SettingKind::ThreadBar {
+            (m.radius - end.radius) * 30f64.to_radians().tan()
+        } else {
+            0.0
+        };
+        let off = m.back - (front + back);
+        if off.abs() > t.unsure_z + SLACK + end.u_z {
+            self.cone = Some(old);
+            return too_far(off, t.unsure_z);
+        }
+        let x = self.slots[i].half;
+        Outcome::Set(ToolReading {
+            tool: t.number,
+            offset: t.offset + Zr::new(off, 0.0),
+            change: Zr::new(off, x.map_or(0.0, |x| x.change.r)),
+            u_x: x.and_then(|x| x.u_x),
+            u_z: Some(end.u_z),
+            width: None,
+        })
     }
 
     fn judge(&mut self, i: usize, m: &Mark, land: Option<Land>) -> Outcome {
@@ -863,17 +1222,9 @@ impl ToolSetting {
         }
         let cut = m.before - land.radius >= LEAST_CUT / 2.0 && (i > 0 || land.shoulder);
         if !cut {
-            // nothing more to rule out once even the shortest tool would have cut
-            if m.radius + t.unsure_x < m.before - LEAST_CUT {
-                return refuse(ReadingError::NeverCut(t.number));
-            }
-            return Outcome::Deeper(t.number);
+            return refuse(ReadingError::NeverCut(t.number));
         }
-        let dx = if m.kind.far_side() {
-            land.radius - m.radius
-        } else {
-            m.radius - land.radius
-        };
+        let dx = m.radius - land.radius;
         if dx.abs() > t.unsure_x + SLACK {
             return too_far(dx, t.unsure_x);
         }
@@ -893,7 +1244,7 @@ impl ToolSetting {
             return set(0.0, None, None);
         }
         let (off, width) = match m.kind {
-            SettingKind::Thread | SettingKind::ThreadBar => {
+            SettingKind::Thread => {
                 let middle = (land.front + land.back) / 2.0 - shift;
                 ((m.front + m.back) / 2.0 - middle, None)
             }
@@ -996,12 +1347,72 @@ fn land(samples: &[&Sample], i: usize, dz: f64, lift: f64, before: f64) -> Optio
     })
 }
 
+/// The front end of the cone.
+#[derive(Debug, Clone, Copy)]
+struct ConeEnd {
+    z: f64,
+    /// The cone's radius there.
+    radius: f64,
+    /// Expanded uncertainty (k = 2) of the radius (mm).
+    u: f64,
+    /// Largest error (mm) of z against the first tool's shoulder.
+    u_z: f64,
+}
+
+/// Reads the cone's front end: a straight line through the good samples behind it, taken to where
+/// the profile begins.
+fn cone_from_front(samples: &[&Sample], dz: f64, lift: f64) -> Option<ConeEnd> {
+    let any = samples
+        .iter()
+        .position(|s| s.r_mean.is_some_and(|r| r > STEP))?;
+    // the first sample may see the end in part of its spot only: like every wall the end counts
+    // at half its height
+    let half = samples.get(any + 2)?.r_mean? / 2.0;
+    let first = samples
+        .iter()
+        .position(|s| s.r_mean.is_some_and(|r| r > half))?;
+    let z0 = samples[first].z? + dz / 2.0;
+    let good: Vec<(f64, f64, f64)> = samples[first..]
+        .iter()
+        .take_while(|s| s.z.is_some_and(|z| z0 - z < REST * 0.75))
+        .filter(|s| s.flags == 0)
+        .filter_map(|s| Some((s.z? - z0, s.r_mean?, s.u95_um?)))
+        .collect();
+    if good.len() < 5 {
+        return None;
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let n = good.len() as f64;
+    let (mz, mr) = (
+        good.iter().map(|g| g.0).sum::<f64>() / n,
+        good.iter().map(|g| g.1).sum::<f64>() / n,
+    );
+    let szz: f64 = good.iter().map(|g| (g.0 - mz).powi(2)).sum();
+    let slope = good.iter().map(|g| (g.0 - mz) * (g.1 - mr)).sum::<f64>() / szz;
+    // it has to be the cone, and straight
+    if (slope + CONE).abs() > 0.1 * CONE
+        || good
+            .iter()
+            .any(|g| (mr + slope * (g.0 - mz) - g.1).abs() > STEP)
+    {
+        return None;
+    }
+    let u95 = good.iter().map(|g| g.2).fold(0.0, f64::max);
+    Some(ConeEnd {
+        z: z0,
+        radius: mr - slope * mz + lift,
+        // a sample at the free end may already count when little of it is on the bar, so the end
+        // is known to one spacing, which the slope turns into radius; in z half of one for the
+        // first tool's shoulder comes on top
+        u: u95 / 2000.0 + dz * CONE,
+        u_z: 1.5 * dz,
+    })
+}
+
 /// Writes the rounds' programs.
 struct Gcode {
     stub: Stub,
     text: String,
-    /// The tool in use cuts on the far side.
-    far: bool,
     unsure: Zr,
 }
 
@@ -1010,7 +1421,6 @@ impl Gcode {
         Self {
             stub: stub.clone(),
             text: String::new(),
-            far: false,
             unsure: Zr::new(0.0, 0.0),
         }
     }
@@ -1021,8 +1431,7 @@ impl Gcode {
     }
 
     fn retract(&mut self) {
-        // out of the work first, then in front of the bar, then to the change position:
-        // a tool on the far side must not cross the bar
+        // in front of the bar first, then to the change position
         self.line("M5");
         let front = self.stub.front;
         let u = self.unsure.z;
@@ -1037,7 +1446,6 @@ impl Gcode {
         if !self.text.is_empty() {
             self.retract();
         }
-        self.far = t.kind.far_side();
         self.unsure = Zr::new(t.unsure_z, t.unsure_x);
         let axial = t.kind.axial();
         let (vc, feed) = if axial {
@@ -1054,15 +1462,13 @@ impl Gcode {
             .floor();
         let _ = writeln!(self.text, "T{} M6", t.number);
         self.line("G43");
-        let _ = writeln!(
-            self.text,
-            "G97 S{rpm:.0} {}",
-            if self.far { "M4" } else { "M3" }
-        );
+        let _ = writeln!(self.text, "G97 S{rpm:.0} M3");
         let _ = writeln!(self.text, "G95 F{feed:.3}");
-        // in front of the bar, where a tool may cross the axis
+        // in front of the bar
         let x = if axial {
             0.0
+        } else if t.kind.inside() {
+            diameter / 2.0
         } else {
             self.stub.diameter / 2.0 + CLEAR + t.unsure_x
         };
@@ -1072,8 +1478,7 @@ impl Gcode {
     fn word(&mut self, code: &str, r: Option<f64>, z: Option<f64>) {
         self.text.push_str(code);
         if let Some(r) = r {
-            let d = if self.far { -2.0 * r } else { 2.0 * r };
-            let _ = write!(self.text, " X{d:.4}");
+            let _ = write!(self.text, " X{:.4}", 2.0 * r);
         }
         if let Some(z) = z {
             let _ = write!(self.text, " Z{z:.4}");
@@ -1095,27 +1500,104 @@ impl Gcode {
         self.rapid(Some(x), None);
     }
 
+    /// Radii of the passes from `before` to `last`, none deeper than the tool may cut if it
+    /// stands `unsure_x` further than its offset says.
+    fn passes(t: &SettingTool, before: f64, last: f64) -> Vec<f64> {
+        // towards the axis outside, away from it in a bore
+        let way = (last - before).signum();
+        let first = before - way * (t.unsure_x - t.max_depth);
+        let mut out = Vec::new();
+        let mut r = first;
+        while (last - r) * way > 1e-9 {
+            out.push(r);
+            r += way * t.max_depth;
+        }
+        out.push(last);
+        out
+    }
+
     /// From the front along the bar to a shoulder, and square out of it.
     fn enter(&mut self, t: &SettingTool, m: &Mark) {
-        self.rapid(None, Some(m.front + CLEAR + t.unsure_z));
-        self.rapid(Some(m.radius), None);
-        self.feed(None, Some(m.back));
-        self.feed(Some(m.before + t.unsure_x + PASS), None);
+        let front = m.front + CLEAR + t.unsure_z;
+        for r in Self::passes(t, m.before, m.radius) {
+            self.rapid(None, Some(front));
+            self.rapid(Some(r), None);
+            self.feed(None, Some(m.back));
+            self.feed(Some(m.before + t.unsure_x + PASS), None);
+        }
         self.away();
     }
 
     /// Into the bar, a short way along it, and out.
     fn plunge(&mut self, t: &SettingTool, m: &Mark) {
-        self.rapid(None, Some(m.front));
-        self.rapid(Some(m.before + t.unsure_x + PASS), None);
-        self.feed(Some(m.radius), None);
-        self.feed(None, Some(m.back));
-        self.feed(Some(m.before + t.unsure_x + PASS), None);
+        let out = m.before + t.unsure_x + PASS;
+        for r in Self::passes(t, m.before, m.radius) {
+            self.rapid(None, Some(m.front));
+            self.rapid(Some(out), None);
+            self.feed(Some(r), None);
+            self.feed(None, Some(m.back));
+            self.feed(Some(out), None);
+        }
         self.away();
     }
 
-    fn drill(&mut self, _t: &SettingTool, m: &Mark) {
-        self.feed(None, Some(m.front));
+    fn drill(&mut self, point: f64) {
+        self.feed(None, Some(point));
+    }
+
+    /// The outside cone at the front of the drilled bar.
+    fn cone(&mut self, t: &SettingTool, c: &Cone, body: f64) {
+        let front = c.front + CLEAR;
+        // the corner touches the cone beside the programmed tip and would leave it thicker by
+        // r·(sin 15° + cos 15° − 1) / cos 15°
+        let corner = match t.kind {
+            SettingKind::Outside { nose_radius } => {
+                let a = CONE.atan();
+                nose_radius * (a.sin() + a.cos() - 1.0) / a.cos()
+            }
+            _ => 0.0,
+        };
+        let at = |z: f64| c.radius - corner + (c.front - z) * CONE;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let n = ((body - c.radius) / PASS).ceil().max(1.0) as usize;
+        for i in (0..n).rev() {
+            #[allow(clippy::cast_precision_loss)]
+            let off = i as f64 * PASS;
+            self.rapid(None, Some(front));
+            self.rapid(Some(at(front) + off), None);
+            self.feed(Some(at(c.end) + off), Some(c.end));
+            self.feed(Some(body.max(at(c.end) + off) + PASS), None);
+        }
+        self.away();
+    }
+
+    /// Passes along the hole, wider each time.
+    fn bore(&mut self, t: &SettingTool, m: &Mark, hole: f64) {
+        let front = m.front + CLEAR + t.unsure_z;
+        for r in Self::passes(t, hole, m.radius) {
+            self.rapid(Some(r), None);
+            self.feed(None, Some(m.back));
+            self.feed(Some(r - LIFT), None);
+            self.rapid(None, Some(front));
+        }
+    }
+
+    /// Passes across the front end from the hole outwards, further back each time.
+    fn face(&mut self, t: &SettingTool, m: &Mark, hole: f64) {
+        let front = m.front + CLEAR + t.unsure_z;
+        let inside = hole - LIFT - t.unsure_x;
+        let mut z = m.front + t.unsure_z - FACE;
+        loop {
+            z = z.max(m.back);
+            self.rapid(Some(inside), None);
+            self.feed(None, Some(z));
+            self.feed(Some(m.radius), None);
+            self.rapid(None, Some(front));
+            if z <= m.back {
+                break;
+            }
+            z -= FACE;
+        }
     }
 
     fn end(mut self, number: usize) -> String {
