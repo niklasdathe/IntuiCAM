@@ -24,10 +24,11 @@ use intuicam_tooling::{CuttingData, OperationClass, Tool, ToolKind};
 
 use crate::config::{rect, ConfigSpace, FreeSpace, PieceSpace};
 use crate::finding::Finding;
+use crate::load::Load;
 use crate::ops::{self, CLEARANCE, RETRACT};
 use crate::path::Toolpath;
 use crate::plan::{constant_speed, protected_part, Operation, OperationKind, PlanRequest};
-use crate::shape::turning_outline;
+use crate::shape::{cutting_outline, turning_outline};
 use crate::simulate::{depth_into, verify_with, Cut, Verification};
 use crate::workpiece::Workpiece;
 
@@ -63,6 +64,8 @@ pub struct Context<'a> {
     pub finish_nose: f64,
     /// Cutting data for a class, tool and diameter.
     pub data: &'a dyn Fn(OperationClass, &Tool, f64) -> CuttingData,
+    /// Whether the work stays in the chuck under a cut at a spindle speed (rpm).
+    pub held: &'a dyn Fn(&crate::load::PeakCut, f64) -> bool,
     /// The `z` behind which the next setup turns the outside
     /// ([`crate::SetupPlanOptions::next_setup_from`]); `None` when no setup follows.
     pub next_setup_from: Option<f64>,
@@ -761,6 +764,22 @@ pub fn apply(
     path.rapid(Zr::new(path.end().z, ctx.tool_change.r));
     path.rapid(ctx.tool_change);
     let spindle = constant_speed(&cutting);
+    // within the spindle's power, as finish turning (#485)
+    let edges = mirror_z_outline(&cutting_outline(g));
+    let load = Load {
+        edges: &edges,
+        material: ctx.req.material,
+        machine: ctx.req.machine,
+        spindle,
+        held: ctx.held,
+    };
+    let path = load.limit(&path, 0, &before);
+    let peak_cuts = load.peaks(
+        &path,
+        0,
+        &before,
+        crate::plan::kienzle_force(ctx.req.material, &cutting),
+    );
     let time_s = path.time_s(&spindle, ctx.req.machine.rapid_rate);
     let outline = mirror_z_outline(&turning_outline(g));
     let op = Operation {
@@ -792,7 +811,7 @@ pub fn apply(
         thread: None,
         roughing: None,
         centre: Vec::new(),
-        peak_cuts: Vec::new(),
+        peak_cuts,
     };
     operations.insert(fin_at + 1, op);
     (*verification, *standing) = simulate(ctx, operations);
