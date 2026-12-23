@@ -69,6 +69,13 @@ impl ToolChanger {
         !matches!(self, Self::Toolpost { .. })
     }
 
+    /// `true` for an indexing turret, whose stations a tool set can be made for
+    /// ([`crate::ToolLibrary::stations`]).
+    #[must_use]
+    pub fn is_turret(&self) -> bool {
+        matches!(self, Self::Turret { .. })
+    }
+
     /// Display text: "6-station turret", "1-position toolpost", "5-slot gang plate".
     #[must_use]
     pub fn label(&self) -> String {
@@ -688,7 +695,8 @@ impl MachineProfile {
     #[must_use]
     pub fn tool_change_s(&self, from: Option<u32>, to: Option<u32>) -> f64 {
         let n = self.tool_changer.stations();
-        match (self.tool_indexing, from, to) {
+        let indexing = self.tool_indexing.filter(|_| self.tool_changer.is_turret());
+        match (indexing, from, to) {
             (Some(i), Some(a), Some(b))
                 if a != b && (1..=n).contains(&a) && (1..=n).contains(&b) =>
             {

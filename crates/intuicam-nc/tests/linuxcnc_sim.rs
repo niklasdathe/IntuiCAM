@@ -682,7 +682,7 @@ fn intui_lathe_changes_tools_where_its_turret_may_turn() {
         "{:?}",
         p.warnings
     );
-    let stations = ToolStationMap::of_library(&tools);
+    let stations = ToolStationMap::of_library(&tools, &machine);
     let prog = post(&p, &machine, PostDialect::LinuxCnc, &PostOptions::default());
     let table = prog.linuxcnc_tool_table_at(&stations);
     let nc = read(&prog.text, Dialect::LinuxCnc).unwrap();

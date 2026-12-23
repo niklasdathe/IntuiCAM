@@ -581,7 +581,9 @@ impl IntuiCamApp {
                     }
                 }
             });
-        turret_ui(ui, &s.tools);
+        if s.machine.tool_changer.is_turret() {
+            turret_ui(ui, &s.tools);
+        }
         ui.separator();
         let r = ui.label("Surface roughness Ra (µm, ISO 21920-2)");
         self.tips.attach(r, TipId::SurfaceRoughness);
