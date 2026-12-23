@@ -1563,8 +1563,32 @@ fn plan_setup_with_relief(
     };
     // the peak cuts of the contour pass pushed next
     let peak_cuts = std::cell::Cell::new(Vec::new());
+    let wh_spec = setup_opts
+        .workholding
+        .unwrap_or_else(|| effective_chuck.workholding_or_default());
+    // whether the jaws hold a turning cut with the guideline's safety factor on friction
+    let grip = ClampingLoad {
+        grip_diameter_mm: (2.0 * grip_radius).max(1.0),
+        grip_length_mm: wp.grip_length.max(0.0),
+        material_friction_factor: intuicam_tooling::material_friction_factor(req.material),
+        supported: wp.centre_hole.is_some(),
+        ..NO_LOAD
+    };
+    let chuck_face = wp.chuck_face;
+    let held = |c: &PeakCut, rpm: f64| {
+        let load = ClampingLoad {
+            overhang_length_mm: (c.at.z - chuck_face).max(0.0),
+            spindle_rpm: rpm,
+            cutting_force_tangential_n: c.force_n,
+            cutting_force_axial_n: c.push_n.z.abs(),
+            cutting_force_passive_n: PASSIVE * c.force_n,
+            cutting_diameter_mm: 2.0 * c.at.r,
+            ..grip
+        };
+        evaluate_clamping(&wh_spec, &load).holding_ratio >= SAFETY_FRICTION
+    };
     // `path` with the contour pass that starts at its move `first` kept within the
-    // spindle's power, and that pass's peak cuts noted (#485)
+    // spindle's power and the chuck's grip, and that pass's peak cuts noted (#485)
     let guard = |edges: &[Zr],
                  c: &CuttingData,
                  path: &Toolpath,
@@ -1575,6 +1599,7 @@ fn plan_setup_with_relief(
             material: req.material,
             machine: req.machine,
             spindle: constant_speed(c),
+            held: &held,
         };
         let path = load.limit(path, first, standing);
         peak_cuts.set(load.peaks(&path, first, standing, kienzle_force(req.material, c)));
@@ -1722,9 +1747,6 @@ fn plan_setup_with_relief(
         );
     }
 
-    let wh_spec = setup_opts
-        .workholding
-        .unwrap_or_else(|| effective_chuck.workholding_or_default());
     // a drill's path in the bore: its outline (a drill that finishes a section is taken
     // 2 µm smaller than it) and holder against the part, from the face to the deepest
     // free point
@@ -1799,11 +1821,8 @@ fn plan_setup_with_relief(
                 .for_kind(OperationKind::Drilling)
                 .is_some_and(|o| o.enabled && o.changes_data());
             let grip = ClampingLoad {
-                grip_diameter_mm: 2.0 * grip_radius,
-                grip_length_mm: wp.grip_length.max(0.0),
                 spindle_rpm: rpm,
-                material_friction_factor: intuicam_tooling::material_friction_factor(req.material),
-                ..NO_LOAD
+                ..grip
             };
             if let Some(f) = held_drill_feed(
                 &wh_spec,
@@ -3846,6 +3865,7 @@ fn plan_setup_with_relief(
                     material: req.material,
                     machine: req.machine,
                     spindle: constant_speed(&rc),
+                    held: &held,
                 };
                 let before: Vec<(Vec<Zr>, Toolpath)> = operations[..=at]
                     .iter()
@@ -3890,6 +3910,7 @@ fn plan_setup_with_relief(
             finish_nose: gf.nose_radius,
             data: &data,
             next_setup_from: setup_opts.next_setup_from,
+            held: &held,
         },
         &mut operations,
         &mut verification,
@@ -4331,9 +4352,9 @@ pub fn clamping_check(
                     cutting_force_tangential_n: f_c,
                     cutting_force_axial_n: if blade.is_some() { 0.0 } else { in_plane * f_c },
                     cutting_force_passive_n: if blade.is_some() {
-                        in_plane.max(0.4) * f_c
+                        in_plane.max(PASSIVE) * f_c
                     } else {
-                        0.4 * f_c
+                        PASSIVE * f_c
                     },
                     cutting_diameter_mm: 2.0 * r,
                     ..cut
@@ -4522,6 +4543,9 @@ fn drilling_load(
         N_PER_LB * kd * (lips + chisel),
     )
 }
+
+/// Passive force over cutting force, as both worked examples of VDI 3106:2004-04 take it.
+const PASSIVE: f64 = 0.4;
 
 /// A clamping load with nothing in it.
 const NO_LOAD: ClampingLoad = ClampingLoad {
