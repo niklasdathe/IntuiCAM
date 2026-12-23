@@ -310,6 +310,35 @@ fn the_pdf_says_what_the_standards_ask_for() {
     );
 }
 
+// Reference: Poppler reads the title block back: the lettering (a font of stroked lines) and
+// words with a letter it lacks, which are in Roboto.
+#[test]
+fn the_title_block_is_lettered_and_can_be_searched() {
+    let header = Header {
+        owner: "Müller & Söhne, Straße 5, 12345 Beispielstadt".into(),
+        creator: "Łukasz Čapek".into(),
+        ..Header::default()
+    };
+    let r = Report::new(&mut collar_shaft(), &good_scan(), header, &[]).unwrap();
+    let pdf = r.to_pdf();
+    let Some(fonts) = poppler("pdffonts", "lettering.pdf", &pdf) else {
+        return;
+    };
+    assert!(fonts.contains("Type 3"), "{fonts}");
+    let text = poppler("pdftotext", "lettering.pdf", &pdf).unwrap();
+    // only the title block names the owner and the creator
+    for s in [
+        "Müller & Söhne, Straße 5, 12345 Beispielstadt",
+        "Łukasz Čapek",
+    ] {
+        assert_eq!(
+            text.matches(s).count(),
+            text.matches('\u{c}').count(),
+            "{text}"
+        );
+    }
+}
+
 // A simulated scan is marked by its file alone, a real one is not marked.
 #[test]
 fn simulated_data_is_marked() {
