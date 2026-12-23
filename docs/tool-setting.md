@@ -58,5 +58,8 @@ The seven tools of the Intui set took seven rounds, preset to ±0.5 mm (drills �
 - **Shape of the tool:** the corner radius and the drill's point angle are taken from the tool
   library. An error in them goes into Z.
 
+`SettingTool::of` takes all of this from a tool of the library. Tools it cannot set are left
+out: inside grooving, left-hand and neutral turning tools, and entering angles below 90°.
+
 Offsets are proposals. IntuiSCAN's format keeps automatic corrections off until the scanner is
 proven, so the operator confirms them before `G10 L1` stores them.
