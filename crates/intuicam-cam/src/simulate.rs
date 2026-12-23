@@ -62,10 +62,10 @@ pub fn sweep(outline: &[Zr], from: Zr, to: Zr) -> Polygon<f64> {
 /// Regions swept by the feed moves and by the rapid moves of a toolpath.
 #[must_use]
 pub fn swept(outline: &[Zr], path: &Toolpath) -> (MultiPolygon<f64>, MultiPolygon<f64>) {
-    let rapids = path
-        .segments()
-        .filter(|(_, m)| !m.kind.cuts())
-        .map(|(a, m)| sweep(outline, a, m.to))
+    let rapids = straight_moves(path)
+        .into_iter()
+        .filter(|(_, _, cuts)| !cuts)
+        .map(|(a, b, _)| sweep(outline, a, b))
         .collect();
     (swept_feeds(outline, path), union_run(rapids))
 }
@@ -73,11 +73,49 @@ pub fn swept(outline: &[Zr], path: &Toolpath) -> (MultiPolygon<f64>, MultiPolygo
 /// Region swept by the feed moves of a toolpath: what it cuts.
 fn swept_feeds(outline: &[Zr], path: &Toolpath) -> MultiPolygon<f64> {
     union_run(
-        path.segments()
-            .filter(|(_, m)| m.kind.cuts())
-            .map(|(a, m)| sweep(outline, a, m.to))
+        straight_moves(path)
+            .into_iter()
+            .filter(|(_, _, cuts)| *cuts)
+            .map(|(a, b, _)| sweep(outline, a, b))
             .collect(),
     )
+}
+
+/// How far (mm) a point may lie off the line between its neighbours and still be on it:
+/// the rounding of a divided line, far below any size on a part.
+const ON_LINE: f64 = 1e-9;
+
+/// The moves of `path` as `(from, to, cuts)`, consecutive ones along one line joined.
+///
+/// A tool of convex outline sweeps the same region in one move as in a hundred along the
+/// same line. United piece by piece their edges differ by the rounding of the points, and
+/// the snapping of `i_overlay` splits them against each other until the memory is gone
+/// (issue #497).
+#[must_use]
+pub fn straight_moves(path: &Toolpath) -> Vec<(Zr, Zr, bool)> {
+    let mut out: Vec<(Zr, Zr, bool)> = Vec::new();
+    // the points passed on the way of the last move, for the distance of each from it
+    let mut via: Vec<Zr> = Vec::new();
+    for (a, m) in path.segments() {
+        let cuts = m.kind.cuts();
+        if let Some(last) = out.last_mut().filter(|l| l.2 == cuts) {
+            let (d, e) = (last.1 - last.0, m.to - a);
+            let onward = d.dot(e) > 0.0;
+            if onward
+                && via
+                    .iter()
+                    .chain([&last.1])
+                    .all(|p| point_segment_distance(*p, last.0, m.to) <= ON_LINE)
+            {
+                via.push(last.1);
+                last.1 = m.to;
+                continue;
+            }
+        }
+        via.clear();
+        out.push((a, m.to, cuts));
+    }
+    out
 }
 
 /// Consecutive sweeps united at a time by [`union_run`].
@@ -462,10 +500,18 @@ pub fn verify(
     verify_with(stock, part, keep, &MultiPolygon(vec![]), &cuts)
 }
 
+/// Area (mm²) by which a part may reach out of its stock before it is cut back to it: more
+/// than the polygon arithmetic leaves along an outline both share.
+const AIR_IN_PART: f64 = 1e-6;
+
 /// [`verify`] with the tools' holders and the chuck (`fixture`): every holder part is
 /// swept along the path like the cutting outline and checked against the material
 /// standing at that moment, less what its own insert has removed up to that move; every
 /// tool and holder sweep is checked against the fixture.
+///
+/// Only material can be gouged: where `part` reaches out of `stock` (a contour planned in
+/// the air over a surface that stays as it is), the part is taken as what the stock has of
+/// it (issue #496).
 #[must_use]
 pub fn verify_with(
     stock: &MultiPolygon<f64>,
@@ -476,6 +522,13 @@ pub fn verify_with(
 ) -> (Verification, MultiPolygon<f64>) {
     let _span = tracing::info_span!("simulate").entered();
     let mut wp = stock.clone();
+    let in_stock;
+    let part = if part.difference(stock).unsigned_area() > AIR_IN_PART {
+        in_stock = part.intersection(stock);
+        &in_stock
+    } else {
+        part
+    };
     let mut gouge = 0.0;
     let mut depth: f64 = 0.0;
     let mut rapid_hit = 0.0;
@@ -547,15 +600,15 @@ pub fn verify_with(
                 *wp = wp.difference(&cut);
             }
         };
-        for (a, m) in cut.path.segments() {
-            let s = sweep(&cut.outline, a, m.to);
-            let hs: Vec<Polygon<f64>> = cut.holder.iter().map(|k| sweep(k, a, m.to)).collect();
+        for (a, to, cuts) in straight_moves(&cut.path) {
+            let s = sweep(&cut.outline, a, to);
+            let hs: Vec<Polygon<f64>> = cut.holder.iter().map(|k| sweep(k, a, to)).collect();
             for p in std::iter::once(&s).chain(&hs) {
                 let (ar, d) = hit(p, fixture, fixture_box);
                 fixture_hit += ar;
                 fixture_depth = fixture_depth.max(d);
             }
-            if m.kind.cuts() {
+            if cuts {
                 batch.push(s);
                 let n = batch.len();
                 holders.extend(hs.into_iter().map(|h| (n, h)));
@@ -570,11 +623,11 @@ pub fn verify_with(
                     &mut holder_depth,
                 );
                 let wp_box = wp.bounding_rect();
-                let (ar, d) = hit_moving(&s, &cut.outline, a, m.to, &wp, wp_box);
+                let (ar, d) = hit_moving(&s, &cut.outline, a, to, &wp, wp_box);
                 rapid_hit += ar;
                 rapid_depth = rapid_depth.max(d);
                 for (h, k) in hs.iter().zip(&cut.holder) {
-                    let (ar, d) = hit_moving(h, k, a, m.to, &wp, wp_box);
+                    let (ar, d) = hit_moving(h, k, a, to, &wp, wp_box);
                     holder_hit += ar;
                     holder_depth = holder_depth.max(d);
                 }
