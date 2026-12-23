@@ -135,6 +135,21 @@ impl Beam {
         sum
     }
 
+    /// `∫₀^upto (p − x) / EI(x) dx`, exact for EI constant over each slice.
+    fn integral_linear(&self, upto: f64, p: f64) -> f64 {
+        let h = self.length / self.rigidity.len() as f64;
+        let mut sum = 0.0;
+        for (i, ei) in self.rigidity.iter().enumerate() {
+            let x0 = i as f64 * h;
+            if x0 >= upto {
+                break;
+            }
+            let x1 = (x0 + h).min(upto);
+            sum += (x1 - x0) * (p - 0.5 * (x0 + x1)) / ei;
+        }
+        sum
+    }
+
     /// Deflection (mm) under a force `f` (N) at distance `a` from the jaw face, at the
     /// point of the load.
     #[must_use]
@@ -154,6 +169,29 @@ impl Beam {
                 }
                 let r = f * self.integral(a, a, l) / stiff;
                 (free - r * self.integral(a, a, l)).max(0.0)
+            }
+        }
+    }
+
+    /// Deflection (mm) at distance `a` from the jaw face under a bending moment `m` (N·mm)
+    /// acting there: what a force along the axis does that acts beside it. Positive in the
+    /// direction the moment turns the free end.
+    #[must_use]
+    pub fn deflection_by_moment(&self, m: f64, a: f64, support: Support) -> f64 {
+        let a = a.clamp(0.0, self.length);
+        // cantilever: δ(a) = ∫₀ᵃ M (a − x) / EI dx
+        let free = m * self.integral_linear(a, a);
+        match support {
+            Support::ChuckOnly => free,
+            Support::Tailstock => {
+                let l = self.length;
+                // as for a force: R ∫₀ᴸ (L − x)² / EI = M ∫₀ᵃ (L − x) / EI
+                let stiff = self.integral(l, l, l);
+                if stiff <= 0.0 {
+                    return 0.0;
+                }
+                let r = m * self.integral_linear(a, l) / stiff;
+                free - r * self.integral(a, a, l)
             }
         }
     }
@@ -234,6 +272,25 @@ mod tests {
         let k = dmax * ei / (p * l.powi(3));
         assert!((k - 0.009_812).abs() < 2e-6, "{k}");
         assert!((at / l - (2.0 - 2.0_f64.sqrt())).abs() < 0.01, "{at}");
+    }
+
+    // Reference: cantilever with a moment M at a, deflection there M·a²/(2·E·I) (Roark 7th
+    // ed. Table 8.1 case 3a). Propped at the free end, statics and superposition give the
+    // prop's reaction 3·M·a·(2L − a)/(2·L³) and the deflection
+    // M·a²/(2EI) − R·a²·(3L − a)/(6EI), which is zero at the prop (a = L).
+    #[test]
+    fn moment_on_a_uniform_shaft_matches_closed_form() {
+        let (l, ei, m) = (300.0, 210_000.0 * second_moment(25.0, 0.0), 20_000.0);
+        let beam = Beam::uniform(l, ei, 2000);
+        for a in [60.0, 150.0, 300.0] {
+            let free = m * a * a / (2.0 * ei);
+            let got = beam.deflection_by_moment(m, a, Support::ChuckOnly);
+            assert!((got - free).abs() < 1e-9 * free, "a {a}: {got} vs {free}");
+            let r = 3.0 * m * a * (2.0 * l - a) / (2.0 * l.powi(3));
+            let held = free - r * a * a * (3.0 * l - a) / (6.0 * ei);
+            let got = beam.deflection_by_moment(m, a, Support::Tailstock);
+            assert!((got - held).abs() < 1e-6 * free, "a {a}: {got} vs {held}");
+        }
     }
 
     // Reference: unit-load method on a two-step cantilever, closed form: Ø20 over the
