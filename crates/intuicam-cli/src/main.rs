@@ -864,7 +864,7 @@ fn run_single_setup(a: &PlanArgs, job: &mut Job) -> Result<(), String> {
         );
     }
     if let Some(out) = &a.tool_table {
-        let stations = ToolStationMap::of_library(&job.settings.tools);
+        let stations = ToolStationMap::of_library(&job.settings.tools, &job.settings.machine);
         write(out, &program.linuxcnc_tool_table_at(&stations))?;
         println!("wrote {}", out.display());
     }
@@ -997,7 +997,7 @@ fn run_multi_setup(a: &PlanArgs, job: &mut Job, an: &PartAnalysis) -> Result<(),
             text: String::new(),
             tools: merged_tools,
         };
-        let stations = ToolStationMap::of_library(&job.settings.tools);
+        let stations = ToolStationMap::of_library(&job.settings.tools, &job.settings.machine);
         write(out, &merged.linuxcnc_tool_table_at(&stations))?;
         println!("wrote {}", out.display());
     }

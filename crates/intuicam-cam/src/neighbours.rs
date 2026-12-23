@@ -378,7 +378,8 @@ pub fn neighbour_findings(
     workpiece: &Workpiece,
     stations: &DerivedStations,
 ) -> Vec<Finding> {
-    let Some(turret) = &machine.turret_geometry else {
+    let geometry = machine.turret_geometry.as_ref();
+    let Some(turret) = geometry.filter(|_| machine.tool_changer.is_turret()) else {
         return Vec::new();
     };
     if library.stations.is_empty() {

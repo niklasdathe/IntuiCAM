@@ -55,7 +55,8 @@ pub enum StationKind {
     /// Toolpost block: radial tools, or an axial holder clamped in a block
     /// (acceptance of axial holders is unverified).
     ToolpostBlock,
-    /// Gang-plate slot.
+    /// Gang-plate slot: tool blocks side by side on the cross slide, for turning tools and
+    /// for bars and drills along Z alike (no outside reference read, **unverified**).
     GangSlot,
 }
 
@@ -71,7 +72,7 @@ impl StationKind {
             Self::ToolpostBlock => {
                 matches!(mount, M::Toolpost | M::TurretRadial | M::TurretAxial)
             }
-            Self::GangSlot => matches!(mount, M::GangSlot | M::TurretRadial),
+            Self::GangSlot => matches!(mount, M::GangSlot | M::TurretRadial | M::TurretAxial),
         }
     }
 
@@ -93,8 +94,8 @@ impl StationKind {
     /// stations free in the default assignment).
     const fn breadth(self) -> u8 {
         match self {
-            Self::Od | Self::Id | Self::Axial | Self::Radial | Self::GangSlot => 1,
-            Self::Universal | Self::ToolpostBlock => 2,
+            Self::Od | Self::Id | Self::Axial | Self::Radial => 1,
+            Self::Universal | Self::ToolpostBlock | Self::GangSlot => 2,
         }
     }
 }
@@ -150,7 +151,9 @@ impl StationLayout {
     /// The layout of a machine profile.
     #[must_use]
     pub fn for_machine(machine: &MachineProfile) -> Self {
-        if machine.id == "haas-desktop-lathe" {
+        if !machine.tool_changer.is_turret() {
+            Self::for_changer(&machine.tool_changer)
+        } else if machine.id == "haas-desktop-lathe" {
             Self::haas_desktop()
         } else if machine.id == "intui-lathe" {
             Self::intui_lathe()
@@ -306,9 +309,14 @@ impl ToolStationMap {
             .map(|a| a.pocket)
     }
 
-    /// The stations a library gives its tools ([`ToolLibrary::stations`]).
+    /// The stations a library gives its tools ([`ToolLibrary::stations`]) on `machine`.
+    /// They are stations of a turret: none on a toolpost or a gang plate, where the tools
+    /// of the same set stand as the operator puts them.
     #[must_use]
-    pub fn of_library(library: &ToolLibrary) -> Self {
+    pub fn of_library(library: &ToolLibrary, machine: &MachineProfile) -> Self {
+        if !machine.tool_changer.is_turret() {
+            return Self::default();
+        }
         Self {
             assignments: library.stations.clone(),
         }
@@ -405,7 +413,7 @@ impl ToolStationMap {
     /// The map of a library whose tools have their own stations
     /// ([`ToolLibrary::stations`]): each of the `used` tools (in the order of use) where
     /// the library puts it, if the machine has such a station there; the others as
-    /// [`Self::derive_default`] places them. When two used tools share a station, the
+    /// [`Self::derive_default`] places them, and so are all on a toolpost or gang plate. When two used tools share a station, the
     /// first is mounted and the other is a [`DerivedStations::hand_swaps`].
     #[must_use]
     pub fn for_library(
@@ -426,7 +434,11 @@ impl ToolStationMap {
                 .find(|t| t.number == tool)
                 .map(Tool::station_mount);
             let home = library.station_of(tool).filter(|&p| {
-                mount.is_some_and(|m| layout.kind(p).is_some_and(|kind| kind.accepts(m)))
+                layout.kind(p).is_some_and(|kind| {
+                    let turret =
+                        !matches!(kind, StationKind::GangSlot | StationKind::ToolpostBlock);
+                    turret && mount.is_some_and(|m| kind.accepts(m))
+                })
             });
             match home {
                 Some(pocket) if map.assignments.iter().any(|a| a.pocket == pocket) => {

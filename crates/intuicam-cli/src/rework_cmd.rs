@@ -230,7 +230,7 @@ pub fn run(a: &ReworkArgs) -> Result<(), String> {
         println!("read back, {}: {f}", f.severity.label());
     }
     if let Some(p) = &a.tool_table {
-        let stations = ToolStationMap::of_library(&settings.tools);
+        let stations = ToolStationMap::of_library(&settings.tools, &settings.machine);
         write(p, &program.linuxcnc_tool_table_at(&stations))?;
     }
     let Some(out) = &a.output else { return Ok(()) };

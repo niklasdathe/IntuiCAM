@@ -228,7 +228,8 @@ fn run_live(
     );
     let result = (|| {
         std::fs::write(&ngc, &program.text).map_err(|e| e.to_string())?;
-        let stations = intuicam_tooling::ToolStationMap::of_library(&settings.tools);
+        let stations =
+            intuicam_tooling::ToolStationMap::of_library(&settings.tools, &settings.machine);
         std::fs::write(&tbl, program.linuxcnc_tool_table_at(&stations))
             .map_err(|e| e.to_string())?;
         let mut cmd = Command::new("python3");
