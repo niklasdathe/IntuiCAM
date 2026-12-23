@@ -66,7 +66,7 @@ fn insert_outline(g: &CuttingGeometry, clearance_deg: f64) -> Vec<Zr> {
     let rn = g.nose_radius.max(0.0);
     let lead = g.lead_direction_deg() + clearance_deg;
     let trail = g.trail_direction_deg() - clearance_deg;
-    let len = g.edge_length.max(2.0 * rn + 1.0);
+    let len = g.edge_length.max(2.0 * rn + 0.2);
     // The nose arc runs between the outward normals of the two edges, through −r.
     let n_lead = lead + 90.0;
     let n_trail = trail - 90.0 + 360.0;

@@ -14,7 +14,7 @@ use std::f64::consts::{PI, TAU};
 
 use intuicam_cam::ThreadCycle;
 use intuicam_geom::lathe::Zr;
-use intuicam_tooling::MachineProfile;
+use intuicam_tooling::{MachineProfile, ToolStationMap};
 use serde::{Deserialize, Serialize};
 
 use crate::read::{FeedMode, MotionKind, NcProgram, SpindleSpeed};
@@ -48,7 +48,7 @@ pub struct CycleTimeReport {
     /// rapids do not wait, so a spin-up during them costs nothing. The slower feed while a
     /// lagging spindle follows `G96` is in `motion_s`.
     pub spindle_ramp_s: f64,
-    /// Total tool-change dwell across tool switches (`tool_changes * tool_change_time`, s).
+    /// Total tool-change dwell across tool switches ([`MachineProfile::tool_change_s`], s).
     pub tool_change_s: f64,
     /// Grand total `motion_s + dwell_s + spindle_ramp_s + tool_change_s` (s).
     pub total_s: f64,
@@ -603,7 +603,18 @@ impl Kinematics {
 /// Estimates dynamic cycle time across all motions in `program` against `machine`.
 #[must_use]
 pub fn estimate_cycle_time(program: &NcProgram, machine: &MachineProfile) -> CycleTimeReport {
-    walk(program, machine, None)
+    estimate_cycle_time_at(program, machine, &ToolStationMap::default())
+}
+
+/// [`estimate_cycle_time`] with the turret station of each tool known: a tool change then
+/// takes as long as the stations the turret passes ([`MachineProfile::tool_change_s`]).
+#[must_use]
+pub fn estimate_cycle_time_at(
+    program: &NcProgram,
+    machine: &MachineProfile,
+    stations: &ToolStationMap,
+) -> CycleTimeReport {
+    walk(program, machine, stations, None)
 }
 
 /// The path of one timed segment in the `(z, r)` half-plane.
@@ -704,7 +715,7 @@ pub(crate) enum Step {
 /// Why the slides stand still.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WaitKind {
-    /// A tool change (`MachineProfile::tool_change_time`).
+    /// A tool change (`MachineProfile::tool_change_s`).
     ToolChange,
     /// A feed move waits for the spindle to reach its speed (LinuxCNC `spindle.N.at-speed`).
     SpindleAtSpeed,
@@ -719,6 +730,7 @@ pub enum WaitKind {
 pub(crate) fn walk(
     program: &NcProgram,
     machine: &MachineProfile,
+    stations: &ToolStationMap,
     mut rec: Option<&mut Vec<Step>>,
 ) -> CycleTimeReport {
     let k = Kinematics::from_machine(machine);
@@ -733,6 +745,7 @@ pub(crate) fn walk(
     let mut wait_next_feed = false;
     let mut last_spindle: Option<(bool, Option<SpindleSpeed>)> = None;
     let mut tool_changes = 0usize;
+    let mut tool_change_s = 0.0;
     let mut last_tool: Option<u32> = None;
 
     let dwell_s: f64 = program.dwells.iter().map(|d| d.seconds).sum();
@@ -753,12 +766,17 @@ pub(crate) fn walk(
         if let Some(t) = m.tool {
             if last_tool != Some(t) {
                 tool_changes += 1;
+                let secs = machine.tool_change_s(
+                    last_tool.and_then(|l| stations.pocket_of(l)),
+                    stations.pocket_of(t),
+                );
+                tool_change_s += secs;
                 if let Some(r) = rec.as_deref_mut() {
                     r.push(Step::Wait {
                         motion: mi,
                         line: m.line,
                         kind: WaitKind::ToolChange,
-                        secs: machine.tool_change_time,
+                        secs,
                         rpm: (actual_rpm, actual_rpm),
                     });
                 }
@@ -1095,7 +1113,6 @@ pub(crate) fn walk(
         }
     }
 
-    let tool_change_s = (tool_changes as f64) * machine.tool_change_time;
     CycleTimeReport {
         motion_s,
         dwell_s,
