@@ -63,3 +63,30 @@ out: inside grooving, left-hand and neutral turning tools, and entering angles b
 
 Offsets are proposals. IntuiSCAN's format keeps automatic corrections off until the scanner is
 proven, so the operator confirms them before `G10 L1` stores them.
+
+# With a touch switch in the chuck
+
+An extra for about €25 in parts, faster than test cuts and with X of drills
+([IntuiLATHE issue 107](https://github.com/niklasdathe/IntuiLATHE/issues/107)): a wired touch
+switch in the chuck that carries a turned cup. **It is not built.** Code:
+`intuicam-project::touch_setter`.
+
+![Where each tool touches the cup, for X and for Z](images/tool-setting/cup.png)
+
+1. Clamp the switch, set the program's zero to its rim (within 0.5 mm) and run the program. Every
+   tool touches the side of the cup: outside tools and drills from outside, bars in the bore.
+2. The program stops. Turn the chuck half round by hand and go on. Every tool touches the side
+   again, then the rim.
+3. The middle of the two X touches does not depend on how far the cup sits beside the axis.
+   Z counts from the first outside turning tool, which keeps its Z offset.
+
+The spindle never starts. A cable hangs on the switch, so the machine has to keep the spindle
+from starting while it is plugged in.
+
+- **Drills:** the lips have to lie along X, or a ground pin takes the drill's place once. X of
+  centre drills is not found.
+- **Threading tools:** a rounded tip of radius r adds up to 0.6 r to Z, as above.
+- **Bending** is not in the offset. Test cuts have it.
+
+On the virtual lathe with a simulated switch, the seven tools of the Intui set came out within
+0.005 mm of their true offsets. The cup stood 0.12 mm beside the axis and its rim 0.3 mm off.
