@@ -601,6 +601,25 @@ pub fn post_with_notes(
         w.line("M00");
     }
 
+    let hand_changes = plan.hand_changes();
+    if !hand_changes.is_empty() {
+        // the last run of this program left another tool in the shared station
+        let mut asked = Vec::new();
+        for c in &hand_changes {
+            if !asked.contains(&c.pocket) {
+                asked.push(c.pocket);
+                let name = plan.operations.iter().find(|o| o.tool_number == c.out);
+                w.comment(&format!(
+                    "STATION {} MUST HOLD T{} {}",
+                    c.pocket,
+                    c.out,
+                    name.map_or("", |o| o.tool_name.as_str())
+                ));
+            }
+        }
+        w.comment("CHECK, THEN CYCLE START");
+        w.line("M00");
+    }
     let mut current_tool: Option<u32> = None;
     let mut centre_in = false;
     let mut clear: Option<f64> = None;
@@ -662,6 +681,25 @@ pub fn post_with_notes(
                 w.comment(&format!(
                     "LOAD T{} {} BY HAND, THEN CYCLE START",
                     op.tool_number, op.tool_name
+                ));
+                w.line("M00");
+            }
+            if let Some(c) = hand_changes.iter().find(|c| c.before == i) {
+                // the turret station holds another tool of this program: the same stop
+                let name = |n| {
+                    let o = plan.operations.iter().find(|o| o.tool_number == n);
+                    o.map_or("", |o| o.tool_name.as_str())
+                };
+                w.line("M05");
+                w.comment(&format!(
+                    "STATION {}: TAKE OUT T{} {}",
+                    c.pocket,
+                    c.out,
+                    name(c.out)
+                ));
+                w.comment(&format!(
+                    "PUT IN T{} {} BY HAND, THEN CYCLE START",
+                    c.into, op.tool_name
                 ));
                 w.line("M00");
             }

@@ -8,7 +8,7 @@ use intuicam_geom::mesh::revolve;
 use intuicam_geom::{DVec3, Frame};
 use intuicam_io::tool_model::{tool_solids, tool_step, MAX_FIT};
 use intuicam_project::{Job, Settings, ThreadRequest};
-use intuicam_tooling::{MetricThread, ToolLibrary};
+use intuicam_tooling::{MachineProfile, MetricThread, ToolLibrary};
 
 /// A part turned from `outer` (steps `(z_end, r)` from the front) with a through bore of
 /// radius `bore` (0: solid).
@@ -240,4 +240,73 @@ fn a_bore_drawn_at_the_tap_drill_size_is_drilled_and_threaded() {
             p.warnings
         );
     }
+}
+
+/// A sleeve whose stepped bore takes two drills of station 6 stops for the change by hand.
+///
+/// Reference: IntuiLATHE `mechanics/params/tools.yaml` (T6 and its swap parts T11 to T16
+/// share station 6); ISO 6983-1 `M05` spindle stop, `M00` program stop. The time is the
+/// closed form: a change by hand each ([`MachineProfile::HAND_CHANGE_S`], assumed) on top
+/// of the same program with every tool in a station of its own.
+#[test]
+fn drills_that_share_a_station_stop_the_program() {
+    let section = [
+        (0.0, 5.1),
+        (0.0, 11.0),
+        (-24.0, 11.0),
+        (-24.0, 2.5),
+        (-14.0, 2.5),
+        (-14.0, 5.1),
+    ]
+    .map(|(z, r)| Zr::new(z, r));
+    let mut j = job(&section, None, false);
+    let p = j.plan().unwrap().clone();
+    let changes = p.hand_changes();
+    assert!(!changes.is_empty(), "{:?}", p.warnings);
+    // the drills' point cones stay in the steps, which is reported; the shared station is
+    // no fault any more
+    assert!(p.warnings.iter().all(|f| f.severity < Severity::Critical));
+    let shared: Vec<_> = p
+        .warnings
+        .iter()
+        .filter(|f| f.message.contains("share station 6"))
+        .collect();
+    assert_eq!(shared.len(), changes.len());
+    assert!(shared.iter().all(|f| f.severity == Severity::Info));
+    let text = j.program().unwrap().text.clone();
+    let lines: Vec<&str> = text.lines().collect();
+    // one stop to check what stands in the station at the start, one for each change
+    assert_eq!(
+        lines.iter().filter(|l| **l == "M00").count(),
+        1 + changes.len(),
+        "{text}"
+    );
+    let first_motion = lines.iter().position(|l| l.starts_with("G00")).unwrap();
+    assert!(lines[..first_motion].contains(&"M00"));
+    for c in &changes {
+        assert_eq!(c.pocket, 6);
+        let called = format!("T{} M06 G43", c.into);
+        let at = lines.iter().position(|l| *l == called).unwrap();
+        assert_eq!(lines[at - 1], "M00");
+        let out = format!("TAKE OUT T{} ", c.out);
+        let into = format!("PUT IN T{} ", c.into);
+        let stop = lines[..at].iter().rposition(|l| *l == "M05").unwrap();
+        assert!(lines[stop - 1].starts_with("G00 G53 X"), "{text}");
+        let said = lines[stop..at].join(" ");
+        assert!(said.contains(&out) && said.contains(&into), "{said}");
+    }
+
+    let machine = MachineProfile::intui_lathe();
+    let nc = intuicam_nc::read(&text, intuicam_nc::Dialect::LinuxCnc).unwrap();
+    let lib = ToolLibrary::intui_standard();
+    let placed = intuicam_cam::stations::plan_stations(&p.operations, &lib, &machine);
+    let shared = intuicam_nc::estimate_cycle_time_at(&nc, &machine, &placed.with_swaps());
+    #[allow(clippy::cast_precision_loss)]
+    let by_hand = changes.len() as f64 * MachineProfile::HAND_CHANGE_S;
+    let own = intuicam_nc::estimate_cycle_time_at(&nc, &machine, &placed.map);
+    assert!((shared.total_s - own.total_s - by_hand).abs() < 20.0);
+    assert!((shared.hand_change_s - by_hand).abs() < 1e-9);
+    let timeline = intuicam_nc::Timeline::from_program_at(&nc, &machine, &placed.with_swaps());
+    assert!((timeline.operator_s - by_hand).abs() < 1e-9);
+    assert!((timeline.total_s() + by_hand - shared.total_s).abs() < 1e-6);
 }

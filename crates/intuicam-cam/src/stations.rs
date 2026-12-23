@@ -4,7 +4,8 @@
 //! [`intuicam_tooling::station`] for the T/P model (LinuxCNC tool table) and sources.
 
 use intuicam_tooling::{
-    DerivedStations, MachineProfile, StationLayout, Tool, ToolLibrary, ToolStationMap,
+    DerivedStations, MachineProfile, StationAssignment, StationLayout, Tool, ToolLibrary,
+    ToolStationMap,
 };
 
 use crate::finding::Finding;
@@ -60,7 +61,8 @@ pub fn plan_stations(
 }
 
 /// Seconds the tool changes of the operations take, the first tool included
-/// ([`MachineProfile::tool_change_s`]), and the way from the radius `clear_r` out to the
+/// ([`MachineProfile::tool_change_s`]), the changes by hand of tools that share a station
+/// ([`MachineProfile::HAND_CHANGE_S`]), and the way from the radius `clear_r` out to the
 /// machine's tool-change X and back at the rapid rate ([`MachineProfile::tool_change_x`]).
 #[must_use]
 pub fn tool_change_seconds(
@@ -72,7 +74,7 @@ pub fn tool_change_seconds(
     let way = machine
         .tool_change_x(clear_r)
         .map_or(0.0, |x| (x - clear_r) / machine.rapid_rate * 60.0);
-    let map = plan_stations(operations, library, machine).map;
+    let map = plan_stations(operations, library, machine).with_swaps();
     let mut last: Option<&Operation> = None;
     let mut sum = 0.0;
     for o in operations {
@@ -86,7 +88,27 @@ pub fn tool_change_seconds(
         }
         last = Some(o);
     }
-    sum
+    #[allow(clippy::cast_precision_loss)]
+    let by_hand = map
+        .hand_changes(operations.iter().map(|o| o.tool_number))
+        .len() as f64;
+    sum + by_hand * MachineProfile::HAND_CHANGE_S
+}
+
+/// The tools of the plan that share a turret station with another of its tools, each with
+/// that station: the operator changes one for the other during the program
+/// ([`ToolStationMap::hand_changes`]).
+#[must_use]
+pub fn shared_stations(
+    operations: &[Operation],
+    library: &ToolLibrary,
+    machine: &MachineProfile,
+) -> Vec<StationAssignment> {
+    let d = plan_stations(operations, library, machine);
+    let shared = |p: u32| d.hand_swaps.iter().any(|a| a.pocket == p);
+    let mut all = d.with_swaps().assignments;
+    all.retain(|a| shared(a.pocket));
+    all
 }
 
 /// What the turret means for the plan: tools that fit in no station, swap parts to mount
@@ -123,14 +145,15 @@ pub fn turret_findings(
             )));
         }
     }
-    for a in &d.hand_swaps {
-        let mounted = d.map.assignments.iter().find(|m| m.pocket == a.pocket);
-        out.push(Finding::critical(format!(
-            "tools T{} and T{} share station {}: one has to be changed for the other by hand \
-             during the program, which does not stop for it",
-            mounted.map_or(0, |m| m.tool),
-            a.tool,
-            a.pocket
+    let used = operations.iter().map(|o| o.tool_number);
+    for c in d.with_swaps().hand_changes(used) {
+        out.push(Finding::info(format!(
+            "tools T{} and T{} share station {}: the program stops before operation {} to \
+             change T{0} for T{1} by hand",
+            c.out,
+            c.into,
+            c.pocket,
+            c.before + 1
         )));
     }
     out.extend(crate::neighbours::neighbour_findings(
