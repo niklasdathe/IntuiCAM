@@ -92,7 +92,7 @@
      "f": 16,
      "l1": 64,
      "l2": 17,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.0: read",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: read",
      "plan": [
       [
        -0.09,
@@ -142,7 +142,7 @@
      "f": 14.25,
      "l1": 64,
      "l2": 36,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.0: read: f 14.25 and reach 14 (Haas; other sellers say 14.5, 15 and 16 for the same code, the smallest is used), head 36 (64 of 100 mm can be clamped); insert_l, insert_h, corner_r, blade_t, head_up, head_down assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: read: f 14.25 and reach 14 (Haas; other sellers say 14.5, 15 and 16 for the same code, the smallest is used), head 36 (64 of 100 mm can be clamped); insert_l, insert_h, corner_r, blade_t, head_up, head_down assumed",
      "plan": [
       [
        0.5,
@@ -205,7 +205,7 @@
      "f": 16,
      "l1": 64,
      "l2": 22,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.0: read: shank, f, head and length; pitch range as read for the 16ER A60 insert; edge_x, edge_y, insert_s assumed (usual 16ER AG60 values)",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: read: shank, f, head and length; pitch range as read for the 16ER A60 insert; edge_x, edge_y, insert_s assumed (usual 16ER AG60 values)",
      "plan": [
       [
        2.894,
@@ -316,14 +316,14 @@
      "kind": {
       "type": "er_collet_chuck",
       "collet": "Er20",
-      "nut": "SlimA",
-      "body_diameter": 34.0,
-      "body_length": 16.4,
+      "nut": "MiniM",
+      "body_diameter": 28.0,
+      "body_length": 20.0,
       "adapter": null
      },
      "stickout": 47.0,
      "mount": "turret_axial",
-     "source": "read: shank, body D34, 111.4 - 75 = 36.4 in front of the shank; nut length assumed; shank cut from 75 to 30 (https://www.haastooling.com/p/04-1486)"
+     "source": "read: shank 20 x 80, head D28 x 40; nut length assumed; shank cut from 80 to 30. A second shop lists D28 x 37 for the same type: measure (https://www.shop-apt.co.uk/straight-shank-collet-chucks-mini-and-standard-type/straight-shank-collet-chuck-mini-type-for-er20-collets-20mm-dia-shank-80mm-shank-length.html)"
     }
    }
   },
@@ -343,7 +343,7 @@
      "f": 5,
      "l1": 37,
      "l2": 16,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.0: read: D8, smallest bore 10 (Sandvik and Garant), f 5 (S08K-SCLCR 06 of the same size), head 16, flat 7; stick-out 4 x D chosen; tilt (radial rake) and head stub assumed so that the insert clears a 10 mm bore",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: read: D8, smallest bore 10 (Sandvik and Garant), f 5 (S08K-SCLCR 06 of the same size), head 16, flat 7; stick-out 4 x D chosen; tilt (radial rake) and head stub assumed so that the insert clears a 10 mm bore",
      "plan": [
       [
        0.5,
@@ -397,7 +397,7 @@
      "f": 3.6,
      "l1": 32.4,
      "l2": 20.4,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.0: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
      "plan": [
       [
        -1.65,
@@ -448,14 +448,14 @@
      "kind": {
       "type": "er_collet_chuck",
       "collet": "Er20",
-      "nut": "SlimA",
-      "body_diameter": 34.0,
-      "body_length": 16.4,
+      "nut": "MiniM",
+      "body_diameter": 28.0,
+      "body_length": 20.0,
       "adapter": null
      },
      "stickout": 18.0,
      "mount": "turret_axial",
-     "source": "read: shank, body D34, 111.4 - 75 = 36.4 in front of the shank; nut length assumed; shank cut from 75 to 30 (https://www.haastooling.com/p/04-1486)"
+     "source": "read: shank 20 x 80, head D28 x 40; nut length assumed; shank cut from 80 to 30. A second shop lists D28 x 37 for the same type: measure (https://www.shop-apt.co.uk/straight-shank-collet-chucks-mini-and-standard-type/straight-shank-collet-chuck-mini-type-for-er20-collets-20mm-dia-shank-80mm-shank-length.html)"
     }
    }
   },
@@ -473,14 +473,14 @@
      "kind": {
       "type": "er_collet_chuck",
       "collet": "Er20",
-      "nut": "SlimA",
-      "body_diameter": 34.0,
-      "body_length": 16.4,
+      "nut": "MiniM",
+      "body_diameter": 28.0,
+      "body_length": 20.0,
       "adapter": null
      },
      "stickout": 22.0,
      "mount": "turret_axial",
-     "source": "read: shank, body D34, 111.4 - 75 = 36.4 in front of the shank; nut length assumed; shank cut from 75 to 30 (https://www.haastooling.com/p/04-1486)"
+     "source": "read: shank 20 x 80, head D28 x 40; nut length assumed; shank cut from 80 to 30. A second shop lists D28 x 37 for the same type: measure (https://www.shop-apt.co.uk/straight-shank-collet-chucks-mini-and-standard-type/straight-shank-collet-chuck-mini-type-for-er20-collets-20mm-dia-shank-80mm-shank-length.html)"
     }
    }
   },
@@ -498,14 +498,14 @@
      "kind": {
       "type": "er_collet_chuck",
       "collet": "Er20",
-      "nut": "SlimA",
-      "body_diameter": 34.0,
-      "body_length": 16.4,
+      "nut": "MiniM",
+      "body_diameter": 28.0,
+      "body_length": 20.0,
       "adapter": null
      },
      "stickout": 26.0,
      "mount": "turret_axial",
-     "source": "read: shank, body D34, 111.4 - 75 = 36.4 in front of the shank; nut length assumed; shank cut from 75 to 30 (https://www.haastooling.com/p/04-1486)"
+     "source": "read: shank 20 x 80, head D28 x 40; nut length assumed; shank cut from 80 to 30. A second shop lists D28 x 37 for the same type: measure (https://www.shop-apt.co.uk/straight-shank-collet-chucks-mini-and-standard-type/straight-shank-collet-chuck-mini-type-for-er20-collets-20mm-dia-shank-80mm-shank-length.html)"
     }
    }
   },
@@ -523,14 +523,14 @@
      "kind": {
       "type": "er_collet_chuck",
       "collet": "Er20",
-      "nut": "SlimA",
-      "body_diameter": 34.0,
-      "body_length": 16.4,
+      "nut": "MiniM",
+      "body_diameter": 28.0,
+      "body_length": 20.0,
       "adapter": null
      },
      "stickout": 30.0,
      "mount": "turret_axial",
-     "source": "read: shank, body D34, 111.4 - 75 = 36.4 in front of the shank; nut length assumed; shank cut from 75 to 30 (https://www.haastooling.com/p/04-1486)"
+     "source": "read: shank 20 x 80, head D28 x 40; nut length assumed; shank cut from 80 to 30. A second shop lists D28 x 37 for the same type: measure (https://www.shop-apt.co.uk/straight-shank-collet-chucks-mini-and-standard-type/straight-shank-collet-chuck-mini-type-for-er20-collets-20mm-dia-shank-80mm-shank-length.html)"
     }
    }
   },
@@ -548,14 +548,14 @@
      "kind": {
       "type": "er_collet_chuck",
       "collet": "Er20",
-      "nut": "SlimA",
-      "body_diameter": 34.0,
-      "body_length": 16.4,
+      "nut": "MiniM",
+      "body_diameter": 28.0,
+      "body_length": 20.0,
       "adapter": null
      },
      "stickout": 38.0,
      "mount": "turret_axial",
-     "source": "read: shank, body D34, 111.4 - 75 = 36.4 in front of the shank; nut length assumed; shank cut from 75 to 30 (https://www.haastooling.com/p/04-1486)"
+     "source": "read: shank 20 x 80, head D28 x 40; nut length assumed; shank cut from 80 to 30. A second shop lists D28 x 37 for the same type: measure (https://www.shop-apt.co.uk/straight-shank-collet-chucks-mini-and-standard-type/straight-shank-collet-chuck-mini-type-for-er20-collets-20mm-dia-shank-80mm-shank-length.html)"
     }
    }
   },
@@ -573,14 +573,14 @@
      "kind": {
       "type": "er_collet_chuck",
       "collet": "Er20",
-      "nut": "SlimA",
-      "body_diameter": 34.0,
-      "body_length": 16.4,
+      "nut": "MiniM",
+      "body_diameter": 28.0,
+      "body_length": 20.0,
       "adapter": null
      },
      "stickout": 41.0,
      "mount": "turret_axial",
-     "source": "read: shank, body D34, 111.4 - 75 = 36.4 in front of the shank; nut length assumed; shank cut from 75 to 30 (https://www.haastooling.com/p/04-1486)"
+     "source": "read: shank 20 x 80, head D28 x 40; nut length assumed; shank cut from 80 to 30. A second shop lists D28 x 37 for the same type: measure (https://www.shop-apt.co.uk/straight-shank-collet-chucks-mini-and-standard-type/straight-shank-collet-chuck-mini-type-for-er20-collets-20mm-dia-shank-80mm-shank-length.html)"
     }
    }
   },
@@ -601,7 +601,7 @@
      "f": 1.0,
      "l1": 15.5,
      "l2": 7.5,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.0: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
      "plan": [
       [
        -0.55,
@@ -655,7 +655,7 @@
      "f": 1.8,
      "l1": 22.1,
      "l2": 14.1,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.0: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
      "plan": [
       [
        -0.95,
@@ -709,7 +709,7 @@
      "f": 2.6,
      "l1": 28.7,
      "l2": 20.7,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.0: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
      "plan": [
       [
        -1.35,
@@ -763,7 +763,7 @@
      "f": 9.2,
      "l1": 37.3,
      "l2": 30.3,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.0: read: shank 16, reach 32, length 150, smallest bore 16; pitch range as for the 16ER insert; d_neck from the code; f, tilt, relief, insert position and stick-out assumed: ask the maker",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: read: shank 16, reach 32, length 150, smallest bore 16; pitch range as for the 16ER insert; d_neck from the code; f, tilt, relief, insert position and stick-out assumed: ask the maker",
      "plan": [
       [
        -1.75,
@@ -817,7 +817,7 @@
      "f": 16,
      "l1": 64,
      "l2": 22,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.0: holder as T4; read: insert code and pitch; edge_x, edge_y, insert_s assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: holder as T4; read: insert code and pitch; edge_x, edge_y, insert_s assumed",
      "plan": [
       [
        1.336,
