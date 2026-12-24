@@ -149,9 +149,9 @@ pub fn shadow(material: &MultiPolygon<f64>, theta_deg: f64) -> MultiPolygon<f64>
     union_all(pieces)
 }
 
-/// Union of many polygons, in one pass on the fixed grid of [`crate::grid`]: the
-/// obstacle near the part then depends neither on pieces far from it nor on the order
-/// the pieces come in (issue #322).
+/// Union of many polygons on the fixed grid of [`crate::grid`]: the obstacle near the part
+/// then depends on pieces far from it, and on the order the pieces come in, by no more
+/// than the grid's step (issue #322).
 #[must_use]
 pub fn union_all(parts: Vec<Polygon<f64>>) -> MultiPolygon<f64> {
     crate::grid::union_all(parts)
