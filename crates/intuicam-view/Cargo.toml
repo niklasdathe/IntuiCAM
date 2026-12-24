@@ -24,4 +24,5 @@ geo = { workspace = true, features = ["earcut"] }
 
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["wgpu"] }
+image = { version = "0.25", default-features = false }
 intuicam-tooling.workspace = true

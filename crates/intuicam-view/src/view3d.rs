@@ -8,8 +8,9 @@ use std::sync::Arc;
 use egui::epaint::Mesh;
 use egui::{Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 use intuicam_geom::mesh::TriMesh;
-use intuicam_geom::{DMat4, DVec3};
+use intuicam_geom::{DMat4, DVec3, SurfaceMesh};
 
+use crate::finer::Finer;
 use crate::gpu::Camera;
 
 /// Share of the light that falls everywhere.
@@ -255,7 +256,7 @@ pub fn show(
             part: &view.part,
             transform: DMat4::IDENTITY,
         }];
-        painter.add(crate::gpu::shape(resp.id, rect, camera, &whole));
+        painter.add(crate::gpu::shape(ui, resp.id, rect, camera, &whole));
     }
     let fresh = on_card
         || matches!(&view.cached, Some((o, r, k, _)) if o == orbit && *r == rect && *k == key);
@@ -297,6 +298,7 @@ pub struct PartMesh {
     shape: Arc<Triangles>,
     /// Colour of each triangle where it is not `color`; empty without tints.
     tints: Vec<Option<Color32>>,
+    finer: Option<Arc<Finer>>,
     /// Base colour (shaded by the light).
     pub color: Color32,
 }
@@ -306,6 +308,10 @@ pub struct PartMesh {
 struct Triangles {
     tris: Vec<[DVec3; 3]>,
     normals: Vec<DVec3>,
+    /// The exact surface's normals at the corners, where the triangles stand for a B-rep.
+    corners: Option<Vec<[DVec3; 3]>>,
+    /// Edges to be drawn.
+    edges: Vec<[DVec3; 2]>,
     /// Centre and radius of a sphere around them.
     sphere: (DVec3, f64),
 }
@@ -340,11 +346,64 @@ impl PartMesh {
             shape: Arc::new(Triangles {
                 tris,
                 normals,
+                corners: None,
+                edges: Vec::new(),
                 sphere,
             }),
             tints: Vec::new(),
+            finer: None,
             color,
         }
+    }
+
+    /// A B-rep in `color`: lit by its exact normals, so that curved faces look curved, and
+    /// drawn with its edges.
+    #[must_use]
+    pub fn from_surface(mesh: &SurfaceMesh, color: Color32) -> Self {
+        let at = |v: &[DVec3], t: &[u32; 3]| t.map(|i| v[i as usize]);
+        let tris = mesh.triangles.iter().map(|t| at(&mesh.positions, t));
+        let mut part = Self::from_tris(tris.collect(), color);
+        if let Some(s) = Arc::get_mut(&mut part.shape) {
+            let corners = mesh.triangles.iter().map(|t| at(&mesh.normals, t));
+            s.corners = Some(corners.collect());
+            s.edges = mesh
+                .edges
+                .iter()
+                .flat_map(|e| e.windows(2).map(|w| [w[0], w[1]]))
+                .collect();
+        }
+        part
+    }
+
+    /// Lets the view ask for the part made to a finer chord (mm) when it is seen larger;
+    /// it was made to `chord` so far. `mesh_at` runs on a thread of its own, and gives `None`
+    /// where it cannot; the part then stays as it is. Not used in the browser.
+    #[must_use]
+    pub fn refined_by(
+        mut self,
+        chord: f64,
+        mesh_at: impl Fn(f64) -> Option<SurfaceMesh> + Send + Sync + 'static,
+    ) -> Self {
+        self.finer = Some(Arc::new(Finer::new(chord, Box::new(mesh_at))));
+        self
+    }
+
+    /// How it is made finer, if it can be.
+    pub(crate) fn finer(&self) -> Option<&Arc<Finer>> {
+        self.finer.as_ref()
+    }
+
+    /// The normals at the corners of each triangle.
+    pub(crate) fn corner_normals(&self, triangle: usize) -> [DVec3; 3] {
+        let s = &self.shape;
+        s.corners
+            .as_ref()
+            .map_or([s.normals[triangle]; 3], |c| c[triangle])
+    }
+
+    /// The edges to be drawn, as straight pieces.
+    pub(crate) fn edges(&self) -> &[[DVec3; 2]] {
+        &self.shape.edges
     }
 
     /// Each triangle with its normal and its own colour, if it has one.
@@ -513,7 +572,7 @@ pub fn show_scene(
             scale,
             light: light(right, up, toward),
         };
-        painter.add(crate::gpu::shape(resp.id, rect, camera, parts));
+        painter.add(crate::gpu::shape(ui, resp.id, rect, camera, parts));
         lines(&painter);
         return;
     }

@@ -72,17 +72,27 @@ pub(crate) struct Frame {
 }
 
 /// The paint callback of one view.
-pub(crate) fn shape(id: Id, rect: Rect, camera: Camera, parts: &[Placed<'_>]) -> egui::Shape {
+pub(crate) fn shape(
+    ui: &egui::Ui,
+    id: Id,
+    rect: Rect,
+    camera: Camera,
+    parts: &[Placed<'_>],
+) -> egui::Shape {
+    // no facet may stand off its surface by more than a quarter of a pixel
+    let pixels = camera.scale * f64::from(ui.ctx().pixels_per_point());
+    let half = f64::from(rect.size().length()) * 0.5 / camera.scale;
+    let in_view = |p: &Placed<'_>| {
+        let (centre, radius) = p.part.sphere();
+        let d = p.transform.transform_point3(centre) - camera.centre;
+        d.reject_from_normalized(camera.toward).length() < half + radius
+    };
+    let shown = crate::finer::shown(ui.ctx(), 0.25 / pixels, parts, in_view);
     let frame = Frame {
         id,
         rect,
         camera,
-        parts: parts
-            .iter()
-            .filter(|p| !p.part.is_empty())
-            // the triangles are shared, not copied
-            .map(|p| (p.part.clone(), p.transform))
-            .collect(),
+        parts: shown,
     };
     egui_wgpu::Callback::new_paint_callback(rect, frame).into()
 }
@@ -92,6 +102,8 @@ struct Uploaded {
     identity: Arc<()>,
     buffer: wgpu::Buffer,
     vertices: u32,
+    /// The edges' straight pieces, and how many.
+    edges: Option<(wgpu::Buffer, u32)>,
 }
 
 /// What the picture of a view was last drawn from.
@@ -115,6 +127,7 @@ struct Target {
 /// What the views keep on the card.
 struct Gpu {
     solid: wgpu::RenderPipeline,
+    edges: wgpu::RenderPipeline,
     solid_layout: wgpu::BindGroupLayout,
     onto_page: wgpu::RenderPipeline,
     page_layout: wgpu::BindGroupLayout,
@@ -138,7 +151,7 @@ impl Gpu {
             label: Some("3D part"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: true,
@@ -160,32 +173,50 @@ impl Gpu {
                 count: None,
             }],
         });
-        let pipeline = |label, layout: &wgpu::BindGroupLayout, solid: bool, vs, fs, format| {
+        let attributes = wgpu::vertex_attr_array![
+            0 => Float32x3, 1 => Snorm16x4, 2 => Unorm8x4
+        ];
+        let triangles = wgpu::VertexBufferLayout {
+            array_stride: (VERTEX_WORDS * 4) as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &attributes,
+        };
+        let ends = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+        let pieces = wgpu::VertexBufferLayout {
+            array_stride: 24,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &ends,
+        };
+        let pipeline = |label,
+                        layout: &wgpu::BindGroupLayout,
+                        buffer: Option<wgpu::VertexBufferLayout<'_>>,
+                        [vs, fs]: [&str; 2],
+                        format| {
+            let solid = buffer.is_some();
+            let strip = vs == "vs_edge";
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
                 bind_group_layouts: &[Some(layout)],
                 immediate_size: 0,
             });
-            let attributes = wgpu::vertex_attr_array![
-                0 => Float32x3, 1 => Snorm16x4, 2 => Unorm8x4
-            ];
-            let triangles = [Some(wgpu::VertexBufferLayout {
-                array_stride: (VERTEX_WORDS * 4) as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &attributes,
-            })];
+            let buffers = [buffer];
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module: &module,
                     entry_point: Some(vs),
-                    buffers: if solid { &triangles } else { &[] },
+                    buffers: if solid { &buffers } else { &[] },
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                 },
                 primitive: wgpu::PrimitiveState {
                     front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: solid.then_some(wgpu::Face::Back),
+                    cull_mode: (solid && !strip).then_some(wgpu::Face::Back),
+                    topology: if strip {
+                        wgpu::PrimitiveTopology::TriangleStrip
+                    } else {
+                        wgpu::PrimitiveTopology::TriangleList
+                    },
                     ..Default::default()
                 },
                 depth_stencil: solid.then(|| wgpu::DepthStencilState {
@@ -224,18 +255,23 @@ impl Gpu {
             solid: pipeline(
                 "3D parts",
                 &solid_layout,
-                true,
-                "vs_solid",
-                "fs_solid",
+                Some(triangles),
+                ["vs_solid", "fs_solid"],
                 COLOR,
             ),
             onto_page: pipeline(
                 "3D view on the page",
                 &page_layout,
-                false,
-                "vs_page",
-                page_fs,
+                None,
+                ["vs_page", page_fs],
                 page_format,
+            ),
+            edges: pipeline(
+                "3D edges",
+                &solid_layout,
+                Some(pieces),
+                ["vs_edge", "fs_edge"],
+                COLOR,
             ),
             solid_layout,
             page_layout,
@@ -288,16 +324,34 @@ impl Gpu {
 fn vertices(part: &PartMesh) -> Vec<u32> {
     let mut out = Vec::with_capacity(part.len() * 3 * VERTEX_WORDS);
     let snorm = |v: f64| u32::from((v.clamp(-1.0, 1.0) * 32767.0).round() as i16 as u16);
-    for (t, n, tint) in part.triangles() {
-        let normal = [snorm(n.x) | snorm(n.y) << 16, snorm(n.z)];
+    for (i, (t, _, tint)) in part.triangles().enumerate() {
         // alpha 0: the part's own colour
         let tint = u32::from_le_bytes(tint.map_or([0; 4], |c| c.to_array()));
-        for p in t {
+        for (p, n) in t.iter().zip(part.corner_normals(i)) {
+            let normal = [snorm(n.x) | snorm(n.y) << 16, snorm(n.z)];
             out.extend([p.x, p.y, p.z].map(|v| (v as f32).to_bits()));
             out.extend([normal[0], normal[1], tint.to_le()]);
         }
     }
     out
+}
+
+/// The straight pieces of the part's edges as the card reads them.
+fn edges(device: &wgpu::Device, part: &PartMesh) -> Option<(wgpu::Buffer, u32)> {
+    let ends = part.edges();
+    let floats: Vec<f32> = ends
+        .iter()
+        .flatten()
+        .flat_map(|p| [p.x as f32, p.y as f32, p.z as f32])
+        .collect();
+    (!ends.is_empty()).then(|| {
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("3D edges"),
+            contents: bytemuck::cast_slice(&floats),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        (buffer, ends.len() as u32)
+    })
 }
 
 /// The uniforms of one part: to clip space, directions to the scene, light and colour.
@@ -334,6 +388,10 @@ fn uniforms(
             u[16 + 4 * c + r] = *v as f32;
         }
     }
+    // an edge is one point wide, and two in front of its faces: enough for one tilted by 75°
+    u[19] = (1.0 / half[0]) as f32;
+    u[23] = (1.0 / half[1]) as f32;
+    u[27] = (2.0 / camera.scale / span) as f32;
     let l = camera.light;
     for (o, v) in u[28..32].iter_mut().zip([l.x, l.y, l.z, AMBIENT]) {
         *o = v as f32;
@@ -408,6 +466,7 @@ impl CallbackTrait for Frame {
                     usage: wgpu::BufferUsages::VERTEX,
                 }),
                 vertices: (p.len() * 3) as u32,
+                edges: edges(device, p),
             });
         }
         // half the view in points, from whole pixels so that the picture is not stretched
@@ -468,6 +527,12 @@ impl CallbackTrait for Frame {
             pass.set_bind_group(0, &bind, &[(gpu.stride * i as u64) as u32]);
             pass.set_vertex_buffer(0, mesh.buffer.slice(..));
             pass.draw(0..mesh.vertices, 0..1);
+            if let Some((buffer, pieces)) = &mesh.edges {
+                pass.set_pipeline(&gpu.edges);
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..4, 0..*pieces);
+                pass.set_pipeline(&gpu.solid);
+            }
         }
         drop(pass);
         target.drawn = Some(drawn);
@@ -542,6 +607,38 @@ mod tests {
     /// Side of the square view, points and pixels.
     const SIDE: usize = 240;
     const RADIUS: f64 = 100.0;
+
+    /// The scene seen from each of `orbits`.
+    fn picture(
+        state: &RenderState,
+        parts: &[Placed<'_>],
+        orbits: &[Orbit],
+    ) -> Vec<image::RgbaImage> {
+        let now = std::cell::Cell::new(orbits[0]);
+        let mut harness = Harness::builder()
+            .with_size(egui::Vec2::splat(SIDE as f32))
+            .with_pixels_per_point(1.0)
+            .renderer(kittest::WgpuTestRenderer::from_render_state(state.clone()))
+            .build_ui(|ui| {
+                if !installed(ui.ctx()) {
+                    install(ui.ctx(), state);
+                }
+                let whole = Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(SIDE as f32));
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(whole));
+                child.set_clip_rect(whole);
+                let up = Upright::PART;
+                let mut orbit = now.get();
+                show_scene(&mut child, &mut orbit, up, DVec3::ZERO, RADIUS, parts, &[]);
+            });
+        orbits
+            .iter()
+            .map(|o| {
+                now.set(*o);
+                harness.run();
+                harness.render().expect("picture")
+            })
+            .collect()
+    }
 
     /// The colour of the first surface that the ray through a point of the screen meets.
     fn first_surface(parts: &[Placed<'_>], c: &Camera, x: f64, y: f64) -> Option<[f64; 3]> {
@@ -632,35 +729,15 @@ mod tests {
             turned(-0.7, 0.5, 1.0),
             turned(1.1, -0.4, 2.5),
         ];
-        let now = std::cell::Cell::new(orbits[0]);
-        let mut harness = Harness::builder()
-            .with_size(egui::Vec2::splat(SIDE as f32))
-            .with_pixels_per_point(1.0)
-            .renderer(kittest::WgpuTestRenderer::from_render_state(state.clone()))
-            .build_ui(|ui| {
-                if !installed(ui.ctx()) {
-                    install(ui.ctx(), &state);
-                }
-                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::Vec2::splat(SIDE as f32),
-                )));
-                child.set_clip_rect(child.max_rect());
-                let up = Upright::PART;
-                let mut orbit = now.get();
-                show_scene(&mut child, &mut orbit, up, DVec3::ZERO, RADIUS, &parts, &[]);
-            });
+        let pictures = picture(&state, &parts, &orbits);
         let background = f64::from(
-            intuicam_theme::current(&harness.ctx)
+            intuicam_theme::current(&egui::Context::default())
                 .view
                 .background_3d
                 .c()
                 .r(),
         );
-        for orbit in orbits {
-            now.set(orbit);
-            harness.run();
-            let picture = harness.render().expect("picture");
+        for (orbit, picture) in orbits.into_iter().zip(pictures) {
             let (right, up, toward) = crate::view3d::axes(&orbit);
             let camera = Camera {
                 right,
@@ -701,5 +778,74 @@ mod tests {
             }
             assert!(solid > 1500 && empty + solid > 3000, "{solid} {empty}");
         }
+    }
+
+    /// A quarter of the picture's side in mm.
+    const R: f64 = 50.0;
+
+    // Reference: closed form. A bar of radius R seen from the side: at x across it the
+    // surface's normal is (x, √(R² − x²)) / R, lit by Lambert's cosine law. The mesh has 32
+    // flat sides, its normals are the cylinder's. A flat side alone would be up to 13 of 255
+    // off. The bar's end is an edge, drawn as a dark line; its sides' seam is not in the mesh.
+    #[test]
+    fn a_curved_face_is_lit_as_the_surface_it_stands_for() {
+        let Some(state) = card() else {
+            eprintln!("no graphics card: skipped");
+            return;
+        };
+        let n = 32_u32;
+        let around = |i: u32| {
+            let (s, c) = (std::f64::consts::TAU * f64::from(i) / f64::from(n)).sin_cos();
+            DVec3::new(c, s, 0.0)
+        };
+        let (half, mut bar) = (30.0, intuicam_geom::SurfaceMesh::default());
+        for i in 0..n {
+            for z in [-half, half] {
+                bar.positions.push(around(i) * R + DVec3::Z * z);
+                bar.normals.push(around(i));
+            }
+            let (a, b) = (2 * i, 2 * ((i + 1) % n));
+            bar.triangles.extend([[a, b, b + 1], [a, b + 1, a + 1]]);
+        }
+        let end = |z| (0..=n).map(|i| around(i) * R + DVec3::Z * z).collect();
+        bar.edges = vec![end(-half), end(half)];
+        let part = PartMesh::from_surface(&bar, Color32::from_rgb(200, 120, 60));
+        let parts = [Placed {
+            part: &part,
+            transform: DMat4::IDENTITY,
+        }];
+        let rest = Orbit {
+            yaw: 0.0,
+            pitch: 0.0,
+            zoom: 1.0,
+        };
+        let picture = picture(&state, &parts, &[rest]).remove(0);
+        let (right, up, toward) = crate::view3d::axes(&rest);
+        let light = crate::view3d::light(right, up, toward);
+        let scale = SIDE as f64 * 0.45 / RADIUS;
+        let middle = SIDE / 2;
+        let mut checked = 0;
+        for y in 0..SIDE {
+            let x = (middle as f64 - y as f64 - 0.5) / scale;
+            if x.abs() > R * 0.97 {
+                continue;
+            }
+            let normal = up * (x / R) + toward * (1.0 - (x / R).powi(2)).sqrt();
+            let shade = AMBIENT + DIFFUSE * normal.dot(light).max(0.0);
+            let got = picture.get_pixel(middle as u32, y as u32).0;
+            for (g, w) in got.iter().zip([200.0, 120.0, 60.0]) {
+                assert!((f64::from(*g) - w * shade).abs() <= 2.0, "{x}: {got:?}");
+            }
+            checked += 1;
+        }
+        assert!(checked > 90, "{checked}");
+        // the edge at the bar's end
+        let at = middle as f64 + half * scale;
+        let edge = picture.get_pixel(at as u32, middle as u32).0;
+        let face = picture.get_pixel(at as u32 - 4, middle as u32).0;
+        assert!(
+            f64::from(edge[0]) < 0.75 * f64::from(face[0]),
+            "{edge:?} {face:?}"
+        );
     }
 }

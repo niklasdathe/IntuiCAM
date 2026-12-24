@@ -2235,6 +2235,7 @@ dependencies = [
  "egui-wgpu",
  "egui_kittest",
  "geo",
+ "image",
  "intuicam-analysis",
  "intuicam-cam",
  "intuicam-geom",

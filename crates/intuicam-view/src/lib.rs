@@ -15,6 +15,7 @@
 //! Drawing goes through egui (the 3D view: through egui's wgpu renderer), so the views run on every eframe backend
 //! and in the browser (`wasm32-unknown-unknown`); colours come from [`intuicam_theme`].
 
+mod finer;
 pub mod gpu;
 pub mod lathe;
 pub mod playback;

@@ -3,6 +3,7 @@
 struct Part {
     clip: mat4x4<f32>,
     // columns of the matrix that turns normals into the scene
+    // (their fourth values: size of a pixel in clip x and y, and an edge's step to the viewer)
     normal: mat3x4<f32>,
     // direction to the light, and the share of light everywhere
     light: vec4<f32>,
@@ -14,7 +15,8 @@ struct Part {
 
 struct Solid {
     @builtin(position) at: vec4<f32>,
-    @location(0) @interpolate(flat, either) color: vec4<f32>,
+    @location(0) color: vec3<f32>,
+    @location(1) normal: vec3<f32>,
 }
 
 @vertex
@@ -23,16 +25,37 @@ fn vs_solid(
     @location(1) n: vec4<f32>,
     @location(2) tint: vec4<f32>,
 ) -> Solid {
-    let turned = (part.normal * n.xyz).xyz;
-    let towards = dot(turned, part.light.xyz) / max(length(turned), 1e-20);
-    let shade = part.light.w + part.color.w * max(towards, 0.0);
     let base = select(part.color.rgb, tint.rgb, tint.a > 0.0);
-    return Solid(part.clip * vec4<f32>(p, 1.0), vec4<f32>(base * shade, 1.0));
+    return Solid(part.clip * vec4<f32>(p, 1.0), base, (part.normal * n.xyz).xyz);
 }
 
 @fragment
 fn fs_solid(in: Solid) -> @location(0) vec4<f32> {
-    return in.color;
+    let towards = dot(in.normal, part.light.xyz) / max(length(in.normal), 1e-20);
+    return vec4<f32>(in.color * (part.light.w + part.color.w * max(towards, 0.0)), 1.0);
+}
+
+// A straight piece of an edge from a to b: a strip as wide as a line, drawn a little nearer to
+// the viewer than the faces that meet there.
+@vertex
+fn vs_edge(
+    @builtin(vertex_index) i: u32,
+    @location(0) a: vec3<f32>,
+    @location(1) b: vec3<f32>,
+) -> @builtin(position) vec4<f32> {
+    let pixel = vec2<f32>(part.normal[0].w, part.normal[1].w);
+    let from_a = part.clip * vec4<f32>(a, 1.0);
+    let from_b = part.clip * vec4<f32>(b, 1.0);
+    let way = (from_b.xy - from_a.xy) / pixel;
+    let along = way / max(length(way), 1e-6);
+    let side = vec2<f32>(-along.y, along.x) * select(-0.5, 0.5, (i & 1u) == 1u);
+    let at = select(from_a, from_b, i >= 2u);
+    return vec4<f32>(at.xy + side * pixel, at.z - part.normal[2].w, 1.0);
+}
+
+@fragment
+fn fs_edge() -> @location(0) vec4<f32> {
+    return vec4<f32>(part.color.rgb * 0.3, 1.0);
 }
 
 @group(0) @binding(0) var picture: texture_2d<f32>;
