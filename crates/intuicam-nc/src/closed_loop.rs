@@ -311,6 +311,8 @@ pub enum RunFindingKind {
     SoftLimit,
     /// The spindle reverses during a feed.
     SpindleReversal,
+    /// A cut needs more power than the spindle gives.
+    SpindleLoad,
 }
 
 /// One finding of the run, located on the trace.
