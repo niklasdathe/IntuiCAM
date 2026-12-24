@@ -17,6 +17,17 @@ const COLOURS: [&str; 8] = [
 /// The drawing of `run` as an SVG document.
 #[must_use]
 pub fn render(run: &CaseRun) -> String {
+    let status = if run.report.passed() {
+        "passed"
+    } else {
+        "FAILED"
+    };
+    render_titled(run, &format!("seed {} — {status}", run.part.seed))
+}
+
+/// [`render`] under a heading of its own.
+#[must_use]
+pub fn render_titled(run: &CaseRun, heading: &str) -> String {
     let p = &run.part;
     let r_max = run
         .analysis
@@ -73,15 +84,9 @@ pub fn render(run: &CaseRun) -> String {
         y(r_top),
         y(-r_top) - y(r_top)
     );
-    let status = if run.report.passed() {
-        "passed"
-    } else {
-        "FAILED"
-    };
     let _ = writeln!(
         s,
-        r#"<text x="40" y="26" font-size="16" font-weight="bold">seed {} — {status}</text>"#,
-        p.seed
+        r#"<text x="40" y="26" font-size="16" font-weight="bold">{heading}</text>"#
     );
     let _ = writeln!(
         s,
