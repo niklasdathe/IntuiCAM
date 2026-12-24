@@ -336,7 +336,29 @@ pub fn analyze_with_faces(
             intuicam_geom::exact::SectionShape::Arc { .. } => None,
         })
         .collect();
-    if let Some(off) = detail::off_profile_except(&local, &profile, &contacts) {
+    let off = detail::off_profile_except(&local, &profile, &contacts);
+    let recesses = off
+        .map(|_| detail::face_recesses(&local, &profile))
+        .unwrap_or_default();
+    for g in &recesses {
+        let (end, how) = if g.front {
+            ("front", "")
+        } else {
+            ("back", " in a second setup")
+        };
+        warnings.push(format!(
+            "a ring-shaped recess open to the {end}, Ø{:.2} to Ø{:.2} and {:.2} mm deep, is not \
+             in the turning plan: it takes a face grooving tool{how}, which the plan does not \
+             use yet",
+            2.0 * g.r_inner,
+            2.0 * g.r_outer,
+            g.depth
+        ));
+    }
+    // a detail no deeper than the recess is the recess itself
+    let deepest = recesses.iter().map(|g| g.depth).fold(0.0, f64::max);
+    let off = off.filter(|o| o.depth > deepest + detail::tolerance(&profile));
+    if let Some(off) = off {
         warnings.push(format!(
             "surface between z {:.2} and z {:.2} lies up to {:.2} mm inside the turned outline, \
              where a lathe cannot reach it: a flat, cross hole, keyway, eccentric form or closed \
@@ -346,7 +368,7 @@ pub fn analyze_with_faces(
             off.depth,
             (1.0 - axis.symmetry) * 100.0
         ));
-    } else if axis.symmetry < 0.97 {
+    } else if recesses.is_empty() && axis.symmetry < 0.97 {
         warnings.push(format!(
             "{:.0} % of the surface is not rotationally symmetric (flats, cross holes, keyways): \
              those details need milling and are left out of the turning plan",
