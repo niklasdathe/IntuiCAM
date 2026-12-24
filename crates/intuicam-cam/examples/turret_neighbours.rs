@@ -3,9 +3,10 @@
 //!
 //! `cargo run -p intuicam-cam --example turret_neighbours -- <out-dir>`
 //!
-//! Writes `thread_near_jaws.svg` (an M2 thread 15 mm in front of the jaws: the drill chuck
-//! beside the thread tool reaches them) and `thread_far_from_jaws.svg` (the same thread on a
-//! longer part), each with the plan's own finding.
+//! Writes `thread_near_jaws_wide_chuck.svg` (an M2 thread 15 mm in front of the jaws with the
+//! 34 mm wide drill chuck the set had first: beside the thread tool it reaches them) and
+//! `thread_near_jaws.svg` (the same thread with the 28 mm chuck of today's set), each with the
+//! plan's own finding.
 
 use std::path::Path;
 
@@ -16,9 +17,12 @@ use intuicam_cam::{
     plan_setup, OperationKind, PlanRequest, SetupPlanOptions, Severity, ThreadRequest,
 };
 use intuicam_geom::lathe::Zr;
-use intuicam_tooling::{builtin_material, MachineProfile, MetricThread, Quality, ToolLibrary};
+use intuicam_tooling::{
+    builtin_material, DrillHolder, DrillHolderKind, ErNutType, MachineProfile, MetricThread,
+    Quality, ToolKind, ToolLibrary,
+};
 
-fn render(out: &Path, name: &str, len: f64) {
+fn render(out: &Path, name: &str, len: f64, wide: bool) {
     let steps = [(0.0, 1.0), (-4.0, 3.0), (-9.0, 8.0)];
     let mut outer = vec![Zr::new(0.0, 0.0)];
     for (i, &(z, r)) in steps.iter().enumerate() {
@@ -45,7 +49,26 @@ fn render(out: &Path, name: &str, len: f64) {
         fits_chuck: true,
         reason: String::new(),
     };
-    let lib = ToolLibrary::intui_standard();
+    let mut lib = ToolLibrary::intui_standard();
+    for t in lib.tools.iter_mut().filter(|_| wide) {
+        if let ToolKind::Drill {
+            holder:
+                Some(DrillHolder {
+                    kind:
+                        DrillHolderKind::ErColletChuck {
+                            nut,
+                            body_diameter,
+                            body_length,
+                            ..
+                        },
+                    ..
+                }),
+            ..
+        } = &mut t.kind
+        {
+            (*nut, *body_diameter, *body_length) = (ErNutType::SlimA, 34.0, 16.4);
+        }
+    }
     let machine = MachineProfile::intui_lathe();
     let p = plan_setup(
         &PlanRequest {
@@ -86,15 +109,20 @@ fn render(out: &Path, name: &str, len: f64) {
         });
     println!("{name}: {hit}");
     let title = if p.warnings.iter().any(|w| w.severity == Severity::Critical) {
-        "M2 thread close to the jaws: the drill chuck beside the thread tool hits them"
+        "M2 thread close to the jaws: a drill chuck 34 mm wide hits them"
     } else {
-        "The same thread on a longer part: the drill chuck stays in front of the jaws"
+        "The same thread: the 28 mm drill chuck of the Intui set passes beside the jaws"
     };
     let mut s = Scene::new(title).view(-len - 45.0, 32.0, 0.0, 92.0);
     let wp = &p.workpiece;
     let face = wp.chuck_face;
     let jaws = geo::MultiPolygon(vec![intuicam_cam::config::rect(
-        face - 22.0,
+        face + machine
+            .chuck
+            .body
+            .iter()
+            .map(|q| q.z)
+            .fold(f64::MIN, f64::max),
         face,
         wp.stock_radius,
         50.0,
@@ -138,6 +166,6 @@ fn main() {
     let out = std::env::args().nth(1).unwrap_or_else(|| ".".into());
     let out = Path::new(&out);
     std::fs::create_dir_all(out).expect("out dir");
-    render(out, "thread_near_jaws", 12.0);
-    render(out, "thread_far_from_jaws", 36.0);
+    render(out, "thread_near_jaws_wide_chuck", 12.0, true);
+    render(out, "thread_near_jaws", 12.0, false);
 }

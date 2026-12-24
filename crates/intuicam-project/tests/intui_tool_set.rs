@@ -8,7 +8,9 @@ use intuicam_geom::mesh::revolve;
 use intuicam_geom::{DVec3, Frame};
 use intuicam_io::tool_model::{tool_solids, tool_step, MAX_FIT};
 use intuicam_project::{Job, Settings, ThreadRequest};
-use intuicam_tooling::{MachineProfile, MetricThread, ToolLibrary};
+use intuicam_tooling::{
+    DrillHolder, DrillHolderKind, ErNutType, MachineProfile, MetricThread, ToolKind, ToolLibrary,
+};
 
 /// A part turned from `outer` (steps `(z_end, r)` from the front) with a through bore of
 /// radius `bore` (0: solid).
@@ -123,17 +125,45 @@ fn every_tool_of_the_set_makes_a_part_in_simulation() {
     assert_eq!(used, all);
 }
 
+/// The set with the drill chuck it had until IntuiLATHE's `tools.yaml` 0.2.1: a 34 mm nut, which
+/// reaches the jaws beside a thread tool. Today's 28 mm one does not.
+fn with_wide_drill_chuck() -> ToolLibrary {
+    let mut lib = ToolLibrary::intui_standard();
+    for t in &mut lib.tools {
+        if let ToolKind::Drill {
+            holder:
+                Some(DrillHolder {
+                    kind:
+                        DrillHolderKind::ErColletChuck {
+                            nut,
+                            body_diameter,
+                            body_length,
+                            ..
+                        },
+                    ..
+                }),
+            ..
+        } = &mut t.kind
+        {
+            (*nut, *body_diameter, *body_length) = (ErNutType::SlimA, 34.0, 16.4);
+        }
+    }
+    lib
+}
+
 /// Reference: IntuiLATHE `turret.reach` run for this pose on the solid models: with T4 on
-/// an M2 thread 15 mm in front of the jaws, the ER20 chuck of T6 beside it overlaps the
-/// Ø100 chuck by 306 mm³. The same part standing further out is free.
+/// an M2 thread 15 mm in front of the jaws, a 34 mm wide ER20 chuck of T6 beside it overlaps
+/// the Ø100 chuck by 306 mm³. The same part standing further out is free, and so is the 28 mm
+/// chuck of the set: 0.5 mm are left even at 5 mm from the jaws (`turret/reach.json`).
 #[test]
 fn the_drill_chuck_beside_the_thread_tool_must_not_reach_the_jaws() {
-    let hits = |len: f64| {
+    let hits = |tools: ToolLibrary, len: f64| {
         let mut j = job(
             &part(&[(-4.0, 1.0), (-9.0, 3.0), (-len, 8.0)], 0.0),
             Some(("M2-6g", false)),
             false,
         );
+        j.settings.tools = tools;
         let p = j.plan().unwrap().clone();
         p.warnings
             .iter()
@@ -141,10 +171,14 @@ fn the_drill_chuck_beside_the_thread_tool_must_not_reach_the_jaws() {
             .map(|w| w.message.clone())
             .collect::<Vec<_>>()
     };
-    let near = hits(12.0);
+    let near = hits(with_wide_drill_chuck(), 12.0);
     assert_eq!(near.len(), 1, "{near:?}");
     assert!(near[0].contains("T6") && near[0].contains("chuck jaws"));
-    assert_eq!(hits(36.0), Vec::<String>::new());
+    assert_eq!(hits(with_wide_drill_chuck(), 36.0), Vec::<String>::new());
+    assert_eq!(
+        hits(ToolLibrary::intui_standard(), 12.0),
+        Vec::<String>::new()
+    );
 }
 
 /// Reference: closed form, a bar of width `w` in a bore `D1` can move `D1 − w` across it.

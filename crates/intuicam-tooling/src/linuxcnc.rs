@@ -15,7 +15,7 @@
 use intuicam_geom::lathe::Zr;
 use serde::{Deserialize, Serialize};
 
-use crate::machine::{AxisLimits, Chuck, MachineProfile, ToolChanger, Travel};
+use crate::machine::{AxisLimits, Chuck, MachineDynamics, MachineProfile, ToolChanger, Travel};
 
 /// Exact millimetre-per-inch conversion factor (ISO 31-1 / NIST SP 811).
 pub const MM_PER_INCH: f64 = 25.4;
@@ -486,8 +486,9 @@ pub struct SimIniOptions {
     pub x_limits: Option<AxisLimits>,
     /// Optional override for machine-coordinate Z soft limits (axial, mm).
     pub z_limits: Option<AxisLimits>,
-    /// Linear axis acceleration (mm/s²), default `500.0`.
-    pub max_acceleration_mm_s2: f64,
+    /// Linear axis acceleration (mm/s²) instead of the machine's own
+    /// ([`MachineProfile::dynamics`]; 500 mm/s² for a machine without them).
+    pub max_acceleration_mm_s2: Option<f64>,
 }
 
 impl Default for SimIniOptions {
@@ -499,7 +500,7 @@ impl Default for SimIniOptions {
             display: "dummy".into(),
             x_limits: None,
             z_limits: None,
-            max_acceleration_mm_s2: 500.0,
+            max_acceleration_mm_s2: None,
         }
     }
 }
@@ -537,7 +538,14 @@ pub fn generate_sim_ini(machine: &MachineProfile, opts: &SimIniOptions) -> Strin
     let z = opts.z_limits.unwrap_or(def_z);
     let v_rapid = (machine.rapid_rate / 60.0).max(1.0);
     let v_default = (machine.max_feed_rate / 60.0).min(v_rapid).max(1.0);
-    let accel = opts.max_acceleration_mm_s2.max(1.0);
+    let own = |f: fn(&MachineDynamics) -> f64| {
+        opts.max_acceleration_mm_s2
+            .or(machine.dynamics.as_ref().map(f))
+            .unwrap_or(500.0)
+            .max(1.0)
+    };
+    let (accel_x, accel_z) = (own(|d| d.x_max_accel_mm_s2), own(|d| d.z_max_accel_mm_s2));
+    let accel = accel_x.max(accel_z);
     let rpm = machine.effective_max_rpm().max(1.0);
 
     let mut out = String::new();
@@ -599,7 +607,7 @@ pub fn generate_sim_ini(machine: &MachineProfile, opts: &SimIniOptions) -> Strin
     let _ = writeln!(out, "[SPINDLE_0]");
     let _ = writeln!(out, "MAX_FORWARD_VELOCITY = {rpm:.3}\n");
 
-    for (axis, joint, lim) in [('X', 0, x), ('Z', 1, z)] {
+    for (axis, joint, lim, accel) in [('X', 0, x, accel_x), ('Z', 1, z, accel_z)] {
         let _ = writeln!(out, "[AXIS_{axis}]");
         let _ = writeln!(out, "MIN_LIMIT = {:.6}", lim.min);
         let _ = writeln!(out, "MAX_LIMIT = {:.6}", lim.max);
