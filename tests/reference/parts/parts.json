@@ -102,7 +102,10 @@
    },
    "expect": {
     "outcome": "partly",
-    "why": "no drill of the size of its hole"
+    "extra": [
+     "Ø8.1 mm drill"
+    ],
+    "why": "the bore widens behind its drilled mouth and no boring bar fits"
    }
   },
   {
@@ -180,7 +183,11 @@
    },
    "expect": {
     "outcome": "partly",
-    "why": "no drill of the size of its hole"
+    "extra": [
+     "Ø8.0 mm drill",
+     "90° spotting drill"
+    ],
+    "why": "the bore widens behind its drilled mouth and no boring bar fits"
    }
   },
   {
@@ -215,8 +222,11 @@
     "faces": 5
    },
    "expect": {
-    "outcome": "partly",
-    "why": "no drill of the size of its hole"
+    "outcome": "made",
+    "extra": [
+     "Ø2.3 mm drill",
+     "90° spotting drill"
+    ]
    }
   },
   {
@@ -234,6 +244,10 @@
    },
    "expect": {
     "outcome": "refused",
+    "extra": [
+     "Ø1.0 mm drill",
+     "90° spotting drill"
+    ],
     "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
    }
   },
@@ -251,8 +265,11 @@
     "faces": 4
    },
    "expect": {
-    "outcome": "partly",
-    "why": "no drill of the size of its hole"
+    "outcome": "made",
+    "extra": [
+     "Ø2.3 mm drill",
+     "90° spotting drill"
+    ]
    }
   },
   {
@@ -269,8 +286,11 @@
     "faces": 6
    },
    "expect": {
-    "outcome": "partly",
-    "why": "no drill of the size of its hole"
+    "outcome": "made",
+    "extra": [
+     "Ø2.0 mm drill",
+     "90° spotting drill"
+    ]
    }
   },
   {
@@ -288,7 +308,11 @@
    },
    "expect": {
     "outcome": "partly",
-    "why": "no drill of the size of its hole"
+    "extra": [
+     "Ø2.3 mm drill",
+     "90° spotting drill"
+    ],
+    "why": "the back edge of the hole is out of reach"
    }
   },
   {
@@ -363,6 +387,9 @@
    },
    "expect": {
     "outcome": "refused",
+    "extra": [
+     "Ø1.6 mm drill"
+    ],
     "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
    }
   },
@@ -443,8 +470,11 @@
     "faces": 4
    },
    "expect": {
-    "outcome": "partly",
-    "why": "no drill of the size of its hole"
+    "outcome": "made",
+    "extra": [
+     "Ø2.3 mm drill",
+     "90° spotting drill"
+    ]
    }
   },
   {
@@ -462,10 +492,13 @@
    },
    "expect": {
     "outcome": "partly",
+    "extra": [
+     "90° spotting drill"
+    ],
     "failing": [
      "order-changes"
     ],
-    "why": "no boring bar follows the drill into this hole; more tool changes than needed (#525)"
+    "why": "the back edge of the hole is out of reach; more tool changes than needed (#525)"
    }
   },
   {
@@ -482,8 +515,10 @@
     "faces": 6
    },
    "expect": {
-    "outcome": "refused",
-    "why": "wall too thin for the finishing cut"
+    "outcome": "made",
+    "extra": [
+     "90° spotting drill"
+    ]
    }
   },
   {
@@ -518,8 +553,10 @@
     "faces": 7
    },
    "expect": {
-    "outcome": "refused",
-    "why": "wall too thin for the finishing cut"
+    "outcome": "made",
+    "extra": [
+     "90° spotting drill"
+    ]
    }
   },
   {
@@ -594,6 +631,10 @@
    },
    "expect": {
     "outcome": "refused",
+    "extra": [
+     "Ø2.6 mm drill",
+     "90° spotting drill"
+    ],
     "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
    }
   },
@@ -611,8 +652,11 @@
     "faces": 4
    },
    "expect": {
-    "outcome": "partly",
-    "why": "no drill of the size of its hole"
+    "outcome": "made",
+    "extra": [
+     "Ø2.6 mm drill",
+     "90° spotting drill"
+    ]
    }
   },
   {
@@ -629,8 +673,11 @@
     "faces": 5
    },
    "expect": {
-    "outcome": "partly",
-    "why": "no drill of the size of its hole"
+    "outcome": "made",
+    "extra": [
+     "Ø2.3 mm drill",
+     "90° spotting drill"
+    ]
    }
   },
   {
@@ -647,8 +694,11 @@
     "faces": 5
    },
    "expect": {
-    "outcome": "partly",
-    "why": "no drill of the size of its hole"
+    "outcome": "made",
+    "extra": [
+     "Ø7.8 mm drill",
+     "90° spotting drill"
+    ]
    }
   },
   {
@@ -683,8 +733,15 @@
     "faces": 4
    },
    "expect": {
-    "outcome": "partly",
-    "why": "no drill of the size of its hole"
+    "outcome": "made",
+    "extra": [
+     "Ø7.5 mm drill",
+     "90° spotting drill"
+    ],
+    "failing": [
+     "order-changes"
+    ],
+    "why": "more tool changes than needed (#525)"
    }
   },
   {
@@ -720,6 +777,10 @@
    },
    "expect": {
     "outcome": "refused",
+    "extra": [
+     "Ø3.6 mm drill",
+     "90° spotting drill"
+    ],
     "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
    }
   },
@@ -802,10 +863,13 @@
    },
    "expect": {
     "outcome": "partly",
+    "extra": [
+     "90° spotting drill"
+    ],
     "failing": [
      "order-changes"
     ],
-    "why": "the drill is too short for the hole and no boring bar follows it; more tool changes than needed (#525)"
+    "why": "the drill is too short for the hole; more tool changes than needed (#525)"
    }
   },
   {
@@ -823,7 +887,14 @@
    },
    "expect": {
     "outcome": "partly",
-    "why": "no drill of the size of its hole"
+    "extra": [
+     "Ø2.0 mm drill",
+     "90° spotting drill"
+    ],
+    "failing": [
+     "order-changes"
+    ],
+    "why": "the bore widens behind its drilled mouth and no boring bar fits; the back edge of the hole is out of reach; more tool changes than needed (#525)"
    }
   },
   {
@@ -862,7 +933,11 @@
    },
    "expect": {
     "outcome": "partly",
-    "why": "bar too large to part off with this blade; the bore widens behind its mouth, where the boring bar does not fit"
+    "failing": [
+     "order-changes-1",
+     "order-changes-2"
+    ],
+    "why": "bar too large to part off with this blade; the bore widens behind its mouth, where the boring bar does not fit; more tool changes than needed (#525)"
    }
   },
   {
