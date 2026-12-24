@@ -1216,6 +1216,17 @@ impl IntuiCamApp {
                 };
                 ui.colored_label(colour, format!("{}: {f}", f.severity.label()));
             }
+            if let Some(t) = plan.missing_tool {
+                if ui
+                    .button(format!("Add a {t} to this job"))
+                    .on_hover_text(
+                        "The plan then finishes the bore. Get this tool before you run the program.",
+                    )
+                    .clicked()
+                {
+                    self.settings.tools = self.settings.tools.with_missing(t);
+                }
+            }
         });
     }
 
