@@ -35,6 +35,7 @@ use solidcore_ops::sweep::{extrude, Curve, DraftCorner};
 use solidcore_ops::{make_box, make_cylinder, Body, BooleanOp};
 use solidcore_step::write::product::{products, ExportBody, ExportProduct, Header};
 
+pub mod exported;
 pub mod full;
 
 use crate::step::mesh_brep;
