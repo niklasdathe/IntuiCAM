@@ -208,7 +208,7 @@ impl Tailstock {
     #[must_use]
     pub fn point(&self, place: &TailstockPlace) -> Vec<Vec<Zr>> {
         let tip = place.head_z - place.quill_out - self.centre.point_length;
-        let mut parts = self.centre.from_tip(tip);
+        let mut parts = self.centre.parts_from(tip);
         parts.truncate(2);
         parts
     }
