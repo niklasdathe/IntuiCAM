@@ -279,6 +279,45 @@ impl Load<'_> {
         out
     }
 
+    /// Where the cut of `path` into `standing` (the material before the path) needs more
+    /// power than the spindle gives even at [`MIN_FEED`]: no feed helps there, only a
+    /// cut taken off before (#536).
+    #[must_use]
+    pub fn overloads(&self, path: &Toolpath, standing: &MultiPolygon<f64>) -> Vec<Zr> {
+        let mut wp = standing.clone();
+        let mut done = Vec::new(); // sweeps not yet taken off `wp`
+        let mut out = Vec::new();
+        for (from, m) in path.segments() {
+            let MoveKind::Feed { feed } = m.kind else {
+                continue;
+            };
+            let f = feed.min(MIN_FEED);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let n = (from.distance(m.to) / STEP).ceil().max(1.0) as usize;
+            let find = |wp: &MultiPolygon<f64>| -> Vec<Zr> {
+                self.powers_kw(from, m.to, f, n, wp)
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(k, power)| {
+                        #[allow(clippy::cast_precision_loss)]
+                        let p = from.lerp(m.to, k as f64 / n as f64);
+                        let limit = POWER_SHARE * self.machine.available_power_kw(self.rpm(p));
+                        (limit > 0.0 && *power > limit).then_some(p)
+                    })
+                    .collect()
+            };
+            // material already cut only adds load: it is taken off where that matters
+            let mut new = find(&wp);
+            if !new.is_empty() && !done.is_empty() {
+                wp = wp.difference(&union_all(std::mem::take(&mut done)));
+                new = find(&wp);
+            }
+            out.append(&mut new);
+            done.push(sweep(self.edges, from, m.to));
+        }
+        out
+    }
+
     /// The feeds (mm/rev) that keep the power within bounds and the work in the chuck at `n + 1` even positions on
     /// `from → to`, or `None` where the planned feed `f` does everywhere.
     fn feeds(

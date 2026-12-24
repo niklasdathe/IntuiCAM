@@ -307,7 +307,10 @@ pub fn drilled_bores(plan: &Plan, library: &ToolLibrary) -> Vec<DrilledBore> {
         }
         if let Some(ToolKind::Drill {
             diameter, material, ..
-        }) = library.get(&op.tool_id).map(|t| &t.kind)
+        }) = library
+            .get(&op.tool_id)
+            .map(|t| &t.kind)
+            .filter(|k| !k.is_spotting_drill())
         {
             out.push(DrilledBore {
                 diameter_mm: *diameter,
