@@ -49,7 +49,9 @@ use intuicam_geom::mesh::TriMesh;
 pub use intuicam_nc::CheckReport;
 use intuicam_nc::ToolTableEntry;
 use intuicam_post::{post_with_notes, Dialect, PostOptions, Program};
-use intuicam_tooling::{builtin_material, MachineProfile, Material, Quality, ToolLibrary};
+use intuicam_tooling::{
+    builtin_material, MachineProfile, Material, Quality, TailstockUse, ToolLibrary,
+};
 use serde::{Deserialize, Serialize};
 pub use solved::{Results, SolvedJob, SolvedProgram};
 
@@ -104,8 +106,10 @@ pub struct Settings {
     pub setup_strategy: SetupStrategy,
     /// Hold a part too slender for the chuck alone in a tailstock centre as well, which
     /// drills a centre hole into its front face ([`SetupPlanOptions::tailstock`]). Off by
-    /// default and in old project files.
-    pub tailstock: bool,
+    /// default and in old project files; those that had it on load as
+    /// [`TailstockUse::Auto`]. On a machine whose tailstock is known it can also name the
+    /// place it stands at.
+    pub tailstock: TailstockUse,
 }
 
 impl Settings {
@@ -140,7 +144,7 @@ impl Default for Settings {
             release_unverified: false,
             partial_parting: true,
             setup_strategy: SetupStrategy::Auto,
-            tailstock: false,
+            tailstock: TailstockUse::Off,
         }
     }
 }
@@ -432,7 +436,7 @@ type PlanKey = (
     EdgeFinish,
     PlanOverrides,
     bool,
-    bool,
+    TailstockUse,
 );
 /// The plan's inputs, the setup strategy, the second setup's edits and the stock form.
 type SetupsKey = (
@@ -715,7 +719,11 @@ impl Job {
                 options.stock_form
             },
             partial_parting: options.partial_parting && s.partial_parting,
-            tailstock: options.tailstock || s.tailstock,
+            tailstock: if options.tailstock.wanted() {
+                options.tailstock
+            } else {
+                s.tailstock
+            },
             ..options
         };
         let fits = resolve_fits(&s.fits, a);

@@ -820,11 +820,8 @@
     "faces": 5
    },
    "expect": {
-    "outcome": "partly",
-    "failing": [
-     "order-changes"
-    ],
-    "why": "no boring bar follows the drill into this hole; more tool changes than needed (#525)"
+    "outcome": "refused",
+    "why": "drilling 120 mm of work standing in front of the chuck brings the X slide into the tailstock parked at the end of its rail (IntuiLATHE #152)"
    }
   },
   {

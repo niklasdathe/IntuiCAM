@@ -22,7 +22,7 @@ use intuicam_tooling::workholding::{
     soft_jaw_profile, ClampingEvaluation, ClampingMode, GrippedSurface, JawType, StockForm,
     WorkholdingSpec,
 };
-use intuicam_tooling::{Chuck, StationAssignment};
+use intuicam_tooling::{Chuck, StationAssignment, TailstockUse};
 use serde::{Deserialize, Serialize};
 
 use crate::config::rect;
@@ -148,7 +148,7 @@ pub struct MultiSetupOptions {
     pub partial_parting: bool,
     /// Tailstock centre in each setup whose work is slender ([`SetupPlanOptions::tailstock`]).
     #[serde(default)]
-    pub tailstock: bool,
+    pub tailstock: TailstockUse,
 }
 
 fn default_true() -> bool {
@@ -165,7 +165,7 @@ impl Default for MultiSetupOptions {
             op2_workholding: None,
             stock_form: StockForm::RoundBar,
             partial_parting: true,
-            tailstock: false,
+            tailstock: TailstockUse::Off,
         }
     }
 }
