@@ -21,9 +21,9 @@ use intuicam_tooling::iso::{Hand, HolderSpec};
 use intuicam_tooling::slenderness::{youngs_modulus, Beam, Support, MAX_UNSUPPORTED_SLENDERNESS};
 use intuicam_tooling::workholding::SAFETY_FRICTION;
 use intuicam_tooling::{
-    evaluate_clamping, recommend, Chuck, ClampingEvaluation, ClampingLoad, CuttingData, LiveCentre,
-    MachineProfile, Material, OperationClass, Quality, StockForm, Tool, ToolKind, ToolLibrary,
-    WorkholdingSpec,
+    evaluate_clamping, recommend, Chuck, ClampingEvaluation, ClampingLoad, CuttingData, HandChange,
+    LiveCentre, MachineProfile, Material, OperationClass, Quality, StationAssignment, StockForm,
+    Tool, ToolKind, ToolLibrary, ToolStationMap, WorkholdingSpec,
 };
 use serde::{Deserialize, Serialize};
 
@@ -233,6 +233,15 @@ pub struct Plan {
     /// cylinder, so the simulation does not count them as part.
     #[serde(default)]
     pub thread_zones: Vec<[f64; 4]>,
+    /// Tools that share a turret station with another tool of the plan, each with that
+    /// station: the program stops to change one for the other by hand
+    /// ([`Plan::hand_changes`]).
+    #[serde(default)]
+    pub shared_stations: Vec<StationAssignment>,
+    /// Stations the setup before leaves with another tool than this one needs first, each
+    /// with the tool it must hold: the program asks for it before its first move.
+    #[serde(default)]
+    pub left_by_setup_before: Vec<StationAssignment>,
     /// Things the user should look at, each with its weight: a critical one (a gouge, a
     /// rapid through material) keeps the program from being released as verified.
     pub warnings: Vec<Finding>,
@@ -262,6 +271,33 @@ pub struct Plan {
     /// simulation does not count those walls as part (#330).
     #[serde(default)]
     pub groove_allowances: Vec<[f64; 4]>,
+}
+
+impl Plan {
+    /// The changes by hand the program stops for, `before` the operation of that index.
+    #[must_use]
+    pub fn hand_changes(&self) -> Vec<HandChange> {
+        ToolStationMap {
+            assignments: self.shared_stations.clone(),
+        }
+        .hand_changes(self.operations.iter().map(|o| o.tool_number))
+    }
+
+    /// The tools the operator has to check before the first move, each with its station:
+    /// the setup before, or the last run of this program, left another one there.
+    #[must_use]
+    pub fn check_at_start(&self) -> Vec<StationAssignment> {
+        let mut out = self.left_by_setup_before.clone();
+        for c in self.hand_changes() {
+            if out.iter().all(|a| a.pocket != c.pocket) {
+                out.push(StationAssignment {
+                    tool: c.out,
+                    pocket: c.pocket,
+                });
+            }
+        }
+        out
+    }
 }
 
 /// A parting-off cut that stops short of the centre (or the bore wall) because the
@@ -4114,9 +4150,11 @@ fn plan_setup_with_relief(
             )));
         }
     }
+    let shared_stations = crate::stations::shared_stations(&operations, req.tools, req.machine);
     warnings.extend(tool_changer_findings(
         &operations,
         &req.machine.tool_changer,
+        &shared_stations,
     ));
     warnings.extend(machine_findings(&wp, req.machine));
     if wp.initial_stock.is_none() {
@@ -4188,6 +4226,8 @@ fn plan_setup_with_relief(
             tool_change,
             verification,
             cycle_time_s: cycle,
+            shared_stations,
+            left_by_setup_before: Vec::new(),
             warnings,
             thread_zones,
             drilled_bores,
@@ -5338,6 +5378,7 @@ pub fn machine_findings(wp: &Workpiece, machine: &MachineProfile) -> Vec<Finding
 pub fn tool_changer_findings(
     operations: &[Operation],
     changer: &intuicam_tooling::ToolChanger,
+    shared: &[StationAssignment],
 ) -> Vec<Finding> {
     let mut tools: Vec<u32> = operations.iter().map(|o| o.tool_number).collect();
     tools.sort_unstable();
@@ -5346,9 +5387,12 @@ pub fn tool_changer_findings(
     let held = changer.stations();
     #[allow(clippy::cast_possible_truncation)]
     let used = tools.len() as u32;
+    // tools that share a station need one place between them
+    let pockets: std::collections::BTreeSet<u32> = shared.iter().map(|a| a.pocket).collect();
+    let needed = tools.len() + pockets.len() - shared.len();
     // a toolpost changed by hand is reloaded at every change anyway (the stops below):
     // more tools than positions is only a shortfall for an automatic changer
-    if used > held && changer.automatic() {
+    if needed > held as usize && changer.automatic() {
         out.push(Finding::incomplete(format!(
             "the plan uses {used} tools, the {} holds {held}: reload tools during the program",
             changer.label()

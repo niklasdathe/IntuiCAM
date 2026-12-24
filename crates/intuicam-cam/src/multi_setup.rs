@@ -22,7 +22,7 @@ use intuicam_tooling::workholding::{
     soft_jaw_profile, ClampingEvaluation, ClampingMode, GrippedSurface, JawType, StockForm,
     WorkholdingSpec,
 };
-use intuicam_tooling::Chuck;
+use intuicam_tooling::{Chuck, StationAssignment};
 use serde::{Deserialize, Serialize};
 
 use crate::config::rect;
@@ -1064,6 +1064,21 @@ pub fn plan_multi_setup_finished(
         .extend(op2_edge_notes.into_iter().map(Finding::info));
     if let Some(why) = &datum.grip_problem {
         op2_plan.warnings.push(Finding::critical(why.clone()));
+    }
+    for c in crate::stations::changes_between(
+        &op1_plan.operations,
+        &op2_plan.operations,
+        req.tools,
+        req.machine,
+    ) {
+        op2_plan.warnings.push(Finding::info(format!(
+            "setup 1 leaves T{} in station {}: change it for T{} before setup 2",
+            c.out, c.pocket, c.into
+        )));
+        op2_plan.left_by_setup_before.push(StationAssignment {
+            tool: c.into,
+            pocket: c.pocket,
+        });
     }
     let mut clamp2 =
         evaluate_plan_clamping(&op2_plan, &op2_req, &op2_wh, datum.radial_datum_diameter_mm);

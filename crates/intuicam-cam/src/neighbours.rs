@@ -317,11 +317,11 @@ fn chuck_with_jaws(machine: &MachineProfile, wp: &Workpiece) -> MultiPolygon<f64
     m
 }
 
-/// The tool in every other station while the program runs: the ones it uses, and the ones
-/// the set keeps in the turret all the time.
+/// The tools in the stations while the program runs: the ones it uses, and the ones the
+/// set keeps in the turret all the time. Tools changed for one another by hand are all in
+/// it, with the same station.
 fn mounted<'a>(library: &'a ToolLibrary, stations: &DerivedStations) -> Vec<(u32, &'a Tool)> {
-    let used = &stations.map.assignments;
-    let mut all: Vec<StationAssignment> = used.clone();
+    let mut all: Vec<StationAssignment> = stations.with_swaps().assignments;
     for a in &library.stations {
         if all.iter().all(|m| m.pocket != a.pocket) {
             all.push(*a);
@@ -390,6 +390,21 @@ pub fn neighbour_findings(
         .into_iter()
         .filter_map(|(p, t)| Some((p, t, StationedTool::new(t, turret)?)))
         .collect();
+    // what stands in each shared station: at first the tool called first, then the last
+    // one changed in
+    let changes = stations
+        .with_swaps()
+        .hand_changes(operations.iter().map(|o| o.tool_number));
+    let standing = |pocket: u32, tool: u32, i: usize| {
+        if !stations.hand_swaps.iter().any(|a| a.pocket == pocket) {
+            return true;
+        }
+        let last = changes
+            .iter()
+            .rfind(|c| c.pocket == pocket && c.before <= i)
+            .map(|c| c.into);
+        last.or_else(|| stations.map.tool_at(pocket)) == Some(tool)
+    };
     let chuck = chuck_with_jaws(machine, workpiece);
     let bar = workpiece.stock();
     let mut out = Vec::new();
@@ -412,7 +427,7 @@ pub fn neighbour_findings(
         };
         let nearest = |body: &MultiPolygon<f64>, towards_chuck: bool| {
             held.iter()
-                .filter(|(p, ..)| *p != pocket)
+                .filter(|(p, t, _)| *p != pocket && standing(*p, t.number, i))
                 .map(|(p, tool, solid)| {
                     let steps = i64::from(*p) - i64::from(pocket);
                     let g = along(&op.path, towards_chuck, CLOSE, |at| {
