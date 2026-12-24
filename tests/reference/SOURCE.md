@@ -483,6 +483,21 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **Regenerate** when the corpus or the planner changes a program (the replay test says
   so): run the live test with `INTUICAM_KEEP_C3_TRACES` set.
 
+## `closed_loop/intui_x_slide_into_tailstock.{ngc,csv.gz}` (verify on the Intui lathe, #474)
+
+- **What:** the program IntuiCAM posts for the C2 shaft on the Intui lathe (tool library
+  `paulimot-12mm`, no edge break) with two last rapids added by hand: to machine Z 120, then
+  across to machine X −35, where the X slide's sheet runs into the parked tailstock
+  (`(EXPECT)`), and the 1 kHz trace of its run. Replayed by
+  `a_crash_into_the_tailstock_of_the_intui_lathe_is_refused` in
+  `crates/intuicam-cli/tests/verify.rs`.
+- **Source:** `intuicam verify c2_shaft.stl --machine intui-lathe --edge-break 0 --program …
+  --linuxcnc … --lathe-sim …` on `niklasdathe/linuxcnc-lathe-sim` at sim PR 53, LinuxCNC
+  `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), feed override 100, 2026-12-24
+  (gzip level 9).
+- **Licence:** as above.
+- **Regenerate** only when the lathe's X slide or tailstock changes: the same command.
+
 ## `closed_loop/occt_distances.{py,json}`
 
 - **What:** Open CASCADE's exact distance (`BRepExtrema_DistShapeShape`) between ModuLathe

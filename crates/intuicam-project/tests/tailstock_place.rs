@@ -138,7 +138,7 @@ fn turret_and_slides_stay_clear_of_the_tailstock_on_the_solids() {
     };
     // the last one is held in the chuck alone, the tailstock left standing near it
     let cases = [
-        (12.0, 70.0, TailstockUse::Auto),
+        (18.0, 100.0, TailstockUse::Auto),
         (20.0, 120.0, TailstockUse::Auto),
         (40.0, 170.0, TailstockUse::Auto),
         (40.0, 185.0, TailstockUse::Auto),
@@ -247,4 +247,28 @@ fn a_given_place_is_kept_or_refused() {
         .clone();
     assert!(!short.tailstock.unwrap().supports);
     assert!(tailstock_criticals(&short).is_empty());
+}
+
+/// A thin shaft brings the turret so near the axis that the lugs behind the outside tools
+/// meet the quill; the plan says so and stays in the chuck.
+///
+/// Reference: closed form with IntuiLATHE's sizes: the tool tip is 90 mm from the index axis,
+/// the lugs reach 80 mm out and the quill is Ø35, so they meet below a radius of
+/// 80 + 17.5 − 90 = 7.5 mm. The solids gave 0.00 mm for a Ø12 shaft.
+#[test]
+fn a_shaft_too_thin_for_the_turret_is_not_supported() {
+    for (d, supported) in [(12.0, false), (14.0, false), (18.0, true)] {
+        let plan = shaft(d, 90.0, TailstockUse::Auto).plan().unwrap().clone();
+        assert_eq!(
+            plan.tailstock.is_some_and(|t| t.supports),
+            supported,
+            "Ø{d}"
+        );
+        let said = |w: &str| plan.warnings.iter().any(|f| f.message.contains(w));
+        assert_eq!(said("the turret disc would run into it"), !supported);
+        assert!(plan
+            .operations
+            .iter()
+            .all(|o| supported || o.centre.is_empty()));
+    }
 }

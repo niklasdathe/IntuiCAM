@@ -98,6 +98,19 @@ pub struct DesignedContact {
     pub why: String,
 }
 
+/// Two parts that run past each other with a small gap by design.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct RunningGap {
+    /// `group/name`.
+    pub a: String,
+    /// `group/name`.
+    pub b: String,
+    /// The gap, mm.
+    pub gap: f64,
+    /// The reason.
+    pub why: String,
+}
+
 /// The machine.
 #[derive(Debug, Clone)]
 pub struct ExportedMachine {
@@ -107,6 +120,8 @@ pub struct ExportedMachine {
     pub bellows: Vec<Bellows>,
     /// The contacts that are meant to be.
     pub contacts: Vec<DesignedContact>,
+    /// The small gaps that are meant to be.
+    pub running_gaps: Vec<RunningGap>,
     /// Distance from the tool tip to the turret's index axis along `X`, mm.
     pub index_axis_x: f64,
     /// Travel of the tool tip in the machine's frame, mm: `X` (radius) and `Z`.
@@ -125,6 +140,8 @@ struct Manifest {
     parts: Vec<PartEntry>,
     bellows: Vec<BellowsEntry>,
     contacts: Vec<DesignedContact>,
+    #[serde(default)]
+    running_gaps: Vec<RunningGap>,
 }
 
 #[derive(Deserialize)]
@@ -215,6 +232,7 @@ impl ExportedMachine {
             parts,
             bellows,
             contacts: m.contacts,
+            running_gaps: m.running_gaps,
             index_axis_x: m.turret.index_axis_x,
             travel: (m.travel.x, m.travel.z),
             station_deg: m.turret.station_deg,

@@ -500,8 +500,10 @@ impl<'a> Mounted<'a> {
             let index = |at: Zr| at.r + work.solid.ref_x;
             let plane = |at: Zr| at.z - work.solid.ref_z;
             if near(&|at| {
-                let r = (index(at) - b.disc_radius).max(0.0);
-                vec![(plane(at) + self.turret.face_z, plane(at) + b.disc_back_z, r)]
+                let front = plane(at) + self.turret.face_z;
+                [(b.disc_back_z, b.disc_radius), (b.lug_back_z, b.lug_reach)]
+                    .map(|(back, out)| (front, plane(at) + back, (index(at) - out).max(0.0)))
+                    .to_vec()
             }) {
                 return Some("the turret disc".into());
             }
