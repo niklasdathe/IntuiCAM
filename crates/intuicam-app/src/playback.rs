@@ -208,7 +208,8 @@ impl Playback {
             None => Timeline::from_program_at(
                 &read,
                 machine,
-                &intuicam_cam::stations::plan_stations(&plan.operations, tools, machine).map,
+                &intuicam_cam::stations::plan_stations(&plan.operations, tools, machine)
+                    .with_swaps(),
             ),
         };
         if timeline.items.is_empty() {
