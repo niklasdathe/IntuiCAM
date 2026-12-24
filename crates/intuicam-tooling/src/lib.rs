@@ -56,8 +56,8 @@ pub use linuxcnc::{
     LinuxCncToolEntry, SimIniOptions, ToolTableError,
 };
 pub use machine::{
-    AxisLimits, Chuck, IndexAxis, MachineDynamics, MachineProfile, SpindleEnvelope, ToolChanger,
-    ToolIndexing, Travel, TurretBody, TurretEnvelope, TurretGeometry,
+    AxisLimits, Chuck, IndexAxis, MachineDynamics, MachineProfile, SlidePart, SlideSlab,
+    SpindleEnvelope, ToolChanger, ToolIndexing, Travel, TurretBody, TurretEnvelope, TurretGeometry,
 };
 pub use material::{
     builtin_material, builtin_materials, material_group, IsoGroup, Material, MaterialGroup,
