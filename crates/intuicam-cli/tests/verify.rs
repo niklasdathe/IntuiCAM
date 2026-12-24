@@ -62,14 +62,19 @@ fn c2_shaft_stl() -> PathBuf {
     p
 }
 
-/// Runs `intuicam verify` and reads its report: (exit code, report.json).
+/// Runs `intuicam verify` on the ModuLathe and reads its report: (exit code, report.json).
 fn verify(name: &str, part: &Path, extra: &[&str]) -> (i32, Value) {
+    // The recorded and live twins are of the ModuLathe v2, not of the default machine.
+    verify_on("modulathe-v2", name, part, extra)
+}
+
+/// Runs `intuicam verify` on `machine` and reads its report: (exit code, report.json).
+fn verify_on(machine: &str, name: &str, part: &Path, extra: &[&str]) -> (i32, Value) {
     let out = out_dir(name);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_intuicam"));
-    // The recorded and live twins here are of the ModuLathe v2, not of the default machine.
     cmd.arg("verify")
         .arg(part)
-        .args(["--machine", "modulathe-v2"])
+        .args(["--machine", machine])
         .args(extra)
         .arg("--out")
         .arg(&out);
@@ -212,6 +217,64 @@ fn sabotage_runs_are_refused_through_the_cli() {
             "{name}: a render of the finding"
         );
     }
+}
+
+// Reference: the edge of the Intui lathe's X slide sheet (`cross_slide_x/x_lip`) meets the
+// tailstock's body, parked, at machine X -2.000 with Z 120: found by bisection with the
+// boolean intersection of the manifold library (4.0.0, a known working implementation) on the
+// same meshes. The program is the posted one for the chamfered shaft with a last rapid from
+// X 13 to X -35 there, run on LinuxCNC (`tests/reference/SOURCE.md`). Before that line
+// nothing may touch, which is the clean run of this machine at the same time.
+#[test]
+fn a_crash_into_the_tailstock_of_the_intui_lathe_is_refused() {
+    let has_model = sim().is_some_and(|s| s.join("vismach/models/intui_lathe").is_dir());
+    if !has_model {
+        eprintln!("skipped: no meshes of the Intui lathe (LINUXCNC_LATHE_SIM_DIR)");
+        return;
+    }
+    let name = "intui_x_slide_into_tailstock";
+    let program = corpus().join(format!("{name}.ngc"));
+    let trace = corpus().join(format!("{name}.csv.gz"));
+    let line = expect_line(&std::fs::read_to_string(&program).unwrap());
+    let (code, r) = verify_on(
+        "intui-lathe",
+        name,
+        &c2_shaft_stl(),
+        &[
+            "--tools",
+            "paulimot-12mm",
+            "--edge-break",
+            "0",
+            "--program",
+            program.to_str().unwrap(),
+            "--trace",
+            trace.to_str().unwrap(),
+        ],
+    );
+    assert_eq!((code, r["verdict"].as_str()), (4, Some("refused")));
+    let stage = r["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "machine")
+        .unwrap();
+    assert!(
+        stage["summary"].as_str().unwrap().starts_with("3D:"),
+        "{stage}"
+    );
+    let contacts: Vec<&Value> = critical(&r)
+        .into_iter()
+        .filter(|f| f["stage"] == "machine")
+        .collect();
+    // The first contact is the reference; the rapid runs on, so the parts behind the sheet
+    // (the coolant tube) follow, all in the same line.
+    assert!(!contacts.is_empty());
+    assert!(contacts.iter().all(|c| c["line"] == line), "{contacts:#?}");
+    let run = &contacts[0]["run"];
+    assert_eq!(run["a"], "cross_slide_x/x_lip");
+    assert_eq!(run["b"], "tailstock/tailstock");
+    let x = run["x_mm"].as_f64().unwrap();
+    assert!((x + 2.0).abs() < 0.01, "contact at X {x}");
 }
 
 // Reference: differential with the 2D plan check. The clean program of the C3 corpus
