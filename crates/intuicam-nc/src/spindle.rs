@@ -25,7 +25,7 @@ use crate::closed_loop::{RunFinding, RunFindingKind, SPINDLE_STOPPED_RPM};
 use crate::read::{FeedMode, Motion, MotionKind, NcProgram, SpindleSpeed};
 use crate::trace::{MachineTrace, TraceSample, TRACE_SIMPLIFY_MM};
 
-/// Power over the spindle's net power beyond which the motor stalls: a polyphase
+/// Torque over the spindle's largest net torque beyond which the motor stalls: a polyphase
 /// induction motor must stand 1.6 times its rated torque for 15 s without stalling or an
 /// abrupt change of speed (IEC 60034-1, momentary excess torque; quoted, **unverified**
 /// against the text). A servo motor gives more for a short time.
@@ -47,8 +47,12 @@ pub struct SpindleLoad {
 #[derive(Clone, Copy)]
 struct Overload {
     seconds: f64,
-    /// Seconds in a row above [`STALL`] so far, and the longest.
+    /// Seconds in a row above [`STALL`] times the largest torque so far, and the longest.
     stall: (f64, f64),
+    /// The same for the power at the programmed speed.
+    slow: (f64, f64),
+    /// Seconds above the largest torque.
+    torque_s: f64,
     ratio: f64,
     power_kw: f64,
     net_kw: f64,
@@ -56,12 +60,48 @@ struct Overload {
     sample: usize,
 }
 
+/// What an overload does to the spindle, the worst last.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Effect {
+    /// It heats the motor.
+    Heats,
+    /// The spindle falls to the speed at which it has the torque.
+    Slows,
+    /// No speed gives the torque.
+    Stalls,
+}
+
+impl Overload {
+    /// What it does, or `None` when the spindle carries it.
+    fn effect(&self) -> Option<Effect> {
+        if self.stall.1 > INERTIA_S {
+            Some(Effect::Stalls)
+        } else if self.slow.1 > INERTIA_S {
+            Some(Effect::Slows)
+        } else if self.torque_s > OVERLOAD_S {
+            Some(Effect::Heats)
+        } else {
+            None
+        }
+    }
+}
+
+/// The spindle's net torque at `rpm` over the largest it has at any lower speed. Above its
+/// base speed a spindle gives constant power, so its torque rises as a cut slows it down
+/// (closed form, M = P/ω). 1 for a machine whose torque curve is not known.
+fn torque_reserve(machine: &MachineProfile, rpm: f64) -> f64 {
+    machine
+        .spindle_envelope
+        .map_or(1.0, |e| (e.base_rpm / rpm.max(1e-9)).min(1.0))
+}
+
 /// The feed moves of `trace`, a run of `program`, whose cutting power is above the net
 /// power of `machine` at their speed: the findings (the heaviest stretch of each tool) and the largest ratio.
 ///
-/// Critical where the motor stalls ([`STALL`], longer than [`INERTIA_S`]), a quality
-/// finding where an overload lasts longer than [`OVERLOAD_S`]; shorter ones are within
-/// what a motor stands.
+/// Critical where the motor stalls: the cut needs more than [`STALL`] times the largest
+/// torque the spindle has at or below that speed, for longer than [`INERTIA_S`]. A quality
+/// finding where it has the torque at a lower speed and slows down, or where an overload
+/// lasts longer than [`OVERLOAD_S`]; the others are within what a motor stands.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn spindle_load(
@@ -203,6 +243,8 @@ pub fn spindle_load(
                 let o = run.get_or_insert(Overload {
                     seconds: 0.0,
                     stall: (0.0, 0.0),
+                    slow: (0.0, 0.0),
+                    torque_s: 0.0,
                     ratio: 0.0,
                     power_kw: 0.0,
                     net_kw: 0.0,
@@ -210,12 +252,14 @@ pub fn spindle_load(
                     sample: first,
                 });
                 o.seconds += step_s;
-                o.stall.0 = if ratio > STALL {
-                    o.stall.0 + step_s
-                } else {
-                    0.0
-                };
-                o.stall.1 = o.stall.1.max(o.stall.0);
+                let torque = ratio * torque_reserve(machine, rpm);
+                if torque > 1.0 {
+                    o.torque_s += step_s;
+                }
+                for (row, over) in [(&mut o.stall, torque), (&mut o.slow, ratio)] {
+                    row.0 = if over > STALL { row.0 + step_s } else { 0.0 };
+                    row.1 = row.1.max(row.0);
+                }
                 if ratio > o.ratio {
                     (o.ratio, o.power_kw, o.net_kw, o.rpm) = (ratio, power, net, rpm);
                     o.sample = first + (a - (first - from)) * k / n;
@@ -228,10 +272,10 @@ pub fn spindle_load(
         .into_iter()
         .map(|(tool, o)| {
             let q = &s[o.sample];
-            let stalls = o.stall.1 > INERTIA_S;
+            let effect = o.effect();
             RunFinding {
                 kind: RunFindingKind::SpindleLoad,
-                severity: if stalls {
+                severity: if effect == Some(Effect::Stalls) {
                     Severity::Critical
                 } else {
                     Severity::Quality
@@ -254,10 +298,11 @@ pub fn spindle_load(
                     o.ratio,
                     o.net_kw,
                     o.seconds,
-                    if stalls {
-                        "it stalls; take less depth or feed"
-                    } else {
-                        "too long for the motor; take less depth or feed"
+                    match effect {
+                        Some(Effect::Stalls) => "it stalls; take less depth or feed",
+                        Some(Effect::Slows) =>
+                            "it slows down; take less depth, feed or cutting speed",
+                        _ => "too long for the motor; take less depth or feed",
                     }
                 ),
             }
@@ -302,12 +347,11 @@ fn edges_of(op: &Operation) -> Vec<Zr> {
 /// Ends the overload `run` and keeps it as `tool`'s worst when it is one to report.
 fn close(run: &mut Option<Overload>, tool: i32, worst: &mut Vec<(i32, Overload)>) {
     let Some(o) = run.take() else { return };
-    if o.stall.1 <= INERTIA_S && o.seconds <= OVERLOAD_S {
+    if o.effect().is_none() {
         return;
     }
-    let key = |o: &Overload| (o.stall.1 > INERTIA_S, o.ratio);
     match worst.iter_mut().find(|w| w.0 == tool) {
-        Some(w) if key(&w.1) < key(&o) => w.1 = o,
+        Some(w) if (w.1.effect(), w.1.ratio) < (o.effect(), o.ratio) => w.1 = o,
         Some(_) => {}
         None => worst.push((tool, o)),
     }

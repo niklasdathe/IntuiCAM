@@ -10,7 +10,7 @@ use intuicam_nc::{
     spindle_load, FeedMode, MachineTrace, Motion, MotionKind, NcProgram, RunFindingKind,
     ToolTableEntry, TraceSample,
 };
-use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary};
+use intuicam_tooling::{builtin_material, MachineProfile, Quality, SpindleEnvelope, ToolLibrary};
 
 const LINE: i32 = 20;
 const DEPTH: f64 = 3.0;
@@ -141,4 +141,24 @@ fn a_cut_beyond_the_spindle_is_reported_with_its_power() {
     // within its power
     let (f, load) = check(500.0, 0.9);
     assert!(f.is_empty() && load.worst_ratio == 0.0, "{f:#?}");
+    // twice the power at 1000 rpm, on a spindle with constant power above 400 rpm: it has
+    // 1000/400 of that torque there, so the cut needs 0.8 of the largest torque and only
+    // slows the spindle down
+    let net = power(1000.0) / 2.0;
+    machine.spindle_power_kw = net;
+    machine.spindle_envelope = Some(SpindleEnvelope::from_base_rpm(net, 400.0, 1.0));
+    let nc = program(&p, op.tool_number, 1000.0);
+    let trace = pass(&p, tool, 1000.0);
+    let (f, _) = spindle_load(
+        &p,
+        &trace,
+        &tools,
+        Zr::new(0.0, 0.0),
+        &nc,
+        &machine,
+        &material,
+    );
+    assert_eq!(f.len(), 1, "{f:#?}");
+    assert_eq!(f[0].severity, Severity::Quality);
+    assert!(f[0].message.contains("slows down"), "{f:#?}");
 }
