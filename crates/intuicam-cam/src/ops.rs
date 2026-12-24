@@ -66,8 +66,9 @@ pub fn levels(from: f64, to: f64, step: f64) -> Vec<f64> {
 /// `cs` is the configuration space of the tool among the part grown by the finishing
 /// allowance; `stock_radius` the radius of the material still standing; `z_front` the
 /// z of the material's front face; `z_limit` the deepest z any pass may reach; `r_min`
-/// the lowest reference-point r allowed (the axis plus the nose radius outside; a large
-/// negative value for bores, which are planned mirrored, see [`crate::workpiece`]). The
+/// the lowest reference-point r allowed (the axis plus the nose radius outside; the widest
+/// section's radius, negative, for bores, which are planned mirrored, see
+/// [`crate::workpiece`]). The
 /// nose centre runs at `level + nose_radius`.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
@@ -869,6 +870,98 @@ pub fn contour_pass(cs: &ConfigSpace, chain: &[Zr], feed: f64, home: Zr) -> Tool
     }
     p.rapid(home);
     p
+}
+
+/// Stock (mm) [`face_walls`] leaves on a wall for the contour pass after it: enough that
+/// the contour makes the surface, little enough that an edge at κr 93° meets it over
+/// about 1 mm. A planning choice, no standard.
+const WALL_LEFT: f64 = 0.05;
+/// Steepest part of a contour taken as a wall: its advance along the axis per mm of rise.
+const WALL_SLOPE: f64 = 0.05;
+
+/// Faces the walls of `chain` whose foot is overloaded, from the home radius down to
+/// `foot_left` above the foot, leaving [`WALL_LEFT`].
+///
+/// A contour pass that runs along the axis into a wall meets the allowance on it with
+/// nearly the whole edge at once, an edge at κr 93° standing almost parallel to the wall.
+/// Fed along the wall instead, the tool cuts the allowance at its nose (#536). `overloaded`
+/// are the positions where the contour pass needs more than the spindle gives. The rapid
+/// ends `in_front` of the wall. `None` where
+/// no wall is there, or the way to it is not free.
+#[must_use]
+pub fn face_walls(
+    cs: &ConfigSpace,
+    chain: &[Zr],
+    overloaded: &[Zr],
+    foot_left: f64,
+    feed: f64,
+    home: Zr,
+    in_front: f64,
+) -> Option<Toolpath> {
+    let mut p = Toolpath::new(home);
+    let steep =
+        |w: &[Zr]| w[1].r > w[0].r && (w[1].z - w[0].z).abs() <= WALL_SLOPE * (w[1].r - w[0].r);
+    let mut i = 0;
+    while i + 1 < chain.len() {
+        let mut e = i;
+        while e + 1 < chain.len() && steep(&chain[e..e + 2]) {
+            e += 1;
+        }
+        if e == i {
+            i += 1;
+            continue;
+        }
+        let foot = chain[i];
+        let wall = &chain[i..=e];
+        i = e;
+        // the edge meets the wall within the last millimetre before its foot
+        let near = |q: &Zr| (q.z - foot.z).abs() <= 1.0 && q.r <= foot.r + foot_left;
+        if !overloaded.iter().any(near) {
+            continue;
+        }
+        let at = |r: f64| {
+            let w = wall.windows(2).find(|w| r <= w[1].r)?;
+            let t = ((r - w[0].r) / (w[1].r - w[0].r)).clamp(0.0, 1.0);
+            let q = w[0].lerp(w[1], t);
+            Some(Zr::new(q.z + WALL_LEFT, q.r))
+        };
+        let r_top = wall[wall.len() - 1].r.min(home.r);
+        let r_low = foot.r + foot_left;
+        if r_top <= r_low + foot_left {
+            continue;
+        }
+        let (Some(top), Some(low)) = (at(r_top), at(r_low)) else {
+            continue;
+        };
+        let mut way = vec![Zr::new(top.z, home.r), top];
+        way.extend(
+            wall.iter()
+                .rev()
+                .filter(|q| q.r < top.r - 1e-9 && q.r > low.r + 1e-9)
+                .map(|q| Zr::new(q.z + WALL_LEFT, q.r)),
+        );
+        way.push(low);
+        let front = Zr::new((top.z + in_front).min(home.z), home.r);
+        let off = low + Zr::new(CLEARANCE, CLEARANCE);
+        let out = Zr::new(off.z, home.r.max(off.r));
+        let free = cs.segment_is_free(home, front)
+            && cs.segment_is_free(front, way[0])
+            && way.windows(2).all(|w| cs.segment_is_free(w[0], w[1]))
+            && cs.segment_is_free(low, off)
+            && cs.segment_is_free(off, out);
+        if !free {
+            continue;
+        }
+        p.rapid(front);
+        for q in way {
+            p.feed(q, feed);
+        }
+        p.feed(off, feed);
+        p.rapid(out);
+        p.rapid(Zr::new(out.z, home.r));
+        p.rapid(home);
+    }
+    (!p.moves.is_empty()).then_some(p)
 }
 
 /// Spindle turns a grooving blade stands at full depth. One closes the floor (a plunge

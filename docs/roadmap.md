@@ -219,7 +219,7 @@ In order; each item names its reference, as in the phase tables above.
    `intuicam-bench real` (`tests/reference/parts/`). P6 order of work **done**: eight rules
    and the fewest tool changes on every plan (`order-*`), Kendall's τ against published
    programs (`intuicam-bench order`, `tests/reference/order/`). Open: tool changes (#525),
-   gaps the real parts showed (#526, #527, #528, #529, #530, #536), and programs by
+   gaps the real parts showed (#528, #529), and programs by
    turners at the machine.
 7. **Releases**: a native build offered for download (Windows, macOS, Linux) beside
    the web build; CI green on every push (`fmt`, `clippy -D warnings`, tests, wasm

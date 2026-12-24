@@ -271,6 +271,11 @@ pub struct Plan {
     /// simulation does not count those walls as part (#330).
     #[serde(default)]
     pub groove_allowances: Vec<[f64; 4]>,
+    /// Boxes `[z0, z1, r0, r1]` of the walls a drill takes back where it is larger than
+    /// the hole it makes, within the hole's tolerance: the simulation does not count them
+    /// as part (#527).
+    #[serde(default)]
+    pub drill_allowances: Vec<[f64; 4]>,
 }
 
 impl Plan {
@@ -1646,6 +1651,59 @@ fn plan_setup_with_relief(
         peak_cuts.set(load.peaks(&path, standing, kienzle_force(req.material, c)));
         path
     };
+    // `contour` along `chain`, cut after `before`; walls whose foot it would meet with more
+    // edge than the spindle turns are faced first (#536). In the coordinates the pass is
+    // planned in: `mirrored` for a bore.
+    let walls_first = |cs: &ConfigSpace,
+                       chain: &[Zr],
+                       contour: Toolpath,
+                       before: &Toolpath,
+                       g: &intuicam_tooling::CuttingGeometry,
+                       c: &CuttingData,
+                       mirrored: bool,
+                       standing: &MultiPolygon<f64>| {
+        let mut full = before.clone();
+        full.append(&contour);
+        let (edges, real) = if mirrored {
+            (mirror_outline(&cutting_outline(g)), mirror_path(&full))
+        } else {
+            (cutting_outline(g), full)
+        };
+        let load = Load {
+            edges: &edges,
+            material: req.material,
+            machine: req.machine,
+            spindle: constant_speed(c),
+            held: &held,
+            lips: 1.0,
+        };
+        let mut at = load.overloads(&real, standing);
+        if at.is_empty() {
+            return contour;
+        }
+        if mirrored {
+            for q in &mut at {
+                q.r = -q.r;
+            }
+        }
+        let home = contour.start;
+        // the cone a drill left at the bottom of a hole is no higher than 0.7 of its radius
+        // (118° point: 0.6)
+        let in_front = CLEARANCE
+            + if mirrored {
+                0.7 * (-home.r + g.nose_radius + CLEARANCE)
+            } else {
+                0.0
+            };
+        let feed = c.feed_per_rev;
+        match ops::face_walls(cs, chain, &at, g.nose_radius, feed, home, in_front) {
+            Some(mut walls) => {
+                walls.append(&contour);
+                walls
+            }
+            None => contour,
+        }
+    };
     // what each operation cuts so far (blade or insert outline and path), for a later
     // operation to plan against the material actually left (parting, #394)
     let cut_log: std::cell::RefCell<Vec<(Vec<Zr>, Toolpath)>> = std::cell::RefCell::new(Vec::new());
@@ -1976,6 +2034,7 @@ fn plan_setup_with_relief(
     let mut bore_from: Option<f64> = None; // starting bore radius for rough/finish boring
     let mut bore_z_limit: Option<f64> = None; // axial limit when the drill stops short
     let mut holes: Vec<Hole> = Vec::new(); // drills actually run
+    let mut drill_allowances: Vec<[f64; 4]> = Vec::new();
     let mut bore_unmade = false;
     let mut threads_without_tool: Vec<String> = Vec::new();
     if let Some(r_bore) = min_bore_radius(bore) {
@@ -1996,11 +2055,17 @@ fn plan_setup_with_relief(
                 bore_from = Some(tube_r);
             }
         } else {
-            let tol = req.quality.tolerance_at(2.0 * r_bore);
             let plain = bore_is_plain(bore);
             // one diameter, optionally with a mouth chamfer: one drill, as ever
             let single = plain || bore_is_plain_with_mouth_chamfer(bore, r_bore);
             let sections = bore_sections(bore);
+            // a drill within the hole's general tolerance makes it; a fit's zone is
+            // narrower, and no drill larger than its bore holds it
+            let makes = |d: f64, r: f64| {
+                let fitted = inner_marks.iter().any(|f| (f.radius - r).abs() < 1e-3);
+                (d - 2.0 * r).abs() <= req.quality.tolerance_at(2.0 * r)
+                    && !(fitted && d > 2.0 * r + MODEL_TOL)
+            };
             let mut drills: Vec<(&Tool, f64)> = req
                 .tools
                 .tools
@@ -2020,15 +2085,13 @@ fn plan_setup_with_relief(
             // a drill of the bore's own diameter finishes a plain hole; otherwise the
             // largest drill that leaves at least 0.5 mm a side and admits a boring bar;
             // if no boring bar fits, accept a plain bore with a front mouth chamfer/edge break
-            let exact_plain = drills
-                .iter()
-                .find(|(_, d)| plain && (d - 2.0 * r_bore).abs() <= tol);
+            let exact_plain = drills.iter().find(|(_, d)| plain && makes(*d, r_bore));
             let for_boring = drills
                 .iter()
                 .find(|(_, d)| *d <= 2.0 * r_bore - 1.0 + MODEL_TOL && bar_admits(*d));
-            let exact_chamfered = drills.iter().find(|(_, d)| {
-                bore_is_plain_with_mouth_chamfer(bore, r_bore) && (d - 2.0 * r_bore).abs() <= tol
-            });
+            let exact_chamfered = drills
+                .iter()
+                .find(|(_, d)| bore_is_plain_with_mouth_chamfer(bore, r_bore) && makes(*d, r_bore));
             // a stepped bore: the smallest section, when a cylindrical wall, is finished
             // by a drill of its diameter; else the largest drill that leaves 0.5 mm
             let narrowest_is_wall = sections
@@ -2036,7 +2099,7 @@ fn plan_setup_with_relief(
                 .any(|s| (s.radius - r_bore).abs() < MODEL_TOL);
             let exact_section = drills
                 .iter()
-                .find(|(_, d)| narrowest_is_wall && (d - 2.0 * r_bore).abs() <= tol);
+                .find(|(_, d)| narrowest_is_wall && makes(*d, r_bore));
             let (through, through_exact) = if single {
                 (
                     exact_plain.or(for_boring).or(exact_chamfered).copied(),
@@ -2065,8 +2128,7 @@ fn plan_setup_with_relief(
                         .iter()
                         .filter(|s| s.radius > r_bore + MODEL_TOL)
                         .find_map(|s| {
-                            let exact = (d - 2.0 * s.radius).abs()
-                                <= req.quality.tolerance_at(2.0 * s.radius);
+                            let exact = makes(d, s.radius);
                             (exact || (d <= 2.0 * s.radius - 1.0 + MODEL_TOL && bar_admits(d)))
                                 .then_some((s.radius, exact))
                         });
@@ -2220,6 +2282,9 @@ fn plan_setup_with_relief(
                 warnings.extend(ev.findings);
                 let drilled = !ev.path.moves.is_empty();
                 let exact = fit_r.is_some();
+                if let (true, Some(r)) = (drilled, fit_r) {
+                    push_drill_allowances(&mut drill_allowances, &bore.inner, r, d / 2.0);
+                }
                 let material = match &tool.kind {
                     ToolKind::Drill { material, .. } => *material,
                     _ => intuicam_tooling::DrillMaterial::default(),
@@ -2408,11 +2473,16 @@ fn plan_setup_with_relief(
             roughing.append(&p);
         }
     } else {
-        roughing.append(&ops::contour_pass(
+        let contour = ops::contour_pass(&cs_r, &chain, rough_data.feed_per_rev, home);
+        roughing.append(&walls_first(
             &cs_r,
             &chain,
-            rough_data.feed_per_rev,
-            home,
+            contour,
+            &roughing,
+            gr,
+            &rough_data,
+            false,
+            &faced,
         ));
     }
     let roughing = guard(&cutting_outline(gr), &rough_data, &roughing, &faced);
@@ -2573,7 +2643,8 @@ fn plan_setup_with_relief(
                 // applies to it
                 Some(_) if b.tool.body().is_none_or(|x| x.plan.is_empty()) => bars.push(b),
                 Some((s, c)) => rejected.push(format!(
-                    "{}: the bar's envelope reaches r {:.3} at z {:.2} (tip at z {:.2}), beyond                      the wall r {:.3} of the Ø{:.3} section (z {:.2} … {:.2}); not used for boring",
+                    "{}: the bar's envelope reaches r {:.3} at z {:.2} (tip at z {:.2}), beyond \
+                     the wall r {:.3} of the Ø{:.3} section (z {:.2} … {:.2}); not used for boring",
                     b.tool.name,
                     c.bar_radius,
                     c.z_at,
@@ -2675,7 +2746,9 @@ fn plan_setup_with_relief(
             0.0,
             z_bore_back,
             gbr.nose_radius,
-            -1e3,
+            // no pass lies outside the widest section: past a shallow recess the way is
+            // free again beside the part, and passes would follow it outwards (#526)
+            -bore.inner.iter().map(|q| q.r).fold(r0, f64::max),
             br_data.depth_of_cut,
             br_data.feed_per_rev,
         );
@@ -2739,7 +2812,17 @@ fn plan_setup_with_relief(
         } else {
             let mut full = rough_path;
             if let Some(ch) = chain {
-                full.append(&ops::contour_pass(&cs, &ch, br_data.feed_per_rev, bhome));
+                let contour = ops::contour_pass(&cs, &ch, br_data.feed_per_rev, bhome);
+                full.append(&walls_first(
+                    &cs,
+                    &ch,
+                    contour,
+                    &full,
+                    &gbr,
+                    &br_data,
+                    true,
+                    &crate::simulate::remove(&wp.stock(), &cut_log.borrow()),
+                ));
             }
             Some(full)
         };
@@ -2799,6 +2882,7 @@ fn plan_setup_with_relief(
     let chain = ops::contour_chain(&cs_f, r_start, wp.remnant_start() + 1.0)
         .ok_or_else(|| PlanError::NoContour("finishing".into()))?;
     let fhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
+    let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
     let mut finishing = if setup_opts.rework {
         crate::rework::contour_where_it_cuts(
             &cs_f,
@@ -2810,10 +2894,18 @@ fn plan_setup_with_relief(
         )
         .unwrap_or_else(|| Toolpath::new(fhome))
     } else {
-        ops::contour_pass(&cs_f, &chain, finish_data.feed_per_rev, fhome)
+        walls_first(
+            &cs_f,
+            &chain,
+            ops::contour_pass(&cs_f, &chain, finish_data.feed_per_rev, fhome),
+            &Toolpath::new(fhome),
+            gf,
+            &finish_data,
+            false,
+            &standing,
+        )
     };
     slow_down_on_fits(&mut finishing, gf.nose_radius, false, &outer_marks);
-    let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
     let finishing = guard(&cutting_outline(gf), &finish_data, &finishing, &standing);
     push(
         OperationKind::FinishTurning,
@@ -2864,6 +2956,7 @@ fn plan_setup_with_relief(
         let cs = ConfigSpace::new(&boring_obstacle(0.0), &k);
         if let Some(chain) = bore_chain(&cs, &k, 0.0, r_start, z_end, r_stop) {
             let bhome = Zr::new(home.z, -r0 + g.nose_radius + CLEARANCE);
+            let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
             let finish_bore_path = if wp.initial_stock.is_some() {
                 let excess = remaining_excess();
                 trim_bore_contour(
@@ -2877,14 +2970,22 @@ fn plan_setup_with_relief(
                     1e-4,
                 )
             } else {
-                Some(ops::contour_pass(&cs, &chain, c.feed_per_rev, bhome))
+                Some(walls_first(
+                    &cs,
+                    &chain,
+                    ops::contour_pass(&cs, &chain, c.feed_per_rev, bhome),
+                    &Toolpath::new(bhome),
+                    &g,
+                    &c,
+                    true,
+                    &standing,
+                ))
             };
             if let Some(path) = finish_bore_path.filter(|p| !p.moves.is_empty()) {
                 let d_bore = 2.0 * min_bore_radius(bore).unwrap_or(r0);
                 let c = data_for(OperationKind::FinishBoring, tool, d_bore);
                 let mut path = mirror_path(&path);
                 slow_down_on_fits(&mut path, g.nose_radius, true, &inner_marks);
-                let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
                 let path = guard(&mirror_outline(&cutting_outline(&g)), &c, &path, &standing);
                 push(
                     OperationKind::FinishBoring,
@@ -3785,10 +3886,11 @@ fn plan_setup_with_relief(
     }
 
     // simulation and time: what the simulation does not count as part, threads and the
-    // walls of grooves cut by a wider blade
+    // walls of grooves cut by a wider blade or of holes made by a larger drill
     let protect_zones: Vec<[f64; 4]> = thread_zones
         .iter()
         .chain(&groove_allowances)
+        .chain(&drill_allowances)
         .copied()
         .collect();
     let cuts: Vec<Cut> = operations.iter().map(Operation::cut).collect();
@@ -4210,6 +4312,7 @@ fn plan_setup_with_relief(
             threads_without_tool,
             uncut_grooves,
             groove_allowances,
+            drill_allowances,
         },
         wants_relief,
     ))
@@ -5228,6 +5331,36 @@ fn push_groove_allowance(boxes: &mut Vec<[f64; 4]>, f: &Feature, over: f64) {
     ]);
 }
 
+/// The boxes a drill of `drill_r` takes back from the walls of radius `r` it makes: each
+/// cylinder of that radius, with the edges beside it as far as they are narrower than the
+/// drill (a mouth chamfer). None where the drill is not larger.
+fn push_drill_allowances(boxes: &mut Vec<[f64; 4]>, inner: &[Zr], r: f64, drill_r: f64) {
+    if drill_r <= r + MODEL_TOL {
+        return;
+    }
+    // z where the edge from the wall point `a` to `b` is as wide as the drill
+    let end = |a: Zr, b: Zr| {
+        if b.r <= a.r + 1e-9 {
+            a.z
+        } else {
+            a.z + (b.z - a.z) * ((drill_r - a.r) / (b.r - a.r)).min(1.0)
+        }
+    };
+    for (i, w) in inner.windows(2).enumerate() {
+        if w.iter().any(|q| (q.r - r).abs() > 1e-3) || (w[0].z - w[1].z).abs() < MODEL_TOL {
+            continue;
+        }
+        let from = i.checked_sub(1).map_or(w[0].z, |j| end(w[0], inner[j]));
+        let to = inner.get(i + 2).map_or(w[1].z, |&n| end(w[1], n));
+        boxes.push([
+            from.min(to) - MODEL_TOL,
+            from.max(to) + MODEL_TOL,
+            r - MODEL_TOL,
+            drill_r + MODEL_TOL,
+        ]);
+    }
+}
+
 pub(crate) fn protected_part(wp: &Workpiece, zones: &[[f64; 4]]) -> MultiPolygon<f64> {
     let zones: Vec<_> = zones
         .iter()
@@ -5534,13 +5667,14 @@ impl Plan {
             .any(|o| o.kind == OperationKind::CentreDrilling && o.tool_number == number)
     }
 
-    /// Boxes the simulation does not count as part: [`Plan::thread_zones`] and
-    /// [`Plan::groove_allowances`].
+    /// Boxes the simulation does not count as part: [`Plan::thread_zones`],
+    /// [`Plan::groove_allowances`] and [`Plan::drill_allowances`].
     #[must_use]
     pub fn protected_zones(&self) -> Vec<[f64; 4]> {
         self.thread_zones
             .iter()
             .chain(&self.groove_allowances)
+            .chain(&self.drill_allowances)
             .copied()
             .collect()
     }
