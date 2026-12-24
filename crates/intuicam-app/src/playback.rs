@@ -13,7 +13,7 @@ use intuicam_io::machine_model::exported::{ExportedGroup, ExportedMachine};
 use intuicam_nc::{operation_starts, LocatedKind, MaterialRun, Timeline, ToolTableEntry, WaitKind};
 use intuicam_post::{Dialect, Program};
 use intuicam_tooling::assembly::{MachineAssembly, MachinePose};
-use intuicam_tooling::{centre_mesh, MachineProfile};
+use intuicam_tooling::{centre_mesh, MachineProfile, TailstockPlace};
 use intuicam_view::lathe::{triangulate, PlaybackFrame};
 use intuicam_view::playback::{clock, Marker, Transport};
 use intuicam_view::view3d::{self, extrude_zr, revolve_region, PartMesh, Placed};
@@ -476,6 +476,8 @@ pub struct Machine3d {
     tools: Vec<(u32, PartMesh, PartMesh)>,
     /// The live centre of a plan that uses the tailstock, in part coordinates.
     live_centre: Option<PartMesh>,
+    /// The machine's own tailstock and where the plan has it, when both are known.
+    tailstock: Option<(intuicam_tooling::Tailstock, TailstockPlace)>,
     #[cfg(not(target_arch = "wasm32"))]
     replacements: std::sync::mpsc::Receiver<(u32, PartMesh, PartMesh)>,
     /// The ModuLathe from exact B-rep, once read (it takes a few seconds, in the
@@ -587,6 +589,11 @@ impl Envelopes {
 }
 
 impl Machine3d {
+    /// Puts the machine's tailstock where `plan` has it.
+    pub fn set_tailstock(&mut self, machine: &MachineProfile, plan: &Plan) {
+        self.tailstock = machine.tailstock.clone().zip(plan.tailstock);
+    }
+
     /// Builds the machine of `machine` for `plan` and the tools of `program`.
     ///
     /// # Errors
@@ -709,6 +716,7 @@ impl Machine3d {
                 .iter()
                 .find(|o| !o.centre.is_empty())
                 .map(|o| PartMesh::new(&centre_mesh(&o.centre), Color32::from_gray(150))),
+            tailstock: None,
             brep: None,
             exported: None,
             stations: intuicam_tooling::ToolStationMap::of_library(library, machine),
@@ -926,7 +934,18 @@ impl Machine3d {
                 })
                 .map(|(part, p)| Placed {
                     part,
-                    transform: e.machine.motion(p.group, &pose, 0.0),
+                    transform: match (p.group, &self.tailstock) {
+                        (ExportedGroup::Tailstock, Some((t, place))) => {
+                            // parked while it is not needed, its quill back
+                            let (at, out) = if centre_in || !place.supports {
+                                (place.reading, place.quill_out)
+                            } else {
+                                (t.parked, t.quill_out[0])
+                            };
+                            ExportedMachine::slid(p, at, t.parked, out, t.quill_out[0])
+                        }
+                        _ => e.machine.motion(p.group, &pose, 0.0),
+                    },
                 })
                 .collect();
             out.extend(
@@ -942,7 +961,7 @@ impl Machine3d {
                 &mut out,
                 tool,
                 tool_at3,
-                live,
+                live.filter(|_| self.tailstock.is_none()),
                 shift,
                 stock.map(|s| (s, shift * spin)),
             );

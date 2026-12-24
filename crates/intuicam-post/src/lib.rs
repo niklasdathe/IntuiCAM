@@ -31,7 +31,7 @@
 use intuicam_cam::{Finding, MoveKind, Operation, OperationKind, Plan, Spindle, Toolpath};
 use intuicam_geom::arc_fit::{fit_arcs, Arc, Piece};
 use intuicam_geom::lathe::Zr;
-use intuicam_tooling::{MachineProfile, ToolStationMap};
+use intuicam_tooling::{MachineProfile, Tailstock, TailstockPlace, ToolStationMap};
 use serde::{Deserialize, Serialize};
 
 /// Path tolerance the LinuxCNC post sets with `G64 P` (LinuxCNC G-code reference, "G64
@@ -603,7 +603,27 @@ pub fn post_with_notes(
 
     let hand_changes = plan.hand_changes();
     let check = plan.check_at_start();
-    if !check.is_empty() {
+    // where the tailstock has to stand before the first move, on a machine that knows it
+    let slid = plan.tailstock.zip(machine.tailstock.as_ref());
+    if let Some((place, t)) = slid {
+        if place.supports || place.reading < t.parked {
+            let at = if place.supports {
+                t.parked
+            } else {
+                place.reading
+            };
+            w.comment(&format!(
+                "TAILSTOCK MUST STAND AT {} ON ITS SCALE, QUILL BACK",
+                format_number(at, 1)
+            ));
+        } else {
+            w.comment(&format!(
+                "Tailstock parked at {} on its scale",
+                format_number(t.parked, 1)
+            ));
+        }
+    }
+    if slid.is_some_and(|(p, t)| p.supports || p.reading < t.parked) || !check.is_empty() {
         // the setup before, or the last run of this program, left another tool there
         for a in &check {
             let op = plan.operations.iter().find(|o| o.tool_number == a.tool);
@@ -620,6 +640,19 @@ pub fn post_with_notes(
     let mut current_tool: Option<u32> = None;
     let mut centre_in = false;
     let mut clear: Option<f64> = None;
+    // X alone, outwards, to where the tools clear everything; `None` where that place is
+    // not known
+    let leave = |w: &mut Writer<'_>| {
+        let r = machine
+            .tool_change_x(plan.tool_change.r)
+            .filter(|_| dialect == Dialect::LinuxCnc)?;
+        w.line(&format!(
+            "G00 G53 X{}",
+            format_number(2.0 * r, w.opts.decimals)
+        ));
+        w.motion = Some(0);
+        Some(r)
+    };
     for (i, op) in plan.operations.iter().enumerate() {
         let point = opts.programmed_point;
         let o = orientation(op, point);
@@ -635,12 +668,10 @@ pub fn post_with_notes(
             // no standard code moves a tailstock: stop for the operator (ISO 6983-1 M05,
             // M00)
             centre_in = !centre_in;
+            // the turret stands in the tailstock's way after the centre hole is drilled
+            clear = leave(&mut w);
             w.line("M05");
-            w.comment(if centre_in {
-                "RUN THE TAILSTOCK CENTRE INTO THE CENTRE HOLE, THEN CYCLE START"
-            } else {
-                "BACK THE TAILSTOCK CENTRE OFF CLEAR OF THE PART, THEN CYCLE START"
-            });
+            tailstock_stop(&mut w, centre_in, slid);
             w.line("M00");
         }
         w.comment(&format!(
@@ -661,16 +692,7 @@ pub fn post_with_notes(
             // clear the turret or toolpost before the change: X alone, outwards, in machine
             // coordinates, so that no tool's offset shifts it (LinuxCNC G-code reference,
             // "G53 Move in Machine Coordinates")
-            clear = machine
-                .tool_change_x(plan.tool_change.r)
-                .filter(|_| dialect == Dialect::LinuxCnc);
-            if let Some(r) = clear {
-                w.line(&format!(
-                    "G00 G53 X{}",
-                    format_number(2.0 * r, w.opts.decimals)
-                ));
-                w.motion = Some(0);
-            }
+            clear = clear.or_else(|| leave(&mut w));
             if !machine.tool_changer.automatic() {
                 // a toolpost changed by hand: stop the spindle and the program for the
                 // operator (ISO 6983-1 M05, M00); the next block starts it again
@@ -798,6 +820,13 @@ pub fn post_with_notes(
             w.line("M09");
         }
     }
+    if centre_in {
+        // nothing backed it off: the work is taken out by hand
+        leave(&mut w);
+        w.line("M05");
+        tailstock_stop(&mut w, false, slid);
+        w.line("M00");
+    }
     w.line("M05");
     w.line(match dialect {
         Dialect::Fanuc => "M30",
@@ -808,6 +837,33 @@ pub fn post_with_notes(
         dialect,
         text: w.out,
         tools,
+    }
+}
+
+/// What the operator does with the tailstock at a stop: its place on the scale where that
+/// is known.
+fn tailstock_stop(w: &mut Writer<'_>, run_in: bool, slid: Option<(TailstockPlace, &Tailstock)>) {
+    match (run_in, slid) {
+        (true, Some((place, _))) => {
+            w.comment(&format!(
+                "SLIDE THE TAILSTOCK TO {} ON ITS SCALE AND CLAMP IT",
+                format_number(place.reading, 1)
+            ));
+            w.comment("RUN THE TAILSTOCK CENTRE INTO THE CENTRE HOLE, THEN CYCLE START");
+        }
+        (true, None) => {
+            w.comment("RUN THE TAILSTOCK CENTRE INTO THE CENTRE HOLE, THEN CYCLE START");
+        }
+        (false, Some((_, t))) => {
+            w.comment("BACK THE TAILSTOCK CENTRE OFF CLEAR OF THE PART");
+            w.comment(&format!(
+                "SLIDE THE TAILSTOCK BACK TO {} ON ITS SCALE, THEN CYCLE START",
+                format_number(t.parked, 1)
+            ));
+        }
+        (false, None) => {
+            w.comment("BACK THE TAILSTOCK CENTRE OFF CLEAR OF THE PART, THEN CYCLE START");
+        }
     }
 }
 

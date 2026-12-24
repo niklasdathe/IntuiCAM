@@ -30,6 +30,7 @@ pub mod material;
 pub mod slenderness;
 pub mod solidcraft;
 pub mod station;
+pub mod tailstock;
 pub mod thread;
 pub mod tolerance;
 pub mod tool;
@@ -56,7 +57,7 @@ pub use linuxcnc::{
 };
 pub use machine::{
     AxisLimits, Chuck, IndexAxis, MachineDynamics, MachineProfile, SpindleEnvelope, ToolChanger,
-    ToolIndexing, Travel, TurretEnvelope, TurretGeometry,
+    ToolIndexing, Travel, TurretBody, TurretEnvelope, TurretGeometry,
 };
 pub use material::{
     builtin_material, builtin_materials, material_group, IsoGroup, Material, MaterialGroup,
@@ -66,6 +67,7 @@ pub use station::{
     DerivedStations, HandChange, StationAssignment, StationIssue, StationKind, StationLayout,
     ToolStationMap,
 };
+pub use tailstock::{Tailstock, TailstockPlace, TailstockUse};
 pub use thread::MetricThread;
 pub use tolerance::GeneralTolerance;
 pub use tool::{CuttingGeometry, Tool, ToolKind};
