@@ -1,7 +1,7 @@
 # The Intui lathe's standard tool set
 
 `library.json` (tool library `intui-standard`) and `step/` (one solid model per tool) are generated from
-IntuiLATHE's `mechanics/params/tools.yaml` 0.2.0; do not edit them here:
+IntuiLATHE's `mechanics/params/tools.yaml` 0.2.1; do not edit them here:
 
 ```sh
 cd IntuiLATHE/mechanics                                  # SOLIDCRAFT_CLI = solidcraft-cli 0.69
