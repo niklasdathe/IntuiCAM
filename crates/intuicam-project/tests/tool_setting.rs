@@ -576,8 +576,9 @@ fn the_standard_set_is_set_on_linuxcnc() {
                 kind,
                 from: tip(&w[0]),
                 to: tip(&w[1]),
-                // motion type 1 is a traverse
-                rapid: w[1].motion_type == 1,
+                // motion type 1 is a traverse. The step in which the type changes still ends the
+                // feed before it: at 2000 mm/s² that is a·dt² = 2 µm in one 1 ms cycle
+                rapid: w[0].motion_type == 1 && w[1].motion_type == 1,
             });
         }
         assert!(path.len() > 1000);

@@ -961,7 +961,7 @@ mod tests {
         assert_eq!(tl.pose_at(10.0).tool_at, Zr::new(-100.0, 0.0));
     }
 
-    // Reference: IntuiLATHE `mechanics/turret/README.md`: 6.5 s to the next station, 9.2 s
+    // Reference: IntuiLATHE `mechanics/turret/README.md`: 7.0 s to the next station, 9.9 s
     // seven stations on, always the same way round. T1 stands in station 1, T2 in 2.
     #[test]
     fn a_tool_change_takes_the_time_of_its_stations() {
@@ -991,8 +991,8 @@ mod tests {
             .map(|i| i.duration_s)
             .collect();
         assert_eq!(changes.len(), 3, "{changes:?}");
-        assert!((changes[1] - 6.5).abs() < 0.05, "{changes:?}");
-        assert!((changes[2] - 9.2).abs() < 0.05, "{changes:?}");
+        assert!((changes[1] - 7.0).abs() < 0.05, "{changes:?}");
+        assert!((changes[2] - 9.9).abs() < 0.05, "{changes:?}");
         let est = crate::timing::estimate_cycle_time_at(&prog, &m, &map);
         assert!((est.tool_change_s - changes.iter().sum::<f64>()).abs() < 1e-9);
     }

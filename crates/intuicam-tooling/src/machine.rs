@@ -598,22 +598,24 @@ impl MachineProfile {
             // the chuck's limit (seller's figure); the motor then turns 5250 of 6000 rpm
             max_rpm: 3500.0,
             spindle_power_kw: Self::INTUI_MOTOR_KW * Self::INTUI_MOTOR_OIL_SEAL,
-            // IntuiLATHE requirement R10: Ø100 x 100 in the chuck, Ø40 x 160 with a centre
+            // IntuiLATHE requirement R10: Ø100 x 100 in the chuck, Ø40 x 200 with a centre
             max_turning_diameter: 100.0,
-            max_turning_length: 160.0,
+            max_turning_length: 200.0,
             // the spindle passes Ø27; the chuck's own bore is not published: Ø22, usual for
-            // this size, **unverified**
+            // this size (IntuiLATHE `params/spindle.yaml`), **unverified**
             spindle_bore: 22.0,
-            // 5 mm lead screws at 1200 rpm: assumed, the axis motors are not sized yet
-            rapid_rate: 6000.0,
+            // IntuiLATHE `mechanics/design/motion.json` (calculated, not measured), as are the
+            // travel, the accelerations and the spindle ramp below: 5 mm ball screws at
+            // 2000 rpm, below the 2500 rpm the Z nut allows
+            rapid_rate: 10_000.0,
             max_feed_rate: 3000.0,
             // the mean of one to seven stations
-            tool_change_time: 7.9,
+            tool_change_time: 8.42,
             // IntuiLATHE `mechanics/turret` (calculated there, not measured): `calc.times`,
             // and `params/turret.yaml` with `model.tip`
             tool_indexing: Some(ToolIndexing {
-                base_s: 6.09,
-                per_station_s: 0.45,
+                base_s: 6.50,
+                per_station_s: 0.48,
             }),
             turret_geometry: Some(TurretGeometry {
                 tip_radius: 90.0,
@@ -625,24 +627,24 @@ impl MachineProfile {
                 stations: 8,
                 index_axis: IndexAxis::ParallelToZ,
             },
-            // IntuiLATHE layout of 2026-12-23, provisional: tool tip X -35 .. 65 (a drill in
-            // an axial bore stands on the spindle axis at -32), tool plane 82 .. 335 mm from
-            // the spindle nose. Machine zero lies 100 mm in front of the
-            // jaw face (linuxcnc-lathe-sim configs/intui_lathe), so the jaw face is at
-            // Z -100.
+            // tool tip X -35 .. 65 (a drill in an axial bore stands on the spindle axis at
+            // -32); Z leaves room for the end stops of the slide. Machine zero lies 100 mm in
+            // front of the jaw face (linuxcnc-lathe-sim configs/intui_lathe), so the jaw face
+            // is at Z -100.
             travel: Some(Travel::from_limits(
                 AxisLimits::new(-35.0, 65.0),
-                AxisLimits::new(-102.0, 151.0),
+                AxisLimits::new(-97.5, 160.5),
             )),
-            // Paulimot 4031, Ø100 three-jaw chuck: clamps 2-90 mm, 3500 rpm (seller's page).
-            // Depth 62 mm and jaws 22 mm proud are assumed in IntuiLATHE; grip length and
-            // jaw clearance as on the ModuLathe: **unverified**.
+            // Paulimot 4031, Ø100 three-jaw chuck: clamps 2-90 mm, 3500 rpm, body 55 mm deep,
+            // 74.5 mm with the jaws (seller's page and drawing, IntuiLATHE
+            // `params/components.yaml`). Grip length and jaw clearance as on the ModuLathe:
+            // **unverified**.
             chuck: Chuck {
                 min_grip_diameter: 2.0,
                 max_grip_diameter: 90.0,
                 grip_length: 12.0,
                 jaw_clearance: 3.0,
-                body: poly(&[(-84.0, 0.0), (-22.0, 0.0), (-22.0, 50.0), (-84.0, 50.0)]),
+                body: poly(&[(-74.5, 0.0), (-19.5, 0.0), (-19.5, 50.0), (-74.5, 50.0)]),
                 bore_radius: None,
                 jaw: Vec::new(),
                 workholding: None,
@@ -658,17 +660,16 @@ impl MachineProfile {
                 Self::INTUI_MOTOR_NM * Self::INTUI_MOTOR_OIL_SEAL * Self::INTUI_BELT_RATIO,
                 Self::INTUI_BELT_EFFICIENCY,
             )),
-            // accelerations and the 2500 rpm/s spindle ramp are assumed. At 6.13 N·m the
-            // chuck, shaft, pulley and rotor (0.0068 kg·m², IntuiLATHE) with a Ø100 x 100
-            // steel bar (0.0077) would reach about 4000 rpm/s.
+            // an axis needs at most 0.51 of its motor's rated 1.27 N·m for this. The spindle
+            // ramp is what 6.13 N·m still give at 3500 rpm with a Ø100 x 100 steel bar.
             dynamics: Some(MachineDynamics {
-                x_max_vel_mm_s: 100.0,
-                z_max_vel_mm_s: 100.0,
-                traj_max_vel_mm_s: 100.0,
-                x_max_accel_mm_s2: 500.0,
-                z_max_accel_mm_s2: 500.0,
-                traj_max_accel_mm_s2: Some(500.0),
-                spindle_accel_rpm_s: Some(2500.0),
+                x_max_vel_mm_s: 10_000.0 / 60.0,
+                z_max_vel_mm_s: 10_000.0 / 60.0,
+                traj_max_vel_mm_s: 10_000.0 / 60.0,
+                x_max_accel_mm_s2: 2000.0,
+                z_max_accel_mm_s2: 2000.0,
+                traj_max_accel_mm_s2: Some(2000.0),
+                spindle_accel_rpm_s: Some(2000.0),
             }),
             post: "linuxcnc".into(),
             coolant: true,
@@ -1170,21 +1171,50 @@ mod tests {
     }
 
     // Reference: IntuiLATHE `mechanics/turret/README.md`, results table (calculated by
-    // `turret.calc.times`): 6.5 s to the next station, 9.2 s seven stations on, the disc
+    // `turret.calc.times`): 7.0 s to the next station, 9.9 s seven stations on, the disc
     // always turning the same way.
     #[test]
     fn a_tool_change_takes_as_long_as_the_stations_it_passes() {
         let m = MachineProfile::intui_lathe();
         let t = |a, b| m.tool_change_s(Some(a), Some(b));
-        assert!((t(1, 2) - 6.5).abs() < 0.05, "{}", t(1, 2));
-        assert!((t(8, 1) - 6.5).abs() < 0.05);
-        assert!((t(2, 1) - 9.2).abs() < 0.05, "{}", t(2, 1));
+        assert!((t(1, 2) - 7.0).abs() < 0.05, "{}", t(1, 2));
+        assert!((t(8, 1) - 7.0).abs() < 0.05);
+        assert!((t(2, 1) - 9.9).abs() < 0.05, "{}", t(2, 1));
         // unknown stations: the single value, between the two
         assert_eq!(m.tool_change_s(None, Some(1)), m.tool_change_time);
         assert!(t(1, 2) < m.tool_change_time && m.tool_change_time < t(2, 1));
         // a machine without the figures keeps its single value
         let b = MachineProfile::bench_linuxcnc();
         assert_eq!(b.tool_change_s(Some(1), Some(2)), b.tool_change_time);
+    }
+
+    // Reference: IntuiLATHE `mechanics/design/motion.json` (27279ff): travel, chuck, rapids,
+    // accelerations and spindle ramp of the design, calculated or read there. Requirement
+    // R10 of the same repository: Ø100 x 100 in the chuck, Ø40 x 200 with the centre.
+    #[test]
+    fn intui_lathe_moves_as_its_design_says() {
+        let m = MachineProfile::intui_lathe();
+        let t = m.travel.unwrap();
+        assert_eq!(t.x_limits, Some(AxisLimits::new(-35.0, 65.0)));
+        assert_eq!(t.z_limits, Some(AxisLimits::new(-97.5, 160.5)));
+        let d = m.dynamics.unwrap();
+        for v in [d.x_max_vel_mm_s, d.z_max_vel_mm_s, d.traj_max_vel_mm_s] {
+            assert!((v * 60.0 - 10_000.0).abs() < 1e-6 && (m.rapid_rate - 10_000.0).abs() < 1e-6);
+        }
+        assert_eq!((d.x_max_accel_mm_s2, d.z_max_accel_mm_s2), (2000.0, 2000.0));
+        assert_eq!(d.spindle_accel_rpm_s, Some(2000.0));
+        // body 55 deep behind jaws that stand 19.5 proud, Ø100
+        let (back, front) = m
+            .chuck
+            .body
+            .iter()
+            .fold((0.0_f64, f64::MIN), |(b, f), p| (b.min(p.z), f.max(p.z)));
+        assert_eq!((back, front), (-74.5, -19.5));
+        assert!(m.chuck.body.iter().all(|p| p.r <= 50.0));
+        assert_eq!(
+            (m.max_turning_diameter, m.max_turning_length),
+            (100.0, 200.0)
+        );
     }
 
     // Reference: Hare & Forbes Machineryhouse product sheet, code C202 (Ø125 three-jaw
