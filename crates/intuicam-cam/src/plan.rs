@@ -23,7 +23,8 @@ use intuicam_tooling::workholding::SAFETY_FRICTION;
 use intuicam_tooling::{
     evaluate_clamping, recommend, Chuck, ClampingEvaluation, ClampingLoad, CuttingData, HandChange,
     LiveCentre, MachineProfile, Material, OperationClass, Quality, StationAssignment, StockForm,
-    Tool, ToolKind, ToolLibrary, ToolStationMap, WorkholdingSpec,
+    Tailstock, TailstockPlace, TailstockUse, Tool, ToolKind, ToolLibrary, ToolStationMap,
+    WorkholdingSpec,
 };
 use serde::{Deserialize, Serialize};
 
@@ -242,6 +243,10 @@ pub struct Plan {
     /// with the tool it must hold: the program asks for it before its first move.
     #[serde(default)]
     pub left_by_setup_before: Vec<StationAssignment>,
+    /// Where the tailstock stands, on a machine where that is known
+    /// ([`MachineProfile::tailstock`]).
+    #[serde(default)]
+    pub tailstock: Option<TailstockPlace>,
     /// Things the user should look at, each with its weight: a critical one (a gouge, a
     /// rapid through material) keeps the program from being released as verified.
     pub warnings: Vec<Finding>,
@@ -838,8 +843,9 @@ pub struct SetupPlanOptions {
     pub next_setup_from: Option<f64>,
     /// Hold work that is too slender for the chuck alone ([`slenderness_findings`]) in a
     /// tailstock centre as well. This drills a centre hole into its front face, which
-    /// stays there, so it is off unless asked for.
-    pub tailstock: bool,
+    /// stays there, so it is off unless asked for. On a machine whose tailstock is known,
+    /// also where it stands.
+    pub tailstock: TailstockUse,
     /// [`Self::initial_stock`] is a finished part that is changed in places (#411): outside
     /// turning keeps only what cuts it, and leaves its other surfaces alone.
     pub rework: bool,
@@ -858,7 +864,7 @@ impl Default for SetupPlanOptions {
             overrides: PlanOverrides::default(),
             partial_parting: true,
             next_setup_from: None,
-            tailstock: false,
+            tailstock: TailstockUse::Off,
             rework: false,
         }
     }
@@ -927,8 +933,16 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 .join("; "),
         ));
     }
+    let mut plan = plan_between(req, setup_opts)?;
+    crate::centre::stand(&mut plan, req, setup_opts.tailstock);
+    Ok(plan)
+}
+
+/// [`plan_setup`] in the chuck, or between it and the tailstock centre when the work needs
+/// it and [`SetupPlanOptions::tailstock`] allows it.
+fn plan_between(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Result<Plan, PlanError> {
     let mut free = plan_held(req, setup_opts, None)?;
-    if !setup_opts.tailstock || !free.warnings.iter().any(asks_for_support) {
+    if !setup_opts.tailstock.wanted() || !free.warnings.iter().any(asks_for_support) {
         return Ok(free);
     }
     let held = crate::centre::fitting_drills(req).and_then(|drills| {
@@ -943,7 +957,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 };
                 held = plan_held(req, setup_opts, Some(centre))
                     .map_err(|e| e.to_string())
-                    .and_then(|p| crate::centre::support(p, req.machine));
+                    .and_then(|p| crate::centre::hold(p, req, setup_opts.tailstock));
                 if held.is_ok() {
                     return held;
                 }
@@ -1534,9 +1548,10 @@ fn plan_setup_with_relief(
     // most CLEARANCE + their length behind or above the reference point)
     let tool_change = Zr::new(
         wp.stock_front + 10.0,
-        wp.stock_radius
-            .max(centre_hole.map_or(0.0, |_| LiveCentre::default().head_diameter / 2.0))
-            + 10.0,
+        wp.stock_radius.max(centre_hole.map_or(0.0, |_| {
+            let own = req.machine.tailstock.as_ref().map(Tailstock::head_radius);
+            own.unwrap_or(LiveCentre::default().head_diameter / 2.0)
+        })) + 10.0,
     );
     let suppressed: std::cell::RefCell<Vec<OperationKind>> = std::cell::RefCell::new(Vec::new());
     let make = |kind: OperationKind,
@@ -4202,6 +4217,7 @@ fn plan_setup_with_relief(
             cycle_time_s: cycle,
             shared_stations,
             left_by_setup_before: Vec::new(),
+            tailstock: None,
             warnings,
             thread_zones,
             drilled_bores,

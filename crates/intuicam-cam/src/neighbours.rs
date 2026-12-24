@@ -12,8 +12,9 @@
 //! circle.
 //!
 //! Needs a turret whose geometry is known ([`MachineProfile::turret_geometry`]) and a
-//! library made for it ([`ToolLibrary::stations`]). Not checked: the disc, its clamping
-//! screws and the turret housing.
+//! library made for it ([`ToolLibrary::stations`]). The disc and the slide behind it are
+//! checked against a tailstock whose place is known ([`Mounted::meets_tailstock`]), nothing
+//! else; the disc's clamping screws are not checked.
 //!
 //! Compared with IntuiLATHE's `turret.reach`, which measures the same gaps on the solid
 //! models (`tests/reference/turret/`): at most 0.5 mm above it, up to 3 mm
@@ -22,8 +23,8 @@
 use geo::{Distance, Euclidean, MultiPolygon, Polygon};
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::{
-    DerivedStations, HolderBody, MachineProfile, StationAssignment, StationMountKind, Tool,
-    ToolKind, ToolLibrary, TurretGeometry,
+    DerivedStations, HandChange, HolderBody, MachineProfile, StationAssignment, StationMountKind,
+    Tailstock, TailstockPlace, Tool, ToolKind, ToolLibrary, TurretGeometry,
 };
 
 use crate::config::rect;
@@ -368,6 +369,169 @@ fn along(
     best
 }
 
+/// Room (mm) kept between the turret and the tailstock's head: the slide is set by eye on a
+/// scale in mm, so it may stand 1 mm off. No outside reference.
+const HEAD_CLEARANCE: f64 = 2.0;
+
+/// Room (mm) kept to the quill while its centre bears in the work, which places it whatever
+/// the scale reads. No outside reference.
+const QUILL_CLEARANCE: f64 = 0.5;
+
+/// Room (mm) the slide keeps beside the column in `X`, where nothing is set by hand. No
+/// outside reference.
+const COLUMN_CLEARANCE: f64 = 0.5;
+
+/// The tools in a turret while a plan's operations run.
+pub(crate) struct Mounted<'a> {
+    turret: &'a TurretGeometry,
+    count: u32,
+    library: &'a ToolLibrary,
+    stations: &'a DerivedStations,
+    held: Vec<(u32, &'a Tool, StationedTool)>,
+    changes: Vec<HandChange>,
+}
+
+/// One operation's tool at the work.
+struct AtWork {
+    pocket: u32,
+    solid: StationedTool,
+}
+
+impl<'a> Mounted<'a> {
+    /// `None` without a turret whose geometry is known, or a library made for another.
+    pub(crate) fn new(
+        operations: &[Operation],
+        library: &'a ToolLibrary,
+        machine: &'a MachineProfile,
+        stations: &'a DerivedStations,
+    ) -> Option<Self> {
+        let turret = machine
+            .turret_geometry
+            .as_ref()
+            .filter(|_| machine.tool_changer.is_turret() && !library.stations.is_empty())?;
+        Some(Self {
+            turret,
+            count: machine.tool_changer.stations(),
+            library,
+            stations,
+            held: mounted(library, stations)
+                .into_iter()
+                .filter_map(|(p, t)| Some((p, t, StationedTool::new(t, turret)?)))
+                .collect(),
+            changes: stations
+                .with_swaps()
+                .hand_changes(operations.iter().map(|o| o.tool_number)),
+        })
+    }
+
+    /// Whether `tool` stands in the shared station `pocket` during operation `i`: at first
+    /// the tool called first, then the last one changed in.
+    fn standing(&self, pocket: u32, tool: u32, i: usize) -> bool {
+        if !self.stations.hand_swaps.iter().any(|a| a.pocket == pocket) {
+            return true;
+        }
+        let last = self
+            .changes
+            .iter()
+            .rfind(|c| c.pocket == pocket && c.before <= i)
+            .map(|c| c.into);
+        last.or_else(|| self.stations.map.tool_at(pocket)) == Some(tool)
+    }
+
+    fn at_work(&self, op: &Operation) -> Option<AtWork> {
+        let solid = self
+            .library
+            .tools
+            .iter()
+            .find(|t| t.number == op.tool_number)
+            .and_then(|t| StationedTool::new(t, self.turret))?;
+        // a hand-swapped tool stands in its shared station
+        let pocket = self
+            .stations
+            .map
+            .pocket_of(op.tool_number)
+            .or_else(|| self.library.station_of(op.tool_number))?;
+        Some(AtWork { pocket, solid })
+    }
+
+    /// The stationed tools beside the one at work in operation `i`.
+    fn beside(
+        &self,
+        work: &AtWork,
+        i: usize,
+    ) -> impl Iterator<Item = &(u32, &'a Tool, StationedTool)> {
+        let pocket = work.pocket;
+        self.held
+            .iter()
+            .filter(move |(p, t, _)| *p != pocket && self.standing(*p, t.number, i))
+    }
+
+    /// What of the turret comes too close to the quill, the head or the column of `t`
+    /// standing at `place`, anywhere on the path of operation `i`. The live centre in front
+    /// of them is not looked at.
+    pub(crate) fn meets_tailstock(
+        &self,
+        op: &Operation,
+        i: usize,
+        t: &Tailstock,
+        place: &TailstockPlace,
+    ) -> Option<String> {
+        let work = self.at_work(op)?;
+        // the quill, then the head behind it
+        let mut bodies = t
+            .body(place)
+            .into_iter()
+            .map(|p| crate::config::polygon(&p));
+        let quill = MultiPolygon(bodies.next().into_iter().collect());
+        let head = MultiPolygon(bodies.collect());
+        let beside_quill = if place.supports {
+            QUILL_CLEARANCE
+        } else {
+            HEAD_CLEARANCE
+        };
+        let near = |f: &dyn Fn(Zr) -> Vec<(f64, f64, f64)>| {
+            [(&quill, beside_quill), (&head, HEAD_CLEARANCE)]
+                .into_iter()
+                .any(|(body, limit)| {
+                    along(&op.path, false, limit, |at| gap(&f(at), body, limit)) < limit
+                })
+        };
+        if let Some(b) = self.turret.body {
+            let index = |at: Zr| at.r + work.solid.ref_x;
+            let plane = |at: Zr| at.z - work.solid.ref_z;
+            if near(&|at| {
+                let r = (index(at) - b.disc_radius).max(0.0);
+                vec![(plane(at) + self.turret.face_z, plane(at) + b.disc_back_z, r)]
+            }) {
+                return Some("the turret disc".into());
+            }
+            // the slide reaches across the spindle axis below it, so only the column is in
+            // its way
+            let [front, back] = b.slide_z;
+            let slide = along(&op.path, false, HEAD_CLEARANCE, |at| {
+                if index(at) - b.slide_reach + t.column >= COLUMN_CLEARANCE {
+                    return HEAD_CLEARANCE;
+                }
+                (place.head_z - plane(at) - back)
+                    .max(plane(at) + front - t.back(place))
+                    .max(0.0)
+            });
+            if slide < HEAD_CLEARANCE {
+                return Some("the cross slide".into());
+            }
+        }
+        if near(&|at| work.solid.beside(&work.solid, at, 0, self.count)) {
+            return Some(op.tool_name.clone());
+        }
+        self.beside(&work, i)
+            .find(|(p, _, solid)| {
+                let steps = i64::from(*p) - i64::from(work.pocket);
+                near(&|at| solid.beside(&work.solid, at, steps, self.count))
+            })
+            .map(|(p, tool, _)| format!("T{} {} in station {p}", tool.number, tool.name))
+    }
+}
+
 /// Findings on tools that hit the chuck, the work or the tailstock centre from the
 /// stations beside the cutting tool, one per operation and body (the nearest tool).
 #[must_use]
@@ -378,60 +542,27 @@ pub fn neighbour_findings(
     workpiece: &Workpiece,
     stations: &DerivedStations,
 ) -> Vec<Finding> {
-    let geometry = machine.turret_geometry.as_ref();
-    let Some(turret) = geometry.filter(|_| machine.tool_changer.is_turret()) else {
+    let Some(turret) = Mounted::new(operations, library, machine, stations) else {
         return Vec::new();
-    };
-    if library.stations.is_empty() {
-        return Vec::new();
-    }
-    let n = machine.tool_changer.stations();
-    let held: Vec<(u32, &Tool, StationedTool)> = mounted(library, stations)
-        .into_iter()
-        .filter_map(|(p, t)| Some((p, t, StationedTool::new(t, turret)?)))
-        .collect();
-    // what stands in each shared station: at first the tool called first, then the last
-    // one changed in
-    let changes = stations
-        .with_swaps()
-        .hand_changes(operations.iter().map(|o| o.tool_number));
-    let standing = |pocket: u32, tool: u32, i: usize| {
-        if !stations.hand_swaps.iter().any(|a| a.pocket == pocket) {
-            return true;
-        }
-        let last = changes
-            .iter()
-            .rfind(|c| c.pocket == pocket && c.before <= i)
-            .map(|c| c.into);
-        last.or_else(|| stations.map.tool_at(pocket)) == Some(tool)
     };
     let chuck = chuck_with_jaws(machine, workpiece);
     let bar = workpiece.stock();
     let mut out = Vec::new();
     for (i, op) in operations.iter().enumerate() {
-        let Some(active) = library
-            .tools
-            .iter()
-            .find(|t| t.number == op.tool_number)
-            .and_then(|t| StationedTool::new(t, turret))
-        else {
-            continue;
-        };
-        // a hand-swapped tool stands in its shared station
-        let Some(pocket) = stations
-            .map
-            .pocket_of(op.tool_number)
-            .or_else(|| library.station_of(op.tool_number))
-        else {
+        let Some(work) = turret.at_work(op) else {
             continue;
         };
         let nearest = |body: &MultiPolygon<f64>, towards_chuck: bool| {
-            held.iter()
-                .filter(|(p, t, _)| *p != pocket && standing(*p, t.number, i))
+            turret
+                .beside(&work, i)
                 .map(|(p, tool, solid)| {
-                    let steps = i64::from(*p) - i64::from(pocket);
+                    let steps = i64::from(*p) - i64::from(work.pocket);
                     let g = along(&op.path, towards_chuck, CLOSE, |at| {
-                        gap(&solid.beside(&active, at, steps, n), body, CLOSE)
+                        gap(
+                            &solid.beside(&work.solid, at, steps, turret.count),
+                            body,
+                            CLOSE,
+                        )
                     });
                     (g, *p, *tool)
                 })

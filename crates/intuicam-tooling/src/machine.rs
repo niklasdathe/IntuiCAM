@@ -6,6 +6,9 @@
 use intuicam_geom::lathe::Zr;
 use serde::{Deserialize, Serialize};
 
+use crate::centre::LiveCentre;
+use crate::tailstock::Tailstock;
+
 /// The axis a turret indexes about, relative to the machine axes (ISO 841).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IndexAxis {
@@ -197,6 +200,23 @@ pub struct TurretGeometry {
     pub slot_floor_z: f64,
     /// The disc's front face, which the collar of a sleeve or chuck in a bore meets.
     pub face_z: f64,
+    /// The disc and the slide that carries it, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<TurretBody>,
+}
+
+/// The bodies behind the tools of a turret, as far as they can meet a tailstock. Lengths in
+/// mm; `z` as in [`TurretGeometry`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TurretBody {
+    /// Radius of the disc about the index axis.
+    pub disc_radius: f64,
+    /// Back face of the disc.
+    pub disc_back_z: f64,
+    /// Front and back of the cross slide and the turret's housing on it.
+    pub slide_z: [f64; 2],
+    /// How far the cross slide reaches past the index axis, across the spindle axis.
+    pub slide_reach: f64,
 }
 
 /// Spindle motor torque–speed curve: constant torque `max_torque_nm` below
@@ -445,6 +465,9 @@ pub struct MachineProfile {
     /// stand beside the cutting one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turret_geometry: Option<TurretGeometry>,
+    /// A tailstock slid by hand whose places are known. `None`: nothing is known of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailstock: Option<Tailstock>,
     /// How tools are held and changed (a turret unless configured otherwise).
     #[serde(default)]
     pub tool_changer: ToolChanger,
@@ -493,6 +516,7 @@ impl MachineProfile {
             tool_change_time: 1.5,
             tool_indexing: None,
             turret_geometry: None,
+            tailstock: None,
             tool_changer: ToolChanger::Turret {
                 stations: 12,
                 index_axis: IndexAxis::ParallelToZ,
@@ -544,6 +568,7 @@ impl MachineProfile {
             tool_change_time: 5.0,
             tool_indexing: None,
             turret_geometry: None,
+            tailstock: None,
             tool_changer: ToolChanger::default(),
             travel: None,
             chuck: Chuck {
@@ -622,6 +647,32 @@ impl MachineProfile {
                 bore_radius: 58.0,
                 slot_floor_z: 16.0,
                 face_z: 8.0,
+                // the solids of linuxcnc-lathe-sim's `vismach/models/intui_lathe` (`turret_disc`
+                // and `cross_slide_x`, the lip over the X rails)
+                body: Some(TurretBody {
+                    disc_radius: 73.0,
+                    disc_back_z: 38.0,
+                    slide_z: [40.0, 160.0],
+                    slide_reach: 124.0,
+                }),
+            }),
+            // IntuiLATHE `mechanics/params/tailstock.yaml` 0.2.0 (a design, nothing is
+            // measured); the scale counts from the spindle nose
+            tailstock: Some(Tailstock {
+                jaw_face: 74.5,
+                travel: [190.0, 440.0],
+                parked: 440.0,
+                quill_out: [4.0, 32.0],
+                quill_work: 23.0,
+                centre: LiveCentre {
+                    tip_diameter: 16.0,
+                    neck_angle_deg: 0.0,
+                    point_length: 24.0,
+                    head_diameter: 35.0,
+                    head_length: 0.0,
+                },
+                head: poly(&[(0.0, 34.0), (60.0, 39.0), (70.0, 0.0)]),
+                column: 36.0,
             }),
             tool_changer: ToolChanger::Turret {
                 stations: 8,
@@ -740,6 +791,7 @@ impl MachineProfile {
             tool_change_time: 2.0,
             tool_indexing: None,
             turret_geometry: None,
+            tailstock: None,
             tool_changer: ToolChanger::Turret {
                 stations: 6,
                 // the model's drum indexes about an axis parallel to the spindle, at
@@ -811,6 +863,7 @@ impl MachineProfile {
             tool_change_time: Self::HAND_CHANGE_S,
             tool_indexing: None,
             turret_geometry: None,
+            tailstock: None,
             tool_changer: ToolChanger::Toolpost { positions: 1 },
             // Soft limits of the virtual machine (linuxcnc-lathe-sim configs/modulathe_v2,
             // machine zero = tool tip on the axis at the stock face, jaw face at Z -40):
