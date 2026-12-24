@@ -21,6 +21,7 @@
 mod report_cmd;
 mod rework_cmd;
 mod scan_cmd;
+mod twin;
 mod verify_cmd;
 mod verify_render;
 
