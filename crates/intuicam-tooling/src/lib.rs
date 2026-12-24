@@ -63,7 +63,8 @@ pub use material::{
     MATERIAL_GROUPS,
 };
 pub use station::{
-    DerivedStations, StationAssignment, StationIssue, StationKind, StationLayout, ToolStationMap,
+    DerivedStations, HandChange, StationAssignment, StationIssue, StationKind, StationLayout,
+    ToolStationMap,
 };
 pub use thread::MetricThread;
 pub use tolerance::GeneralTolerance;
