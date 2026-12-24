@@ -60,18 +60,19 @@ fn sample_part_is_planned_in_shop_order() {
     let p = sample_plan(Quality::default());
     let kinds: Vec<OperationKind> = p.operations.iter().map(|o| o.kind).collect();
     // Reference: operation order of common turning practice (Sandvik Coromant, Metal
-    // Cutting Technology, turning): face, drill, rough OD/ID, finish OD/ID, groove, part. The front face carries a
+    // Cutting Technology, turning): face, drill, rough OD/ID, finish OD/ID, groove, part. Of the orders that rough
+    // before they finish, the one with the fewest tool changes (#525): each tool once. The front face carries a
     // roughness too, so finishing starts with it (ISO 14649-12 facing_finish).
     assert_eq!(
         kinds,
         [
             OperationKind::Facing,
-            OperationKind::Drilling,
             OperationKind::RoughTurning,
+            OperationKind::Drilling,
             OperationKind::RoughBoring,
+            OperationKind::FinishBoring,
             OperationKind::FinishFacing,
             OperationKind::FinishTurning,
-            OperationKind::FinishBoring,
             OperationKind::Grooving,
             OperationKind::PartingOff,
         ]

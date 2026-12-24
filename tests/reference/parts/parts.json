@@ -141,10 +141,7 @@
    },
    "expect": {
     "outcome": "partly",
-    "failing": [
-     "order-changes"
-    ],
-    "why": "bar too large to part off with this blade; more tool changes than needed (#525)"
+    "why": "bar too large to part off with this blade"
    }
   },
   {
@@ -162,10 +159,7 @@
    },
    "expect": {
     "outcome": "partly",
-    "failing": [
-     "order-changes"
-    ],
-    "why": "no boring bar follows the drill into this hole; more tool changes than needed (#525)"
+    "why": "no boring bar follows the drill into this hole"
    }
   },
   {
@@ -366,10 +360,7 @@
    },
    "expect": {
     "outcome": "partly",
-    "failing": [
-     "order-changes"
-    ],
-    "why": "bar too large to part off with this blade; more tool changes than needed (#525)"
+    "why": "bar too large to part off with this blade"
    }
   },
   {
@@ -407,11 +398,7 @@
     "faces": 5
    },
    "expect": {
-    "outcome": "made",
-    "failing": [
-     "order-changes"
-    ],
-    "why": "more tool changes than needed (#525)"
+    "outcome": "made"
    }
   },
   {
@@ -428,11 +415,7 @@
     "faces": 4
    },
    "expect": {
-    "outcome": "made",
-    "failing": [
-     "order-changes"
-    ],
-    "why": "more tool changes than needed (#525)"
+    "outcome": "made"
    }
   },
   {
@@ -449,11 +432,7 @@
     "faces": 7
    },
    "expect": {
-    "outcome": "made",
-    "failing": [
-     "order-changes"
-    ],
-    "why": "more tool changes than needed (#525)"
+    "outcome": "made"
    }
   },
   {
@@ -495,10 +474,7 @@
     "extra": [
      "90° spotting drill"
     ],
-    "failing": [
-     "order-changes"
-    ],
-    "why": "the back edge of the hole is out of reach; more tool changes than needed (#525)"
+    "why": "the back edge of the hole is out of reach"
    }
   },
   {
@@ -535,8 +511,11 @@
     "faces": 1
    },
    "expect": {
-    "outcome": "refused",
-    "why": "body of one closed face not read (#529)"
+    "outcome": "failed",
+    "failing": [
+     "power"
+    ],
+    "why": "one pass needs 2 % more than the spindle gives (#547); bar too large to part off with this blade"
    }
   },
   {
@@ -592,10 +571,7 @@
    },
    "expect": {
     "outcome": "partly",
-    "failing": [
-     "order-changes"
-    ],
-    "why": "no boring bar follows the drill into this hole; more tool changes than needed (#525)"
+    "why": "no boring bar follows the drill into this hole"
    }
   },
   {
@@ -737,11 +713,7 @@
     "extra": [
      "Ø7.5 mm drill",
      "90° spotting drill"
-    ],
-    "failing": [
-     "order-changes"
-    ],
-    "why": "more tool changes than needed (#525)"
+    ]
    }
   },
   {
@@ -800,10 +772,9 @@
    "expect": {
     "outcome": "failed",
     "failing": [
-     "volume",
-     "order-changes"
+     "volume"
     ],
-    "why": "a recess in the front face is left out (#528); bar too large to part off with this blade; more tool changes than needed (#525)"
+    "why": "a recess in the front face is left out (#528); bar too large to part off with this blade"
    }
   },
   {
@@ -838,11 +809,7 @@
     "faces": 4
    },
    "expect": {
-    "outcome": "made",
-    "failing": [
-     "order-changes"
-    ],
-    "why": "more tool changes than needed (#525)"
+    "outcome": "made"
    }
   },
   {
@@ -863,10 +830,7 @@
     "extra": [
      "90° spotting drill"
     ],
-    "failing": [
-     "order-changes"
-    ],
-    "why": "the drill is too short for the hole; more tool changes than needed (#525)"
+    "why": "the drill is too short for the hole"
    }
   },
   {
@@ -888,10 +852,7 @@
      "Ø2.0 mm drill",
      "90° spotting drill"
     ],
-    "failing": [
-     "order-changes"
-    ],
-    "why": "the bore widens behind its drilled mouth and no boring bar fits; the back edge of the hole is out of reach; more tool changes than needed (#525)"
+    "why": "the bore widens behind its drilled mouth and no boring bar fits; the back edge of the hole is out of reach"
    }
   },
   {
@@ -909,10 +870,7 @@
    },
    "expect": {
     "outcome": "partly",
-    "failing": [
-     "order-changes"
-    ],
-    "why": "the bore widens behind its mouth, where the boring bar does not fit; more tool changes than needed (#525)"
+    "why": "the bore widens behind its mouth, where the boring bar does not fit"
    }
   },
   {
@@ -930,11 +888,7 @@
    },
    "expect": {
     "outcome": "partly",
-    "failing": [
-     "order-changes-1",
-     "order-changes-2"
-    ],
-    "why": "bar too large to part off with this blade; the bore widens behind its mouth, where the boring bar does not fit; more tool changes than needed (#525)"
+    "why": "bar too large to part off with this blade; the bore widens behind its mouth, where the boring bar does not fit"
    }
   },
   {
@@ -952,10 +906,7 @@
    },
    "expect": {
     "outcome": "partly",
-    "failing": [
-     "order-changes"
-    ],
-    "why": "bar too large to part off with this blade; the bore widens behind its mouth, where the boring bar does not fit; more tool changes than needed (#525)"
+    "why": "bar too large to part off with this blade; the bore widens behind its mouth, where the boring bar does not fit"
    }
   }
  ]

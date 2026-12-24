@@ -14,9 +14,6 @@
         { "work": "finish-outside", "tool": "T04" },
         { "work": "finish-inside", "tool": "T05" }
       ],
-      "differs": [
-        {"first": "rough-outside", "then": "drill", "why": "the planner drills between facing and roughing with the same tool, one change more than needed (#525); no rule is broken"}
-      ],
       "part": {
         "length": 123,
         "outer": [

@@ -666,9 +666,10 @@ fn unwrap(uvs: &mut [[f64; 2]], periods: &[Option<f64>; 2], domain: [[f64; 2]; 2
 /// [`ImportError::Parse`] when the text is not an ISO 10303-21 exchange structure,
 /// [`ImportError::NoBody`] when no body could be read.
 pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportError> {
-    let ex = tracing::info_span!("step.parse")
+    let mut ex = tracing::info_span!("step.parse")
         .in_scope(|| p21::parse(text))
         .map_err(|e| ImportError::Parse(e.to_string()))?;
+    crate::closed_faces::close_tori(&mut ex);
     let brep_span = tracing::info_span!("step.brep").entered();
     let read = read_solids_with(&ex, &KernelTrims);
     let mut failures: Vec<String> = read
@@ -859,7 +860,8 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
 /// [`ImportError::Parse`] when the text is not an ISO 10303-21 exchange structure,
 /// [`ImportError::NoBody`] when no solid could be read.
 pub fn read_step_breps(text: &str) -> Result<Vec<(String, Brep)>, ImportError> {
-    let ex = p21::parse(text).map_err(|e| ImportError::Parse(e.to_string()))?;
+    let mut ex = p21::parse(text).map_err(|e| ImportError::Parse(e.to_string()))?;
+    crate::closed_faces::close_tori(&mut ex);
     let read = read_solids_with(&ex, &KernelTrims);
     if read.solids.is_empty() {
         return Err(ImportError::NoBody(
