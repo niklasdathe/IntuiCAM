@@ -58,13 +58,13 @@
    "group": "carriage_z",
    "part": "cable_clamp",
    "color": "#23272a",
-   "triangles": 606
+   "triangles": 948
   },
   {
    "group": "carriage_z",
    "part": "cable_shelf",
    "color": "#55606b",
-   "triangles": 192
+   "triangles": 236
   },
   {
    "group": "carriage_z",
@@ -81,8 +81,8 @@
   {
    "group": "carriage_z",
    "part": "scanner_cables",
-   "color": "#3b82d6",
-   "triangles": 18896
+   "color": "#e08a1e",
+   "triangles": 20400
   },
   {
    "group": "carriage_z",
@@ -137,6 +137,12 @@
    "part": "z_nut",
    "color": "#c7b26a",
    "triangles": 6774
+  },
+  {
+   "group": "cross_slide_x",
+   "part": "coolant_tube",
+   "color": "#c3c9cd",
+   "triangles": 9646
   },
   {
    "group": "cross_slide_x",
@@ -226,19 +232,19 @@
    "group": "static",
    "part": "bed",
    "color": "#6b7785",
-   "triangles": 15618
+   "triangles": 17732
   },
   {
    "group": "static",
    "part": "cable_chain",
-   "color": "#1b1e21",
-   "triangles": 12
+   "color": "#c98b2e",
+   "triangles": 40
   },
   {
    "group": "static",
    "part": "chip_drawer",
    "color": "#a7afb6",
-   "triangles": 1582
+   "triangles": 1650
   },
   {
    "group": "static",
@@ -292,7 +298,7 @@
    "group": "static",
    "part": "motor_box",
    "color": "#8b7765",
-   "triangles": 124
+   "triangles": 268
   },
   {
    "group": "static",
@@ -412,7 +418,7 @@
    "group": "turret_disc",
    "part": "turret_disc",
    "color": "#b8bec5",
-   "triangles": 21234
+   "triangles": 21158
   },
   {
    "group": "turret_tools",
@@ -509,11 +515,20 @@
    "a": "carriage_z/x_screw",
    "b": "cross_slide_x/x_nut",
    "why": "ball nut on its screw"
+  }
+ ],
+ "running_gaps": [
+  {
+   "a": "carriage_z/apron",
+   "b": "static/z_covers",
+   "gap": 0.5,
+   "why": "the apron slides over the cover of the Z screw to keep chips out"
   },
   {
-   "a": "static/cable_chain",
-   "b": "carriage_z/cable_shelf",
-   "why": "the chain's moving end is bolted to the shelf's arm; the chain is drawn as the room it takes over the whole travel"
+   "a": "carriage_z/scanner",
+   "b": "static/scanner_pocket",
+   "gap": 0.8,
+   "why": "the scanner parks in its pocket beside the headstock"
   }
  ]
 }
