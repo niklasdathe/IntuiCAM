@@ -44,6 +44,15 @@ fn chamfered(d: f64, bore: f64, length: f64, c: f64, tools: &ToolLibrary) -> Pla
     .expect("plan")
 }
 
+/// The Intui set without one of its tools.
+fn set_without(id: &str) -> ToolLibrary {
+    let mut set = ToolLibrary::intui_standard();
+    let n = set.get(id).expect("in the set").number;
+    set.tools.retain(|t| t.id != id);
+    set.stations.retain(|s| s.tool != n);
+    set
+}
+
 fn at(p: &Plan, kind: OperationKind) -> usize {
     p.operations.iter().position(|o| o.kind == kind).unwrap()
 }
@@ -58,7 +67,7 @@ fn worst(p: &Plan) -> Option<Severity> {
 // statics: no wall is there yet. No outside reference for the order itself.
 #[test]
 fn a_thin_wall_is_turned_before_its_hole_is_drilled() {
-    let set = ToolLibrary::intui_standard();
+    let set = set_without("is-drill-2.3");
     let without = tube(2.7, 2.3, 1.9, &set);
     // ISO 2768-1 class m: ±0.1 mm up to 6 mm, so neither Ø2.5 nor any other drill makes it
     assert!(without.bore_unmade);
@@ -68,7 +77,7 @@ fn a_thin_wall_is_turned_before_its_hole_is_drilled() {
     );
     assert_eq!(worst(&without), Some(Severity::Incomplete));
 
-    let p = tube(2.7, 2.3, 1.9, &set.with_drill(2.3));
+    let p = tube(2.7, 2.3, 1.9, &ToolLibrary::intui_standard());
     assert_eq!(p.missing_tool, None);
     assert!(worst(&p) < Some(Severity::Incomplete), "{:?}", p.warnings);
     assert!(at(&p, OperationKind::FinishTurning) < at(&p, OperationKind::Drilling));
@@ -90,28 +99,33 @@ fn a_thick_wall_does_not_tie_the_drill_to_the_outside() {
 // Hoffmann Group article 112000-10.
 #[test]
 fn a_spotting_drill_breaks_the_edge_of_a_drilled_hole() {
-    let set = ToolLibrary::intui_standard();
+    let set = set_without("is-spot");
     let without = chamfered(12.0, 5.0, 10.0, 0.2, &set);
     assert_eq!(without.missing_tool, Some(MissingTool::SpottingDrill));
     assert_eq!(worst(&without), Some(Severity::Incomplete));
 
-    let with = set.with_missing(MissingTool::SpottingDrill);
-    let p = chamfered(12.0, 5.0, 10.0, 0.2, &with);
-    assert_eq!(p.missing_tool, None);
-    assert!(worst(&p) < Some(Severity::Incomplete), "{:?}", p.warnings);
-    assert!(p.verification.gouge_area < 1e-4);
-    let drills: Vec<_> = p
-        .operations
-        .iter()
-        .filter(|o| o.kind == OperationKind::Drilling)
-        .collect();
-    assert_eq!(drills.len(), 2);
-    assert_eq!(drills[1].tool_id, "spotting-drill-90");
-    let tip = drills[1]
-        .path
-        .moves
-        .iter()
-        .map(|m| m.to.z)
-        .fold(0.0, f64::min);
-    assert!((tip + 2.7).abs() < 0.01, "{tip}");
+    let bought = set.with_missing(MissingTool::SpottingDrill);
+    for (with, id) in [
+        (bought, "spotting-drill-90"),
+        (ToolLibrary::intui_standard(), "is-spot"),
+    ] {
+        let p = chamfered(12.0, 5.0, 10.0, 0.2, &with);
+        assert_eq!(p.missing_tool, None);
+        assert!(worst(&p) < Some(Severity::Incomplete), "{:?}", p.warnings);
+        assert!(p.verification.gouge_area < 1e-4);
+        let drills: Vec<_> = p
+            .operations
+            .iter()
+            .filter(|o| o.kind == OperationKind::Drilling)
+            .collect();
+        assert_eq!(drills.len(), 2);
+        assert_eq!(drills[1].tool_id, id);
+        let tip = drills[1]
+            .path
+            .moves
+            .iter()
+            .map(|m| m.to.z)
+            .fold(0.0, f64::min);
+        assert!((tip + 2.7).abs() < 0.01, "{tip}");
+    }
 }
