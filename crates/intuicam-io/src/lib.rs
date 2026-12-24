@@ -11,6 +11,7 @@
 //! Everything here works on bytes in memory, so the crate builds for the browser too;
 //! reading files is the front end's job.
 
+mod closed_faces;
 pub mod machine_model;
 pub mod pmi;
 pub mod step;

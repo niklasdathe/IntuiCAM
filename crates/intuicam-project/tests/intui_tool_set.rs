@@ -9,7 +9,8 @@ use intuicam_geom::{DVec3, Frame};
 use intuicam_io::tool_model::{tool_solids, tool_step, MAX_FIT};
 use intuicam_project::{Job, Settings, ThreadRequest};
 use intuicam_tooling::{
-    DrillHolder, DrillHolderKind, ErNutType, MachineProfile, MetricThread, ToolKind, ToolLibrary,
+    DrillHolder, DrillHolderKind, ErNutType, MachineProfile, MetricThread, TailstockUse, ToolKind,
+    ToolLibrary,
 };
 
 /// A part turned from `outer` (steps `(z_end, r)` from the front) with a through bore of
@@ -30,7 +31,11 @@ fn part(outer: &[(f64, f64)], bore: f64) -> Vec<Zr> {
 fn job(section: &[Zr], thread: Option<(&str, bool)>, tailstock: bool) -> Job {
     let mut s = Settings {
         tools: ToolLibrary::intui_standard(),
-        tailstock,
+        tailstock: if tailstock {
+            TailstockUse::Auto
+        } else {
+            TailstockUse::Off
+        },
         ..Settings::for_new_part()
     };
     s.threads.extend(thread.map(|(t, inside)| ThreadRequest {

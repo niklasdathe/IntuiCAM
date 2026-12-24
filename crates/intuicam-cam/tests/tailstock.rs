@@ -9,7 +9,9 @@ use intuicam_cam::{
 };
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::material::builtin_material;
-use intuicam_tooling::{CentreHole, MachineProfile, MetricThread, Quality, ToolLibrary};
+use intuicam_tooling::{
+    CentreHole, MachineProfile, MetricThread, Quality, TailstockUse, ToolLibrary,
+};
 
 fn shaft(outer: &[(f64, f64)]) -> TurnProfile {
     let outer: Vec<Zr> = outer.iter().map(|&(z, r)| Zr::new(z, r)).collect();
@@ -63,7 +65,11 @@ fn plan_on(
             fits: &[],
         },
         &SetupPlanOptions {
-            tailstock,
+            tailstock: if tailstock {
+                TailstockUse::Auto
+            } else {
+                TailstockUse::Off
+            },
             ..SetupPlanOptions::default()
         },
     )
