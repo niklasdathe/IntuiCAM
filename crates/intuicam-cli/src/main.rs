@@ -40,7 +40,7 @@ use intuicam_project::{
 };
 use intuicam_tooling::{
     builtin_material, builtin_materials, JawType, MachineProfile, MetricThread, StockForm,
-    ToolLibrary, ToolStationMap,
+    TailstockUse, ToolLibrary, ToolStationMap,
 };
 
 #[derive(Parser)]
@@ -289,9 +289,18 @@ struct PlanArgs {
     /// Hold a part too slender for the chuck alone in a tailstock centre as well: drills
     /// a centre hole (ISO 6411 form A) into the front face, and stops the program with
     /// M00 to run the centre in and to back it off before parting. Needs a centre drill in
-    /// the tool set.
-    #[arg(long)]
-    tailstock: bool,
+    /// the tool set. On a machine whose tailstock is known (the Intui lathe) the program says
+    /// where to put it on the scale of its rail; `--tailstock=236` plans for it standing at
+    /// 236 mm there instead, and keeps the tools off it when the part does not need it.
+    #[arg(
+        long,
+        value_name = "POSITION",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "auto",
+        default_value = "off"
+    )]
+    tailstock: TailstockUse,
 }
 
 /// `z<Z>:d<DIAMETER>:<SIZE>` (mm): a chamfer of `SIZE` × 45° on the edge at `Z`, `Ø D`.

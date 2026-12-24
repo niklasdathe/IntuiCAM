@@ -130,7 +130,11 @@ impl LiveCentre {
     /// face of the work, `+z` towards the tailstock.
     #[must_use]
     pub fn placed(&self, hole: &CentreHole) -> Vec<Vec<Zr>> {
-        let tip = -hole.tip_depth();
+        self.parts_from(-hole.tip_depth())
+    }
+
+    /// The centre with its tip at `z = tip`: the tip's cone, what is behind it and the head.
+    pub(crate) fn parts_from(&self, tip: f64) -> Vec<Vec<Zr>> {
         let r1 = self.tip_diameter / 2.0;
         let z1 = tip + r1 / HALF_ANGLE_DEG.to_radians().tan();
         let z2 = tip + self.point_length;

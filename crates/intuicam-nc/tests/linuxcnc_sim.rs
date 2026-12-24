@@ -19,7 +19,9 @@ use std::sync::Mutex;
 
 use intuicam_analysis::{analyze, AnalysisOptions};
 use intuicam_cam::samples::{collar_shaft_mesh, threaded_sleeve_mesh};
-use intuicam_cam::{plan, OperationKind, Plan, PlanRequest, ThreadRequest};
+use intuicam_cam::{
+    plan, plan_setup, OperationKind, Plan, PlanRequest, SetupPlanOptions, ThreadRequest,
+};
 use intuicam_geom::{mesh::revolve, Frame, Zr};
 use intuicam_nc::{
     check_limits, estimate_cycle_time, read, simulate_probe, Dialect, MachineSetup, ProbeError,
@@ -28,7 +30,7 @@ use intuicam_nc::{
 use intuicam_post::{post, Dialect as PostDialect, PostOptions};
 use intuicam_tooling::{
     builtin_material, generate_sim_ini, LinuxCncIni, MachineDynamics, MachineProfile, MetricThread,
-    Quality, SimIniOptions, ToolLibrary, ToolStationMap,
+    Quality, SimIniOptions, TailstockUse, ToolLibrary, ToolStationMap,
 };
 use serde::Deserialize;
 
@@ -138,6 +140,9 @@ struct SimResult {
     trace_overruns: Option<usize>,
     #[serde(default)]
     servo_period_s: Option<f64>,
+    /// Least room between turret and tailstock, on a machine that has one.
+    #[serde(default)]
+    tailstock_room_mm: Option<f64>,
 }
 
 fn read_ini_with_inivar(lcnc: &Path, sim: &Path, ini_path: &Path) -> IniJson {
@@ -779,6 +784,103 @@ fn intui_lathe_changes_tools_where_its_turret_may_turn() {
     assert!(
         !refused.ok || !refused.errors.is_empty(),
         "the turret turned beside the part: {refused:?}"
+    );
+}
+
+// A shaft held in the Intui lathe's tailstock (IntuiLATHE #123). The simulator puts the
+// tailstock where the program's comments say at each stop, and switches off when the turret
+// or its slide meets it.
+// Reference: live LinuxCNC and the simulator's own model of the tailstock
+// (`hal/tailstock.py`), whose sizes are tested against the lathe's solids there.
+#[test]
+fn intui_lathe_turns_a_shaft_in_its_tailstock() {
+    let Some((lcnc, sim)) = live_env() else {
+        eprintln!("skipped live virtual sim test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
+        return;
+    };
+    let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let machine = MachineProfile::intui_lathe();
+    let ini_path = sim_ini_path(&sim, &machine.id);
+    let tools = ToolLibrary::intui_standard();
+    let section =
+        [(0.0, 0.0), (0.0, 10.0), (-120.0, 10.0), (-120.0, 0.0)].map(|(z, r)| Zr::new(z, r));
+    let mesh = revolve(&section, 160, &Frame::default());
+    let a = analyze(&mesh, &machine.chuck, &AnalysisOptions::default()).expect("analysis");
+    let p = plan_setup(
+        &PlanRequest {
+            profile: &a.profile,
+            features: &a.features,
+            stock: &a.stock,
+            material: &builtin_material("c45").unwrap(),
+            machine: &machine,
+            tools: &tools,
+            quality: Quality::default(),
+            threads: &[],
+            fits: &[],
+        },
+        &SetupPlanOptions {
+            tailstock: TailstockUse::Auto,
+            ..SetupPlanOptions::default()
+        },
+    )
+    .expect("plan");
+    let place = p.tailstock.expect("the lathe's tailstock is known");
+    assert!(place.supports, "{:?}", p.warnings);
+
+    let prog = post(&p, &machine, PostDialect::LinuxCnc, &PostOptions::default());
+    // the centre drill's tip stands in front of the turret's tool plane, and its bore is
+    // nearer to the disc's axis than the outside tools' tips
+    let g = machine.turret_geometry.unwrap();
+    let drill = tools.tools.iter().find(|t| t.number == 5).unwrap();
+    let parts = drill.holder_parts();
+    let end = parts.iter().flatten().map(|p| p.z).fold(0.0, f64::max);
+    let offset = format!(" X{} Z{:.3} ", g.bore_radius - g.tip_radius, end - g.face_z);
+    let table: String = prog
+        .linuxcnc_tool_table_at(&ToolStationMap::of_library(&tools, &machine))
+        .lines()
+        .map(|l| {
+            if l.starts_with("T5 ") {
+                l.replacen(" X0 Z0 ", &offset, 1) + "\n"
+            } else {
+                format!("{l}\n")
+            }
+        })
+        .collect();
+    assert!(table.contains(&offset), "{table}");
+    // the jaws stand at machine Z -100
+    let g54 = Zr::new(-100.0 - p.workpiece.chuck_face, 0.0);
+    let run = |text: &str, name: &str| {
+        let trace = std::env::temp_dir().join(format!("{name}-{}.csv", std::process::id()));
+        let arg = trace.to_string_lossy().to_string();
+        let args = ["--trace", &arg];
+        let res =
+            run_virtual_sim_with_args(&lcnc, &ini_path, text, Some(&table), g54, 100.0, &args);
+        if let Ok(keep) = std::env::var("INTUICAM_KEEP_TAILSTOCK_TRACE") {
+            std::fs::copy(&trace, format!("{keep}-{name}.csv")).unwrap();
+            std::fs::write(format!("{keep}-{name}.ngc"), text).unwrap();
+        }
+        let _ = std::fs::remove_file(&trace);
+        res
+    };
+    let res = run(&prog.text, "as-planned");
+    assert!(
+        res.ok && !res.soft_limit_error && !res.timed_out && res.errors.is_empty(),
+        "{res:?}"
+    );
+    assert_eq!(res.m00_pauses, 3, "the check, centre in, centre out");
+    let room = res
+        .tailstock_room_mm
+        .expect("a simulator that knows the tailstock");
+    assert!(room > 0.0, "{room}");
+
+    // 15 mm too near, its head stands where the disc turns the front of the shaft
+    let told = format!("SLIDE THE TAILSTOCK TO {:.0}.", place.reading);
+    assert!(prog.text.contains(&told), "{told}");
+    let near = format!("SLIDE THE TAILSTOCK TO {:.0}.", place.reading - 15.0);
+    let res = run(&prog.text.replace(&told, &near), "too-near");
+    assert!(
+        !res.ok && res.errors.iter().any(|e| e.contains("into the tailstock")),
+        "{res:?}"
     );
 }
 
