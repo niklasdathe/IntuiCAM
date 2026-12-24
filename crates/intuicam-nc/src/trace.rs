@@ -295,6 +295,9 @@ pub struct TraceCuts {
     /// The cuts, in run order: one per stretch of one tool.
     #[serde(skip)]
     pub cuts: Vec<Cut>,
+    /// The tool of each cut.
+    #[serde(skip)]
+    pub tools: Vec<u32>,
     /// Samples read (all of them, tool 0 included).
     pub samples: usize,
     /// Points kept after simplification, over all cuts.
@@ -395,6 +398,7 @@ pub fn trace_cuts_by(
                 if !path.moves.is_empty() {
                     let centre = plan.centre_for_tool(op.tool_number, centre_drilled);
                     centre_drilled |= plan.drills_centre(op.tool_number);
+                    out.tools.push(op.tool_number);
                     out.cuts.push(Cut {
                         outline: op.outline.clone(),
                         holder: op.holder.clone(),
