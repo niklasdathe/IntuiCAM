@@ -304,6 +304,26 @@ impl ExportedMachine {
         }
     }
 
+    /// Where a part of [`ExportedGroup::Tailstock`] stands when the tailstock is slid to
+    /// `reading` on its scale from `parked`, where the files have it, with its quill
+    /// `quill_out` mm out instead of the `quill_back` mm there.
+    #[must_use]
+    pub fn slid(
+        part: &ExportedPart,
+        reading: f64,
+        parked: f64,
+        quill_out: f64,
+        quill_back: f64,
+    ) -> DMat4 {
+        let rides_out = ["tailstock_quill", "live_centre"].contains(&part.name.as_str());
+        let out = if rides_out {
+            quill_out - quill_back
+        } else {
+            0.0
+        };
+        DMat4::from_translation(DVec3::new(0.0, 0.0, reading - parked - out))
+    }
+
     /// The bellows `b` stretched between its two ends at `pose`.
     #[must_use]
     pub fn stretched(&self, b: &Bellows, pose: &MachinePose) -> DMat4 {
