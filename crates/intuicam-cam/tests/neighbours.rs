@@ -2,7 +2,7 @@
 
 use geo::MultiPolygon;
 use intuicam_cam::config::rect;
-use intuicam_cam::neighbours::{gap, StationedTool};
+use intuicam_cam::neighbours::{gap, slide_part_at, StationedTool};
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::{
     DrillHolder, DrillHolderKind, ErNutType, MachineProfile, Tool, ToolKind, ToolLibrary,
@@ -95,6 +95,48 @@ fn gaps_match_the_solid_models() {
     assert!(checked >= 40, "{checked}");
     assert!(hi <= 0.5, "{hi}");
     assert!(lo >= -4.0, "{lo}");
+}
+
+/// Reference: distances by manifold3d 4.0.0 between the exported meshes of the turret and its
+/// slide and a round bar that reaches past the tool plane
+/// (`tests/reference/turret/SOURCE.md`), every station at the work. The outlines hold
+/// the part, slab by slab of at least 3 mm, so the half-plane gap may fall short by a slab
+/// (safe side) and exceed the solid one only by the 0.1 mm they are drawn to and the chord
+/// of the meshes, 0.1 mm.
+#[test]
+fn slide_parts_match_the_solid_models() {
+    let rows: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../tests/reference/turret/slide_gaps.json"
+    ))
+    .unwrap();
+    let lib = ToolLibrary::intui_standard();
+    let m = MachineProfile::intui_lathe();
+    let turret = m.turret_geometry.unwrap();
+    let t1 = lib.tools.iter().find(|t| t.number == 1).unwrap();
+    let nose = t1.nose_radius();
+    let active = StationedTool::new(t1, &turret).unwrap();
+    let (mut hi, mut lo) = (0.0_f64, 0.0_f64);
+    for r in &rows {
+        let f = |k: &str| r[k].as_f64().unwrap();
+        let part = m
+            .slide_parts()
+            .iter()
+            .find(|p| p.part == r["part"].as_str().unwrap())
+            .unwrap();
+        // the tip, not the nose centre, stands at the station's circle and in the tool plane
+        let at = Zr::new(nose, f("tip_x") + nose);
+        let pocket = u32::try_from(r["station"].as_u64().unwrap()).unwrap();
+        let slices = slide_part_at(part, &turret, &active, at, pocket, 8);
+        let bar = MultiPolygon(vec![rect(-20.0, f("behind"), 0.0, f("bar_r"))]);
+        let off = gap(&slices, &bar, LIMIT) - f("gap_mm");
+        println!("{r} {off:+.2}");
+        hi = hi.max(off);
+        lo = lo.min(off);
+    }
+    println!("{} gaps, {lo:.2} to {hi:.2} mm off", rows.len());
+    assert!(rows.len() >= 50);
+    assert!(hi <= 0.2, "{hi}");
+    assert!(lo >= -3.0, "{lo}");
 }
 
 /// The set with the drill chuck it had until IntuiLATHE's `tools.yaml` 0.2.1: a 34 mm nut, which
@@ -208,4 +250,94 @@ fn a_shared_station_holds_the_tool_changed_in_last() {
     one(&[6, 15], ": T15 ");
     one(&[6, 15, 6], ": T6 ");
     assert!(hits(&ToolLibrary::intui_standard(), &[6, 15]).is_empty());
+}
+
+/// A turning tool goes down to Ø16 at 30 mm behind the front of the bar, in one cut straight
+/// in: the disc runs into a thick bar in front of the tool, not into a thin one, and not
+/// when the tool has turned the bar down on its way.
+/// Reference: manifold3d on the exported meshes (`tests/reference/turret/slide_gaps.json`,
+/// station 3): the disc behind this tool is in contact with a Ø28 bar that reaches 30 mm
+/// past the tool plane with the tip on the axis, and with a Ø40 one with the tip 4 mm above it.
+#[test]
+fn the_disc_hits_a_thick_bar_behind_a_deep_cut() {
+    use intuicam_analysis::{recognize_features, StockForm, StockSpec, TurnProfile};
+    use intuicam_cam::neighbours::neighbour_findings;
+    use intuicam_cam::path::Toolpath;
+    use intuicam_cam::stations::plan_stations;
+    use intuicam_cam::{plan, PlanRequest};
+    use intuicam_tooling::{builtin_material, Quality};
+
+    let lib = ToolLibrary::intui_standard();
+    let machine = MachineProfile::intui_lathe();
+    let hits = |d: f64, depth: f64, turned: bool| -> Vec<String> {
+        let (len, r) = (40.0, d / 2.0);
+        let prof = TurnProfile {
+            outer: [(0.0, 0.0), (0.0, r), (-len, r), (-len, 0.0)]
+                .map(|(z, r)| Zr::new(z, r))
+                .to_vec(),
+            inner: vec![],
+            length: len,
+            max_radius: r,
+            through_bore: false,
+            back_inner: Vec::new(),
+            warnings: vec![],
+        };
+        let stock = StockSpec {
+            form: StockForm::RoundBar,
+            diameter: d,
+            length: len + 30.0,
+            front_allowance: 0.0,
+            chuck_face_z: -len - 40.0,
+            parting_z: -len,
+            fits_chuck: true,
+            reason: String::new(),
+        };
+        let p = plan(&PlanRequest {
+            profile: &prof,
+            features: &recognize_features(&prof),
+            stock: &stock,
+            material: &builtin_material("c45").unwrap(),
+            machine: &machine,
+            tools: &lib,
+            quality: Quality::default(),
+            fits: &[],
+            threads: &[],
+        })
+        .unwrap();
+        let mut op = p
+            .operations
+            .iter()
+            .find(|o| o.tool_number == 1)
+            .unwrap()
+            .clone();
+        let mut path = Toolpath::new(Zr::new(5.0, r + 5.0));
+        if turned {
+            // passes of 2 mm from the front
+            let mut at = r - 2.0;
+            while at > depth - 1e-9 {
+                path.rapid(Zr::new(5.0, at));
+                path.feed(Zr::new(-30.0, at), 0.1);
+                path.feed(Zr::new(-30.0, r + 5.0), 0.1);
+                path.rapid(Zr::new(5.0, r + 5.0));
+                at -= 2.0;
+            }
+        } else {
+            path.rapid(Zr::new(-30.0, r + 5.0));
+            path.feed(Zr::new(-30.0, depth), 0.1);
+            path.feed(Zr::new(-30.0, r + 5.0), 0.1);
+        }
+        op.path = path;
+        let ops = [op];
+        let d = plan_stations(&ops, &lib, &machine);
+        neighbour_findings(&ops, &lib, &machine, &p.workpiece, &d)
+            .iter()
+            .filter(|f| f.is_critical() && f.contains("the turret disc hits the work"))
+            .map(|f| f.message.clone())
+            .collect()
+    };
+    let h = hits(50.0, 9.0, false);
+    assert_eq!(h.len(), 1, "{h:?}");
+    assert!(h[0].contains("(T1)"), "{h:?}");
+    assert!(hits(50.0, 9.0, true).is_empty());
+    assert!(hits(30.0, 9.0, false).is_empty());
 }
