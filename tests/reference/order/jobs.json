@@ -1,0 +1,261 @@
+{
+  "version": 1,
+  "jobs": [
+    {
+      "id": "cimco-sleeve",
+      "title": "Flanged sleeve with a tapered bore",
+      "source": "CIMCO, Basic ISO Programming, Exercise 3 Turning, pp. 10-41 (contours pp. 10, 19, 41; program pp. 38-41)",
+      "url": "https://www.cimco.com/documentation/documents/cimco_edit/courses/en/cimco-edit-basic-iso-programming-tutorial-3-en.pdf",
+      "steps": [
+        { "work": "face", "tool": "T01" },
+        { "work": "rough-outside", "tool": "T01" },
+        { "work": "drill", "tool": "T02" },
+        { "work": "rough-inside", "tool": "T03" },
+        { "work": "finish-outside", "tool": "T04" },
+        { "work": "finish-inside", "tool": "T05" }
+      ],
+      "differs": [
+        {"first": "rough-outside", "then": "drill", "why": "the planner drills between facing and roughing with the same tool, one change more than needed (#525); no rule is broken"}
+      ],
+      "part": {
+        "length": 123,
+        "outer": [
+          { "z": 0, "d": 57 },
+          { "z": -4, "d": 65 },
+          { "z": -30, "d": 65, "r": 5 },
+          { "z": -30, "d": 92.5 },
+          { "z": -60, "d": 120 },
+          { "z": -80, "d": 120, "r": 2 },
+          { "z": -80, "d": 132 },
+          { "z": -123, "d": 132 }
+        ],
+        "inner": [
+          { "z": 0, "d": 42.92 },
+          { "z": -1.5, "d": 39.8 },
+          { "z": -60, "d": 32 },
+          { "z": -60, "d": 30 },
+          { "z": -123, "d": 30 }
+        ],
+        "assumed": "the flange is the bar itself (132 mm); the bore runs through"
+      }
+    },
+    {
+      "id": "siemens-shaft",
+      "title": "Shaft with thread, undercut and groove",
+      "source": "Siemens SCE 700-010, DIN/ISO programming, section 5.1 (contour, groove); SCE 700-020, ShopTurn, example 1, pp. 48-83 (order, undercut, thread M30x1.5)",
+      "url": "https://www.automation.siemens.com/sce-static/learning-training-documents/additional/cnc/sce-700-020-cnc-shopturn-basics-r1508-en.pdf",
+      "steps": [
+        { "work": "face", "tool": "ROUGHING_T80 A" },
+        { "work": "rough-outside", "tool": "ROUGHING_T80 A" },
+        { "work": "finish-outside", "tool": "FINISHING_T35 A" },
+        { "work": "groove-outside", "tool": "FINISHING_T35 A", "z": [ -20, -15.5 ] },
+        { "work": "thread-outside", "tool": "THREADING_T1.5", "z": [ -16, 0 ] },
+        { "work": "groove-outside", "tool": "PLUNGE_CUTTER_3 A", "z": [ -64, -60 ] }
+      ],
+      "part": {
+        "length": 92,
+        "outer": [
+          { "z": 0, "d": 30, "c": 2 },
+          { "z": -15.5, "d": 30 },
+          { "z": -15.5, "d": 27.7 },
+          { "z": -20, "d": 27.7 },
+          { "z": -20, "d": 40, "r": 2.5 },
+          { "z": -30, "d": 50 },
+          { "z": -44, "d": 50, "r": 2.5 },
+          { "z": -44, "d": 60, "c": 1 },
+          { "z": -60, "d": 60 },
+          { "z": -60, "d": 54 },
+          { "z": -64, "d": 54 },
+          { "z": -64, "d": 60 },
+          { "z": -70, "d": 60, "r": 1 },
+          { "z": -70, "d": 66, "r": 1 },
+          { "z": -75, "d": 66, "r": 1 },
+          { "z": -75, "d": 80, "c": 2 },
+          { "z": -92, "d": 80 }
+        ],
+        "thread": {
+          "diameter": 30,
+          "pitch": 1.5,
+          "length": 16
+        },
+        "assumed": "undercut drawn rectangular; groove from Z-60 to Z-64; the part ends at the chuck, Z-92"
+      }
+    },
+    {
+      "id": "makina-bolt",
+      "title": "M20 bolt with an undercut, parted off",
+      "source": "Makina Egitimi, CNC Lathe Programming Examples: Threading with G92 and Grooving with G75, Example 2",
+      "url": "https://www.makinaegitimi.com/en/cnc-lathe-programming-examples/",
+      "steps": [
+        { "work": "rough-outside", "tool": "T0101" },
+        { "work": "groove-outside", "tool": "T0202", "z": [ -21, -12 ] },
+        { "work": "thread-outside", "tool": "T0303", "z": [ -15, 0 ] },
+        { "work": "part-off", "tool": "T0202" }
+      ],
+      "part": {
+        "length": 33,
+        "outer": [
+          { "z": 0, "d": 16 },
+          { "z": -2, "d": 20 },
+          { "z": -12, "d": 20 },
+          { "z": -12, "d": 8 },
+          { "z": -21, "d": 8 },
+          { "z": -21, "d": 20 },
+          { "z": -26, "d": 20 },
+          { "z": -26, "d": 24 },
+          { "z": -33, "d": 24 }
+        ],
+        "thread": {
+          "diameter": 20,
+          "pitch": 2.5,
+          "length": 12
+        },
+        "assumed": "groove from Z-12 to Z-21 (last plunge Z-18.5 plus the 2.5 mm blade)"
+      }
+    },
+    {
+      "id": "makina-bushing",
+      "title": "Drilled bushing with a groove, parted off",
+      "source": "Makina Egitimi, CNC Lathe Example Questions, Question 1",
+      "url": "https://www.makinaegitimi.com/en/cnc-lathe-programming-examples/",
+      "steps": [
+        { "work": "face", "tool": "T0101" },
+        { "work": "finish-outside", "tool": "T0101" },
+        { "work": "groove-outside", "tool": "T0202", "z": [ -22, -18 ] },
+        { "work": "centre-drill", "tool": "T0303" },
+        { "work": "drill", "tool": "T0404" },
+        { "work": "part-off", "tool": "T0202" }
+      ],
+      "differs": [
+        {"first": "finish-outside", "then": "drill", "why": "the planner drills before it finishes: a finished outside is not marked by drilling chips or the drill's thrust; both orders keep every rule"},
+        {"first": "groove-outside", "then": "drill", "why": "as above: the planner grooves after finishing, so after drilling"}
+      ],
+      "part": {
+        "length": 40,
+        "outer": [
+          { "z": 0, "d": 30 },
+          { "z": -3, "d": 36 },
+          { "z": -18, "d": 36 },
+          { "z": -18, "d": 30 },
+          { "z": -22, "d": 30 },
+          { "z": -22, "d": 36 },
+          { "z": -37, "d": 36 },
+          { "z": -40, "d": 30 }
+        ],
+        "inner": [
+          { "z": 0, "d": 16 },
+          { "z": -40, "d": 16 }
+        ],
+        "assumed": "groove from Z-18 to Z-22; the hole runs through (drilled to Z-48)"
+      }
+    },
+    {
+      "id": "makina-pin",
+      "title": "Drilled pin with a fillet",
+      "source": "Makina Egitimi, CNC Lathe Example Questions, Question 2",
+      "url": "https://www.makinaegitimi.com/en/cnc-lathe-programming-examples/",
+      "steps": [
+        { "work": "rough-outside", "tool": "T0101" },
+        { "work": "finish-outside", "tool": "T0202" },
+        { "work": "centre-drill", "tool": "T0303" },
+        { "work": "drill", "tool": "T0404" }
+      ],
+      "part": {
+        "length": 45,
+        "outer": [
+          { "z": 0, "d": 16 },
+          { "z": -5, "d": 20 },
+          { "z": -17, "d": 20, "r": 4 },
+          { "z": -17, "d": 32 },
+          { "z": -45, "d": 32 }
+        ],
+        "inner": [
+          { "z": 0, "d": 8 },
+          { "z": -32.6, "d": 8 },
+          { "z": -35, "d": 0 }
+        ],
+        "assumed": "length 45 (not given); drill tip at Z-35 with a 118 degree point; chamfer 16 to 20 over 5 mm"
+      }
+    },
+    {
+      "id": "ihk-ball-1",
+      "title": "Ball housing, first side",
+      "source": "IHK/PAL, Zerspanungsmechaniker Teil 2, Aufgabenbeispiele, example 3, p. 90 (set-up sheet, clamping 1)",
+      "url": "https://www.ihk.de/blueprint/servlet/resource/blob/1688104/99c09f3913f198dfc0c67dde94fe0f91/zerspanungsmechaniker-teil-2-schriftliche-abschlusspruefung-auftrags-und-funktionsanalyse-aufgabenbeispiele-data.pdf",
+      "steps": [
+        { "work": "face", "tool": "T1" },
+        { "work": "drill", "tool": "T2" },
+        { "work": "rough-inside", "tool": "T6" },
+        { "work": "rough-outside", "tool": "T5" },
+        { "work": "finish-inside", "tool": "T8" },
+        { "work": "thread-inside", "tool": "T12" },
+        { "work": "groove-inside", "tool": "T10" },
+        { "work": "groove-outside", "tool": "T13" }
+      ]
+    },
+    {
+      "id": "ihk-ball-2",
+      "title": "Ball housing, second side",
+      "source": "IHK/PAL, Zerspanungsmechaniker Teil 2, Aufgabenbeispiele, example 3, p. 90 (set-up sheet, clamping 2)",
+      "url": "https://www.ihk.de/blueprint/servlet/resource/blob/1688104/99c09f3913f198dfc0c67dde94fe0f91/zerspanungsmechaniker-teil-2-schriftliche-abschlusspruefung-auftrags-und-funktionsanalyse-aufgabenbeispiele-data.pdf",
+      "steps": [
+        { "work": "face", "tool": "T1" },
+        { "work": "rough-outside", "tool": "T5" },
+        { "work": "finish-outside", "tool": "T7" },
+        { "work": "thread-outside", "tool": "T15" }
+      ]
+    },
+    {
+      "id": "pal-2",
+      "title": "Shaft with a radial groove",
+      "source": "LS-Software, Aufgabensammlung CNC-Drehen nach PAL2012, exercise 2",
+      "url": "http://www.ls-software.eu/wp-content/uploads/2016/06/Aufgabensammlung-CNC-Drehen-nach-PAL2012.pdf",
+      "steps": [
+        { "work": "face", "tool": "T1" },
+        { "work": "rough-outside", "tool": "T1" },
+        { "work": "finish-outside", "tool": "T2" },
+        { "work": "groove-outside", "tool": "T4" }
+      ]
+    },
+    {
+      "id": "pal-8-2",
+      "title": "Two-sided part, second side with M40x2",
+      "source": "LS-Software, Aufgabensammlung CNC-Drehen nach PAL2012, exercise 8, steps 9-13",
+      "url": "http://www.ls-software.eu/wp-content/uploads/2016/06/Aufgabensammlung-CNC-Drehen-nach-PAL2012.pdf",
+      "steps": [
+        { "work": "face", "tool": "T6" },
+        { "work": "rough-outside", "tool": "T6" },
+        { "work": "finish-outside", "tool": "T7" },
+        { "work": "drill", "tool": "T1" },
+        { "work": "thread-outside", "tool": "T8" }
+      ]
+    },
+    {
+      "id": "pal-9-1",
+      "title": "Two-sided part, first side",
+      "source": "LS-Software, Aufgabensammlung CNC-Drehen nach PAL2012, exercise 9, steps 1-4",
+      "url": "http://www.ls-software.eu/wp-content/uploads/2016/06/Aufgabensammlung-CNC-Drehen-nach-PAL2012.pdf",
+      "steps": [
+        { "work": "face", "tool": "T6" },
+        { "work": "drill", "tool": "T8" },
+        { "work": "rough-inside", "tool": "T4" },
+        { "work": "finish-inside", "tool": "T4" },
+        { "work": "rough-outside", "tool": "T6" },
+        { "work": "finish-outside", "tool": "T7" }
+      ]
+    },
+    {
+      "id": "wisc-bore",
+      "title": "Bored part C",
+      "source": "University of Wisconsin-Madison, TEAM Lab, Haas CNC1 Lathe upgrade, part C",
+      "url": "https://kb.wisc.edu/engr/teamlab/129989",
+      "steps": [
+        { "work": "face", "tool": "T0101" },
+        { "work": "centre-drill", "tool": "T0303" },
+        { "work": "drill", "tool": "T0606" },
+        { "work": "rough-inside", "tool": "T0808" },
+        { "work": "finish-inside", "tool": "T1010" }
+      ]
+    }
+  ]
+}

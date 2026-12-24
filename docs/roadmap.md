@@ -214,8 +214,13 @@ In order; each item names its reference, as in the phase tables above.
    findings: the front face is finished (#445), groove floors get a dwell and a sweep
    (#446), the finishing feed drops in front of shoulders (#447), feed marks stand
    centred in a fit's zone (#448), a blind hole's cone gets a dwell (#450), and
-   a cylinder that can bend out of its fit is reported (#449). Then P5/P6 real-part
-   corpus and operation order.
+   a cylinder that can bend out of its fit is reported (#449). P5 real parts **done**:
+   45 parts fetched by `scripts/fetch_real_parts.py`, measured by Open CASCADE, run by
+   `intuicam-bench real` (`tests/reference/parts/`). P6 order of work **done**: eight rules
+   and the fewest tool changes on every plan (`order-*`), Kendall's τ against published
+   programs (`intuicam-bench order`, `tests/reference/order/`). Open: tool changes (#525),
+   gaps the real parts showed (#526, #527, #528, #529, #530), and programs by
+   turners at the machine.
 7. **Releases**: a native build offered for download (Windows, macOS, Linux) beside
    the web build; CI green on every push (`fmt`, `clippy -D warnings`, tests, wasm
    build).

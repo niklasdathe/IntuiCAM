@@ -112,6 +112,21 @@ enum Command {
         #[arg(long)]
         process: bool,
     },
+    /// Runs the real parts of `tests/reference/parts/parts.json` through the workflow.
+    Real {
+        /// Directory `scripts/fetch_real_parts.py` put the files in.
+        #[arg(long, default_value = "target/real-parts")]
+        dir: PathBuf,
+        /// Only this part.
+        #[arg(long)]
+        only: Option<String>,
+        /// Draw every part here as `<id>.svg`.
+        #[arg(long)]
+        svg: Option<PathBuf>,
+    },
+    /// Compares the planner's order of operations with published programs
+    /// (`tests/reference/order/jobs.json`).
+    Order,
     /// Writes one case's part (STEP) and drawing (SVG).
     Part {
         /// The seed.
@@ -285,6 +300,8 @@ fn main() -> ExitCode {
             print!("{}", BenchReport::new(opts, vec![run.report]).text(1));
             ExitCode::SUCCESS
         }
+        Command::Order => run_order(),
+        Command::Real { dir, only, svg } => run_real(&dir, only.as_deref(), svg.as_deref()),
         Command::Part {
             seed,
             tools,
@@ -383,6 +400,131 @@ fn run_corpus(
         .iter()
         .all(intuicam_bench::corpus::ProfileResult::ok)
     {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// The planner against the published orders, and the rules against both.
+fn run_order() -> ExitCode {
+    use intuicam_bench::order::{judge, OrderStep, RuleTally};
+    use intuicam_bench::reference_jobs::ReferenceJobs;
+    let line = |steps: &[OrderStep]| {
+        steps
+            .iter()
+            .map(|s| s.work.label())
+            .collect::<Vec<_>>()
+            .join(" > ")
+    };
+    let (mut theirs, mut ours) = (RuleTally::default(), RuleTally::default());
+    let mut ok = true;
+    for job in ReferenceJobs::builtin().jobs {
+        theirs.add(&job.verdicts());
+        println!("{}: {}\n  {}", job.id, job.title, job.source);
+        println!("  published  {}", line(&job.steps));
+        match job.compare() {
+            None => {}
+            Some(Err(e)) => {
+                ok = false;
+                println!("  NOT PLANNED: {e}");
+            }
+            Some(Ok(c)) => {
+                ours.add(&judge(&c.ours, &job.facts()));
+                println!("  IntuiCAM   {}", line(&c.ours));
+                println!(
+                    "  tau {:.2}, tools {} against {}, tool changes {} against {}",
+                    c.tau, c.tools.0, c.tools.1, c.changes.0, c.changes.1
+                );
+                for (a, b) in &c.swapped {
+                    let known = job
+                        .differs
+                        .iter()
+                        .find(|d| d.first == *a && d.then == *b)
+                        .map_or("NEW".into(), |d| d.why.clone());
+                    println!("  published {} before {}: {known}", a.label(), b.label());
+                }
+            }
+        }
+    }
+    println!("\nrule: followed / broken / not applicable, published orders | IntuiCAM");
+    for (r, a) in &theirs.0 {
+        let b = ours.0.get(r).copied().unwrap_or_default();
+        println!(
+            "{:<58} {} / {} / {} | {} / {} / {}",
+            r.text(),
+            a.0,
+            a.1,
+            a.2,
+            b.0,
+            b.1,
+            b.2
+        );
+    }
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// The real parts, held to the outcomes their manifest records.
+fn run_real(dir: &std::path::Path, only: Option<&str>, svg: Option<&std::path::Path>) -> ExitCode {
+    use intuicam_bench::real::{run_all, Outcome, RealParts};
+    let m = RealParts::builtin();
+    let parts: Vec<_> = m
+        .parts
+        .iter()
+        .filter(|p| only.is_none_or(|o| p.id == o))
+        .cloned()
+        .collect();
+    let runs = match run_all(&parts, dir, &m.settings()) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut surprises = Vec::new();
+    for (p, r) in parts.iter().zip(&runs) {
+        println!(
+            "{:<22} {:<13} {} setups  {}",
+            r.id,
+            r.outcome.label(),
+            r.setups,
+            r.case.report.part
+        );
+        for n in &r.notes {
+            println!("    {n}");
+        }
+        for n in &r.read_notes {
+            println!("    (part) {n}");
+        }
+        surprises.extend(r.surprise(&p.expect));
+        if let Some(d) = svg {
+            let path = d.join(format!("{}.svg", r.id));
+            let drawing = intuicam_bench::svg::render_titled(
+                &r.case,
+                &format!("{}: {}", r.id, r.outcome.label()),
+            );
+            if let Err(e) = std::fs::write(&path, drawing) {
+                eprintln!("cannot write {}: {e}", path.display());
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    println!();
+    for o in Outcome::ALL {
+        println!(
+            "{:<13} {}",
+            o.label(),
+            runs.iter().filter(|r| r.outcome == o).count()
+        );
+    }
+    for s in &surprises {
+        println!("NOT AS RECORDED {s}");
+    }
+    if surprises.is_empty() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
