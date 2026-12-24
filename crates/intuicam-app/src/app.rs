@@ -19,7 +19,7 @@ use intuicam_tooling::fits::{
     ToleranceClass, FIRST_CHOICE_HOLES, FIRST_CHOICE_SHAFTS, GENERAL_HOLES, GENERAL_SHAFTS,
 };
 use intuicam_tooling::tolerance::GeneralTolerance;
-use intuicam_tooling::{builtin_materials, MachineProfile, ToolLibrary};
+use intuicam_tooling::{builtin_materials, MachineProfile, TailstockUse, ToolLibrary};
 
 use crate::planning::{self, Planning};
 use intuicam_view::lathe::{self as lathe_view, MaterialCache, Scene, View2};
@@ -664,13 +664,49 @@ impl IntuiCamApp {
                 ui.label("next EN 10060 size");
             }
         });
-        ui.checkbox(&mut s.tailstock, "Tailstock centre for slender parts")
+        let mut wanted = s.tailstock.wanted();
+        ui.checkbox(&mut wanted, "Tailstock centre for slender parts")
             .on_hover_text(
                 "When the part stands too far out of the chuck, drill a centre hole \
                  (ISO 6411 form A) into its front face and hold it in a tailstock centre \
                  while turning. The hole stays in the part; the program stops for you to run \
                  the centre in and to back it off",
             );
+        if wanted != s.tailstock.wanted() {
+            s.tailstock = if wanted {
+                TailstockUse::Auto
+            } else {
+                TailstockUse::Off
+            };
+        }
+        // where it stands, on a machine whose tailstock is known
+        if let Some(t) = s.machine.tailstock.as_ref().filter(|_| wanted) {
+            let [near, far] = t.travel;
+            ui.horizontal(|ui| {
+                let mut fixed = matches!(s.tailstock, TailstockUse::At(_));
+                ui.checkbox(&mut fixed, "It stands at").on_hover_text(
+                    "The front of the tailstock's head on the scale of its rail. Without it \
+                     the program says where to put it",
+                );
+                let mut at = match s.tailstock {
+                    TailstockUse::At(mm) => mm,
+                    _ => t.parked,
+                };
+                ui.add_enabled(
+                    fixed,
+                    egui::DragValue::new(&mut at)
+                        .speed(1.0)
+                        .range(near..=far)
+                        .max_decimals(1)
+                        .suffix(" mm"),
+                );
+                s.tailstock = if fixed {
+                    TailstockUse::At(at)
+                } else {
+                    TailstockUse::Auto
+                };
+            });
+        }
         ui.separator();
         self.threads_section(ui);
         ui.separator();
@@ -2235,6 +2271,7 @@ impl IntuiCamApp {
         let (Some(pb), Some(m)) = (&self.playback, &mut self.machine3d) else {
             return;
         };
+        m.set_tailstock(&machine, plan);
         if m.poll(&th(ui)) {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(200));
