@@ -205,6 +205,10 @@ jobs:
           INTUICAM_VISMACH_POSES="$PWD/live-poses.json" cargo test -p intuicam-io --test vismach_twin --locked
       - name: Machine twin touches only at designed contacts across the soft limits (closed loop C1)
         run: LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim" cargo test -p intuicam-io --test twin_contacts --locked -- --nocapture
+      - name: The Intui lathe from its own CAD touches only at designed contacts across its travel
+        run: >
+          LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
+          cargo test -p intuicam-io --test exported_machine --locked -- --nocapture
       - name: Part cut in LinuxCNC vs B-rep and PMI, deliberate G54 errors and the R2 fillet (closed loop C4)
         run: >
           LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
