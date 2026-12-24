@@ -8,6 +8,35 @@ use crate::station::StationAssignment;
 use crate::tool::{Tool, ToolKind};
 use serde::{Deserialize, Serialize};
 
+/// A tool a plan asks for because the library has none for the job.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MissingTool {
+    /// A stub drill (DIN 1897) that opens the bore.
+    Drill {
+        /// Its diameter (mm).
+        diameter: f64,
+    },
+    /// A 90° spotting drill, which breaks the edge of a drilled hole.
+    SpottingDrill,
+}
+
+impl std::fmt::Display for MissingTool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Drill { diameter } => write!(f, "Ø{diameter:.1} mm drill"),
+            Self::SpottingDrill => write!(f, "90° spotting drill"),
+        }
+    }
+}
+
+/// What [`ToolLibrary::with_held_like`] changes of a drill.
+struct DrillShape {
+    diameter: f64,
+    point_angle_deg: f64,
+    flute_length: f64,
+}
+
 /// A named set of tools, usually what is on (or near) one machine.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ToolLibrary {
@@ -59,14 +88,122 @@ impl ToolLibrary {
             .filter_map(|a| self.tools.iter().find(|t| t.number == a.tool))
     }
 
-    /// Drills, smallest first.
+    /// Drills, smallest first (no spotting drills).
     #[must_use]
     pub fn drills(&self) -> Vec<&Tool> {
-        let mut d: Vec<&Tool> = self
-            .filter(|t| matches!(t.kind, ToolKind::Drill { .. }))
-            .collect();
+        let mut d: Vec<&Tool> = self.filter(|t| t.kind.hole_diameter().is_some()).collect();
         d.sort_by(|a, b| drill_diameter(a).total_cmp(&drill_diameter(b)));
         d
+    }
+
+    /// The stub drill (DIN 1897, sizes in steps of 0.1 mm) to get for a hole of `diameter`
+    /// that no drill of this library makes: the nearest size `makes` accepts, the smaller
+    /// of two as near. `None` when the library has no drill whose holder it could use.
+    #[must_use]
+    pub fn drill_to_get(&self, diameter: f64, makes: impl Fn(f64) -> bool) -> Option<f64> {
+        self.drills().first()?;
+        (10..=130)
+            .map(|tenths| f64::from(tenths) / 10.0)
+            .filter(|d| makes(*d))
+            .min_by(|a, b| {
+                let off = |d: f64| ((d - diameter).abs() * 1e6).round();
+                off(*a).total_cmp(&off(*b)).then(a.total_cmp(b))
+            })
+    }
+
+    /// This library with `tool` added: [`Self::with_drill`], or the spotting drill, held in
+    /// the chuck of the largest drill. Unchanged where that is not possible or it is there.
+    #[must_use]
+    pub fn with_missing(&self, tool: MissingTool) -> Self {
+        if let MissingTool::Drill { diameter } = tool {
+            return self.with_drill(diameter);
+        }
+        let Some(like) = self.drills().pop() else {
+            return self.clone();
+        };
+        if self.tools.iter().any(|t| t.kind.is_spotting_drill()) {
+            return self.clone();
+        }
+        self.with_held_like(
+            like,
+            "spotting-drill-90",
+            "Spotting drill 10 mm 90°",
+            |k| {
+                // Reference: Hoffmann Group article 112000-10 (HSS-E): Ø10, 90°, flutes 25,
+                // 89 long
+                (k.diameter, k.point_angle_deg, k.flute_length) = (10.0, 90.0, 25.0);
+            },
+        )
+    }
+
+    /// This library with a stub drill of `diameter` mm (DIN 1897) added, held like its drill
+    /// of the nearest size and in the same station. Unchanged when it has that size already,
+    /// has no drill to take the holder from, or the size is not in the series.
+    #[must_use]
+    pub fn with_drill(&self, diameter: f64) -> Self {
+        let off = |t: &&Tool| (drill_diameter(t) - diameter).abs();
+        let Some(like) = self
+            .drills()
+            .into_iter()
+            .min_by(|a, b| off(a).total_cmp(&off(b)))
+        else {
+            return self.clone();
+        };
+        let Some(flutes) = stub_drill_flutes(diameter) else {
+            return self.clone();
+        };
+        if off(&like) < 1e-6 {
+            return self.clone();
+        }
+        let name = format!("Drill {diameter:.1} mm DIN 1897");
+        self.with_held_like(like, &format!("drill-{diameter:.1}"), &name, |k| {
+            (k.diameter, k.point_angle_deg, k.flute_length) = (diameter, 118.0, flutes);
+        })
+    }
+
+    /// This library with a drill added that is held like `like`, as far out of the chuck
+    /// beyond its flutes and in the same station.
+    fn with_held_like(
+        &self,
+        like: &Tool,
+        id: &str,
+        name: &str,
+        shape: impl Fn(&mut DrillShape),
+    ) -> Self {
+        let mut out = self.clone();
+        let mut tool = like.clone();
+        tool.id = id.into();
+        tool.name = format!("{name}, to get");
+        tool.number = 1 + self.tools.iter().map(|t| t.number).max().unwrap_or(0);
+        if let ToolKind::Drill {
+            diameter,
+            point_angle_deg,
+            flute_length,
+            holder,
+            material,
+        } = &mut tool.kind
+        {
+            let mut k = DrillShape {
+                diameter: *diameter,
+                point_angle_deg: *point_angle_deg,
+                flute_length: *flute_length,
+            };
+            shape(&mut k);
+            if let Some(out) = holder.as_mut().and_then(|h| h.stickout.as_mut()) {
+                *out += k.flute_length - *flute_length;
+            }
+            (*diameter, *point_angle_deg, *flute_length) =
+                (k.diameter, k.point_angle_deg, k.flute_length);
+            *material = crate::DrillMaterial::Hss;
+        }
+        if let Some(pocket) = self.station_of(like.number) {
+            out.stations.push(StationAssignment {
+                tool: tool.number,
+                pocket,
+            });
+        }
+        out.tools.push(tool);
+        out
     }
 
     /// The built-in libraries, the first offered first.
@@ -771,6 +908,43 @@ impl ToolLibrary {
             tools,
         }
     }
+}
+
+/// Flute length (mm) of a stub drill of `diameter` mm, 1 to 13 mm.
+///
+/// Reference: Dormer's table of HSS stub drills to DIN 1897 (Farnell data sheet 33632),
+/// each length up to the largest diameter listed with it. The standard itself was not
+/// checked (**unverified**).
+fn stub_drill_flutes(diameter: f64) -> Option<f64> {
+    const UP_TO: [(f64, f64); 22] = [
+        (1.0, 6.0),
+        (1.2, 8.0),
+        (1.5, 9.0),
+        (1.7, 10.0),
+        (1.9, 11.0),
+        (2.1, 12.0),
+        (2.3, 13.0),
+        (2.6, 14.0),
+        (3.0, 16.0),
+        (3.3, 18.0),
+        (4.2, 22.0),
+        (4.7, 24.0),
+        (5.3, 26.0),
+        (6.0, 28.0),
+        (6.7, 31.0),
+        (7.5, 34.0),
+        (8.5, 37.0),
+        (9.5, 40.0),
+        (10.4, 43.0),
+        (11.8, 47.0),
+        (13.0, 51.0),
+        (f64::INFINITY, 0.0),
+    ];
+    UP_TO
+        .iter()
+        .find(|(d, _)| diameter <= d + 1e-9)
+        .map(|r| r.1)
+        .filter(|l| *l > 0.0 && diameter >= 1.0 - 1e-9)
 }
 
 fn drill_diameter(t: &Tool) -> f64 {

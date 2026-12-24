@@ -262,9 +262,7 @@ impl Rule {
                     && a.meets(b)
             }
             Self::ThinWallInsideFirst => {
-                part.thin_wall
-                    && matches!(a.work, W::Drill | W::RoughInside)
-                    && b.work == W::FinishOutside
+                part.thin_wall && a.work == W::RoughInside && b.work == W::FinishOutside
             }
             Self::PartOffLast => a.work != W::PartOff && b.work == W::PartOff,
         }
