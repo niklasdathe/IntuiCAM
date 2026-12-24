@@ -137,18 +137,11 @@
     "faces": 11
    },
    "expect": {
-    "outcome": "failed",
+    "outcome": "partly",
     "failing": [
-     "program",
-     "readback-linuxcnc",
-     "travel-linuxcnc",
-     "readback-fanuc",
-     "travel-fanuc",
-     "chips",
-     "power",
      "order-changes"
     ],
-    "why": "rough boring runs 1 m outside the part (#526); the cut at the foot of a shoulder needs more power than the spindle has (#536); bar too large to part off with this blade; more tool changes than needed (#525)"
+    "why": "bar too large to part off with this blade; more tool changes than needed (#525)"
    }
   },
   {
@@ -561,8 +554,11 @@
     "faces": 5
    },
    "expect": {
-    "outcome": "refused",
-    "why": "a drill larger than the hole is chosen (#527)"
+    "outcome": "partly",
+    "failing": [
+     "order-changes"
+    ],
+    "why": "no boring bar follows the drill into this hole; more tool changes than needed (#525)"
    }
   },
   {
@@ -805,8 +801,11 @@
     "faces": 6
    },
    "expect": {
-    "outcome": "refused",
-    "why": "a drill larger than the hole is chosen (#527)"
+    "outcome": "partly",
+    "failing": [
+     "order-changes"
+    ],
+    "why": "the drill is too short for the hole and no boring bar follows it; more tool changes than needed (#525)"
    }
   },
   {
@@ -823,11 +822,8 @@
     "faces": 8
    },
    "expect": {
-    "outcome": "failed",
-    "failing": [
-     "power"
-    ],
-    "why": "the cut at the foot of a shoulder needs more power than the spindle has (#536); no drill of the size of its hole"
+    "outcome": "partly",
+    "why": "no drill of the size of its hole"
    }
   },
   {
