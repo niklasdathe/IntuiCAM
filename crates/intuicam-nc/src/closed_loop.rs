@@ -211,6 +211,9 @@ pub struct MachineScene {
     pub pairs: Vec<(usize, usize)>,
     /// Pairs left out because they touch by design.
     pub designed: usize,
+    /// Pairs that run past each other with a small gap by design: a contact counts, the
+    /// margin for rapids does not.
+    running: BTreeSet<(usize, usize)>,
 }
 
 impl MachineScene {
@@ -247,7 +250,20 @@ impl MachineScene {
             bodies,
             pairs,
             designed: left_out,
+            running: BTreeSet::new(),
         }
+    }
+
+    /// The scene with the pairs `gaps` (by name, either order) taken as running past each
+    /// other with a small gap by design: only a contact of theirs is reported.
+    #[must_use]
+    pub fn with_running_gaps(mut self, gaps: &[(String, String)]) -> Self {
+        self.running = gaps
+            .iter()
+            .filter_map(|(a, b)| Some((self.find(a)?, self.find(b)?)))
+            .flat_map(|(a, b)| [(a, b), (b, a)])
+            .collect();
+        self
     }
 }
 
@@ -508,7 +524,7 @@ pub fn machine_collisions(
         };
         // the rapid margin is for the setup and the machine's static parts; slides that
         // run on each other only have to stay apart
-        let margin = !b.moves.slides();
+        let margin = !b.moves.slides() && !scene.running.contains(&(ia, ib));
         let thr = |k: usize, quality_done: bool| {
             if margin && !quality_done && rapid(&samples[k]) {
                 opts.rapid_margin_mm.max(opts.contact_mm)

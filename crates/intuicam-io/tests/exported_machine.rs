@@ -79,6 +79,9 @@ struct Body {
 /// comes closer than this to a standing part (`intuicam_nc::RunCheckOptions`).
 const RAPID_MARGIN_MM: f64 = 1.0;
 
+/// The meshes stand off the CAD's surfaces by their chord (0.1 mm in the machine room), mm.
+const GAP_TOLERANCE_MM: f64 = 0.1;
+
 fn grid(r: [f64; 2], step: f64) -> Vec<f64> {
     let n = ((r[1] - r[0]) / step).ceil() as usize;
     (0..=n)
@@ -126,6 +129,12 @@ fn only_designed_contacts_across_the_travel() {
             .iter()
             .any(|c| (c.a == a && c.b == b) || (c.a == b && c.b == a))
     };
+    let gap = |a: &str, b: &str| {
+        m.running_gaps
+            .iter()
+            .find(|c| (c.a == a && c.b == b) || (c.a == b && c.b == a))
+            .map(|c| c.gap)
+    };
     let mut pairs = Vec::new();
     for (i, a) in bodies.iter().enumerate() {
         for b in &bodies[i + 1..] {
@@ -140,6 +149,7 @@ fn only_designed_contacts_across_the_travel() {
     let next = AtomicUsize::new(0);
     let faults = Mutex::new(Vec::new());
     let touched = Mutex::new(BTreeSet::new());
+    let near = Mutex::new(BTreeSet::new());
     let queries = AtomicUsize::new(0);
     let walk = || {
         while let Some((a, b)) = pairs.get(next.fetch_add(1, Ordering::Relaxed)) {
@@ -159,7 +169,7 @@ fn only_designed_contacts_across_the_travel() {
                         let place = |g: G| -> DMat4 { m.motion(g, &pose, 0.0) };
                         let (ma, mb) = (place(a.group), place(b.group));
                         let rel = (ma.w_axis - mb.w_axis).truncate();
-                        if last.is_some_and(|(at, d)| at.distance(rel) < d) {
+                        if last.is_some_and(|(at, d)| at.distance(rel) < d - RAPID_MARGIN_MM) {
                             continue;
                         }
                         queries.fetch_add(1, Ordering::Relaxed);
@@ -174,9 +184,20 @@ fn only_designed_contacts_across_the_travel() {
                                 .extend([a.label.clone(), b.label.clone()]);
                             break 'pair;
                         }
-                        if d == 0.0 && !meant {
+                        // a slide may not pass a standing part closer than the margin of
+                        // the run check, unless the CAD says how close it runs
+                        let standing = moves(a.group) == 0 || moves(b.group) == 0;
+                        let least = match gap(&a.label, &b.label) {
+                            Some(g) => {
+                                near.lock().unwrap().insert(a.label.clone());
+                                g - GAP_TOLERANCE_MM
+                            }
+                            None if standing => RAPID_MARGIN_MM,
+                            None => f64::MIN_POSITIVE,
+                        };
+                        if d < least && !meant {
                             faults.lock().unwrap().push(format!(
-                                "{} touches {} at X {x} Z {z}, station {station}",
+                                "{} comes within {d:.3} mm of {} at X {x} Z {z}, station {station}",
                                 a.label, b.label
                             ));
                             break 'pair;
@@ -210,4 +231,5 @@ fn only_designed_contacts_across_the_travel() {
             c.b
         );
     }
+    assert_eq!(near.into_inner().unwrap().len(), m.running_gaps.len());
 }
