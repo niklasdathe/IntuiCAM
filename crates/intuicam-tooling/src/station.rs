@@ -24,7 +24,7 @@
 //!   (see [`crate::MachineProfile::haas_desktop_lathe`]); which station numbers are OD
 //!   and which ID is **unverified**.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -299,7 +299,55 @@ pub struct DerivedStations {
     pub hand_swaps: Vec<StationAssignment>,
 }
 
+impl DerivedStations {
+    /// Every placed tool with its station, the swap parts in the station they share: two
+    /// tools may name one pocket.
+    #[must_use]
+    pub fn with_swaps(&self) -> ToolStationMap {
+        let mut all = self.map.clone();
+        all.assignments.extend(&self.hand_swaps);
+        all
+    }
+}
+
+/// A tool changed for another by hand in the station they share, while the program stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandChange {
+    /// Which of the tools called the change comes before (index in the order of use).
+    pub before: usize,
+    /// The station.
+    pub pocket: u32,
+    /// The tool to take out.
+    pub out: u32,
+    /// The tool to put in.
+    pub into: u32,
+}
+
 impl ToolStationMap {
+    /// The changes by hand that calling the tools `used` in this order needs, where
+    /// tools share a pocket ([`DerivedStations::with_swaps`]). The first tool called of a
+    /// pocket stands in it from the start; from then on the pocket holds the last one
+    /// called. Tools without a pocket need none.
+    #[must_use]
+    pub fn hand_changes(&self, used: impl IntoIterator<Item = u32>) -> Vec<HandChange> {
+        let mut held: BTreeMap<u32, u32> = BTreeMap::new();
+        let mut out = Vec::new();
+        for (before, into) in used.into_iter().enumerate() {
+            let Some(pocket) = self.pocket_of(into) else {
+                continue;
+            };
+            if let Some(last) = held.insert(pocket, into).filter(|&l| l != into) {
+                out.push(HandChange {
+                    before,
+                    pocket,
+                    out: last,
+                    into,
+                });
+            }
+        }
+        out
+    }
+
     /// The pocket of library tool `tool`.
     #[must_use]
     pub fn pocket_of(&self, tool: u32) -> Option<u32> {
@@ -307,6 +355,15 @@ impl ToolStationMap {
             .iter()
             .find(|a| a.tool == tool)
             .map(|a| a.pocket)
+    }
+
+    /// The (first) tool in `pocket`.
+    #[must_use]
+    pub fn tool_at(&self, pocket: u32) -> Option<u32> {
+        self.assignments
+            .iter()
+            .find(|a| a.pocket == pocket)
+            .map(|a| a.tool)
     }
 
     /// The stations a library gives its tools ([`ToolLibrary::stations`]) on `machine`.

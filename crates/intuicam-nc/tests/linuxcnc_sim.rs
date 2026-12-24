@@ -782,6 +782,116 @@ fn intui_lathe_changes_tools_where_its_turret_may_turn() {
     );
 }
 
+// A stepped bore drilled with two drills that share station 6 of the Intui turret (#506):
+// the program stands at its own stops for the change by hand, and the tool table names one
+// pocket for both.
+// Reference: live LinuxCNC (`M0` pauses the program until the operator restarts it, the
+// runner does; `T n M6` turns the simulated turret to the tool's pocket), and the closed
+// form of the drill point (DIN 1897, 118°): the tip lies (D/2)/tan 59° below full diameter.
+#[test]
+fn intui_lathe_stops_for_drills_that_share_a_station() {
+    let Some((lcnc, sim)) = live_env() else {
+        eprintln!("skipped live virtual sim test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
+        return;
+    };
+    let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let machine = MachineProfile::intui_lathe();
+    let ini_path = sim_ini_path(&sim, &machine.id);
+    let tools = ToolLibrary::intui_standard();
+    let section = [
+        (0.0, 5.1),
+        (0.0, 11.0),
+        (-24.0, 11.0),
+        (-24.0, 2.5),
+        (-14.0, 2.5),
+        (-14.0, 5.1),
+    ]
+    .map(|(z, r)| Zr::new(z, r));
+    let sleeve = revolve(&section, 160, &Frame::default());
+    let p = plan_part_with(&sleeve, &machine, "c45", &[], &tools);
+    assert!(
+        p.warnings.iter().all(|f| !f.is_critical()),
+        "{:?}",
+        p.warnings
+    );
+    let changes = p.hand_changes();
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    let (first, second) = (changes[0].out, changes[0].into);
+    let stations = ToolStationMap::of_library(&tools, &machine);
+    assert_eq!(stations.pocket_of(first), stations.pocket_of(second));
+
+    let prog = post(&p, &machine, PostDialect::LinuxCnc, &PostOptions::default());
+    // station 6 is an axial bore, nearer to the disc's axis than the outside tools' tips
+    let g = machine.turret_geometry.unwrap();
+    let offset = format!(" X{} ", g.bore_radius - g.tip_radius);
+    let table: String = prog
+        .linuxcnc_tool_table_at(&stations)
+        .lines()
+        .map(|l| {
+            let axial = [2, 4, 6, 8].iter().any(|p| l.contains(&format!(" P{p} ")));
+            if axial {
+                l.replacen(" X0 ", &offset, 1) + "\n"
+            } else {
+                format!("{l}\n")
+            }
+        })
+        .collect();
+    let nc = read(&prog.text, Dialect::LinuxCnc).unwrap();
+    let lim = check_limits(&nc, &machine, None);
+    assert!(lim.findings.is_empty(), "{:?}", lim.findings);
+    let fz = lim.feasible_z_zero.unwrap();
+    let g54 = Zr::new(0.5 * (fz.min + fz.max), 0.0);
+    let trace_path =
+        std::env::temp_dir().join(format!("intuicam-shared-{}.csv", std::process::id()));
+    let trace_arg = trace_path.to_string_lossy().to_string();
+    let res = run_virtual_sim_with_args(
+        &lcnc,
+        &ini_path,
+        &prog.text,
+        Some(&table),
+        g54,
+        50.0,
+        &["--trace", &trace_arg],
+    );
+    assert!(
+        res.ok && !res.soft_limit_error && !res.timed_out && res.errors.is_empty(),
+        "{res:?}"
+    );
+    assert_eq!(res.m00_pauses, 2, "the check at the start and the change");
+    let csv = std::fs::read_to_string(&trace_path).expect("trace CSV");
+    let _ = std::fs::remove_file(&trace_path);
+    if let Ok(keep) = std::env::var("INTUICAM_KEEP_SHARED_TRACE") {
+        std::fs::write(&keep, &csv).unwrap();
+        std::fs::write(format!("{keep}.ngc"), &prog.text).unwrap();
+    }
+    let mut lines = csv.lines();
+    let header: Vec<&str> = lines.next().unwrap().split(',').collect();
+    let col = |name: &str| header.iter().position(|h| *h == name).unwrap();
+    let (cz, ct) = (col("z_mm"), col("tool"));
+    let mut deepest = std::collections::BTreeMap::new();
+    for l in lines {
+        let v: Vec<&str> = l.split(',').collect();
+        let (z, t): (f64, u32) = (v[cz].parse().unwrap(), v[ct].parse().unwrap());
+        let d = deepest.entry(t).or_insert(f64::INFINITY);
+        *d = d.min(z - g54.z);
+    }
+    for t in [first, second] {
+        let want = p
+            .operations
+            .iter()
+            .filter(|o| o.tool_number == t)
+            .flat_map(|o| o.path.moves.iter().map(|m| m.to.z))
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            (deepest[&t] - want).abs() < 0.01,
+            "T{t}: {} {want}",
+            deepest[&t]
+        );
+    }
+    // Ø5 full through the 24 mm part
+    assert!(deepest[&second] < -24.0 - 2.5 / 59f64.to_radians().tan());
+}
+
 // Stepped drilling of the M24 sleeve with the Paulimot set's MK2 drills (Ø18 to the
 // shoulder, then Ø16 through), run by live LinuxCNC on the bench lathe.
 // Reference 1, closed form for the 118° drill point (DIN 1897 point angle σ): the tip lies

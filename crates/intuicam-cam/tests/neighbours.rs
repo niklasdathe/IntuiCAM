@@ -93,3 +93,88 @@ fn gaps_match_the_solid_models() {
     assert!(hi <= 0.5, "{hi}");
     assert!(lo >= -3.0, "{lo}");
 }
+
+/// Beside a thread tool close to the jaws stands the drill that was changed in last, not
+/// the one the program started with.
+/// Reference: none outside; regression test of the bookkeeping. That the drill chuck in
+/// station 6 reaches the jaws in this pose is IntuiLATHE's `turret.reach` on the solids.
+#[test]
+fn a_shared_station_holds_the_tool_changed_in_last() {
+    use intuicam_analysis::{recognize_features, StockForm, StockSpec, TurnProfile};
+    use intuicam_cam::neighbours::neighbour_findings;
+    use intuicam_cam::stations::plan_stations;
+    use intuicam_cam::{plan, PlanRequest, ThreadRequest};
+    use intuicam_tooling::{builtin_material, MetricThread, Quality};
+
+    let len = 12.0;
+    let prof = TurnProfile {
+        outer: [
+            (0.0, 0.0),
+            (0.0, 1.0),
+            (-4.0, 1.0),
+            (-4.0, 3.0),
+            (-9.0, 3.0),
+            (-9.0, 8.0),
+            (-len, 8.0),
+            (-len, 0.0),
+        ]
+        .map(|(z, r)| Zr::new(z, r))
+        .to_vec(),
+        inner: vec![],
+        length: len,
+        max_radius: 8.0,
+        through_bore: false,
+        back_inner: Vec::new(),
+        warnings: vec![],
+    };
+    let stock = StockSpec {
+        form: StockForm::RoundBar,
+        diameter: 18.0,
+        length: len + 30.0,
+        front_allowance: 1.0,
+        chuck_face_z: -len - 6.0,
+        parting_z: -len,
+        fits_chuck: true,
+        reason: String::new(),
+    };
+    let lib = ToolLibrary::intui_standard();
+    let machine = MachineProfile::intui_lathe();
+    let p = plan(&PlanRequest {
+        profile: &prof,
+        features: &recognize_features(&prof),
+        stock: &stock,
+        material: &builtin_material("c45").unwrap(),
+        machine: &machine,
+        tools: &lib,
+        quality: Quality::default(),
+        fits: &[],
+        threads: &[ThreadRequest {
+            thread: MetricThread::parse("M2-6g", false).unwrap(),
+            length: None,
+        }],
+    })
+    .unwrap();
+    let hits = |drills: &[u32]| {
+        let mut ops = Vec::new();
+        for &d in drills {
+            let mut o = p.operations[0].clone();
+            o.tool_number = d;
+            ops.push(o);
+        }
+        ops.extend(p.operations.iter().cloned());
+        let d = plan_stations(&ops, &lib, &machine);
+        neighbour_findings(&ops, &lib, &machine, &p.workpiece, &d)
+            .iter()
+            .filter(|f| f.is_critical() && f.contains("in station 6 hits the chuck jaws"))
+            .map(|f| f.message.clone())
+            .collect::<Vec<_>>()
+    };
+    let one = |drills: &[u32], tool: &str| {
+        let h = hits(drills);
+        assert_eq!(h.len(), 1, "{drills:?}: {h:?}");
+        assert!(h[0].contains(tool), "{drills:?}: {h:?}");
+    };
+    one(&[6], ": T6 ");
+    one(&[6, 15], ": T15 ");
+    one(&[6, 15, 6], ": T6 ");
+}
