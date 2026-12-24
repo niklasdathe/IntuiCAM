@@ -333,15 +333,15 @@ impl PartMesh {
     }
 
     /// The same surface with every triangle halved across its longest edge until no edge is
-    /// longer than `max_edge` mm. The view sorts whole triangles by the depth of their middle,
+    /// longer than `max_edge` mm or it is smaller than `min_area` mm². The view sorts whole triangles by the depth of their middle,
     /// so a long one can show through a small part in front of it.
     #[must_use]
-    pub fn split(self, max_edge: f64) -> Self {
+    pub fn split(self, max_edge: f64, min_area: f64) -> Self {
         let mut open = self.tris;
         let mut done = Vec::with_capacity(open.len());
         while let Some([a, b, c]) = open.pop() {
             let l = [a.distance(b), b.distance(c), c.distance(a)];
-            if l.iter().all(|v| *v <= max_edge) {
+            if l.iter().all(|v| *v <= max_edge) || (b - a).cross(c - a).length() < 2.0 * min_area {
                 done.push([a, b, c]);
                 continue;
             }
@@ -896,7 +896,7 @@ mod scene_tests {
     #[test]
     fn splitting_keeps_the_surface_and_leaves_no_long_edge() {
         let t = [DVec3::ZERO, DVec3::X * 300.0, DVec3::Y * 300.0];
-        let p = PartMesh::from_tris(vec![t], Color32::GRAY).split(20.0);
+        let p = PartMesh::from_tris(vec![t], Color32::GRAY).split(20.0, 0.0);
         let mut area = 0.0;
         for ([a, b, c], n) in p.tris.iter().zip(&p.normals) {
             assert!(a.distance(*b).max(b.distance(*c)).max(c.distance(*a)) <= 20.0);

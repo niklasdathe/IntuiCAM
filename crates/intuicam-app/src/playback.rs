@@ -9,7 +9,7 @@ use egui::Color32;
 use intuicam_cam::Plan;
 use intuicam_geom::lathe::Zr;
 use intuicam_geom::{DMat4, DVec3};
-use intuicam_io::machine_model::exported::{ExportedGroup, ExportedMachine, ExportedPart};
+use intuicam_io::machine_model::exported::{ExportedGroup, ExportedMachine};
 use intuicam_nc::{operation_starts, LocatedKind, MaterialRun, Timeline, ToolTableEntry, WaitKind};
 use intuicam_post::{Dialect, Program};
 use intuicam_tooling::assembly::{MachineAssembly, MachinePose};
@@ -491,6 +491,7 @@ pub struct Machine3d {
     /// What the 3D view draws the machine from, for the caption.
     pub source: String,
     /// Whether the machine's real geometry can be read from a sim checkout and is not yet.
+    #[cfg(not(target_arch = "wasm32"))]
     pub simplified: bool,
     /// How the machine stands at rest.
     pub upright: view3d::Upright,
@@ -524,10 +525,15 @@ struct ExportedParts {
 
 /// Longest edge drawn of a machine exported from its CAD, mm ([`PartMesh::split`]).
 #[cfg(not(target_arch = "wasm32"))]
-const MAX_EDGE: f64 = 20.0;
+const MAX_EDGE: f64 = 30.0;
+
+/// Triangles of the machine smaller than this are drawn as they are, mm².
+#[cfg(not(target_arch = "wasm32"))]
+const MIN_SPLIT: f64 = 50.0;
 
 /// What stands between the eye and the machine room, or is of no use in this view.
-fn hides_the_work(p: &ExportedPart) -> bool {
+#[cfg(not(target_arch = "wasm32"))]
+fn hides_the_work(p: &intuicam_io::machine_model::exported::ExportedPart) -> bool {
     p.group == ExportedGroup::Lid
         || (p.group == ExportedGroup::Static && p.name.starts_with("display"))
 }
@@ -711,8 +717,6 @@ impl Machine3d {
             source: "simplified machine model (clearance envelopes)".into(),
             #[cfg(not(target_arch = "wasm32"))]
             simplified: REAL_MACHINES.contains(&machine.id.as_str()),
-            #[cfg(target_arch = "wasm32")]
-            simplified: false,
             upright: view3d::Upright::MACHINE,
             chuck_face: w.chuck_face,
             centre: DVec3::new(30.0, 0.0, mid),
@@ -773,7 +777,12 @@ impl Machine3d {
                         .iter()
                         .enumerate()
                         .filter(|(_, p)| !hides_the_work(p))
-                        .map(|(i, p)| (PartMesh::new(&p.mesh, color(p.color)).split(MAX_EDGE), i))
+                        .map(|(i, p)| {
+                            (
+                                PartMesh::new(&p.mesh, color(p.color)).split(MAX_EDGE, MIN_SPLIT),
+                                i,
+                            )
+                        })
                         .collect();
                     let tris: usize = parts.iter().map(|p| p.0.len()).sum();
                     self.source = format!(

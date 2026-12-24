@@ -419,6 +419,24 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   tests/reference/linuxcnc/01_facing_and_od_turn_g64p0.001.trace.csv.gz --rows 25 --out
   modulathe_v2_poses.json` in the sim repo.
 
+## `linuxcnc/vismach/intui_lathe_poses.json`, `intui_lathe_manifest.json`
+
+- **What:** where LinuxCNC's Vismach puts the Intui lathe's tool tip and three box corners of
+  one part per moving group (slides, spindle, turret disc and tool, tailstock), at 20 poses
+  with assorted spindle and turret angles and the disc lifted or not. The manifest is the one
+  written with the machine's meshes. The reference of
+  `crates/intuicam-io/tests/exported_machine.rs`.
+- **Source:** `runner/vismach_poses.py --machine intui-lathe` of
+  `niklasdathe/linuxcnc-lathe-sim` (sim PR 50), running LinuxCNC's own
+  `lib/python/vismach.py` at commit `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` on the sim's
+  `vismach/intui_lathe_gui.py` scene, Mesa llvmpipe 25.2.8 under Xvfb, 2026-12-24. The
+  manifest: `vismach/models/intui_lathe/manifest.json` there, exported from the owner's CAD
+  (IntuiLATHE, `mechanics/design/sim_model.py`).
+- **Licence:** as above: program output for our input; the scene, meshes and manifest are
+  proprietary (see `LICENSE`).
+- **Regenerate:** `DISPLAY=:99 python3 runner/vismach_poses.py --machine intui-lathe
+  --vismach $LINUXCNC_DIR/lib/python/vismach.py --out intui_lathe_poses.json` in the sim repo.
+
 ## `linuxcnc/traces/c2_chamfered_shaft.{csv.gz,ngc,g54}`
 
 - **What:** one run of LinuxCNC's real-time controller on the ModuLathe v2: the program
