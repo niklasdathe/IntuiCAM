@@ -348,7 +348,8 @@ fn arc(a: Zr, b: Zr, c: Zr, rad: f64, through: Option<Zr>) -> SectionShape {
 /// - coaxial `conical_surface`: the line between its end circles (vertices must lie on the
 ///   cone).
 /// - coaxial `toroidal_surface`: the arc of the minor circle about `(z_c, R)` between its two
-///   boundary circles, on the side of the face's interior point.
+///   boundary circles, on the side of the face's interior point; a whole torus is its tube's full
+///   circle, as its outer and its inner half.
 /// - `spherical_surface` centred on the axis: the arc about `(z_c, 0)`; a cap with one
 ///   boundary circle ends at the pole on the interior point's side.
 /// - coaxial `surface_of_revolution`: its generatrix's `(z, r)` as chords within
@@ -395,6 +396,23 @@ fn coincident(
     let ends = |s: &SectionShape| match *s {
         SectionShape::Line { a, b } | SectionShape::Arc { a, b, .. } => (a, b),
     };
+    // two halves of a circle have the same ends, but not the same middle
+    let middle = |s: &SectionShape| match *s {
+        SectionShape::Line { a, b } => a.lerp(b, 0.5),
+        SectionShape::Arc {
+            a,
+            b,
+            centre,
+            radius,
+            ccw,
+        } => {
+            let ang = |p: Zr| (p.r - centre.r).atan2(p.z - centre.z);
+            let (from, to) = if ccw { (a, b) } else { (b, a) };
+            let sweep = (ang(to) - ang(from)).rem_euclid(std::f64::consts::TAU);
+            let (sin, cos) = (ang(from) + 0.5 * sweep).sin_cos();
+            Zr::new(centre.z + radius * cos, centre.r + radius * sin)
+        }
+    };
     // 1. a piece repeated in its own body (split faces) is kept once
     let mut kept: Vec<SectionPiece> = Vec::with_capacity(pieces.len());
     for p in pieces {
@@ -404,6 +422,7 @@ fn coincident(
             body(q.face_index) == body(p.face_index)
                 && std::mem::discriminant(&q.shape) == std::mem::discriminant(&p.shape)
                 && ((same(a, c) && same(b, d)) || (same(a, d) && same(b, c)))
+                && same(middle(&q.shape), middle(&p.shape))
         });
         if !twin {
             kept.push(p);
@@ -523,6 +542,29 @@ fn pieces(cx: &Ctx, f: &ExactFace) -> Option<Vec<SectionShape>> {
                 .map(|w| SectionShape::Line { a: w[0], b: w[1] })
                 .collect(),
         );
+    }
+    if let ExactSurface::Torus {
+        center,
+        axis,
+        major_radius,
+        minor_radius,
+    } = f.surface
+    {
+        // bounded by its seams alone, the face has one vertex: a whole torus, whose section
+        // is the full circle of its tube (#529). It is given as its outer and its inner half.
+        if let [p] = cx.points(f).as_slice() {
+            let c = Zr::new(cx.zr(center).z, major_radius);
+            let on_tube = ((p.z - c.z).hypot(p.r - c.r) - minor_radius).abs() <= EXACT_TOL;
+            if !cx.parallel(axis) || !cx.on_axis(center) || !on_tube {
+                return None;
+            }
+            let half = |side: f64| {
+                let end = |z: f64| Zr::new(c.z + z * minor_radius, c.r);
+                let through = Zr::new(c.z, c.r + side * minor_radius);
+                arc(end(1.0), end(-1.0), c, minor_radius, Some(through))
+            };
+            return Some(vec![half(1.0), half(-1.0)]);
+        }
     }
     piece(cx, f).map(|s| vec![s])
 }

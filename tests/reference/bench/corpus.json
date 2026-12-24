@@ -12,14 +12,7 @@
         "thread_probability": 0.3
       },
       "known_failures": [],
-      "known_gaps": [
-        {
-          "check": "order-changes",
-          "at_most": 1.55,
-          "reason": "the planner drills between facing and roughing and finishes the bore after the outside, so tools are taken twice; no order rule is broken",
-          "waits_on": "#525"
-        }
-      ]
+      "known_gaps": []
     },
     {
       "name": "paulimot-ci",
@@ -52,14 +45,7 @@
           "waits_on": "backlog 3a (stepped bores and internal rest machining)"
         }
       ],
-      "known_gaps": [
-        {
-          "check": "order-changes",
-          "at_most": 1.4,
-          "reason": "the planner drills between facing and roughing and finishes the bore after the outside, so tools are taken twice; no order rule is broken",
-          "waits_on": "#525"
-        }
-      ]
+      "known_gaps": []
     },
     {
       "name": "fits-ci",
@@ -72,14 +58,7 @@
         "fit_probability": 0.5
       },
       "known_failures": [],
-      "known_gaps": [
-        {
-          "check": "order-changes",
-          "at_most": 1.55,
-          "reason": "the planner drills between facing and roughing and finishes the bore after the outside, so tools are taken twice; no order rule is broken",
-          "waits_on": "#525"
-        }
-      ]
+      "known_gaps": []
     },
     {
       "name": "unmakeable-ci",
@@ -113,14 +92,7 @@
           "waits_on": "backlog 3a (stepped bores and internal rest machining)"
         }
       ],
-      "known_gaps": [
-        {
-          "check": "order-changes",
-          "at_most": 1.55,
-          "reason": "the planner drills between facing and roughing and finishes the bore after the outside, so tools are taken twice; no order rule is broken",
-          "waits_on": "#525"
-        }
-      ]
+      "known_gaps": []
     },
     {
       "name": "paulimot-100",
@@ -247,14 +219,7 @@
           "waits_on": "backlog 3a (stepped bores and internal rest machining)"
         }
       ],
-      "known_gaps": [
-        {
-          "check": "order-changes",
-          "at_most": 1.55,
-          "reason": "the planner drills between facing and roughing and finishes the bore after the outside, so tools are taken twice; no order rule is broken",
-          "waits_on": "#525"
-        }
-      ]
+      "known_gaps": []
     },
     {
       "name": "unmakeable-100",

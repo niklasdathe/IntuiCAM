@@ -8,7 +8,7 @@
 //! every turning feature from such a sweep of a planar profile).
 
 use intuicam_geom::lathe::{point_segment_distance, Zr};
-use intuicam_geom::TriMesh;
+use intuicam_geom::{DVec2, DVec3, TriMesh};
 
 use crate::profile::TurnProfile;
 
@@ -81,6 +81,135 @@ pub fn off_profile_except(
         depth,
         fraction: count as f64 / mesh.positions.len() as f64,
     })
+}
+
+/// A ring-shaped recess open to one end (in the end face or a shoulder): no material at any angle between two radii.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FaceRecess {
+    /// Open to the front; otherwise to the back.
+    pub front: bool,
+    /// Radius (mm) of the inner wall at the mouth.
+    pub r_inner: f64,
+    /// Radius (mm) of the outer wall at the mouth.
+    pub r_outer: f64,
+    /// Greatest depth (mm) below the turned outline.
+    pub depth: f64,
+}
+
+/// Radii at which [`face_recesses`] looks for the ends of the material. A recess narrower
+/// than a 256th of the radius can fall between them.
+const RECESS_RADII: usize = 256;
+
+/// Ring-shaped recesses in the end faces of `mesh` (in setup coordinates) that the outline of
+/// `profile`, with its one radius per z, cannot hold (issue #528). At a radius inside the
+/// outline the material of a turned part reaches the outline's end; where it ends deeper
+/// all the way round, a ring is missing.
+#[must_use]
+pub fn face_recesses(mesh: &TriMesh, profile: &TurnProfile) -> Vec<FaceRecess> {
+    let section = profile.finished_section();
+    let tol = tolerance(profile);
+    let mut out = Vec::new();
+    if section.len() < 3 {
+        return out;
+    }
+    for front in [true, false] {
+        let side = if front { 1.0 } else { -1.0 };
+        let depth_at = |r: f64| {
+            let outline = (0..section.len())
+                .filter_map(|i| {
+                    let (a, b) = (section[i], section[(i + 1) % section.len()]);
+                    ((a.r - r) * (b.r - r) < 0.0)
+                        .then(|| side * (a.z + (r - a.r) / (b.r - a.r) * (b.z - a.z)))
+                })
+                .reduce(f64::max)?;
+            let solid = mesh
+                .triangles
+                .iter()
+                .filter_map(|t| {
+                    let [a, b, c] = t.map(|i| mesh.positions[i as usize]);
+                    end_on_cylinder([a, b, c], r, side)
+                })
+                .reduce(f64::max)?;
+            Some(outline - solid).filter(|d| *d > tol)
+        };
+        #[allow(clippy::cast_precision_loss)]
+        let radius = |i: usize| profile.max_radius * (i as f64 + 0.5) / RECESS_RADII as f64;
+        // the wall between a radius in the recess and one outside it, halved to 1 µm
+        let wall = |mut within: f64, mut beyond: f64| {
+            while (within - beyond).abs() > 1e-3 {
+                let mid = 0.5 * (within + beyond);
+                if depth_at(mid).is_some() {
+                    within = mid;
+                } else {
+                    beyond = mid;
+                }
+            }
+            within
+        };
+        let mut open: Option<FaceRecess> = None;
+        for i in 0..RECESS_RADII {
+            let d = depth_at(radius(i));
+            match (d, &mut open) {
+                (Some(d), Some(g)) => g.depth = g.depth.max(d),
+                (Some(d), None) => {
+                    let before = if i == 0 { 0.0 } else { radius(i - 1) };
+                    open = Some(FaceRecess {
+                        front,
+                        r_inner: wall(radius(i), before),
+                        r_outer: 0.0,
+                        depth: d,
+                    });
+                }
+                (None, Some(g)) => {
+                    g.r_outer = wall(radius(i - 1), radius(i));
+                    out.push(*g);
+                    open = None;
+                }
+                (None, None) => {}
+            }
+        }
+    }
+    out
+}
+
+/// The greatest `side · z` of the triangle where it meets the cylinder of radius `r` about
+/// the z axis. The height is linear over the triangle, so it is greatest where the circle
+/// crosses an edge, or at the circle's own highest point on the plane when that lies inside.
+fn end_on_cylinder(t: [DVec3; 3], r: f64, side: f64) -> Option<f64> {
+    let far = t.iter().map(|p| p.truncate().length_squared());
+    if far.fold(0.0, f64::max) < r * r {
+        return None;
+    }
+    let mut best: Option<f64> = None;
+    let mut take = |z: f64| best = Some(best.map_or(side * z, |b: f64| b.max(side * z)));
+    for i in 0..3 {
+        let (a, b) = (t[i], t[(i + 1) % 3]);
+        let d = b - a;
+        let (p, q) = (a.truncate(), d.truncate());
+        let (qa, qb, qc) = (q.length_squared(), p.dot(q), p.length_squared() - r * r);
+        let disc = qb * qb - qa * qc;
+        if qa < 1e-18 || disc < 0.0 {
+            continue;
+        }
+        for s in [-1.0, 1.0] {
+            let u = (-qb + s * disc.sqrt()) / qa;
+            if (0.0..=1.0).contains(&u) {
+                take(a.z + u * d.z);
+            }
+        }
+    }
+    let n = (t[1] - t[0]).cross(t[2] - t[0]);
+    if n.z.abs() > 1e-12 * n.length() {
+        // the plane rises fastest along −n.xy/n.z
+        let up = (n.truncate() * (-side / n.z)).normalize_or(DVec2::X) * r;
+        let turn = |a: DVec3, b: DVec3| (b - a).truncate().perp_dot(up - a.truncate());
+        let w = [turn(t[0], t[1]), turn(t[1], t[2]), turn(t[2], t[0])];
+        if w.iter().all(|x| *x >= 0.0) || w.iter().all(|x| *x <= 0.0) {
+            let at = up - t[0].truncate();
+            take(t[0].z - (n.x * at.x + n.y * at.y) / n.z);
+        }
+    }
+    best
 }
 
 #[cfg(test)]
