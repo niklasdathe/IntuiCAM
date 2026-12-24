@@ -18,6 +18,13 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
 
+# Caches: only main saves its compiled dependencies, every other run reads them. A run
+# fills about 8 GB of the repository's 10 GB, so when each branch saved its own set they
+# pushed each other out and most runs compiled everything again (issue #549). The Linux
+# test, SolidCraft and LinuxCNC jobs share the test job's cache. Single tests are picked
+# with `--workspace --test <name>`, not `-p <crate>`: the same dependency features as the
+# full test run, so nothing is compiled twice.
+
 jobs:
   test:
     name: test (${{ matrix.os }})
@@ -31,6 +38,8 @@ jobs:
       - name: Rust, at the version of rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Linux libraries for the app
         if: runner.os == 'Linux'
         # the runner image's packages.microsoft.com source can answer 403 and fail the
@@ -49,13 +58,13 @@ jobs:
         if: runner.os == 'Linux'
         run: >
           LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
-          cargo test -p intuicam-nc --test linuxcnc_sim --locked --
+          cargo test --workspace --test linuxcnc_sim --locked --
           recorded_ mesh_distances_agree_with_open_cascade --nocapture
       - name: One verdict through the command line on the recorded runs (closed loop C5)
         if: runner.os == 'Linux'
         run: >
           LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
-          cargo test -p intuicam-cli --test verify --locked -- --nocapture
+          cargo test --workspace --test verify --locked -- --nocapture
 
       - name: Semantic PMI of NIST's MBE PMI test models (not in the repository)
         if: runner.os == 'Linux'
@@ -63,7 +72,7 @@ jobs:
           curl -sSfL --retry 5 -o nist-pmi.zip https://www.nist.gov/document/nist-pmi-step-files
           unzip -q nist-pmi.zip -d nist-pmi
           INTUICAM_NIST_PMI_DIR="$PWD/nist-pmi/NIST-PMI-STEP-Files" \
-            cargo test -p intuicam-io --test nist_pmi --locked -- --nocapture
+            cargo test --workspace --test nist_pmi --locked -- --nocapture
 
   lint:
     runs-on: ubuntu-latest
@@ -72,6 +81,8 @@ jobs:
       - name: Rust, at the version of rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: |
           grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f
           sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgtk-3-dev poppler-utils
@@ -89,6 +100,9 @@ jobs:
       - name: Rust, at the version of rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: test
+          save-if: false
       - name: Fetch SolidCraft's CLI (release asset, checked against its SHA-256)
         run: |
           f=solidcraft-cli-$SOLIDCRAFT-linux-x86_64.tar.gz
@@ -97,7 +111,7 @@ jobs:
           tar xzf $f
           echo "SOLIDCRAFT_CLI=$PWD/solidcraft-cli-$SOLIDCRAFT-linux-x86_64/solidcraft-cli" >> "$GITHUB_ENV"
       - name: The models build in SolidCraft and match ISO 1832 and closed forms
-        run: cargo test -p intuicam-tooling --test solidcraft_models --locked
+        run: cargo test --workspace --test solidcraft_models --locked
       - name: Designs, STEP files and renders from the measurement files
         run: |
           mkdir -p out
@@ -109,7 +123,7 @@ jobs:
               --camera '{"target":[0,20,-6],"yaw":-0.8,"pitch":0.6,"distance":75}' --no-grid || true
           done
       - name: The committed B-rep tool models (step/, drawn by the app) are SolidCraft's current output
-        run: SOLIDCRAFT_OUT=$PWD/out cargo test -p intuicam-io --test solidcraft_step --locked
+        run: SOLIDCRAFT_OUT=$PWD/out cargo test --workspace --test solidcraft_step --locked
       - uses: actions/upload-artifact@v7
         with:
           name: solidcraft-tool-models
@@ -123,15 +137,21 @@ jobs:
       - name: Rust, at the version of rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: The host-independent core builds for the browser
         run: >
           cargo build --locked --target wasm32-unknown-unknown
           -p intuicam-geom -p intuicam-analysis -p intuicam-tooling -p intuicam-cam
           -p intuicam-post -p intuicam-project -p intuicam-io -p intuicam-view -p intuicam-job -p intuicam-report
+      - name: Trunk and wasm-tools, prebuilt (compiling them took 9 minutes)
+        if: (github.event_name != 'push' || github.ref == 'refs/heads/main')
+        uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@0.22.3,wasm-tools@1.264.0
       - name: The web app
         if: (github.event_name != 'push' || github.ref == 'refs/heads/main')
         run: |
-          cargo install --locked trunk
           cd crates/intuicam-app && trunk build --release
       - uses: actions/upload-artifact@v7
         if: (github.event_name != 'push' || github.ref == 'refs/heads/main')
@@ -140,9 +160,7 @@ jobs:
           path: crates/intuicam-app/dist
       - name: The SolidCraft plugin component
         if: (github.event_name != 'push' || github.ref == 'refs/heads/main')
-        run: |
-          cargo install --locked wasm-tools
-          crates/intuicam-plugin/build-package.sh
+        run: crates/intuicam-plugin/build-package.sh
       - uses: actions/upload-artifact@v7
         if: (github.event_name != 'push' || github.ref == 'refs/heads/main')
         with:
@@ -152,15 +170,27 @@ jobs:
             crates/intuicam-plugin/package/intuicam-lathe/intuicam-lathe.wasm
 
   linuxcnc:
-    name: G-code against LinuxCNC's interpreter
+    # Only one LinuxCNC runs at a time on a machine, so its tests are split over four
+    # machines, about 10 to 14 minutes of tests each. Every step below belongs to one group.
+    name: LinuxCNC (${{ matrix.group }})
     if: (github.event_name != 'push' || github.ref == 'refs/heads/main')
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [posted programs, tool setting, parts and twin, bench parts]
     runs-on: ubuntu-24.04
+    env:
+      # the commit the reference outputs in tests/reference/linuxcnc were made with
+      LINUXCNC_COMMIT: f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f
     steps:
       - uses: actions/checkout@v7
       - name: Rust, at the version of rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - name: Build LinuxCNC's rs274 (no GUI)
+        with:
+          shared-key: test
+          save-if: false
+      - name: Linux packages of LinuxCNC
         run: |
           grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f
           sudo apt-get update
@@ -172,9 +202,18 @@ jobs:
             libsystemd-dev libjansson-dev python3-dev python3-pybind11 python3-tk python3-xlib \
             python3-gi python3-yapps yapps2 tcl tcl8.6-dev tclx tk8.6-dev bwidget psmisc procps \
             xvfb python3-opengl libglut-dev libglu1-mesa
-          # the commit the reference outputs in tests/reference/linuxcnc were made with
+      - name: LinuxCNC as built by an earlier run
+        id: lcnc
+        uses: actions/cache@v6
+        with:
+          path: lcnc
+          # raise the number when the packages or the configure line change
+          key: linuxcnc-ubuntu-24.04-${{ env.LINUXCNC_COMMIT }}-1
+      - name: Build LinuxCNC's rs274 (no GUI)
+        if: steps.lcnc.outputs.cache-hit != 'true'
+        run: |
           git init lcnc && cd lcnc
-          git fetch --depth 1 https://github.com/LinuxCNC/linuxcnc.git f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f
+          git fetch --depth 1 https://github.com/LinuxCNC/linuxcnc.git "$LINUXCNC_COMMIT"
           git checkout FETCH_HEAD
           cd src
           ./autogen.sh
@@ -189,45 +228,56 @@ jobs:
           git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 166ce10bc22ac1dbae697f602ec9879fdb4c2b9f
           git checkout FETCH_HEAD
       - name: Posted programs and machine limits match LinuxCNC
+        if: matrix.group == 'posted programs'
         run: |
           printf '#!/bin/sh\nLD_LIBRARY_PATH=%s/lcnc/lib exec %s/lcnc/bin/rs274 "$@"\n' "$PWD" "$PWD" > rs274.sh
           chmod +x rs274.sh
           LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim" LINUXCNC_RS274="$PWD/rs274.sh" \
             INTUICAM_KEEP_TRACE="$PWD/posted.trace.csv" \
             cargo test -p intuicam-tooling -p intuicam-nc -p intuicam-post --locked
+      - name: Tools set in LinuxCNC, by test cuts and on the touch setter
+        if: matrix.group == 'tool setting'
+        run: |
           LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim" \
-            cargo test -p intuicam-project --test tool_setting --test touch_setter --locked -- --nocapture on_linuxcnc
+            cargo test --workspace --test tool_setting --test touch_setter --locked -- --nocapture on_linuxcnc
       - name: Machine twin follows Vismach on the posted program's live trace (closed loop C1)
+        if: matrix.group == 'posted programs'
         run: |
           test -s posted.trace.csv
           xvfb-run -a /usr/bin/python3 lathe-sim/runner/vismach_poses.py --vismach "$PWD/lcnc/lib/python/vismach.py" \
-            --linuxcnc-commit f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f --trace posted.trace.csv --rows 40 --out live-poses.json
-          INTUICAM_VISMACH_POSES="$PWD/live-poses.json" cargo test -p intuicam-io --test vismach_twin --locked
+            --linuxcnc-commit "$LINUXCNC_COMMIT" --trace posted.trace.csv --rows 40 --out live-poses.json
+          INTUICAM_VISMACH_POSES="$PWD/live-poses.json" cargo test --workspace --test vismach_twin --locked
       - name: Machine twin touches only at designed contacts across the soft limits (closed loop C1)
-        run: LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim" cargo test -p intuicam-io --test twin_contacts --locked -- --nocapture
+        if: matrix.group == 'parts and twin'
+        run: LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim" cargo test --workspace --test twin_contacts --locked -- --nocapture
       - name: The Intui lathe from its own CAD touches only at designed contacts across its travel
+        if: matrix.group == 'parts and twin'
         run: >
           LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
-          cargo test -p intuicam-io --test exported_machine --locked -- --nocapture
+          cargo test --workspace --test exported_machine --locked -- --nocapture
       - name: Part cut in LinuxCNC vs B-rep and PMI, deliberate G54 errors and the R2 fillet (closed loop C4)
+        if: matrix.group == 'parts and twin'
         run: >
           LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
-          cargo test -p intuicam-project --test closed_loop_part --locked -- --nocapture
+          cargo test --workspace --test closed_loop_part --locked -- --nocapture
       - name: A scanned part changed in LinuxCNC (scan, edit, machine; the scan is simulated)
+        if: matrix.group == 'parts and twin'
         run: >
           LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
-          cargo test -p intuicam-project --test rework --locked -- --nocapture
+          cargo test --workspace --test rework --locked -- --nocapture
       - name: Bench parts on the ModuLathe in LinuxCNC vs the readback, face by face (closed loop C4)
+        if: matrix.group == 'bench parts'
         run: >
           LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
-          cargo test -p intuicam-bench --test closed_loop_bench --locked -- --nocapture
+          cargo test --workspace --test closed_loop_bench --locked -- --nocapture
       - name: intuicam verify, the whole loop live on LinuxCNC (closed loop C5)
+        if: matrix.group == 'parts and twin'
         run: >
           LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
-          cargo test -p intuicam-cli --test verify --locked -- --nocapture
+          cargo test --workspace --test verify --locked -- --nocapture
 
   bench:
-    name: bench corpus (issue #184)
+    name: "bench corpus (issue #184)"
     # Full tier only (main, pull requests, manual runs): a release build of the bench.
     if: (github.event_name != 'push' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
@@ -236,6 +286,8 @@ jobs:
       - name: Rust, at the version of rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: CI profiles of tests/reference/bench/corpus.json
         # Every known failure is printed, raised as a warning annotation and listed in
         # the job summary; a new failure, or a known failure that now passes, fails the job.
