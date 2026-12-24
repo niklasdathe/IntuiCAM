@@ -224,6 +224,31 @@ pub struct TurretBody {
     pub slide_reach: f64,
 }
 
+/// A part that rides on the `X` slide and can come near the work: its outlines seen along
+/// `Z`, slab by slab.
+///
+/// Frame: ISO 841, mm, slides at pose zero (tool tip on the spindle axis at `x = 0`, tool
+/// plane at `z = 0`), `x` away from the spindle axis, station 1 at the work.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SlidePart {
+    /// Its name in the lathe's own CAD.
+    pub part: String,
+    /// Whether it turns with the turret's disc: back by one station's angle about the
+    /// index axis per station further.
+    pub turns: bool,
+    /// The slabs, in rising `z`.
+    pub slabs: Vec<SlideSlab>,
+}
+
+/// One slab of a [`SlidePart`].
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SlideSlab {
+    /// From and to.
+    pub z: [f64; 2],
+    /// Closed outlines `[x, y]` that hold everything of the part in the slab.
+    pub outlines: Vec<Vec<[f64; 2]>>,
+}
+
 /// Spindle motor torque–speed curve: constant torque `max_torque_nm` below
 /// [`Self::base_rpm`], transitioning smoothly along `P = 2π·n·M` to constant rated
 /// power above [`Self::base_rpm`], scaled by mechanical efficiency `η`.
@@ -596,6 +621,46 @@ impl MachineProfile {
         }
     }
 
+    /// The parts of the `X` slide that can come near the work (turret disc, housing, sheet),
+    /// where they are known: for a machine with the Intui lathe's turret, from its CAD
+    /// (`assets/machines/README.md`). Empty for any other.
+    ///
+    /// # Panics
+    ///
+    /// Never: the built-in file is read by a test.
+    #[must_use]
+    pub fn slide_parts(&self) -> &'static [SlidePart] {
+        static INTUI: std::sync::OnceLock<Vec<SlidePart>> = std::sync::OnceLock::new();
+        if self.turret_geometry != Some(Self::INTUI_TURRET) {
+            return &[];
+        }
+        INTUI.get_or_init(|| {
+            serde_json::from_str(include_str!(
+                "../../../assets/machines/intui-lathe-clearance.json"
+            ))
+            .expect("the built-in outlines")
+        })
+    }
+
+    /// Where the Intui lathe's turret holds its tools (IntuiLATHE `params/turret.yaml`).
+    pub const INTUI_TURRET: TurretGeometry = TurretGeometry {
+        tip_radius: 90.0,
+        bore_radius: 58.0,
+        slot_floor_z: 16.0,
+        face_z: 8.0,
+        // the solids of linuxcnc-lathe-sim's `vismach/models/intui_lathe` (`turret_disc`
+        // and `cross_slide_x`, the lip over the X rails); the lugs as in IntuiLATHE
+        // `mechanics/params/turret.yaml` (`slot.lug_r`, `lug_z`)
+        body: Some(TurretBody {
+            disc_radius: 73.0,
+            disc_back_z: 38.0,
+            lug_reach: 80.0,
+            lug_back_z: 32.0,
+            slide_z: [40.0, 160.0],
+            slide_reach: 124.0,
+        }),
+    };
+
     /// Rated power (kW) of the Intui lathe's spindle motor, StepperOnline
     /// A6M100-1500H2A1-M17 (maker's datasheet, drawing A5981).
     pub const INTUI_MOTOR_KW: f64 = 1.5;
@@ -647,23 +712,7 @@ impl MachineProfile {
                 base_s: 6.50,
                 per_station_s: 0.48,
             }),
-            turret_geometry: Some(TurretGeometry {
-                tip_radius: 90.0,
-                bore_radius: 58.0,
-                slot_floor_z: 16.0,
-                face_z: 8.0,
-                // the solids of linuxcnc-lathe-sim's `vismach/models/intui_lathe` (`turret_disc`
-                // and `cross_slide_x`, the lip over the X rails); the lugs as in IntuiLATHE
-                // `mechanics/params/turret.yaml` (`slot.lug_r`, `lug_z`)
-                body: Some(TurretBody {
-                    disc_radius: 73.0,
-                    disc_back_z: 38.0,
-                    lug_reach: 80.0,
-                    lug_back_z: 32.0,
-                    slide_z: [40.0, 160.0],
-                    slide_reach: 124.0,
-                }),
-            }),
+            turret_geometry: Some(Self::INTUI_TURRET),
             // IntuiLATHE `mechanics/params/tailstock.yaml` 0.2.0 (a design, nothing is
             // measured); the scale counts from the spindle nose
             tailstock: Some(Tailstock {

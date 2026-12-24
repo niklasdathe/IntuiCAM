@@ -12,9 +12,13 @@
 //! circle.
 //!
 //! Needs a turret whose geometry is known ([`MachineProfile::turret_geometry`]) and a
-//! library made for it ([`ToolLibrary::stations`]). The disc and the slide behind it are
-//! checked against a tailstock whose place is known ([`Mounted::meets_tailstock`]), nothing
-//! else; the disc's clamping screws are not checked.
+//! library made for it ([`ToolLibrary::stations`]).
+//!
+//! The disc itself, the turret housing and the sheet of the slide behind it are checked the
+//! same way where their outlines are known ([`MachineProfile::slide_parts`]): a thick bar
+//! that reaches past the tool plane can meet them when the tool goes to the centre. The disc
+//! and the slide are checked against a tailstock whose place is known as well
+//! ([`Mounted::meets_tailstock`]).
 //!
 //! Compared with IntuiLATHE's `turret.reach`, which measures the same gaps on the solid
 //! models (`tests/reference/turret/`): at most 0.5 mm above it, up to 3 mm
@@ -23,8 +27,9 @@
 use geo::{Distance, Euclidean, MultiPolygon, Polygon};
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::{
-    DerivedStations, HandChange, HolderBody, MachineProfile, StationAssignment, StationMountKind,
-    Tailstock, TailstockPlace, Tool, ToolKind, ToolLibrary, TurretGeometry,
+    DerivedStations, HandChange, HolderBody, MachineProfile, SlidePart, SlideSlab,
+    StationAssignment, StationMountKind, Tailstock, TailstockPlace, Tool, ToolKind, ToolLibrary,
+    TurretGeometry,
 };
 
 use crate::config::rect;
@@ -220,6 +225,110 @@ impl StationedTool {
             .map(|&(z0, z1, s)| (plane + z0, plane + z1, s.distance(u, v)))
             .collect()
     }
+}
+
+/// How far (mm) the outline of `slab` stays from the point `(x, y)`, 0 inside.
+fn outline_distance(slab: &SlideSlab, x: f64, y: f64) -> f64 {
+    let mut best = f64::INFINITY;
+    for o in &slab.outlines {
+        let mut inside = false;
+        let mut prev = o.last().copied().unwrap_or([f64::INFINITY; 2]);
+        for &q in o {
+            let ([ax, ay], [bx, by]) = (prev, q);
+            if (ay > y) != (by > y) && x < ax + (y - ay) / (by - ay) * (bx - ax) {
+                inside = !inside;
+            }
+            let (dx, dy) = (bx - ax, by - ay);
+            let len = dx * dx + dy * dy;
+            let t = if len > 0.0 {
+                (((x - ax) * dx + (y - ay) * dy) / len).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            best = best.min((ax + t * dx - x).hypot(ay + t * dy - y));
+            prev = q;
+        }
+        if inside {
+            return 0.0;
+        }
+    }
+    best
+}
+
+/// The space `part` of the `X` slide takes in the half-plane while the tool in station
+/// `pocket`, one of `stations`, stands with its reference point at `at`: slices
+/// `(z0, z1, r)`, each reaching from `r` outwards ([`gap`]).
+#[must_use]
+pub fn slide_part_at(
+    part: &SlidePart,
+    turret: &TurretGeometry,
+    active: &StationedTool,
+    at: Zr,
+    pocket: u32,
+    stations: u32,
+) -> Vec<(f64, f64, f64)> {
+    // the spindle axis in the part's own frame, seen from the index axis
+    let (mut u, mut v) = (-(at.r + active.ref_x), 0.0);
+    if part.turns {
+        let a = std::f64::consts::TAU * f64::from(pocket.saturating_sub(1)) / f64::from(stations);
+        (u, v) = (u * a.cos(), u * a.sin());
+    }
+    let plane = at.z - active.ref_z;
+    part.slabs
+        .iter()
+        .map(|s| {
+            let r = outline_distance(s, turret.tip_radius + u, v);
+            (plane + s.z[0], plane + s.z[1], r)
+        })
+        .collect()
+}
+
+/// The path up to and with its move `n`.
+fn first_moves(path: &Toolpath, n: usize) -> Toolpath {
+    Toolpath {
+        start: path.start,
+        moves: path.moves[..n].to_vec(),
+    }
+}
+
+/// The smallest gap between a slide part and the bar along `op`, `left` standing at its
+/// start. Where the part would meet the bar, what the operation itself has cut away by
+/// then is taken off first: up to the move before, and with the move itself when it runs
+/// towards the chuck, because the part stands behind the tool.
+fn slide_part_gap(
+    op: &Operation,
+    left: &MultiPolygon<f64>,
+    slices_at: &dyn Fn(Zr) -> Vec<(f64, f64, f64)>,
+) -> f64 {
+    let far = along(&op.path, true, CLOSE, |at| gap(&slices_at(at), left, CLOSE));
+    if far >= CLOSE {
+        return far;
+    }
+    let mut stands = left.clone();
+    let mut cut = 0;
+    let mut best = CLOSE;
+    for (i, (from, m)) in op.path.segments().enumerate() {
+        let one = Toolpath {
+            start: from,
+            moves: vec![*m],
+        };
+        let near = |body: &MultiPolygon<f64>| {
+            along(&one, true, CLOSE, |at| gap(&slices_at(at), body, CLOSE))
+        };
+        let mut g = near(&stands);
+        let done = if m.to.z <= from.z { i + 1 } else { i };
+        if g < CLOSE && done > cut {
+            let path = first_moves(&op.path, done);
+            stands = crate::simulate::remove(left, &[(op.outline.clone(), path)]);
+            cut = done;
+            g = near(&stands);
+        }
+        best = best.min(g);
+        if best <= 0.0 {
+            return 0.0;
+        }
+    }
+    best
 }
 
 /// A convex plan part in bands along `r`: `(r0, r1, z_min, z_max)`, thin where the width
@@ -534,8 +643,21 @@ impl<'a> Mounted<'a> {
     }
 }
 
+/// What a slide part is called in a finding.
+fn called(part: &SlidePart) -> &str {
+    match part.part.as_str() {
+        "turret_disc/turret_disc" => "the turret disc",
+        "cross_slide_x/turret_housing" | "cross_slide_x/turret_cover" => "the turret housing",
+        "cross_slide_x/turret_foot" => "the turret foot",
+        "cross_slide_x/x_lip" => "the sheet over the X slide",
+        "cross_slide_x/coolant_tube" => "the coolant tube",
+        other => other,
+    }
+}
+
 /// Findings on tools that hit the chuck, the work or the tailstock centre from the
-/// stations beside the cutting tool, one per operation and body (the nearest tool).
+/// stations beside the cutting tool, one per operation and body (the nearest tool), and on
+/// the turret or its slide hitting the work, one per operation.
 #[must_use]
 pub fn neighbour_findings(
     operations: &[Operation],
@@ -572,14 +694,56 @@ pub fn neighbour_findings(
                 .filter(|x| x.0 < CLOSE)
         };
         let mut hits = vec![("the chuck jaws", nearest(&chuck, true))];
-        // against the whole bar first; only a tool near it needs what is left of it
+        // against the whole bar first; only a tool or part near it needs what is left of it
+        let before = std::cell::OnceCell::new();
+        let left = || {
+            before.get_or_init(|| {
+                let cuts: Vec<(Vec<Zr>, Toolpath)> = operations[..i]
+                    .iter()
+                    .map(|o| (o.outline.clone(), o.path.clone()))
+                    .collect();
+                crate::simulate::remove(&bar, &cuts)
+            })
+        };
         if nearest(&bar, true).is_some() {
-            let cuts: Vec<(Vec<Zr>, Toolpath)> = operations[..i]
-                .iter()
-                .map(|o| (o.outline.clone(), o.path.clone()))
-                .collect();
-            let left = crate::simulate::remove(&bar, &cuts);
-            hits.push(("the work", nearest(&left, true)));
+            hits.push(("the work", nearest(left(), true)));
+        }
+        let slide = machine
+            .slide_parts()
+            .iter()
+            .filter_map(|part| {
+                let slices_at = |at: Zr| {
+                    slide_part_at(
+                        part,
+                        turret.turret,
+                        &work.solid,
+                        at,
+                        work.pocket,
+                        turret.count,
+                    )
+                };
+                let whole = along(&op.path, true, CLOSE, |at| gap(&slices_at(at), &bar, CLOSE));
+                if whole >= CLOSE {
+                    return None;
+                }
+                let g = slide_part_gap(op, left(), &slices_at);
+                (g < CLOSE).then_some((g, part))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((g, part)) = slide {
+            let head = format!(
+                "{} (T{}): {}",
+                op.kind.label(),
+                op.tool_number,
+                called(part)
+            );
+            out.push(if g <= 0.0 {
+                Finding::critical(format!(
+                    "{head} hits the work; use a thinner bar, or cut less far from its end"
+                ))
+            } else {
+                Finding::info(format!("{head} passes the work at {g:.1} mm"))
+            });
         }
         if !op.centre.is_empty() {
             let centre = MultiPolygon(
