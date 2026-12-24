@@ -218,6 +218,16 @@ fn the_intui_set_goes_where_the_lathe_puts_it() {
     assert_eq!(d.map.pocket_of(6), Some(6));
     assert_eq!(d.hand_swaps.len(), 1);
     assert_eq!((d.hand_swaps[0].tool, d.hand_swaps[0].pocket), (15, 6));
+    // calling T6, T15 and T6 again: one change to T15 and one back, by counting
+    let calls = [1, 6, 6, 15, 3, 15, 6];
+    let changes: Vec<_> = d
+        .with_swaps()
+        .hand_changes(calls)
+        .iter()
+        .map(|c| (c.before, c.pocket, c.out, c.into))
+        .collect();
+    assert_eq!(changes, [(3, 6, 6, 15), (6, 6, 15, 6)]);
+    assert!(d.map.hand_changes([1, 6, 3, 6]).is_empty());
 }
 
 /// The Intui set is not tied to a turret: on a lathe with a gang plate or a toolpost its

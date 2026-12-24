@@ -50,7 +50,11 @@ pub struct CycleTimeReport {
     pub spindle_ramp_s: f64,
     /// Total tool-change dwell across tool switches ([`MachineProfile::tool_change_s`], s).
     pub tool_change_s: f64,
-    /// Grand total `motion_s + dwell_s + spindle_ramp_s + tool_change_s` (s).
+    /// Changes by hand of tools that share a turret station
+    /// ([`MachineProfile::HAND_CHANGE_S`] each), s.
+    #[serde(default)]
+    pub hand_change_s: f64,
+    /// Grand total of the times above (s).
     pub total_s: f64,
     /// Highest tangential velocity reached on any segment (`mm/s`).
     pub peak_vel_mm_s: f64,
@@ -608,6 +612,8 @@ pub fn estimate_cycle_time(program: &NcProgram, machine: &MachineProfile) -> Cyc
 
 /// [`estimate_cycle_time`] with the turret station of each tool known: a tool change then
 /// takes as long as the stations the turret passes ([`MachineProfile::tool_change_s`]).
+/// Where two tools of the program share a station, the operator changes one for the other
+/// by hand ([`ToolStationMap::hand_changes`]).
 #[must_use]
 pub fn estimate_cycle_time_at(
     program: &NcProgram,
@@ -747,6 +753,11 @@ pub(crate) fn walk(
     let mut tool_changes = 0usize;
     let mut tool_change_s = 0.0;
     let mut last_tool: Option<u32> = None;
+    #[allow(clippy::cast_precision_loss)]
+    let hand_change_s = MachineProfile::HAND_CHANGE_S
+        * stations
+            .hand_changes(program.motions.iter().filter_map(|m| m.tool))
+            .len() as f64;
 
     let dwell_s: f64 = program.dwells.iter().map(|d| d.seconds).sum();
     let mut dwells = program.dwells.iter().peekable();
@@ -1118,7 +1129,8 @@ pub(crate) fn walk(
         dwell_s,
         spindle_ramp_s,
         tool_change_s,
-        total_s: motion_s + dwell_s + spindle_ramp_s + tool_change_s,
+        hand_change_s,
+        total_s: motion_s + dwell_s + spindle_ramp_s + tool_change_s + hand_change_s,
         peak_vel_mm_s,
         tool_changes,
         segments,

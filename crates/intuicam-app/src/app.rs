@@ -2084,7 +2084,7 @@ impl IntuiCamApp {
                             playback_view::clock(pb.timeline.operator_s)
                         ))
                         .on_hover_text(
-                            "The operator reloads the tool block while the program stands at \
+                            "The operator changes the tool by hand while the program stands at \
                              its M0 (blue marks). That time is in the cycle time, not on the \
                              playback clock.",
                         );
