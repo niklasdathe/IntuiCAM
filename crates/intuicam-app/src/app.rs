@@ -2196,6 +2196,7 @@ impl IntuiCamApp {
                     &machine,
                     plan,
                     &p,
+                    &self.job.settings.tools,
                     &th(ui),
                     #[cfg(target_arch = "wasm32")]
                     ui.ctx(),
@@ -2207,7 +2208,7 @@ impl IntuiCamApp {
                     let mut m = m;
                     #[cfg(not(target_arch = "wasm32"))]
                     if let Some(sim) = &self.sim_dir {
-                        m.load_brep(sim, plan.workpiece.stock_radius);
+                        m.load_real(sim, plan.workpiece.stock_radius);
                     }
                     self.machine3d = Some(m);
                 }
@@ -2237,15 +2238,12 @@ impl IntuiCamApp {
         ui.horizontal(|ui| {
             ui.label(RichText::new(&m.source).small());
             #[cfg(not(target_arch = "wasm32"))]
-            if machine.id == "modulathe-v2"
-                && !m.source.starts_with("ModuLathe")
-                && !m.source.starts_with("reading")
-            {
+            if m.simplified {
                 pick = ui
                     .small_button("Real machine from a sim checkout…")
                     .on_hover_text(
-                        "Pick a linuxcnc-lathe-sim checkout: the ModuLathe v2 and its chuck \
-                         are read from its STEP models (exact B-rep)",
+                        "Pick a linuxcnc-lathe-sim checkout: the machine and its chuck are \
+                         read from its models",
                     )
                     .clicked();
             }
@@ -2253,7 +2251,7 @@ impl IntuiCamApp {
         #[cfg(not(target_arch = "wasm32"))]
         if pick {
             if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                m.load_brep(&dir, plan.workpiece.stock_radius);
+                m.load_real(&dir, plan.workpiece.stock_radius);
                 self.sim_dir = Some(dir);
             }
         }
@@ -2264,7 +2262,7 @@ impl IntuiCamApp {
         ui.label(RichText::new(caption).strong());
         ui.label(RichText::new(frame.readout.join("   ")).monospace());
         let (tool, revs) = pb.tool_and_revs();
-        let (centre, radius) = (m.centre, m.radius);
+        let (centre, radius, upright) = (m.centre, m.radius, m.upright);
         let parts = m.placed(
             tool,
             frame.tool_at,
@@ -2275,7 +2273,7 @@ impl IntuiCamApp {
         view3d::show_scene(
             ui,
             &mut self.machine_orbit,
-            view3d::Upright::MACHINE,
+            upright,
             centre,
             radius,
             &parts,
