@@ -351,6 +351,7 @@ pub struct PosedBody<'a> {
 )]
 pub fn pose_png(
     bodies: &[PosedBody<'_>],
+    (up0, front): (DVec3, DVec3),
     kin: &MachineKinematics,
     trace: &MachineTrace,
     f: &VerifyFinding,
@@ -362,10 +363,10 @@ pub fn pose_png(
     // the contact in the twin's frame (machine Z minus the jaw face)
     let c = DVec3::new(pa[0], pa[1], pa[2] - kin.jaw_face_z_mm);
     let (w, h) = (1200usize, 800usize);
-    // camera: orthographic, from the operator's side (+X on this twin) and above (the
-    // twin's +Y points down to the bed), the tailstock to the right
-    let dir = DVec3::new(0.62, -0.55, 0.56).normalize(); // towards the viewer
-    let up0 = -DVec3::Y;
+    // camera: orthographic, from the operator's side (`front`) and above (`up0`), the
+    // tailstock to the right
+    let (up0, front) = (up0.normalize(), front.normalize());
+    let dir = (0.62 * front + 0.55 * up0 + 0.56 * DVec3::Z).normalize(); // towards the viewer
     let right = up0.cross(dir).normalize();
     let up = dir.cross(right);
     let half_w = 170.0;
@@ -383,7 +384,7 @@ pub fn pose_png(
     // the two parts that meet, alone: shown through what hides them
     let mut depth_hit = vec![f64::NEG_INFINITY; w * h];
     let mut rgb_hit = vec![[0u8; 3]; w * h];
-    let light = DVec3::new(0.3, -0.8, 0.5).normalize();
+    let light = (0.3 * front + 0.8 * up0 + 0.5 * DVec3::Z).normalize();
     // The check takes a spindle part as the solid it sweeps, so a contact with one happens
     // at whatever angle the part has when it passes: turn the spindle so that the part hit
     // stands at the contact's angle (at the trace's own angle otherwise).
