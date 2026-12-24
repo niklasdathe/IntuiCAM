@@ -43,7 +43,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           git init lathe-sim && cd lathe-sim
-          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git f58e455ead22378906e8bba4c92f54ee37949b0c
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git d5173dcb5d1a2d7e62e5539c40791fd9bfbb822e
           git checkout FETCH_HEAD
       - name: Recorded LinuxCNC runs against the ModuLathe meshes (closed loop C2, C3)
         if: runner.os == 'Linux'
@@ -186,7 +186,7 @@ jobs:
           # the virtual LinuxCNC machines and the run_sim.py / read_ini.py harness live in
           # their own repo; bump this commit to pick up sim changes
           git init lathe-sim && cd lathe-sim
-          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git f58e455ead22378906e8bba4c92f54ee37949b0c
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git d5173dcb5d1a2d7e62e5539c40791fd9bfbb822e
           git checkout FETCH_HEAD
       - name: Posted programs and machine limits match LinuxCNC
         run: |
