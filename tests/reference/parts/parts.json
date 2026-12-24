@@ -1,0 +1,894 @@
+{
+ "version": 1,
+ "machine": "intui-lathe",
+ "tools": "intui-standard",
+ "sources": {
+  "curta": {
+   "title": "Curta Type I calculator, single parts (ReCurta, redrawn from the 1940s engineering drawings)",
+   "repository": "https://github.com/BRL-CAD/models",
+   "commit": "ddf91ebc74ecd8f581136bfbb677e9133a1d0751",
+   "licence": "public domain",
+   "licence_source": "ReCurta/README.md of that repository, quoting the ReCurta project"
+  },
+  "nist": {
+   "title": "NIST Design, Manufacturing and Inspection data and PMI test cases",
+   "repository": "https://github.com/BRL-CAD/models",
+   "commit": "ddf91ebc74ecd8f581136bfbb677e9133a1d0751",
+   "licence": "public domain (work of the US government, 17 U.S.C. 105)",
+   "licence_source": "NIST/*/README.txt of that repository"
+  },
+  "modulathe": {
+   "title": "ModuLathe v2, turned parts",
+   "repository": "https://github.com/niklasdathe/linuxcnc-lathe-sim",
+   "commit": "a8b436040b17b8b80461de802f3fca735871a679",
+   "licence": "MIT, (c) 2024 Maxim Kachurovskiy",
+   "licence_source": "tests/reference/machines/modulathe_v2/LICENSE"
+  },
+  "intuilathe": {
+   "title": "Intui lathe, turned parts of the turret",
+   "repository": "https://github.com/niklasdathe/IntuiLATHE",
+   "commit": "c02f1b08c150aaff46f6ebf55136666b072bf37d",
+   "licence": "same owner as this repository",
+   "licence_source": "LICENSE of that repository"
+  }
+ },
+ "parts": [
+  {
+   "id": "curta-10003",
+   "title": "Curta part 10003",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10003.step",
+   "sha256": "a4a3789522926469e41b4e006edc935f6ecbb7e040e9723c083ef97875072974",
+   "occt": {
+    "volume": 607.502338,
+    "diameter": 3.0,
+    "length": 86.0,
+    "round": 1.0,
+    "faces": 4
+   },
+   "expect": {
+    "outcome": "refused",
+    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+   }
+  },
+  {
+   "id": "curta-10008",
+   "title": "Curta part 10008",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10008.step",
+   "sha256": "2b8db7a0ae4129dad7c30e0f39d2affb269e02c1853c2a5e6d9e95fc0c4f7864",
+   "occt": {
+    "volume": 48.5774,
+    "diameter": 2.0,
+    "length": 18.0,
+    "round": 1.0,
+    "faces": 7
+   },
+   "expect": {
+    "outcome": "refused",
+    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+   }
+  },
+  {
+   "id": "curta-10024",
+   "title": "Curta part 10024",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10024.step",
+   "sha256": "ca6ded5f464032af9d25bc2e4b99369bf07913886e79874f63142267ab768195",
+   "occt": {
+    "volume": 16.829512,
+    "diameter": 2.0,
+    "length": 11.4,
+    "round": 1.0,
+    "faces": 6
+   },
+   "expect": {
+    "outcome": "refused",
+    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+   }
+  },
+  {
+   "id": "curta-10025",
+   "title": "Curta part 10025",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10025.step",
+   "sha256": "9da57f9303f7f3ed97abc938831a61f975c5e6125762204843ee6d19923e7f11",
+   "occt": {
+    "volume": 838.523995,
+    "diameter": 19.0,
+    "length": 20.0,
+    "round": 0.99564,
+    "faces": 30
+   },
+   "expect": {
+    "outcome": "partly",
+    "why": "no drill of the size of its hole"
+   }
+  },
+  {
+   "id": "curta-10026",
+   "title": "Curta part 10026",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10026.step",
+   "sha256": "1c2090a052dccf4d1376ce745cc25b1333c9b8677a487eae9af1a0e6bbfd1b48",
+   "occt": {
+    "volume": 231.320147,
+    "diameter": 14.0,
+    "length": 4.0,
+    "round": 0.98285,
+    "faces": 13
+   },
+   "expect": {
+    "outcome": "refused",
+    "why": "wall too thin for the finishing cut"
+   }
+  },
+  {
+   "id": "curta-10028",
+   "title": "Curta part 10028",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10028.step",
+   "sha256": "c18712a0ceb07b4a23a6c942ca1a15f1a9743fc5836bcf9eaf7b03130465813c",
+   "occt": {
+    "volume": 2660.145194,
+    "diameter": 48.2,
+    "length": 2.0,
+    "round": 0.98962,
+    "faces": 11
+   },
+   "expect": {
+    "outcome": "failed",
+    "failing": [
+     "program",
+     "readback-linuxcnc",
+     "travel-linuxcnc",
+     "readback-fanuc",
+     "travel-fanuc",
+     "chips",
+     "power",
+     "order-changes"
+    ],
+    "why": "rough boring runs 1 m outside the part (#526); the cut at the foot of a shoulder needs more power than the spindle has (#536); bar too large to part off with this blade; more tool changes than needed (#525)"
+   }
+  },
+  {
+   "id": "curta-10029",
+   "title": "Curta part 10029",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10029.step",
+   "sha256": "31036cc2a352f80c2914fe9a7240eeb09c3f46c49adee7a2ded46a010ebb3ed0",
+   "occt": {
+    "volume": 126.250674,
+    "diameter": 6.2,
+    "length": 5.0,
+    "round": 1.0,
+    "faces": 5
+   },
+   "expect": {
+    "outcome": "partly",
+    "failing": [
+     "order-changes"
+    ],
+    "why": "no boring bar follows the drill into this hole; more tool changes than needed (#525)"
+   }
+  },
+  {
+   "id": "curta-10035",
+   "title": "Curta part 10035",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10035.step",
+   "sha256": "f4c279cf6137871bffc637ddfb4316222e91c2259447e019b81bcdcfe194ce2b",
+   "occt": {
+    "volume": 109.268519,
+    "diameter": 11.0,
+    "length": 5.0,
+    "round": 1.0,
+    "faces": 8
+   },
+   "expect": {
+    "outcome": "partly",
+    "why": "no drill of the size of its hole"
+   }
+  },
+  {
+   "id": "curta-10039",
+   "title": "Curta part 10039",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10039.step",
+   "sha256": "740d0415d5a3ffe4776759daad48a320a611c617b5f9d8187c06de17849318ac",
+   "occt": {
+    "volume": 15.911527,
+    "diameter": 3.0,
+    "length": 6.2,
+    "round": 1.0,
+    "faces": 12
+   },
+   "expect": {
+    "outcome": "refused",
+    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+   }
+  },
+  {
+   "id": "curta-10041",
+   "title": "Curta part 10041",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10041.step",
+   "sha256": "10558ab7dd614e1c13bf4f6cbd206086531196bf3533844407dad0aa978244d5",
+   "occt": {
+    "volume": 2.790258,
+    "diameter": 2.7,
+    "length": 1.8,
+    "round": 1.0,
+    "faces": 5
+   },
+   "expect": {
+    "outcome": "partly",
+    "why": "no drill of the size of its hole"
+   }
+  },
+  {
+   "id": "curta-10046",
+   "title": "Curta part 10046",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10046.step",
+   "sha256": "d28d51f4a745e01b2f5696c8693943c20cb277d8d761e64c16fb6d22a84701c0",
+   "occt": {
+    "volume": 5.005593,
+    "diameter": 2.6,
+    "length": 2.5,
+    "round": 1.0,
+    "faces": 6
+   },
+   "expect": {
+    "outcome": "refused",
+    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+   }
+  },
+  {
+   "id": "curta-10051",
+   "title": "Curta part 10051",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10051.step",
+   "sha256": "9249843b6af8dd46c05200fa8277cf569de1ef6e2e84889cec520b6bc8e96dc9",
+   "occt": {
+    "volume": 2.984513,
+    "diameter": 2.7,
+    "length": 1.9,
+    "round": 1.0,
+    "faces": 4
+   },
+   "expect": {
+    "outcome": "partly",
+    "why": "no drill of the size of its hole"
+   }
+  },
+  {
+   "id": "curta-10052",
+   "title": "Curta part 10052",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10052.step",
+   "sha256": "0e147e99d1584bd3c7f39cdfdc9931b1ca66ba4ff8d06e6ca6fc690f22c6d78d",
+   "occt": {
+    "volume": 45.878248,
+    "diameter": 3.8,
+    "length": 6.95,
+    "round": 1.0,
+    "faces": 6
+   },
+   "expect": {
+    "outcome": "partly",
+    "why": "no drill of the size of its hole"
+   }
+  },
+  {
+   "id": "curta-10054",
+   "title": "Curta part 10054",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10054.step",
+   "sha256": "ac87b3ae2bbada0750a20094a08f06c239c2824f04f5533454ebf776a8e300e6",
+   "occt": {
+    "volume": 2.00486,
+    "diameter": 2.7,
+    "length": 1.3,
+    "round": 1.0,
+    "faces": 5
+   },
+   "expect": {
+    "outcome": "partly",
+    "why": "no drill of the size of its hole"
+   }
+  },
+  {
+   "id": "curta-10064",
+   "title": "Curta part 10064",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10064.step",
+   "sha256": "9b8996f330a519605b13cb889c5e878488734b3641351de554b4dcbef3035d3b",
+   "occt": {
+    "volume": 274.801654,
+    "diameter": 3.0,
+    "length": 43.75,
+    "round": 1.0,
+    "faces": 27
+   },
+   "expect": {
+    "outcome": "refused",
+    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest; no safe grip for the setups"
+   }
+  },
+  {
+   "id": "curta-10072",
+   "title": "Curta part 10072",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10072.step",
+   "sha256": "8b7bfa6d97d4d20c711136b7bad7f7165fc5af42cddd1bff0b188518a5e2b2de",
+   "occt": {
+    "volume": 98.471172,
+    "diameter": 3.0,
+    "length": 14.0,
+    "round": 1.0,
+    "faces": 5
+   },
+   "expect": {
+    "outcome": "refused",
+    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+   }
+  },
+  {
+   "id": "curta-10085",
+   "title": "Curta part 10085",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10085.step",
+   "sha256": "2f4e19d62b6abde41691073535fb72faa02675efc81a9b054728fef83adb0adc",
+   "occt": {
+    "volume": 3004.796377,
+    "diameter": 47.50025,
+    "length": 21.5,
+    "round": 0.99738,
+    "faces": 25
+   },
+   "expect": {
+    "outcome": "partly",
+    "failing": [
+     "order-changes"
+    ],
+    "why": "bar too large to part off with this blade; more tool changes than needed (#525)"
+   }
+  },
+  {
+   "id": "curta-10093",
+   "title": "Curta part 10093",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10093.step",
+   "sha256": "8d53c177c0308b27123eab877048d8578399a43e35235e6618861818764819e7",
+   "occt": {
+    "volume": 23.143803,
+    "diameter": 3.5,
+    "length": 5.2,
+    "round": 1.0,
+    "faces": 9
+   },
+   "expect": {
+    "outcome": "refused",
+    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+   }
+  },
+  {
+   "id": "curta-10099",
+   "title": "Curta part 10099",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10099.step",
+   "sha256": "b0059b222921230966c52d6655644007308a44f4c0a46eee2a6ec449bda8a2b6",
+   "occt": {
+    "volume": 119.213074,
+    "diameter": 19.0,
+    "length": 1.52,
+    "round": 1.0,
+    "faces": 5
+   },
+   "expect": {
+    "outcome": "made",
+    "failing": [
+     "order-changes"
+    ],
+    "why": "more tool changes than needed (#525)"
+   }
+  },
+  {
+   "id": "curta-10102",
+   "title": "Curta part 10102",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10102.step",
+   "sha256": "5115dd1027e857c0b701826b104c3c1a994c81dc4f4b11ad056941c3a42c0bf8",
+   "occt": {
+    "volume": 87.940247,
+    "diameter": 19.0,
+    "length": 1.1,
+    "round": 1.0,
+    "faces": 4
+   },
+   "expect": {
+    "outcome": "made",
+    "failing": [
+     "order-changes"
+    ],
+    "why": "more tool changes than needed (#525)"
+   }
+  },
+  {
+   "id": "curta-10103",
+   "title": "Curta part 10103",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10103.step",
+   "sha256": "e24d9dc5246ecb3ed9a0c1b22926ee84a25a0c24611488b2868b73a97c5bf7b8",
+   "occt": {
+    "volume": 147.359943,
+    "diameter": 19.0,
+    "length": 2.0,
+    "round": 0.98965,
+    "faces": 7
+   },
+   "expect": {
+    "outcome": "made",
+    "failing": [
+     "order-changes"
+    ],
+    "why": "more tool changes than needed (#525)"
+   }
+  },
+  {
+   "id": "curta-10110",
+   "title": "Curta part 10110",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10110.step",
+   "sha256": "07b5f4454b2e84d49ee4afc6acc4bab6df75d8cea66b098fcc0836e6dccff268",
+   "occt": {
+    "volume": 2.356194,
+    "diameter": 2.7,
+    "length": 1.5,
+    "round": 1.0,
+    "faces": 4
+   },
+   "expect": {
+    "outcome": "partly",
+    "why": "no drill of the size of its hole"
+   }
+  },
+  {
+   "id": "curta-10112",
+   "title": "Curta part 10112",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10112.step",
+   "sha256": "32a0f2ed38f5cb81daa5c77ab54a69bd2359f9911a145a8a59ef496a02c4abc7",
+   "occt": {
+    "volume": 53.6406,
+    "diameter": 7.0,
+    "length": 1.6,
+    "round": 1.0,
+    "faces": 6
+   },
+   "expect": {
+    "outcome": "partly",
+    "failing": [
+     "order-changes"
+    ],
+    "why": "no boring bar follows the drill into this hole; more tool changes than needed (#525)"
+   }
+  },
+  {
+   "id": "curta-10121",
+   "title": "Curta part 10121",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10121.step",
+   "sha256": "9155d182814376c79027894c66212b69494d8d296a27193d11e7dc220337b4d6",
+   "occt": {
+    "volume": 24.529555,
+    "diameter": 4.5,
+    "length": 3.1,
+    "round": 1.0,
+    "faces": 6
+   },
+   "expect": {
+    "outcome": "refused",
+    "why": "wall too thin for the finishing cut"
+   }
+  },
+  {
+   "id": "curta-10124",
+   "title": "Curta part 10124",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10124.step",
+   "sha256": "d5b13dabe8de5bc24420388a935774003f531737bb099020154cd9df53e8ca02",
+   "occt": {
+    "volume": 1365.706509,
+    "diameter": 64.5,
+    "length": 3.0,
+    "round": 1.0,
+    "faces": 1
+   },
+   "expect": {
+    "outcome": "refused",
+    "why": "body of one closed face not read (#529)"
+   }
+  },
+  {
+   "id": "curta-10125",
+   "title": "Curta part 10125",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10125.step",
+   "sha256": "84a01aae3f7f053af482f483491b947bd2d7679bd7abbd12febdec8ee40f09eb",
+   "occt": {
+    "volume": 58.416868,
+    "diameter": 4.5,
+    "length": 6.2,
+    "round": 1.0,
+    "faces": 7
+   },
+   "expect": {
+    "outcome": "refused",
+    "why": "wall too thin for the finishing cut"
+   }
+  },
+  {
+   "id": "curta-10130",
+   "title": "Curta part 10130",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10130.step",
+   "sha256": "a20c91f69fb933f460c7d624f053faf772dcbc7b65d6b2baebe5ceaee5e8f1d5",
+   "occt": {
+    "volume": 6870.663134,
+    "diameter": 54.0,
+    "length": 3.0,
+    "round": 1.0,
+    "faces": 3
+   },
+   "expect": {
+    "outcome": "partly",
+    "why": "bar too large to part off with this blade"
+   }
+  },
+  {
+   "id": "curta-10131",
+   "title": "Curta part 10131",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10131.step",
+   "sha256": "129fc8c369ed45993b4aeb10d3ac0849f7f0293267975a6a22abc5ffa247f58e",
+   "occt": {
+    "volume": 2189.297381,
+    "diameter": 15.0,
+    "length": 15.5,
+    "round": 1.0,
+    "faces": 5
+   },
+   "expect": {
+    "outcome": "refused",
+    "why": "a drill larger than the hole is chosen (#527)"
+   }
+  },
+  {
+   "id": "curta-10134",
+   "title": "Curta part 10134",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10134.step",
+   "sha256": "d06a15690edf3a1aa2a76b5d4b70fd2137391294cdbc4499f0bc9f0f63f09b1b",
+   "occt": {
+    "volume": 27.149372,
+    "diameter": 2.5,
+    "length": 9.0,
+    "round": 1.0,
+    "faces": 9
+   },
+   "expect": {
+    "outcome": "refused",
+    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+   }
+  },
+  {
+   "id": "curta-10137",
+   "title": "Curta part 10137",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10137.step",
+   "sha256": "64757fc7738d3e77009e848cda466d9c00af2a354d9ed0e79b74933ed27da357",
+   "occt": {
+    "volume": 111.033309,
+    "diameter": 4.0,
+    "length": 15.3,
+    "round": 1.0,
+    "faces": 4
+   },
+   "expect": {
+    "outcome": "refused",
+    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+   }
+  },
+  {
+   "id": "curta-10138",
+   "title": "Curta part 10138",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10138.step",
+   "sha256": "5db5533e54e0f7fd6bdf2f87ce2a7963437d12ae4424d2fa317139f3055d9ad5",
+   "occt": {
+    "volume": 36.285395,
+    "diameter": 4.0,
+    "length": 5.0,
+    "round": 1.0,
+    "faces": 4
+   },
+   "expect": {
+    "outcome": "partly",
+    "why": "no drill of the size of its hole"
+   }
+  },
+  {
+   "id": "curta-10141",
+   "title": "Curta part 10141",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10141.step",
+   "sha256": "a3ab1b53a60b4deda5c375277c7d437f8324921e62c1ec0f59d7faba065c1a9d",
+   "occt": {
+    "volume": 2.476099,
+    "diameter": 2.7,
+    "length": 1.6,
+    "round": 1.0,
+    "faces": 5
+   },
+   "expect": {
+    "outcome": "partly",
+    "why": "no drill of the size of its hole"
+   }
+  },
+  {
+   "id": "curta-10147",
+   "title": "Curta part 10147",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10147.step",
+   "sha256": "0cd515d34c980e0c94a5f670728b412aa5148e72058aa6891a3fb3c97de58a22",
+   "occt": {
+    "volume": 67.527487,
+    "diameter": 9.0,
+    "length": 4.3,
+    "round": 1.0,
+    "faces": 5
+   },
+   "expect": {
+    "outcome": "partly",
+    "why": "no drill of the size of its hole"
+   }
+  },
+  {
+   "id": "curta-10150",
+   "title": "Curta part 10150",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10150.step",
+   "sha256": "04c3e0da7a7c9038b5ae156579c03e45eaebae3b85bb3f625791b2f7b19d5985",
+   "occt": {
+    "volume": 8.390835,
+    "diameter": 1.5,
+    "length": 5.0,
+    "round": 1.0,
+    "faces": 5
+   },
+   "expect": {
+    "outcome": "refused",
+    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+   }
+  },
+  {
+   "id": "curta-10162",
+   "title": "Curta part 10162",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/10162.step",
+   "sha256": "d2b4e9bacde5a5fb824ecae302df376958593c3b22b46710a8448c6b31233535",
+   "occt": {
+    "volume": 68.918689,
+    "diameter": 12.0,
+    "length": 1.0,
+    "round": 1.0,
+    "faces": 4
+   },
+   "expect": {
+    "outcome": "partly",
+    "why": "no drill of the size of its hole"
+   }
+  },
+  {
+   "id": "curta-410367",
+   "title": "Curta part 410367",
+   "source": "curta",
+   "path": "ReCurta/parts/step_ap242/410367.step",
+   "sha256": "99d097f1511490d44e483b418cbccfb5ba9cdfa48dd9447de69f01473452f5d7",
+   "occt": {
+    "volume": 21.696476,
+    "diameter": 1.73178,
+    "length": 12.46919,
+    "round": 1.0,
+    "faces": 4
+   },
+   "expect": {
+    "outcome": "refused",
+    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+   }
+  },
+  {
+   "id": "nist-905",
+   "title": "NIST D2MI pin 827-9999-905",
+   "source": "nist",
+   "path": "NIST/NIST-D2MI-Models/827-9999-905.stp",
+   "sha256": "a0619330351df8a333376a3b69838c0fe02ee41307e924d36b77c26ec1f71254",
+   "occt": {
+    "volume": 272.275304,
+    "diameter": 5.5626,
+    "length": 25.273,
+    "round": 1.0,
+    "faces": 9
+   },
+   "expect": {
+    "outcome": "refused",
+    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+   }
+  },
+  {
+   "id": "nist-ftc-11",
+   "title": "NIST PMI test case FTC 11",
+   "source": "nist",
+   "path": "NIST/NIST_MBE_PMI_FTC_Definitions/nist_ftc_11_asme1_rb.stp",
+   "sha256": "d94ee0bed48f06e94621a03b6b088e16fac1bf70607f0d31dfbe87a17bb2ec7e",
+   "occt": {
+    "volume": 5129.386508,
+    "diameter": 63.0,
+    "length": 3.0,
+    "round": 1.0,
+    "faces": 6
+   },
+   "expect": {
+    "outcome": "failed",
+    "failing": [
+     "volume",
+     "order-changes"
+    ],
+    "why": "a recess in the front face is left out (#528); bar too large to part off with this blade; more tool changes than needed (#525)"
+   }
+  },
+  {
+   "id": "modulathe-quill",
+   "title": "Tailstock quill",
+   "source": "modulathe",
+   "path": "models/step/modulathe_v2/parts/TailstockQuill.step",
+   "sha256": "a73c9525aada562f8fe598826c41c34efde834501ec32204252e967467f2d31f",
+   "occt": {
+    "volume": 53731.02585,
+    "diameter": 27.0,
+    "length": 120.0,
+    "round": 1.0,
+    "faces": 5
+   },
+   "expect": {
+    "outcome": "partly",
+    "failing": [
+     "order-changes"
+    ],
+    "why": "no boring bar follows the drill into this hole; more tool changes than needed (#525)"
+   }
+  },
+  {
+   "id": "modulathe-washer",
+   "title": "M12 washer",
+   "source": "modulathe",
+   "path": "models/step/modulathe_v2/parts/M12Washer.step",
+   "sha256": "559dfe8c3b3cd41230e912bb2bd0ee180263be5339cd2ba5792555cd7d4c18e9",
+   "occt": {
+    "volume": 799.142631,
+    "diameter": 24.0,
+    "length": 2.5,
+    "round": 1.0,
+    "faces": 4
+   },
+   "expect": {
+    "outcome": "made",
+    "failing": [
+     "order-changes"
+    ],
+    "why": "more tool changes than needed (#525)"
+   }
+  },
+  {
+   "id": "modulathe-head-ring",
+   "title": "Spacer sleeve of the headstock",
+   "source": "modulathe",
+   "path": "models/step/modulathe_v2/parts/Head-Body015.step",
+   "sha256": "a805e7009a530b68f1caf55cabee474e0bc5071f8bf83e9198c15db4679960f5",
+   "occt": {
+    "volume": 1800.185189,
+    "diameter": 19.93097,
+    "length": 30.0,
+    "round": 1.0,
+    "faces": 6
+   },
+   "expect": {
+    "outcome": "refused",
+    "why": "a drill larger than the hole is chosen (#527)"
+   }
+  },
+  {
+   "id": "intuilathe-setter-cup",
+   "title": "Cup of the tool setter",
+   "source": "intuilathe",
+   "path": "mechanics/turret/setter/cup.step",
+   "sha256": "c00d58e397559042ca6f48d4412ab72ddbe5c3d65ab80361cad516ba2e2c4b02",
+   "occt": {
+    "volume": 3178.337507,
+    "diameter": 26.0,
+    "length": 13.0,
+    "round": 1.0,
+    "faces": 8
+   },
+   "expect": {
+    "outcome": "failed",
+    "failing": [
+     "power"
+    ],
+    "why": "the cut at the foot of a shoulder needs more power than the spindle has (#536); no drill of the size of its hole"
+   }
+  },
+  {
+   "id": "intuilathe-worm-carrier",
+   "title": "Worm carrier",
+   "source": "intuilathe",
+   "path": "mechanics/turret/drawings/worm_carrier.step",
+   "sha256": "5fdfe66e43b2a9b7898610178ab692b16e83c15fa64ae6e9964e8a668402008f",
+   "occt": {
+    "volume": 2831.502222,
+    "diameter": 29.98,
+    "length": 8.0,
+    "round": 1.0,
+    "faces": 6
+   },
+   "expect": {
+    "outcome": "partly",
+    "failing": [
+     "order-changes"
+    ],
+    "why": "the bore widens behind its mouth, where the boring bar does not fit; more tool changes than needed (#525)"
+   }
+  },
+  {
+   "id": "intuilathe-wheel-hub",
+   "title": "Hub of the worm wheel",
+   "source": "intuilathe",
+   "path": "mechanics/turret/drawings/wheel_hub.step",
+   "sha256": "2b083e9303cdf41029038aec445f4bcda22fd05abb4b3d1d5ccae90bb847c267",
+   "occt": {
+    "volume": 30320.932663,
+    "diameter": 56.0,
+    "length": 40.4,
+    "round": 0.98692,
+    "faces": 12
+   },
+   "expect": {
+    "outcome": "partly",
+    "why": "bar too large to part off with this blade; the bore widens behind its mouth, where the boring bar does not fit"
+   }
+  },
+  {
+   "id": "intuilathe-bearing-seat",
+   "title": "Bearing seat",
+   "source": "intuilathe",
+   "path": "mechanics/turret/drawings/bearing_seat.step",
+   "sha256": "66683b15f5c6b4b46a2c787bcd77a8ed1401b904c79ba34561eaf95c014e3b20",
+   "occt": {
+    "volume": 13112.491019,
+    "diameter": 67.95,
+    "length": 8.7,
+    "round": 0.96217,
+    "faces": 8
+   },
+   "expect": {
+    "outcome": "partly",
+    "failing": [
+     "order-changes"
+    ],
+    "why": "bar too large to part off with this blade; the bore widens behind its mouth, where the boring bar does not fit; more tool changes than needed (#525)"
+   }
+  }
+ ]
+}

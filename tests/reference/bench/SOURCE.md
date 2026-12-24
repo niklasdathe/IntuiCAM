@@ -45,6 +45,9 @@ is in the `reference` field of every check result.
 | `power` | Kienzle `Fc = Σ kc1.1·h^(1−mc)·Δb` along the engaged edge, `P = 2π·n·M`, against the machine's spindle power |
 | `chuck-torque` | cutting torque against the clamping torque, VDI 3106 safety |
 | `deflection` | end-loaded cantilever `δ = F·L³/(3·E·I)` (Roark), the passive force taken equal to the cutting force (assumption, upper bound), against the diameter's tolerance |
+| `order-posted` | the program read back cuts with the tools in the plan's order |
+| `order-face-first`, `order-rough-before-finish`, `order-drill-before-boring`, `order-finish-before-groove`, `order-finish-before-thread`, `order-undercut-before-thread`, `order-thin-wall-inside-first`, `order-part-off-last` | rules of the trade, each with its source in `crates/intuicam-bench/src/order.rs` (mostly US Army TC 9-524 (1996) ch. 7) and followed by eleven published process plans (`tests/reference/order/`); the thin-wall rule is **unverified** |
+| `order-changes` | the least tool changes over every order that keeps those rules, by exhaustive search |
 | `refusal` | construction: the part breaks a limit of the machine profile or tool library, or a shop rule; the job must refuse it with a message and release no program |
 
 ## Threads
