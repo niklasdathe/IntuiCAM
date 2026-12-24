@@ -233,3 +233,18 @@ fn only_designed_contacts_across_the_travel() {
     }
     assert_eq!(near.into_inner().unwrap().len(), m.running_gaps.len());
 }
+
+/// The outlines the planner carries are the ones of the exported model.
+/// Reference: the manifest written with the meshes (`tests/reference/SOURCE.md`).
+#[test]
+fn the_planner_has_the_outlines_of_this_model() {
+    let m: Value = serde_json::from_str(MANIFEST).unwrap();
+    let own: Value = serde_json::from_str(include_str!(
+        "../../../assets/machines/intui-lathe-clearance.json"
+    ))
+    .unwrap();
+    assert!(
+        m["clearance"] == own,
+        "copy `clearance` of the manifest to assets/machines"
+    );
+}
