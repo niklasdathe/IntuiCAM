@@ -43,7 +43,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           git init lathe-sim && cd lathe-sim
-          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 50050939e3c8ea8ad20d9d39a54d74cf920d66b5
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 811df40ff47885b0d05460199eba509da6e5dae8
           git checkout FETCH_HEAD
       - name: Recorded LinuxCNC runs against the ModuLathe meshes (closed loop C2, C3)
         if: runner.os == 'Linux'
@@ -186,7 +186,7 @@ jobs:
           # the virtual LinuxCNC machines and the run_sim.py / read_ini.py harness live in
           # their own repo; bump this commit to pick up sim changes
           git init lathe-sim && cd lathe-sim
-          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 50050939e3c8ea8ad20d9d39a54d74cf920d66b5
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 811df40ff47885b0d05460199eba509da6e5dae8
           git checkout FETCH_HEAD
       - name: Posted programs and machine limits match LinuxCNC
         run: |
@@ -205,6 +205,10 @@ jobs:
           INTUICAM_VISMACH_POSES="$PWD/live-poses.json" cargo test -p intuicam-io --test vismach_twin --locked
       - name: Machine twin touches only at designed contacts across the soft limits (closed loop C1)
         run: LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim" cargo test -p intuicam-io --test twin_contacts --locked -- --nocapture
+      - name: The Intui lathe from its own CAD touches only at designed contacts across its travel
+        run: >
+          LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
+          cargo test -p intuicam-io --test exported_machine --locked -- --nocapture
       - name: Part cut in LinuxCNC vs B-rep and PMI, deliberate G54 errors and the R2 fillet (closed loop C4)
         run: >
           LINUXCNC_DIR="$PWD/lcnc" LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
