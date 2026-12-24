@@ -523,14 +523,6 @@ struct ExportedParts {
     bellows: Vec<PartMesh>,
 }
 
-/// Longest edge drawn of a machine exported from its CAD, mm ([`PartMesh::split`]).
-#[cfg(not(target_arch = "wasm32"))]
-const MAX_EDGE: f64 = 30.0;
-
-/// Triangles of the machine smaller than this are drawn as they are, mm².
-#[cfg(not(target_arch = "wasm32"))]
-const MIN_SPLIT: f64 = 50.0;
-
 /// What stands between the eye and the machine room, or is of no use in this view.
 #[cfg(not(target_arch = "wasm32"))]
 fn hides_the_work(p: &intuicam_io::machine_model::exported::ExportedPart) -> bool {
@@ -777,12 +769,7 @@ impl Machine3d {
                         .iter()
                         .enumerate()
                         .filter(|(_, p)| !hides_the_work(p))
-                        .map(|(i, p)| {
-                            (
-                                PartMesh::new(&p.mesh, color(p.color)).split(MAX_EDGE, MIN_SPLIT),
-                                i,
-                            )
-                        })
+                        .map(|(i, p)| (PartMesh::new(&p.mesh, color(p.color)), i))
                         .collect();
                     let tris: usize = parts.iter().map(|p| p.0.len()).sum();
                     self.source = format!(

@@ -17,7 +17,11 @@ intuicam-theme.workspace = true
 intuicam-tips.workspace = true
 # default features off: no egui fonts come in through the views (IntuiGUI ships its own)
 egui = { version = "0.38", default-features = false }
+# the 3D view draws on the graphics card, through the wgpu that egui draws with
+egui-wgpu = { version = "0.38", default-features = false, features = ["fragile-send-sync-non-atomic-wasm"] }
+bytemuck = "1"
 geo = { workspace = true, features = ["earcut"] }
 
 [dev-dependencies]
+egui_kittest = { version = "0.38", features = ["wgpu"] }
 intuicam-tooling.workspace = true
