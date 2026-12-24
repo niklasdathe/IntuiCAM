@@ -23,7 +23,8 @@ use intuicam_tooling::workholding::SAFETY_FRICTION;
 use intuicam_tooling::{
     evaluate_clamping, recommend, Chuck, ClampingEvaluation, ClampingLoad, CuttingData, HandChange,
     LiveCentre, MachineProfile, Material, MissingTool, OperationClass, Quality, StationAssignment,
-    StockForm, Tool, ToolKind, ToolLibrary, ToolStationMap, WorkholdingSpec,
+    StockForm, Tailstock, TailstockPlace, TailstockUse, Tool, ToolKind, ToolLibrary,
+    ToolStationMap, WorkholdingSpec,
 };
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +36,7 @@ use crate::load::{in_plane_ratio, Load, PeakCut};
 use crate::ops::{self, CLEARANCE};
 use crate::overrides::{self, PlanOverrides, RoughingStrategy};
 use crate::path::{MoveKind, Spindle, Toolpath};
+use crate::sequence::{fewest_tool_changes, Ties, THIN_WALL};
 use crate::shape::{blade_outline, cutting_outline, tool_outline, turning_outline};
 use crate::simulate::{verify_with, Cut, Verification};
 use crate::thread::{self as threading, ThreadCycle, ThreadRequest};
@@ -242,6 +244,10 @@ pub struct Plan {
     /// with the tool it must hold: the program asks for it before its first move.
     #[serde(default)]
     pub left_by_setup_before: Vec<StationAssignment>,
+    /// Where the tailstock stands, on a machine where that is known
+    /// ([`MachineProfile::tailstock`]).
+    #[serde(default)]
+    pub tailstock: Option<TailstockPlace>,
     /// Things the user should look at, each with its weight: a critical one (a gouge, a
     /// rapid through material) keeps the program from being released as verified.
     pub warnings: Vec<Finding>,
@@ -848,8 +854,9 @@ pub struct SetupPlanOptions {
     pub next_setup_from: Option<f64>,
     /// Hold work that is too slender for the chuck alone ([`slenderness_findings`]) in a
     /// tailstock centre as well. This drills a centre hole into its front face, which
-    /// stays there, so it is off unless asked for.
-    pub tailstock: bool,
+    /// stays there, so it is off unless asked for. On a machine whose tailstock is known,
+    /// also where it stands.
+    pub tailstock: TailstockUse,
     /// [`Self::initial_stock`] is a finished part that is changed in places (#411): outside
     /// turning keeps only what cuts it, and leaves its other surfaces alone.
     pub rework: bool,
@@ -868,7 +875,7 @@ impl Default for SetupPlanOptions {
             overrides: PlanOverrides::default(),
             partial_parting: true,
             next_setup_from: None,
-            tailstock: false,
+            tailstock: TailstockUse::Off,
             rework: false,
         }
     }
@@ -937,8 +944,16 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 .join("; "),
         ));
     }
+    let mut plan = plan_between(req, setup_opts)?;
+    crate::centre::stand(&mut plan, req, setup_opts.tailstock);
+    Ok(plan)
+}
+
+/// [`plan_setup`] in the chuck, or between it and the tailstock centre when the work needs
+/// it and [`SetupPlanOptions::tailstock`] allows it.
+fn plan_between(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Result<Plan, PlanError> {
     let mut free = plan_held(req, setup_opts, None)?;
-    if !setup_opts.tailstock || !free.warnings.iter().any(asks_for_support) {
+    if !setup_opts.tailstock.wanted() || !free.warnings.iter().any(asks_for_support) {
         return Ok(free);
     }
     let held = crate::centre::fitting_drills(req).and_then(|drills| {
@@ -953,7 +968,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 };
                 held = plan_held(req, setup_opts, Some(centre))
                     .map_err(|e| e.to_string())
-                    .and_then(|p| crate::centre::support(p, req.machine));
+                    .and_then(|p| crate::centre::hold(p, req, setup_opts.tailstock));
                 if held.is_ok() {
                     return held;
                 }
@@ -1544,9 +1559,10 @@ fn plan_setup_with_relief(
     // most CLEARANCE + their length behind or above the reference point)
     let tool_change = Zr::new(
         wp.stock_front + 10.0,
-        wp.stock_radius
-            .max(centre_hole.map_or(0.0, |_| LiveCentre::default().head_diameter / 2.0))
-            + 10.0,
+        wp.stock_radius.max(centre_hole.map_or(0.0, |_| {
+            let own = req.machine.tailstock.as_ref().map(Tailstock::head_radius);
+            own.unwrap_or(LiveCentre::default().head_diameter / 2.0)
+        })) + 10.0,
     );
     let suppressed: std::cell::RefCell<Vec<OperationKind>> = std::cell::RefCell::new(Vec::new());
     let make = |kind: OperationKind,
@@ -3898,22 +3914,79 @@ fn plan_setup_with_relief(
     let only_drilled = operations
         .iter()
         .all(|o| !o.internal || o.kind == OperationKind::Drilling);
-    if only_drilled
+    let drill_last = only_drilled
         && wp.centre_hole.is_none()
-        && bent_wall(req.profile, req.material, &operations).is_some()
-    {
-        let rank = |o: &Operation| match o.kind {
-            OperationKind::PartingOff => 2,
-            OperationKind::Drilling => 1,
-            _ => 0,
-        };
-        operations.sort_by_key(rank);
+        && bent_wall(req.profile, req.material, &operations).is_some();
+    if drill_last {
         for o in operations
             .iter_mut()
             .filter(|o| o.kind == OperationKind::Drilling)
         {
             o.reason
                 .push_str("; after the outside, whose cut would bend the thin wall");
+        }
+    }
+
+    for (op, c) in operations
+        .iter_mut()
+        .filter(|o| o.kind == OperationKind::Threading)
+        .zip(cycles)
+    {
+        op.thread = Some(c);
+    }
+    // The outside and the bore are planned one after the other; cut in the order with the
+    // fewest tool changes (#525). A centre hole ties the two together: as planned then.
+    if wp.centre_hole.is_none() {
+        let spotting: Vec<u32> = req
+            .tools
+            .tools
+            .iter()
+            .filter(|t| t.kind.is_spotting_drill())
+            .map(|t| t.number)
+            .collect();
+        let r_max = req.profile.outer.iter().map(|q| q.r).fold(0.0, f64::max);
+        let ties = Ties {
+            spotting,
+            drill_last,
+            // chamfers count: the edge between them is the first to give
+            thin_wall: thinnest_place(req.profile, f64::INFINITY)
+                .is_some_and(|(t, _, _)| t < THIN_WALL * 2.0 * r_max),
+        };
+        let order = fewest_tool_changes(&operations, &ties);
+        operations = order.into_iter().map(|i| operations[i].clone()).collect();
+        // a bar that finishes the bore before the face is finished also cuts what stands on
+        // the face: its feed is held to that cut
+        let face = operations
+            .iter()
+            .position(|o| o.kind == OperationKind::FinishFacing)
+            .unwrap_or(0);
+        for i in 0..face {
+            let op = &operations[i];
+            let Some(g) = (op.kind == OperationKind::FinishBoring)
+                .then(|| req.tools.get(&op.tool_id)?.geometry().ok())
+                .flatten()
+            else {
+                continue;
+            };
+            let edges = mirror_outline(&cutting_outline(&g));
+            let load = Load {
+                edges: &edges,
+                material: req.material,
+                machine: req.machine,
+                spindle: op.spindle,
+                held: &held,
+                lips: 1.0,
+            };
+            let before: Vec<(Vec<Zr>, Toolpath)> = operations[..i]
+                .iter()
+                .map(|o| (o.outline.clone(), o.path.clone()))
+                .collect();
+            let before = crate::simulate::remove(&wp.stock(), &before);
+            let path = load.limit(&op.path, &before);
+            let force = kienzle_force(req.material, &op.cutting);
+            let peaks = load.peaks(&path, &before, force);
+            operations[i].path = path;
+            operations[i].peak_cuts = peaks;
         }
     }
 
@@ -4003,13 +4076,6 @@ fn plan_setup_with_relief(
         .copied()
         .collect();
     let cuts: Vec<Cut> = operations.iter().map(Operation::cut).collect();
-    for (op, c) in operations
-        .iter_mut()
-        .filter(|o| o.kind == OperationKind::Threading)
-        .zip(cycles)
-    {
-        op.thread = Some(c);
-    }
     let (mut verification, mut standing) = verify_with(
         &wp.stock(),
         &protected_part(&wp, &protect_zones),
@@ -4412,6 +4478,7 @@ fn plan_setup_with_relief(
             cycle_time_s: cycle,
             shared_stations,
             left_by_setup_before: Vec::new(),
+            tailstock: None,
             warnings,
             thread_zones,
             drilled_bores,
@@ -4717,6 +4784,11 @@ fn radius_at(poly: &[Zr], z: f64) -> Option<(f64, f64)> {
 /// both surfaces are walls, not faces or chamfers ([`WALL_SLOPE`]; a steep thin cone is
 /// not checked).
 pub(crate) fn thinnest_wall(profile: &TurnProfile) -> Option<(f64, f64, f64)> {
+    thinnest_place(profile, WALL_SLOPE)
+}
+
+/// [`thinnest_wall`] where neither surface is steeper than `slope`.
+fn thinnest_place(profile: &TurnProfile, slope: f64) -> Option<(f64, f64, f64)> {
     if profile.inner.len() < 2 {
         return None;
     }
@@ -4737,11 +4809,7 @@ pub(crate) fn thinnest_wall(profile: &TurnProfile) -> Option<(f64, f64, f64)> {
         .filter_map(|z| {
             let (ri, si) = radius_at(&profile.inner, z)?;
             let (ro, so) = radius_at(&profile.outer, z)?;
-            (ri > 1e-6 && ro > ri && si <= WALL_SLOPE && so <= WALL_SLOPE).then_some((
-                ro - ri,
-                z,
-                ro,
-            ))
+            (ri > 1e-6 && ro > ri && si <= slope && so <= slope).then_some((ro - ri, z, ro))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
 }

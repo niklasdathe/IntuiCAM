@@ -10,16 +10,24 @@
 //! The paths are planned as without a centre and then checked against it. A tool that
 //! would touch it while turning means the centre does not fit; grooves and threads that
 //! would are cut after it is backed off.
+//!
+//! On a machine whose tailstock is known ([`MachineProfile::tailstock`]) the plan also says
+//! where it stands on its scale ([`Plan::tailstock`]), and the turret and the slide are
+//! kept off its quill, head and column there (IntuiLATHE issue #123).
 
 use geo::{Area, MultiPolygon};
 use intuicam_geom::lathe::Zr;
 use intuicam_geom::{mesh_distance_at, DMat4, TriMesh};
 use intuicam_tooling::assembly::{MachineAssembly, MachinePose};
-use intuicam_tooling::{centre_mesh, CentreHole, LiveCentre, MachineProfile, Tool, ToolKind};
+use intuicam_tooling::{
+    centre_mesh, CentreHole, LiveCentre, MachineProfile, Tailstock, TailstockPlace, TailstockUse,
+    Tool, ToolKind,
+};
 
 use crate::config::polygon;
 use crate::finding::Finding;
 use crate::grid::GridOps;
+use crate::neighbours::Mounted;
 use crate::plan::{Operation, OperationKind, Plan, PlanRequest};
 use crate::simulate::sweep;
 
@@ -142,13 +150,146 @@ impl Slides {
     }
 }
 
+/// The tailstock a plan is made for: the machine's own, where it may stand, and the turret
+/// that must stay clear of it.
+struct Slid<'a> {
+    tailstock: &'a Tailstock,
+    place: TailstockPlace,
+    turret: Option<Mounted<'a>>,
+}
+
+/// Puts the centre into the operations it holds the work for, the tailstock standing where
+/// `req.machine` can have it ([`MachineProfile::tailstock`]) and `at` allows.
+///
+/// # Errors
+///
+/// Why the work cannot be held in it.
+pub(crate) fn hold(plan: Plan, req: &PlanRequest<'_>, at: TailstockUse) -> Result<Plan, String> {
+    let Some(tailstock) = &req.machine.tailstock else {
+        return support(plan, req.machine, None);
+    };
+    let Some(hole) = plan.workpiece.centre_hole else {
+        return Err("no centre hole".into());
+    };
+    let jaws = plan.workpiece.chuck_face;
+    let readings = match at {
+        TailstockUse::At(mm) => vec![mm],
+        _ => tailstock.readings(&hole, jaws),
+    };
+    if readings.is_empty() {
+        return Err(format!(
+            "it slides only to {:.0} on its scale, so the work stands too near to the jaws \
+             ({:.0} mm) for its centre to reach",
+            tailstock.travel[0], -jaws
+        ));
+    }
+    let stations = crate::stations::plan_stations(&plan.operations, req.tools, req.machine);
+    let mut why = String::new();
+    // farther back the quill stands out more and leaves the disc more room
+    for mm in readings {
+        let held = tailstock.holding(mm, &hole, jaws).and_then(|place| {
+            let turret = Mounted::new(&plan.operations, req.tools, req.machine, &stations);
+            let slid = Slid {
+                tailstock,
+                place,
+                turret,
+            };
+            support(plan.clone(), req.machine, Some(&slid))
+        });
+        match held {
+            Ok(p) => return Ok(p),
+            Err(e) => why = e,
+        }
+    }
+    Err(why)
+}
+
+/// Says where the tailstock stands while it holds nothing, and checks the turret against it
+/// there: parked, or where `at` has it when the work does not need it.
+pub(crate) fn stand(plan: &mut Plan, req: &PlanRequest<'_>, at: TailstockUse) {
+    let Some(tailstock) = &req.machine.tailstock else {
+        return;
+    };
+    let jaws = plan.workpiece.chuck_face;
+    let reading = match at {
+        TailstockUse::At(mm) if plan.tailstock.is_none() => mm,
+        _ => tailstock.parked,
+    };
+    let place = tailstock.standing(reading, jaws);
+    if plan.tailstock.is_none() {
+        plan.tailstock = Some(place);
+    }
+    let [near, far] = tailstock.travel;
+    if !(near..=far).contains(&reading) {
+        plan.warnings.push(Finding::critical(format!(
+            "the tailstock slides from {near:.0} to {far:.0} on its scale: it cannot stand at \
+             {reading:.0}"
+        )));
+    }
+    // the bar and what is turned of it, against the quill pulled back
+    let front = plan.workpiece.stock_front;
+    let point = tailstock.point(&place);
+    let tip = point.iter().flatten().map(|p| p.z);
+    if tip.fold(f64::INFINITY, f64::min) < front {
+        plan.warnings.push(Finding::critical(format!(
+            "the bar reaches into the tailstock at {reading:.0} on its scale: slide it back to \
+             {:.0}",
+            tailstock.parked
+        )));
+        return;
+    }
+    let centre = MultiPolygon(
+        point
+            .iter()
+            .chain(&tailstock.body(&place))
+            .map(|p| polygon(p))
+            .collect(),
+    );
+    let stations = crate::stations::plan_stations(&plan.operations, req.tools, req.machine);
+    let turret = Mounted::new(&plan.operations, req.tools, req.machine, &stations);
+    let hits: Vec<(usize, String)> = plan
+        .operations
+        .iter()
+        .enumerate()
+        .filter(|(_, op)| op.centre.is_empty())
+        .filter_map(|(i, op)| {
+            let what = if meets(op, &centre) {
+                Some(op.tool_name.clone())
+            } else {
+                turret
+                    .as_ref()
+                    .and_then(|t| t.meets_tailstock(op, i, tailstock, &place))
+            };
+            what.map(|w| (i, w))
+        })
+        .collect();
+    for (i, what) in hits {
+        let op = &plan.operations[i];
+        let advice = if reading < tailstock.parked {
+            format!("slide it back to {:.0}", tailstock.parked)
+        } else {
+            "let the work stand less far out of the chuck, or take a shorter tool".into()
+        };
+        plan.warnings.push(Finding::critical(format!(
+            "{} (T{}): {what} runs into the tailstock, which stands at {reading:.0} on its \
+             scale; {advice}",
+            op.kind.label(),
+            op.tool_number,
+        )));
+    }
+}
+
 /// Puts the centre into the operations it holds the work for: from the centre hole to the
 /// first groove or thread it is in the way of, at the latest to parting off.
 ///
 /// # Errors
 ///
 /// Which turning operation leaves it no room.
-pub(crate) fn support(mut plan: Plan, machine: &MachineProfile) -> Result<Plan, String> {
+fn support(
+    mut plan: Plan,
+    machine: &MachineProfile,
+    slid: Option<&Slid<'_>>,
+) -> Result<Plan, String> {
     let Some(hole) = plan.workpiece.centre_hole else {
         return Err("no centre hole".into());
     };
@@ -159,12 +300,28 @@ pub(crate) fn support(mut plan: Plan, machine: &MachineProfile) -> Result<Plan, 
     else {
         return Err("the centre hole is left out by override".into());
     };
-    let parts = LiveCentre::default().placed(&hole);
+    let parts = match slid {
+        Some(s) => {
+            let mut parts = s.tailstock.point(&s.place);
+            parts.extend(s.tailstock.body(&s.place));
+            parts
+        }
+        None => LiveCentre::default().placed(&hole),
+    };
     let region = MultiPolygon(parts.iter().map(|p| polygon(p)).collect());
-    let slides = Slides::new(machine, plan.workpiece.stock_radius, &parts);
+    let slides =
+        (slid.is_none()).then(|| Slides::new(machine, plan.workpiece.stock_radius, &parts));
+    let blocked = |op: &Operation, i: usize| match (slid, &slides) {
+        (Some(s), _) => s
+            .turret
+            .as_ref()?
+            .meets_tailstock(op, i, s.tailstock, &s.place),
+        (None, Some(s)) => s.hit(op).map(|g| format!("the {g}")),
+        (None, None) => None,
+    };
     let mut free: Vec<&'static str> = Vec::new();
     let mut backed_off = false;
-    for op in &mut plan.operations[drilled + 1..] {
+    for (i, op) in plan.operations.iter_mut().enumerate().skip(drilled + 1) {
         let turning = matches!(
             op.kind,
             OperationKind::RoughTurning | OperationKind::FinishTurning | OperationKind::BackTurning
@@ -177,13 +334,13 @@ pub(crate) fn support(mut plan: Plan, machine: &MachineProfile) -> Result<Plan, 
                 op.kind.label().to_lowercase(),
                 op.tool_name
             ));
-        } else if let Some(group) = slides.hit(op).filter(|_| turning) {
+        } else if let Some(group) = blocked(op, i).filter(|_| turning) {
             return Err(format!(
-                "the {group} would run into it at {} with {}",
+                "{group} would run into it at {} with {}",
                 op.kind.label().to_lowercase(),
                 op.tool_name
             ));
-        } else if !turning && (backed_off || meets(op, &region) || slides.hit(op).is_some()) {
+        } else if !turning && (backed_off || meets(op, &region) || blocked(op, i).is_some()) {
             backed_off = true;
             free.push(op.kind.label());
         }
@@ -204,10 +361,18 @@ pub(crate) fn support(mut plan: Plan, machine: &MachineProfile) -> Result<Plan, 
             free.join(" and ").to_lowercase()
         )));
     }
-    plan.warnings.push(Finding::info(
-        "the tailstock is worked by hand: the program stops to run its centre in and to back it \
-         off; tools, holders and the simplified model of the slides are checked against the centre, \
-         the tailstock's own body is not",
-    ));
+    plan.warnings.push(Finding::info(match slid {
+        None => "the tailstock is worked by hand: the program stops to run its centre in and \
+                 to back it off; tools, holders and the simplified model of the slides are \
+                 checked against the centre, the tailstock's own body is not"
+            .into(),
+        Some(s) => format!(
+            "the tailstock is worked by hand: it starts parked at {:.0} on its scale, and the \
+             program stops to bring it to {:.0} (quill {:.1} mm out) and to push it back; tools, \
+             turret and slide are checked against it at both places",
+            s.tailstock.parked, s.place.reading, s.place.quill_out
+        ),
+    }));
+    plan.tailstock = slid.map(|s| s.place);
     Ok(plan)
 }

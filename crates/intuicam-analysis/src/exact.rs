@@ -263,6 +263,37 @@ struct Built {
     back_inner: Vec<Zr>,
 }
 
+/// The polylines of a ring without a flat front face, such as one of round wire (#529): the
+/// closed walk `seq` is split at its frontmost and its rearmost point.
+fn build_rounded(seq: &[Dir], z_hi: f64, z_lo: f64) -> Option<Built> {
+    let at = |z: f64| {
+        let mut on = (0..seq.len()).filter(|&i| (seq[i].a.z - z).abs() < EXACT_TOL);
+        // two of them are a flat end, or two rims with a recess between them
+        on.next().filter(|_| on.next().is_none())
+    };
+    let (front, back) = (at(z_hi)?, at(z_lo)?);
+    let n = seq.len();
+    let walk = |from: usize, to: usize| -> Vec<Dir> {
+        let steps = (to + n - from) % n;
+        (0..steps).map(|k| seq[(from + k) % n]).collect()
+    };
+    let one = polyline(seq[front].a, &walk(front, back));
+    let mut other = polyline(seq[back].a, &walk(back, front));
+    other.reverse();
+    let widest = |v: &[Zr]| v.iter().map(|p| p.r).fold(0.0, f64::max);
+    let (outer, inner) = if widest(&one) > widest(&other) {
+        (one, other)
+    } else {
+        (other, one)
+    };
+    Some(Built {
+        outer,
+        inner,
+        through_bore: true,
+        back_inner: vec![],
+    })
+}
+
 /// Outer and inner polylines and the through-bore flag from the section pieces.
 fn build(pieces: &[SectionPiece]) -> Option<Built> {
     let (mut seq, open) = chain(pieces)?;
@@ -277,8 +308,11 @@ fn build(pieces: &[SectionPiece]) -> Option<Built> {
         .iter()
         .position(|d| is_radial_at(d, z_hi) && d.a.r.min(d.b.r) > EXACT_TOL);
     let Some(ai) = annulus else {
+        if !open {
+            return build_rounded(&seq, z_hi, z_lo);
+        }
         // no bore at the front: an open chain from axis to axis, front first
-        if !open || seq.first()?.a.r > EXACT_TOL || seq.last()?.b.r > EXACT_TOL {
+        if seq.first()?.a.r > EXACT_TOL || seq.last()?.b.r > EXACT_TOL {
             return None;
         }
         if seq.first()?.a.z < seq.last()?.b.z {
@@ -544,17 +578,42 @@ pub fn exact_profile(
     }
     let length = -outer.iter().chain(&inner).map(|p| p.z).fold(0.0, f64::min);
     let max_radius = outer.iter().map(|p| p.r).fold(0.0, f64::max);
+    // where outside and bore of a ring meet on a rounded end, one line of the mesh profile may
+    // hold the whole facet there: each is measured against the other with that facet
+    let closed = |line: &[Zr], other: &[Zr]| -> Vec<Zr> {
+        let n = if through_bore { other.len().min(2) } else { 0 };
+        let mut v: Vec<Zr> = other[..n].iter().rev().copied().collect();
+        v.extend(line);
+        v.extend(other[other.len() - n..].iter().rev());
+        v
+    };
+    let mesh = (&mesh_profile.outer, &mesh_profile.inner);
     let mut worst = 0.0f64;
-    for (a, b) in [
-        (&outer, &mesh_profile.outer),
-        (&inner, &mesh_profile.inner),
-        (&back_inner, &mesh_profile.back_inner),
+    for (a, a_closed, b, b_closed) in [
+        (
+            &outer,
+            closed(&outer, &inner),
+            mesh.0,
+            closed(mesh.0, mesh.1),
+        ),
+        (
+            &inner,
+            closed(&inner, &outer),
+            mesh.1,
+            closed(mesh.1, mesh.0),
+        ),
+        (
+            &back_inner,
+            back_inner.clone(),
+            &mesh_profile.back_inner,
+            mesh_profile.back_inner.clone(),
+        ),
     ] {
         for p in a.iter() {
-            worst = worst.max(dist(*p, b));
+            worst = worst.max(dist(*p, &b_closed));
         }
         for p in b.iter() {
-            worst = worst.max(dist(*p, a));
+            worst = worst.max(dist(*p, &a_closed));
         }
     }
     if worst > MESH_AGREEMENT || (length - mesh_profile.length).abs() > MESH_AGREEMENT {
