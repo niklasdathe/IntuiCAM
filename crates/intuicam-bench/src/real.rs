@@ -117,6 +117,9 @@ impl Outcome {
 pub struct Expected {
     /// Its outcome.
     pub outcome: Outcome,
+    /// Tools it needs beyond the set.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra: Vec<String>,
     /// The checks that fail.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failing: Vec<String>,
@@ -195,6 +198,9 @@ pub struct RealRun {
     pub id: String,
     /// How it ended.
     pub outcome: Outcome,
+    /// Tools added to the set because the plan asked for them
+    /// ([`intuicam_cam::Plan::missing_tool`]).
+    pub extra: Vec<String>,
     /// Why, when it is not [`Outcome::Made`]: the refusal, what is left, or the failed
     /// checks.
     pub notes: Vec<String>,
@@ -223,12 +229,15 @@ impl RealRun {
     #[must_use]
     pub fn surprise(&self, expect: &Expected) -> Option<String> {
         let (now, was) = (self.failing(), &expect.failing);
-        (self.outcome != expect.outcome || now != *was).then(|| {
+        let same = self.outcome == expect.outcome && now == *was && self.extra == expect.extra;
+        (!same).then(|| {
             format!(
-                "{}: {} {now:?}, the manifest says {} {was:?}: {}",
+                "{}: {} {now:?} with extra tools {:?}, the manifest says {} {was:?} with {:?}: {}",
                 self.id,
                 self.outcome.label(),
+                self.extra,
                 expect.outcome.label(),
+                expect.extra,
                 self.notes.join("; ")
             )
         })
@@ -315,9 +324,11 @@ pub fn run(part: &RealPart, step: &[u8], settings: &Settings) -> RealRun {
         readbacks: Vec::new(),
         report: report.clone(),
     };
+    let extra = std::cell::RefCell::new(Vec::new());
     let ended = |outcome, notes, setups, case: CaseRun| RealRun {
         id: part.id.clone(),
         outcome,
+        extra: extra.borrow().clone(),
         notes,
         read_notes: case
             .analysis
@@ -398,6 +409,16 @@ pub fn run(part: &RealPart, step: &[u8], settings: &Settings) -> RealRun {
     });
     let mut run = case(&truth, &report);
     run.analysis = Some(analysis);
+
+    // a hole the set has no tool for: with the tool the plan asks for
+    while let Some(t) = job.plan().ok().and_then(|p| p.missing_tool) {
+        let tools = job.settings.tools.with_missing(t);
+        if tools == job.settings.tools {
+            break;
+        }
+        job.settings.tools = tools;
+        extra.borrow_mut().push(t.to_string());
+    }
 
     // 3. plan, program and process
     let two = job.has_second_setup();

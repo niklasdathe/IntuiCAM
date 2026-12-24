@@ -494,6 +494,9 @@ fn run_real(dir: &std::path::Path, only: Option<&str>, svg: Option<&std::path::P
             r.setups,
             r.case.report.part
         );
+        for t in &r.extra {
+            println!("    with a tool the set does not have: {t}");
+        }
         for n in &r.notes {
             println!("    {n}");
         }

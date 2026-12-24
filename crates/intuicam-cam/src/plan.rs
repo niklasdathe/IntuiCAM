@@ -22,8 +22,8 @@ use intuicam_tooling::slenderness::{youngs_modulus, Beam, Support, MAX_UNSUPPORT
 use intuicam_tooling::workholding::SAFETY_FRICTION;
 use intuicam_tooling::{
     evaluate_clamping, recommend, Chuck, ClampingEvaluation, ClampingLoad, CuttingData, HandChange,
-    LiveCentre, MachineProfile, Material, OperationClass, Quality, StationAssignment, StockForm,
-    Tool, ToolKind, ToolLibrary, ToolStationMap, WorkholdingSpec,
+    LiveCentre, MachineProfile, Material, MissingTool, OperationClass, Quality, StationAssignment,
+    StockForm, Tool, ToolKind, ToolLibrary, ToolStationMap, WorkholdingSpec,
 };
 use serde::{Deserialize, Serialize};
 
@@ -261,6 +261,11 @@ pub struct Plan {
     /// left whole, so the edges of its mouth do not exist on the part made (issue #213).
     #[serde(default)]
     pub bore_unmade: bool,
+    /// The tool that would finish the bore, when the library has none: a drill for a bore
+    /// left whole ([`Self::bore_unmade`]), or a spotting drill for the edge of a drilled one.
+    /// [`intuicam_tooling::ToolLibrary::with_missing`] adds it to the job's tools.
+    #[serde(default)]
+    pub missing_tool: Option<MissingTool>,
     /// Boxes `[z0, z1, r0, r1]` of grooves left uncut: external ones no blade in the
     /// library reaches from the higher rim before its holder head widens (issue #207),
     /// internal ones no internal blade fits; each has an Incomplete finding.
@@ -271,6 +276,11 @@ pub struct Plan {
     /// simulation does not count those walls as part (#330).
     #[serde(default)]
     pub groove_allowances: Vec<[f64; 4]>,
+    /// Boxes `[z0, z1, r0, r1]` of the walls a drill takes back where it is larger than
+    /// the hole it makes, within the hole's tolerance: the simulation does not count them
+    /// as part (#527).
+    #[serde(default)]
+    pub drill_allowances: Vec<[f64; 4]>,
 }
 
 impl Plan {
@@ -1646,6 +1656,59 @@ fn plan_setup_with_relief(
         peak_cuts.set(load.peaks(&path, standing, kienzle_force(req.material, c)));
         path
     };
+    // `contour` along `chain`, cut after `before`; walls whose foot it would meet with more
+    // edge than the spindle turns are faced first (#536). In the coordinates the pass is
+    // planned in: `mirrored` for a bore.
+    let walls_first = |cs: &ConfigSpace,
+                       chain: &[Zr],
+                       contour: Toolpath,
+                       before: &Toolpath,
+                       g: &intuicam_tooling::CuttingGeometry,
+                       c: &CuttingData,
+                       mirrored: bool,
+                       standing: &MultiPolygon<f64>| {
+        let mut full = before.clone();
+        full.append(&contour);
+        let (edges, real) = if mirrored {
+            (mirror_outline(&cutting_outline(g)), mirror_path(&full))
+        } else {
+            (cutting_outline(g), full)
+        };
+        let load = Load {
+            edges: &edges,
+            material: req.material,
+            machine: req.machine,
+            spindle: constant_speed(c),
+            held: &held,
+            lips: 1.0,
+        };
+        let mut at = load.overloads(&real, standing);
+        if at.is_empty() {
+            return contour;
+        }
+        if mirrored {
+            for q in &mut at {
+                q.r = -q.r;
+            }
+        }
+        let home = contour.start;
+        // the cone a drill left at the bottom of a hole is no higher than 0.7 of its radius
+        // (118° point: 0.6)
+        let in_front = CLEARANCE
+            + if mirrored {
+                0.7 * (-home.r + g.nose_radius + CLEARANCE)
+            } else {
+                0.0
+            };
+        let feed = c.feed_per_rev;
+        match ops::face_walls(cs, chain, &at, g.nose_radius, feed, home, in_front) {
+            Some(mut walls) => {
+                walls.append(&contour);
+                walls
+            }
+            None => contour,
+        }
+    };
     // what each operation cuts so far (blade or insert outline and path), for a later
     // operation to plan against the material actually left (parting, #394)
     let cut_log: std::cell::RefCell<Vec<(Vec<Zr>, Toolpath)>> = std::cell::RefCell::new(Vec::new());
@@ -1953,7 +2016,7 @@ fn plan_setup_with_relief(
         OperationKind::Drilling,
         req.tools,
         "a drill",
-        |t| matches!(t.kind, ToolKind::Drill { .. }),
+        |t| t.kind.hole_diameter().is_some(),
         &mut warnings,
     );
     let rough_bore_pref = valid_tool_id(
@@ -1976,7 +2039,9 @@ fn plan_setup_with_relief(
     let mut bore_from: Option<f64> = None; // starting bore radius for rough/finish boring
     let mut bore_z_limit: Option<f64> = None; // axial limit when the drill stops short
     let mut holes: Vec<Hole> = Vec::new(); // drills actually run
+    let mut drill_allowances: Vec<[f64; 4]> = Vec::new();
     let mut bore_unmade = false;
+    let mut missing_tool = None;
     let mut threads_without_tool: Vec<String> = Vec::new();
     if let Some(r_bore) = min_bore_radius(bore) {
         let tube_r = wp.stock_inner_radius;
@@ -1996,17 +2061,23 @@ fn plan_setup_with_relief(
                 bore_from = Some(tube_r);
             }
         } else {
-            let tol = req.quality.tolerance_at(2.0 * r_bore);
             let plain = bore_is_plain(bore);
             // one diameter, optionally with a mouth chamfer: one drill, as ever
             let single = plain || bore_is_plain_with_mouth_chamfer(bore, r_bore);
             let sections = bore_sections(bore);
+            // a drill within the hole's general tolerance makes it; a fit's zone is
+            // narrower, and no drill larger than its bore holds it
+            let makes = |d: f64, r: f64| {
+                let fitted = inner_marks.iter().any(|f| (f.radius - r).abs() < 1e-3);
+                (d - 2.0 * r).abs() <= req.quality.tolerance_at(2.0 * r)
+                    && !(fitted && d > 2.0 * r + MODEL_TOL)
+            };
             let mut drills: Vec<(&Tool, f64)> = req
                 .tools
                 .tools
                 .iter()
                 .filter_map(|t| match t.kind {
-                    ToolKind::Drill { diameter, .. } => Some((t, diameter)),
+                    ToolKind::Drill { .. } => t.kind.hole_diameter().map(|d| (t, d)),
                     _ => None,
                 })
                 .collect();
@@ -2020,15 +2091,13 @@ fn plan_setup_with_relief(
             // a drill of the bore's own diameter finishes a plain hole; otherwise the
             // largest drill that leaves at least 0.5 mm a side and admits a boring bar;
             // if no boring bar fits, accept a plain bore with a front mouth chamfer/edge break
-            let exact_plain = drills
-                .iter()
-                .find(|(_, d)| plain && (d - 2.0 * r_bore).abs() <= tol);
+            let exact_plain = drills.iter().find(|(_, d)| plain && makes(*d, r_bore));
             let for_boring = drills
                 .iter()
                 .find(|(_, d)| *d <= 2.0 * r_bore - 1.0 + MODEL_TOL && bar_admits(*d));
-            let exact_chamfered = drills.iter().find(|(_, d)| {
-                bore_is_plain_with_mouth_chamfer(bore, r_bore) && (d - 2.0 * r_bore).abs() <= tol
-            });
+            let exact_chamfered = drills
+                .iter()
+                .find(|(_, d)| bore_is_plain_with_mouth_chamfer(bore, r_bore) && makes(*d, r_bore));
             // a stepped bore: the smallest section, when a cylindrical wall, is finished
             // by a drill of its diameter; else the largest drill that leaves 0.5 mm
             let narrowest_is_wall = sections
@@ -2036,7 +2105,7 @@ fn plan_setup_with_relief(
                 .any(|s| (s.radius - r_bore).abs() < MODEL_TOL);
             let exact_section = drills
                 .iter()
-                .find(|(_, d)| narrowest_is_wall && (d - 2.0 * r_bore).abs() <= tol);
+                .find(|(_, d)| narrowest_is_wall && makes(*d, r_bore));
             let (through, through_exact) = if single {
                 (
                     exact_plain.or(for_boring).or(exact_chamfered).copied(),
@@ -2065,8 +2134,7 @@ fn plan_setup_with_relief(
                         .iter()
                         .filter(|s| s.radius > r_bore + MODEL_TOL)
                         .find_map(|s| {
-                            let exact = (d - 2.0 * s.radius).abs()
-                                <= req.quality.tolerance_at(2.0 * s.radius);
+                            let exact = makes(d, s.radius);
                             (exact || (d <= 2.0 * s.radius - 1.0 + MODEL_TOL && bar_admits(d)))
                                 .then_some((s.radius, exact))
                         });
@@ -2220,6 +2288,9 @@ fn plan_setup_with_relief(
                 warnings.extend(ev.findings);
                 let drilled = !ev.path.moves.is_empty();
                 let exact = fit_r.is_some();
+                if let (true, Some(r)) = (drilled, fit_r) {
+                    push_drill_allowances(&mut drill_allowances, &bore.inner, r, d / 2.0);
+                }
                 let material = match &tool.kind {
                     ToolKind::Drill { material, .. } => *material,
                     _ => intuicam_tooling::DrillMaterial::default(),
@@ -2270,11 +2341,87 @@ fn plan_setup_with_relief(
                     }
                 }
             }
+            // The edge of a drilled hole no bar follows into: a 90° spotting drill breaks it.
+            // Its point meets the front face at the mouth's radius, so on a 45° chamfer or
+            // edge break (ISO 13715) it cuts just that; elsewhere the part stops it.
+            let mouth = bore.inner.first().copied().filter(|m| {
+                m.z.abs() < MODEL_TOL
+                    && bore.inner.get(1).is_some_and(|w| {
+                        m.r > w.r + MODEL_TOL
+                            && holes.iter().any(|h| {
+                                h.exact && h.cleared && makes(h.diameter, w.r)
+                                    // the tip turns in the hole, not in solid material
+                                    && h.z_actual.is_some_and(|z| z <= -m.r)
+                            })
+                    })
+            });
+            if let (None, Some(m)) = (bore_from, mouth) {
+                let spotting = req.tools.tools.iter().find_map(|t| match t.kind {
+                    ToolKind::Drill {
+                        diameter,
+                        point_angle_deg,
+                        ..
+                    } if t.kind.is_spotting_drill() && diameter > 2.0 * m.r + MODEL_TOL => {
+                        Some((t, diameter, point_angle_deg))
+                    }
+                    _ => None,
+                });
+                if let Some((tool, diameter, angle)) = spotting {
+                    let d = 2.0 * m.r;
+                    let mut c = data(OperationKind::Drilling.class(), tool, d);
+                    // the feed is that of a drill as wide as the mouth
+                    c.feed_per_rev = (c.feed_per_rev * d / diameter).max(MIN_DRILL_FEED);
+                    let outline = tool_outline(tool).expect("drill outline");
+                    let path = ops::drill(
+                        &ConfigSpace::with_holder(
+                            &wp.protected_for_drilling(),
+                            &outline,
+                            &tool.holder_parts(),
+                            0.0,
+                        ),
+                        face_allowance,
+                        wp.chuck_face,
+                        -m.r / (angle.to_radians() / 2.0).tan(),
+                        f64::INFINITY,
+                        c.feed_per_rev,
+                        true,
+                    );
+                    if !path.moves.is_empty() {
+                        push(
+                            OperationKind::Drilling,
+                            tool,
+                            false,
+                            c,
+                            Spindle::Fixed {
+                                rpm: req.machine.rpm_for(c.cutting_speed, d),
+                            },
+                            path,
+                            outline,
+                            0.0,
+                            format!("breaks the edge of the drilled hole to Ø{d:.2}"),
+                        );
+                    }
+                } else {
+                    // worth getting for an edge at about 45° that is not within tolerance
+                    let (w, tol) = (bore.inner[1], req.quality.tolerance_at(2.0 * m.r) / 2.0);
+                    let wide = m.r - w.r;
+                    if 2.0 * m.r <= SPOTTING_DIAMETER && wide > tol && (-w.z - wide).abs() <= tol {
+                        missing_tool = Some(MissingTool::SpottingDrill);
+                    }
+                }
+            }
             if holes.is_empty() && through.is_none() {
                 bore_unmade = true;
+                if single || narrowest_is_wall {
+                    missing_tool = req
+                        .tools
+                        .drill_to_get(2.0 * r_bore, |d| makes(d, r_bore))
+                        .map(|diameter| MissingTool::Drill { diameter });
+                }
                 warnings.push(Finding::incomplete(format!(
-                    "no drill in the library opens the Ø{:.3} bore; it is not machined",
-                    2.0 * r_bore
+                    "no drill in the library opens the Ø{:.3} bore; it is not machined{}",
+                    2.0 * r_bore,
+                    missing_tool.map_or(String::new(), |t| format!(". A {t} would open it"))
                 )));
             }
         }
@@ -2408,11 +2555,16 @@ fn plan_setup_with_relief(
             roughing.append(&p);
         }
     } else {
-        roughing.append(&ops::contour_pass(
+        let contour = ops::contour_pass(&cs_r, &chain, rough_data.feed_per_rev, home);
+        roughing.append(&walls_first(
             &cs_r,
             &chain,
-            rough_data.feed_per_rev,
-            home,
+            contour,
+            &roughing,
+            gr,
+            &rough_data,
+            false,
+            &faced,
         ));
     }
     let roughing = guard(&cutting_outline(gr), &rough_data, &roughing, &faced);
@@ -2573,7 +2725,8 @@ fn plan_setup_with_relief(
                 // applies to it
                 Some(_) if b.tool.body().is_none_or(|x| x.plan.is_empty()) => bars.push(b),
                 Some((s, c)) => rejected.push(format!(
-                    "{}: the bar's envelope reaches r {:.3} at z {:.2} (tip at z {:.2}), beyond                      the wall r {:.3} of the Ø{:.3} section (z {:.2} … {:.2}); not used for boring",
+                    "{}: the bar's envelope reaches r {:.3} at z {:.2} (tip at z {:.2}), beyond \
+                     the wall r {:.3} of the Ø{:.3} section (z {:.2} … {:.2}); not used for boring",
                     b.tool.name,
                     c.bar_radius,
                     c.z_at,
@@ -2675,7 +2828,9 @@ fn plan_setup_with_relief(
             0.0,
             z_bore_back,
             gbr.nose_radius,
-            -1e3,
+            // no pass lies outside the widest section: past a shallow recess the way is
+            // free again beside the part, and passes would follow it outwards (#526)
+            -bore.inner.iter().map(|q| q.r).fold(r0, f64::max),
             br_data.depth_of_cut,
             br_data.feed_per_rev,
         );
@@ -2739,7 +2894,17 @@ fn plan_setup_with_relief(
         } else {
             let mut full = rough_path;
             if let Some(ch) = chain {
-                full.append(&ops::contour_pass(&cs, &ch, br_data.feed_per_rev, bhome));
+                let contour = ops::contour_pass(&cs, &ch, br_data.feed_per_rev, bhome);
+                full.append(&walls_first(
+                    &cs,
+                    &ch,
+                    contour,
+                    &full,
+                    &gbr,
+                    &br_data,
+                    true,
+                    &crate::simulate::remove(&wp.stock(), &cut_log.borrow()),
+                ));
             }
             Some(full)
         };
@@ -2799,6 +2964,7 @@ fn plan_setup_with_relief(
     let chain = ops::contour_chain(&cs_f, r_start, wp.remnant_start() + 1.0)
         .ok_or_else(|| PlanError::NoContour("finishing".into()))?;
     let fhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
+    let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
     let mut finishing = if setup_opts.rework {
         crate::rework::contour_where_it_cuts(
             &cs_f,
@@ -2810,10 +2976,18 @@ fn plan_setup_with_relief(
         )
         .unwrap_or_else(|| Toolpath::new(fhome))
     } else {
-        ops::contour_pass(&cs_f, &chain, finish_data.feed_per_rev, fhome)
+        walls_first(
+            &cs_f,
+            &chain,
+            ops::contour_pass(&cs_f, &chain, finish_data.feed_per_rev, fhome),
+            &Toolpath::new(fhome),
+            gf,
+            &finish_data,
+            false,
+            &standing,
+        )
     };
     slow_down_on_fits(&mut finishing, gf.nose_radius, false, &outer_marks);
-    let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
     let finishing = guard(&cutting_outline(gf), &finish_data, &finishing, &standing);
     push(
         OperationKind::FinishTurning,
@@ -2864,6 +3038,7 @@ fn plan_setup_with_relief(
         let cs = ConfigSpace::new(&boring_obstacle(0.0), &k);
         if let Some(chain) = bore_chain(&cs, &k, 0.0, r_start, z_end, r_stop) {
             let bhome = Zr::new(home.z, -r0 + g.nose_radius + CLEARANCE);
+            let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
             let finish_bore_path = if wp.initial_stock.is_some() {
                 let excess = remaining_excess();
                 trim_bore_contour(
@@ -2877,14 +3052,22 @@ fn plan_setup_with_relief(
                     1e-4,
                 )
             } else {
-                Some(ops::contour_pass(&cs, &chain, c.feed_per_rev, bhome))
+                Some(walls_first(
+                    &cs,
+                    &chain,
+                    ops::contour_pass(&cs, &chain, c.feed_per_rev, bhome),
+                    &Toolpath::new(bhome),
+                    &g,
+                    &c,
+                    true,
+                    &standing,
+                ))
             };
             if let Some(path) = finish_bore_path.filter(|p| !p.moves.is_empty()) {
                 let d_bore = 2.0 * min_bore_radius(bore).unwrap_or(r0);
                 let c = data_for(OperationKind::FinishBoring, tool, d_bore);
                 let mut path = mirror_path(&path);
                 slow_down_on_fits(&mut path, g.nose_radius, true, &inner_marks);
-                let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
                 let path = guard(&mirror_outline(&cutting_outline(&g)), &c, &path, &standing);
                 push(
                     OperationKind::FinishBoring,
@@ -3707,6 +3890,33 @@ fn plan_setup_with_relief(
         }
     }
 
+    // A thin wall round a drilled hole bends under the outside finishing cut once the hole is
+    // there. Turned first, the outside is cut on solid material, and the drill's thrust and
+    // torque run through the solid in front of its point into the chuck, not through the
+    // wall behind it. (Not for a bored hole, where the bar presses on the wall itself, nor
+    // with a tailstock centre standing where the drill has to go.)
+    let only_drilled = operations
+        .iter()
+        .all(|o| !o.internal || o.kind == OperationKind::Drilling);
+    if only_drilled
+        && wp.centre_hole.is_none()
+        && bent_wall(req.profile, req.material, &operations).is_some()
+    {
+        let rank = |o: &Operation| match o.kind {
+            OperationKind::PartingOff => 2,
+            OperationKind::Drilling => 1,
+            _ => 0,
+        };
+        operations.sort_by_key(rank);
+        for o in operations
+            .iter_mut()
+            .filter(|o| o.kind == OperationKind::Drilling)
+        {
+            o.reason
+                .push_str("; after the outside, whose cut would bend the thin wall");
+        }
+    }
+
     // what the overrides did: flag the operations, say what was left out, check the numbers
     let mut suppressed = suppressed.borrow().clone();
     suppressed.dedup();
@@ -3785,10 +3995,11 @@ fn plan_setup_with_relief(
     }
 
     // simulation and time: what the simulation does not count as part, threads and the
-    // walls of grooves cut by a wider blade
+    // walls of grooves cut by a wider blade or of holes made by a larger drill
     let protect_zones: Vec<[f64; 4]> = thread_zones
         .iter()
         .chain(&groove_allowances)
+        .chain(&drill_allowances)
         .copied()
         .collect();
     let cuts: Vec<Cut> = operations.iter().map(Operation::cut).collect();
@@ -4026,10 +4237,7 @@ fn plan_setup_with_relief(
         .tools
         .tools
         .iter()
-        .filter_map(|t| match t.kind {
-            ToolKind::Drill { diameter, .. } => Some(diameter),
-            _ => None,
-        })
+        .filter_map(|t| t.kind.hole_diameter())
         .collect();
     let smallest_bar = internal.iter().map(|b| b.min_bore).reduce(f64::min);
     let mut bore_reported = false;
@@ -4108,7 +4316,9 @@ fn plan_setup_with_relief(
                 .any(|&(b, f)| at.min().x < f - MODEL_TOL && at.max().x > b + MODEL_TOL);
             // its smaller leg: how far a face or wall beside it is from where it was drawn
             let size = at.width().min(at.height());
-            if grooved || size <= req.quality.tolerance_at(2.0 * at.max().y) / 2.0 {
+            // a film along a chamfer the spotting drill cut, as thick as the contact clearance
+            let film = left.unsigned_area() <= MODEL_TOL * at.width().hypot(at.height());
+            if grooved || film || size <= req.quality.tolerance_at(2.0 * at.max().y) / 2.0 {
                 continue;
             }
             warnings.push(Finding::incomplete(format!(
@@ -4207,9 +4417,11 @@ fn plan_setup_with_relief(
             drilled_bores,
             partial_parting,
             bore_unmade,
+            missing_tool,
             threads_without_tool,
             uncut_grooves,
             groove_allowances,
+            drill_allowances,
         },
         wants_relief,
     ))
@@ -4302,6 +4514,22 @@ pub fn clamping_check(
     for op in operations {
         let tool = tools.get(&op.tool_id).map(|t| &t.kind);
         let drill = match tool {
+            // it opens up a hole: no chisel edge at work, lips as wide as it is deep
+            Some(
+                k @ ToolKind::Drill {
+                    point_angle_deg, ..
+                },
+            ) if k.is_spotting_drill() => {
+                let tip = op.path.moves.iter().map(|m| m.to.z).fold(0.0, f64::min);
+                let d = -2.0 * tip * (point_angle_deg.to_radians() / 2.0).tan();
+                Some(drilling_load(
+                    material,
+                    d,
+                    0.0,
+                    *point_angle_deg,
+                    op.cutting.feed_per_rev,
+                ))
+            }
             Some(ToolKind::Drill {
                 diameter,
                 point_angle_deg,
@@ -4585,6 +4813,10 @@ const NO_LOAD: ClampingLoad = ClampingLoad {
     supported: false,
 };
 
+/// Widest mouth (mm) the spotting drill to get ([`MissingTool::SpottingDrill`]) breaks the
+/// edge of: a little less than its diameter of 10 mm.
+const SPOTTING_DIAMETER: f64 = 9.5;
+
 /// Smallest feed (mm/rev) a drill is slowed down to: below it the lips rub instead of
 /// cutting. The finishing feed's floor, a planning choice.
 const MIN_DRILL_FEED: f64 = crate::load::MIN_FEED;
@@ -4654,6 +4886,65 @@ pub(crate) fn kienzle_force(material: &Material, cutting: &CuttingData) -> f64 {
     material.specific_cutting_force((f * 0.996).max(0.02)) * ap * f
 }
 
+/// The finding when a finishing operation of `operations` would bend the part's thinnest
+/// wall beyond the strength of the material ([`wall_findings`]).
+fn bent_wall(
+    profile: &TurnProfile,
+    material: &Material,
+    operations: &[Operation],
+) -> Option<Finding> {
+    let strength = material.yield_strength?;
+    let nu = material.poisson_ratio.unwrap_or(0.3);
+    let inner_kind = |k: OperationKind| {
+        matches!(
+            k,
+            OperationKind::Drilling
+                | OperationKind::RoughBoring
+                | OperationKind::FinishBoring
+                | OperationKind::RestBoring
+        )
+    };
+    let first = |inner: bool| {
+        operations
+            .iter()
+            .position(|o| (o.internal || inner_kind(o.kind)) == inner)
+    };
+    let (t, z, r_out) = thinnest_wall(profile)?;
+    let (first_inner, first_outer) = (first(true), first(false));
+    let (w, op) = operations
+        .iter()
+        .enumerate()
+        .filter(|(i, o)| {
+            let inner = o.internal || inner_kind(o.kind);
+            let other = if inner { first_outer } else { first_inner };
+            matches!(
+                o.kind,
+                OperationKind::FinishTurning
+                    | OperationKind::FinishBoring
+                    | OperationKind::RestBoring
+                    | OperationKind::BackTurning
+            ) && other.is_some_and(|j| j < *i)
+        })
+        .map(|(_, o)| (kienzle_force(material, &o.cutting), o))
+        .filter(|(w, _)| *w > 0.0)
+        .max_by(|a, b| a.0.total_cmp(&b.0))?;
+    let ap = op.cutting.depth_of_cut;
+    let sigma = intuicam_tooling::wall::wall_stress_under_cut(w, r_out - 0.5 * t, t, ap, nu);
+    if sigma < strength {
+        return None;
+    }
+    let t_min = intuicam_tooling::wall::min_wall_under_cut(w, r_out, ap, nu, strength);
+    Some(Finding::critical(format!(
+        "wall {t:.2} mm thick at z {z:.2} (Ø{:.3} outside) is too thin: the {} cut \
+         (F_c {w:.0} N, ap {ap:.2} mm) bends it to {sigma:.0} N/mm², above the strength of {}, \
+         {strength:.0} N/mm²; this cut needs a wall of at least {t_min:.2} mm (plate on shell \
+         model, unverified)",
+        2.0 * r_out,
+        op.kind.label().to_lowercase(),
+        material.id.to_uppercase()
+    )))
+}
+
 /// Whether the part's thinnest wall survives the finishing cut, and a tube's wall the
 /// jaws (issue #209; models and sources in [`intuicam_tooling::wall`]).
 ///
@@ -4682,58 +4973,7 @@ pub fn wall_findings(
     let Some(strength) = material.yield_strength else {
         return out;
     };
-    let nu = material.poisson_ratio.unwrap_or(0.3);
-    let inner_kind = |k: OperationKind| {
-        matches!(
-            k,
-            OperationKind::Drilling
-                | OperationKind::RoughBoring
-                | OperationKind::FinishBoring
-                | OperationKind::RestBoring
-        )
-    };
-    let first = |inner: bool| {
-        operations
-            .iter()
-            .position(|o| (o.internal || inner_kind(o.kind)) == inner)
-    };
-    if let Some((t, z, r_out)) = thinnest_wall(profile) {
-        let (first_inner, first_outer) = (first(true), first(false));
-        let worst = operations
-            .iter()
-            .enumerate()
-            .filter(|(i, o)| {
-                let inner = o.internal || inner_kind(o.kind);
-                let other = if inner { first_outer } else { first_inner };
-                matches!(
-                    o.kind,
-                    OperationKind::FinishTurning
-                        | OperationKind::FinishBoring
-                        | OperationKind::RestBoring
-                        | OperationKind::BackTurning
-                ) && other.is_some_and(|j| j < *i)
-            })
-            .map(|(_, o)| (kienzle_force(material, &o.cutting), o))
-            .filter(|(w, _)| *w > 0.0)
-            .max_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some((w, op)) = worst {
-            let ap = op.cutting.depth_of_cut;
-            let sigma =
-                intuicam_tooling::wall::wall_stress_under_cut(w, r_out - 0.5 * t, t, ap, nu);
-            if sigma >= strength {
-                let t_min = intuicam_tooling::wall::min_wall_under_cut(w, r_out, ap, nu, strength);
-                out.push(Finding::critical(format!(
-                    "wall {t:.2} mm thick at z {z:.2} (Ø{:.3} outside) is too thin: the {} \
-                     cut (F_c {w:.0} N, ap {ap:.2} mm) bends it to {sigma:.0} N/mm², above \
-                     the strength of {}, {strength:.0} N/mm²; this cut needs a wall of at \
-                     least {t_min:.2} mm (plate on shell model, unverified)",
-                    2.0 * r_out,
-                    op.kind.label().to_lowercase(),
-                    material.id.to_uppercase()
-                )));
-            }
-        }
-    }
+    out.extend(bent_wall(profile, material, operations));
     // a bore made in an earlier setup, under the jaws of this one
     out.extend(carried_wall_finding(wp, spec, clamping, material, strength));
     // a tube held on its outside
@@ -5228,6 +5468,36 @@ fn push_groove_allowance(boxes: &mut Vec<[f64; 4]>, f: &Feature, over: f64) {
     ]);
 }
 
+/// The boxes a drill of `drill_r` takes back from the walls of radius `r` it makes: each
+/// cylinder of that radius, with the edges beside it as far as they are narrower than the
+/// drill (a mouth chamfer). None where the drill is not larger.
+fn push_drill_allowances(boxes: &mut Vec<[f64; 4]>, inner: &[Zr], r: f64, drill_r: f64) {
+    if drill_r <= r + MODEL_TOL {
+        return;
+    }
+    // z where the edge from the wall point `a` to `b` is as wide as the drill
+    let end = |a: Zr, b: Zr| {
+        if b.r <= a.r + 1e-9 {
+            a.z
+        } else {
+            a.z + (b.z - a.z) * ((drill_r - a.r) / (b.r - a.r)).min(1.0)
+        }
+    };
+    for (i, w) in inner.windows(2).enumerate() {
+        if w.iter().any(|q| (q.r - r).abs() > 1e-3) || (w[0].z - w[1].z).abs() < MODEL_TOL {
+            continue;
+        }
+        let from = i.checked_sub(1).map_or(w[0].z, |j| end(w[0], inner[j]));
+        let to = inner.get(i + 2).map_or(w[1].z, |&n| end(w[1], n));
+        boxes.push([
+            from.min(to) - MODEL_TOL,
+            from.max(to) + MODEL_TOL,
+            r - MODEL_TOL,
+            drill_r + MODEL_TOL,
+        ]);
+    }
+}
+
 pub(crate) fn protected_part(wp: &Workpiece, zones: &[[f64; 4]]) -> MultiPolygon<f64> {
     let zones: Vec<_> = zones
         .iter()
@@ -5534,13 +5804,14 @@ impl Plan {
             .any(|o| o.kind == OperationKind::CentreDrilling && o.tool_number == number)
     }
 
-    /// Boxes the simulation does not count as part: [`Plan::thread_zones`] and
-    /// [`Plan::groove_allowances`].
+    /// Boxes the simulation does not count as part: [`Plan::thread_zones`],
+    /// [`Plan::groove_allowances`] and [`Plan::drill_allowances`].
     #[must_use]
     pub fn protected_zones(&self) -> Vec<[f64; 4]> {
         self.thread_zones
             .iter()
             .chain(&self.groove_allowances)
+            .chain(&self.drill_allowances)
             .copied()
             .collect()
     }

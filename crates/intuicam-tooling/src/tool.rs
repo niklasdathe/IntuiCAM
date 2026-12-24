@@ -99,6 +99,29 @@ pub enum ToolKind {
     },
 }
 
+/// Point angle (degrees) up to which a drill is a spotting drill (NC spotting drill, 90°):
+/// it breaks the edge of a hole and does not drill one. Twist drills have 118° and more
+/// (DIN 1414-1:2006-11 §6.11.2).
+pub const SPOTTING_POINT_DEG: f64 = 100.0;
+
+impl ToolKind {
+    /// Whether this is a spotting drill ([`SPOTTING_POINT_DEG`]).
+    #[must_use]
+    pub fn is_spotting_drill(&self) -> bool {
+        matches!(self, Self::Drill { point_angle_deg, .. } if *point_angle_deg <= SPOTTING_POINT_DEG)
+    }
+
+    /// The diameter (mm) of the hole this drill makes; `None` for every other tool, a
+    /// spotting drill included.
+    #[must_use]
+    pub fn hole_diameter(&self) -> Option<f64> {
+        match self {
+            Self::Drill { diameter, .. } if !self.is_spotting_drill() => Some(*diameter),
+            _ => None,
+        }
+    }
+}
+
 /// A tool in a library or on a turret.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tool {
