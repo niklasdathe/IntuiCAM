@@ -386,7 +386,25 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
         ),
     ));
     run.analysis = Some(analysis);
+    judge_plan(&mut job, part, run, report, thread_requested)
+}
 
+/// Plans the part of `job`, posts it, and holds the plan and the program to `part`: the
+/// second half of a case, the same for generated and real parts.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn judge_plan(
+    job: &mut Job,
+    part: GeneratedPart,
+    mut run: CaseRun,
+    mut report: CaseReport,
+    thread_requested: bool,
+) -> CaseRun {
+    const CONSTRUCTION: &str = "construction of the generated part (ISO 14649-12 features)";
+    let finish = |mut run: CaseRun, report: CaseReport| {
+        run.report = report;
+        run
+    };
+    let checks = &mut report.checks;
     // 3. plan
     let plan = match job.plan() {
         Ok(p) => p.clone(),
@@ -543,7 +561,7 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
             e.to_string(),
         )),
     }
-    if let Some(c) = crate::threads::check(&mut job, thread_requested, part.thread.as_ref()) {
+    if let Some(c) = crate::threads::check(job, thread_requested, part.thread.as_ref()) {
         report.checks.push(c);
     }
     // 5. the program in both dialects, read back
@@ -562,6 +580,16 @@ pub fn run_case(seed: u64, opts: &CaseOptions) -> CaseRun {
         report.checks.extend(process.checks());
         report.process = Some(process);
     }
+    // 7. whether its operations come in an order a turner would use
+    let posted = run
+        .readbacks
+        .iter()
+        .find_map(|r| r.program.as_ref())
+        .map(|(nc, _)| nc);
+    let facts = crate::order::PartFacts::of(&part.outer, &part.inner);
+    report
+        .checks
+        .extend(crate::order::checks(&plan, posted, &facts));
     run.plan = Some(plan);
     finish(run, report)
 }
