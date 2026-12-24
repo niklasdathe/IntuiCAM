@@ -12,6 +12,7 @@
 
 use intuicam_geom::mesh::TriMesh;
 use intuicam_geom::{DMat4, DVec3};
+use intuicam_io::machine_model::exported::ExportedMachine;
 use intuicam_io::machine_model::full::Group;
 use intuicam_io::StepOptions;
 
@@ -167,6 +168,30 @@ pub fn load_modulathe(sim: &std::path::Path, grip_radius: f64) -> Result<BrepMac
         chuck: vevor_chuck(&chuck_text, grip_radius)?,
         model_pose: assembly.model_pose,
     })
+}
+
+/// The real machine as read in the background.
+pub enum RealMachine {
+    /// The ModuLathe v2 from exact B-rep.
+    Brep(BrepMachine),
+    /// A machine exported from its own CAD, with the jaws on the bar: the Intui lathe.
+    Exported(ExportedMachine),
+}
+
+/// Reads the machine `id` from a checkout of `linuxcnc-lathe-sim` at `sim`, with the jaws
+/// gripping `grip_radius`.
+///
+/// # Errors
+///
+/// When the checkout does not have the machine or a file cannot be read.
+pub fn load(sim: &std::path::Path, id: &str, grip_radius: f64) -> Result<RealMachine, String> {
+    if id == "modulathe-v2" {
+        return load_modulathe(sim, grip_radius).map(RealMachine::Brep);
+    }
+    let mut m = ExportedMachine::from_sim(sim, id)?
+        .ok_or_else(|| format!("{} has no meshes of {id}", sim.display()))?;
+    m.grip(grip_radius);
+    Ok(RealMachine::Exported(m))
 }
 
 #[cfg(test)]

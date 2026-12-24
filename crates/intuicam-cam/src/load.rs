@@ -27,7 +27,10 @@ use crate::simulate::sweep;
 /// positions [`STEP`] apart. A planning choice, no standard.
 const POWER_SHARE: f64 = 0.9;
 /// Distance (mm) between the positions looked at.
-const STEP: f64 = 0.1;
+pub const STEP: f64 = 0.1;
+/// Steps whose lowest feed is at least this share of their highest are fed at the lowest,
+/// so that a slowly changing load does not make a block of every step. No standard.
+const SAME_FEED: f64 = 0.8;
 /// Lowest feed (mm/rev) it goes to, the finishing feed's own floor
 /// ([`intuicam_tooling::cutting::recommend`]): a thinner chip rubs.
 pub const MIN_FEED: f64 = 0.03;
@@ -88,6 +91,9 @@ pub struct Load<'a> {
     pub spindle: Spindle,
     /// Whether the work stays in the chuck under a cut at a spindle speed (rpm).
     pub held: &'a dyn Fn(&PeakCut, f64) -> bool,
+    /// Edges that share the feed: 2 for a twist drill, whose outline shows one lip on each
+    /// side of the axis; 1 for every other tool.
+    pub lips: f64,
 }
 
 /// The parts of the segment `a → b` inside the polygons of `boundary` (their edges), by
@@ -138,12 +144,12 @@ impl Load<'_> {
             let (a, b) = (self.edges[i], self.edges[(i + 1) % n]);
             let u = (b - a).normalized();
             let normal = Zr::new(u.r, -u.z);
-            let h = f * normal.dot(dir);
+            let h = f * normal.dot(dir) / self.lips;
             if h <= 1e-9 {
                 continue;
             }
             for (m, width) in inside(a + at, b + at, boundary) {
-                let force = self.material.kc11 * width * h.powf(1.0 - self.material.mc);
+                let force = self.lips * self.material.kc11 * width * h.powf(1.0 - self.material.mc);
                 total += force;
                 torque += force * m.r.abs();
                 along += force * m.z;
@@ -188,6 +194,25 @@ impl Load<'_> {
         TAU * self.rpm(p) / 60.0 * torque / 1e6
     }
 
+    /// Net cutting power (kW) at `n + 1` even positions on `from → to`, fed at `f` mm/rev
+    /// into `standing`.
+    #[must_use]
+    pub fn powers_kw(
+        &self,
+        from: Zr,
+        to: Zr,
+        f: f64,
+        n: usize,
+        standing: &MultiPolygon<f64>,
+    ) -> Vec<f64> {
+        let boundary = self.boundary(from, to, f, standing);
+        let dir = (to - from).normalized();
+        #[allow(clippy::cast_precision_loss)]
+        (0..=n)
+            .map(|k| self.power_kw(from.lerp(to, k as f64 / n.max(1) as f64), dir, f, &boundary))
+            .collect()
+    }
+
     fn rpm(&self, p: Zr) -> f64 {
         self.spindle
             .rpm_at(p.r)
@@ -211,27 +236,17 @@ impl Load<'_> {
             .collect()
     }
 
-    /// The cuts of `path` from its move `first` on into `standing` (the material before the
+    /// The cuts of `path` into `standing` (the material before the
     /// path) with a force above `above` (N), without those another one covers.
     #[must_use]
-    pub fn peaks(
-        &self,
-        path: &Toolpath,
-        first: usize,
-        standing: &MultiPolygon<f64>,
-        above: f64,
-    ) -> Vec<PeakCut> {
+    pub fn peaks(&self, path: &Toolpath, standing: &MultiPolygon<f64>, above: f64) -> Vec<PeakCut> {
         let mut wp = standing.clone();
         let mut done = Vec::new(); // sweeps not yet taken off `wp`
         let mut out: Vec<PeakCut> = Vec::new();
-        for (i, (from, m)) in path.segments().enumerate() {
+        for (from, m) in path.segments() {
             let MoveKind::Feed { feed } = m.kind else {
                 continue;
             };
-            if i < first {
-                done.push(sweep(self.edges, from, m.to));
-                continue;
-            }
             let find = |wp: &MultiPolygon<f64>, out: &[PeakCut]| {
                 let boundary = self.boundary(from, m.to, feed, wp);
                 let dir = (m.to - from).normalized();
@@ -297,24 +312,17 @@ impl Load<'_> {
 
     /// `path` with its feed lowered where the cut into `standing` (the material before
     /// the pass) needs more power than the spindle gives or more grip than the chuck has.
-    /// The positions stay: a move is
-    /// divided where its feed changes. The moves before `first` are left alone: roughing
-    /// levels, whose depth and feed were chosen for the spindle's power.
+    /// The positions stay: a move is divided where its feed changes.
     #[must_use]
-    pub fn limit(&self, path: &Toolpath, first: usize, standing: &MultiPolygon<f64>) -> Toolpath {
+    pub fn limit(&self, path: &Toolpath, standing: &MultiPolygon<f64>) -> Toolpath {
         let mut wp = standing.clone();
         let mut done = Vec::new(); // sweeps not yet taken off `wp`
         let mut out = Toolpath::new(path.start);
-        for (i, (from, m)) in path.segments().enumerate() {
+        for (from, m) in path.segments() {
             let MoveKind::Feed { feed } = m.kind else {
                 out.moves.push(*m);
                 continue;
             };
-            if i < first {
-                done.push(sweep(self.edges, from, m.to));
-                out.moves.push(*m);
-                continue;
-            }
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let n = (from.distance(m.to) / STEP).ceil().max(1.0) as usize;
             // material already cut only adds load: it is taken off where that matters
@@ -328,13 +336,17 @@ impl Load<'_> {
                 out.moves.push(*m);
                 continue;
             };
-            // one feed over each run of steps that needs a lower one
+            // one feed over each run of steps that need about the same
             let low: Vec<f64> = feeds.windows(2).map(|w| w[0].min(w[1])).collect();
             let mut k = 0;
             while k < n {
-                let slow = low[k] < feed;
+                let (mut least, mut most) = (low[k], low[k]);
                 let mut e = k + 1;
-                while e < n && (low[e] < feed) == slow {
+                while e < n {
+                    (least, most) = (least.min(low[e]), most.max(low[e]));
+                    if least < SAME_FEED * most {
+                        break;
+                    }
                     e += 1;
                 }
                 #[allow(clippy::cast_precision_loss)]
@@ -380,6 +392,7 @@ mod tests {
             machine: &machine,
             spindle: Spindle::Fixed { rpm },
             held: &|_, _| true,
+            lips: 1.0,
         };
         // a shaft r 10 with 0.4 mm on it, a shoulder at z −20 up to r 16 with 0.4 mm on it
         let stock = MultiPolygon(vec![
@@ -390,7 +403,7 @@ mod tests {
         let mut path = Toolpath::new(Zr::new(2.0, 10.0));
         path.feed(Zr::new(-20.0, 10.0), 0.15);
         path.feed(Zr::new(-20.0, 18.0), 0.15);
-        let got = load.limit(&path, 0, &stock);
+        let got = load.limit(&path, &stock);
         let feeds: Vec<(Zr, f64)> = got
             .moves
             .iter()
@@ -406,6 +419,41 @@ mod tests {
         assert!((feeds[1].1 - f).abs() < 0.01 * f, "{} for {f}", feeds[1].1);
     }
 
+    // Reference: closed form as above. The spindle gives 0.95 of the feed along the shaft,
+    // where 0.4 mm of edge cuts at the mean radius 10.2 mm: the shoulder's far lower feed
+    // must not spread over the 20 mm before it.
+    #[test]
+    fn a_slightly_slower_cut_does_not_take_the_shoulders_feed() {
+        let material = builtin_material("c45").unwrap();
+        let rpm = 3000.0;
+        let along = 0.95 * 0.15;
+        let force = material.kc11 * 0.4 * f64::powf(along, 1.0 - material.mc);
+        let mut machine = MachineProfile::generic_fanuc();
+        machine.spindle_envelope = None; // net power is 0.8 of the motor's
+        machine.spindle_power_kw = force * 10.2 * TAU * rpm / 60.0 / 1e6 / 0.9 / 0.8;
+        let edges = [Zr::new(0.0, 0.0), Zr::new(20.0, 1.0), Zr::new(0.0, 20.0)];
+        let load = Load {
+            edges: &edges,
+            material: &material,
+            machine: &machine,
+            spindle: Spindle::Fixed { rpm },
+            held: &|_, _| true,
+            lips: 1.0,
+        };
+        let stock = union_all(vec![
+            rect(-20.0, 0.0, 0.0, 10.4),
+            rect(-40.0, -19.6, 0.0, 16.0),
+        ]);
+        let mut path = Toolpath::new(Zr::new(2.0, 10.0));
+        path.feed(Zr::new(-20.0, 10.0), 0.15);
+        let got = load.limit(&path, &stock);
+        let feeds: Vec<f64> = got.moves.iter().filter_map(|m| m.kind.per_rev()).collect();
+        assert_eq!(feeds.len(), 2, "{feeds:?}");
+        assert!((feeds[0] / along - 1.0).abs() < 1e-3, "{feeds:?}");
+        assert!((got.moves[0].to.z + 19.6).abs() < 0.2, "{got:?}");
+        assert_eq!(feeds[1], MIN_FEED);
+    }
+
     // Reference: closed form as above. A chuck that holds 1000 N: in front of the shoulder
     // Fc = kc1.1·6·f^(1−mc) = 1000 N sets the feed, along the shaft 0.4 mm of edge is held.
     #[test]
@@ -419,6 +467,7 @@ mod tests {
             machine: &machine,
             spindle: Spindle::Fixed { rpm: 500.0 },
             held: &|c, _| c.force_n <= 1000.0,
+            lips: 1.0,
         };
         let stock = union_all(vec![
             rect(-20.0, 0.0, 0.0, 10.4),
@@ -426,7 +475,7 @@ mod tests {
         ]);
         let mut path = Toolpath::new(Zr::new(2.0, 10.0));
         path.feed(Zr::new(-20.0, 10.0), 0.15);
-        let got = load.limit(&path, 0, &stock);
+        let got = load.limit(&path, &stock);
         let feeds: Vec<f64> = got.moves.iter().filter_map(|m| m.kind.per_rev()).collect();
         assert_eq!(feeds.len(), 2, "{feeds:?}");
         assert_eq!(feeds[0], 0.15);
@@ -449,6 +498,7 @@ mod tests {
             machine: &machine,
             spindle: Spindle::Fixed { rpm: 1000.0 },
             held: &|_, _| true,
+            lips: 1.0,
         };
         let stock = union_all(vec![
             rect(-20.0, 0.0, 0.0, 10.4),
@@ -458,7 +508,7 @@ mod tests {
         path.feed(Zr::new(-20.0, 10.0), 0.15);
         path.feed(Zr::new(-20.0, 18.0), 0.15);
         let per_mm = material.kc11 * 0.15_f64.powf(1.0 - material.mc);
-        let got = load.peaks(&path, 0, &stock, 0.4 * per_mm * 1.001);
+        let got = load.peaks(&path, &stock, 0.4 * per_mm * 1.001);
         assert_eq!(got.len(), 1, "{got:?}");
         assert!((got[0].force_n - 6.0 * per_mm).abs() < 1e-3 * got[0].force_n);
         assert!((got[0].at.r - 13.0).abs() < 1e-6, "{got:?}");
@@ -467,9 +517,8 @@ mod tests {
         assert!((got[0].push_n.z + in_plane_ratio(0.15) * got[0].force_n).abs() < 1e-6);
         assert!(got[0].push_n.r.abs() < 1e-6, "{got:?}");
         // the moves before `first` only take material off: none left to cut from there
-        assert!(load.peaks(&path, 1, &stock, 1.0).is_empty());
         // a limit above the shoulder's force leaves nothing
-        assert!(load.peaks(&path, 0, &stock, 6.1 * per_mm).is_empty());
+        assert!(load.peaks(&path, &stock, 6.1 * per_mm).is_empty());
     }
 
     // Reference: Dubbel 2 (2020), p. 885: feed and passive force together are 0.65 to

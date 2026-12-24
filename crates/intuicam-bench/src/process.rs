@@ -41,7 +41,7 @@ use geo::{Area, BoundingRect, MultiPolygon};
 use intuicam_analysis::features::Side;
 use intuicam_analysis::FeatureKind;
 use intuicam_cam::grid::GridOps;
-use intuicam_cam::shape::{ARC_TOLERANCE, EDGE_CLEARANCE_DEG};
+use intuicam_cam::shape::{real_insert, ARC_TOLERANCE};
 use intuicam_cam::simulate::sweep;
 use intuicam_cam::{FitRequest, OperationKind, Plan};
 use intuicam_geom::lathe::Zr;
@@ -88,37 +88,6 @@ pub struct ProcessTool {
     pub outline: Vec<Zr>,
     /// Nose or corner radius (mm).
     pub nose_radius: f64,
-}
-
-/// The outline of a turning insert with its cutting edges at their real angles. The
-/// planner's outline opens each edge by [`EDGE_CLEARANCE_DEG`] so that its paths keep the
-/// edges off the finished surface; a cutting edge that steep would meet a shoulder over
-/// nearly its whole height at once, and the force there would be far too large. Each
-/// straight edge is turned back about the nose centre, which keeps it tangent to the nose.
-#[must_use]
-pub fn real_insert(outline: &[Zr], nose_radius: f64) -> Vec<Zr> {
-    let n = outline.len();
-    let near = |p: Zr| p.length() <= nose_radius + 2.0 * ARC_TOLERANCE;
-    // the first point of the nose arc, counter-clockwise
-    let Some(first) = (0..n).find(|&i| near(outline[i]) && !near(outline[(i + n - 1) % n])) else {
-        return outline.to_vec();
-    };
-    let turned: Vec<Zr> = (0..n).map(|k| outline[(first + k) % n]).collect();
-    let count = turned.iter().take_while(|p| near(**p)).count();
-    if n - count != 2 {
-        return outline.to_vec();
-    }
-    let turn = |p: Zr, deg: f64| {
-        let (s, c) = deg.to_radians().sin_cos();
-        Zr::new(c * p.z - s * p.r, s * p.z + c * p.r)
-    };
-    let d = EDGE_CLEARANCE_DEG;
-    let mut out = vec![turn(turned[0], -d)];
-    out.extend_from_slice(&turned[..count]);
-    out.push(turn(turned[count - 1], d));
-    out.push(turn(turned[count], d));
-    out.push(turn(turned[count + 1], -d));
-    out
 }
 
 impl ProcessTool {

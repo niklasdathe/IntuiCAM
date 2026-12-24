@@ -772,11 +772,11 @@ pub fn apply(
         machine: ctx.req.machine,
         spindle,
         held: ctx.held,
+        lips: 1.0,
     };
-    let path = load.limit(&path, 0, &before);
+    let path = load.limit(&path, &before);
     let peak_cuts = load.peaks(
         &path,
-        0,
         &before,
         crate::plan::kienzle_force(ctx.req.material, &cutting),
     );
