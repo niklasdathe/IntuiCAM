@@ -49,7 +49,7 @@ pub use drill_holder::{
 pub use drilling::{drill_diameter_tolerance, drilled_hole_range, DrillMaterial, DrilledHoleRange};
 pub use fits::ToleranceClass;
 pub use holder::HolderBody;
-pub use library::ToolLibrary;
+pub use library::{MissingTool, ToolLibrary};
 pub use linuxcnc::{
     default_sim_limits, generate_sim_ini, parse_tool_table, IniError, LinuxCncIni,
     LinuxCncToolEntry, SimIniOptions, ToolTableError,

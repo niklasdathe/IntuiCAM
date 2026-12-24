@@ -286,7 +286,11 @@ fn fit_check_recognises_chamfered_and_broken_threaded_cylinder() {
             .segments()
             .find(|(a, m)| {
                 let mid = (z0 + z1) / 2.0;
-                a.z >= mid && m.to.z <= mid && (a.r - m.to.r).abs() < 1e-12
+                // a cut: the rapid back from a shoulder faced first (#536) runs along too
+                m.kind != intuicam_cam::MoveKind::Rapid
+                    && a.z >= mid
+                    && m.to.z <= mid
+                    && (a.r - m.to.r).abs() < 1e-12
             })
             .map(|(a, _)| a.r - fin.nose_radius)
             .expect("longitudinal finishing pass")
