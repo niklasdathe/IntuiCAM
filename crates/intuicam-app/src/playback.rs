@@ -9,13 +9,14 @@ use egui::Color32;
 use intuicam_cam::Plan;
 use intuicam_geom::lathe::Zr;
 use intuicam_geom::{DMat4, DVec3};
+use intuicam_io::machine_model::exported::{ExportedGroup, ExportedMachine, ExportedPart};
 use intuicam_nc::{operation_starts, LocatedKind, MaterialRun, Timeline, ToolTableEntry, WaitKind};
 use intuicam_post::{Dialect, Program};
 use intuicam_tooling::assembly::{MachineAssembly, MachinePose};
 use intuicam_tooling::{centre_mesh, MachineProfile};
 use intuicam_view::lathe::{triangulate, PlaybackFrame};
 use intuicam_view::playback::{clock, Marker, Transport};
-use intuicam_view::view3d::{extrude_zr, revolve_region, PartMesh, Placed};
+use intuicam_view::view3d::{self, extrude_zr, revolve_region, PartMesh, Placed};
 
 #[derive(Clone, Copy, PartialEq)]
 struct Request {
@@ -479,11 +480,19 @@ pub struct Machine3d {
     /// The ModuLathe from exact B-rep, once read (it takes a few seconds, in the
     /// background).
     brep: Option<BrepParts>,
-    /// The B-rep read under way, and where from.
+    /// The machine exported from its own CAD (the Intui lathe), once read.
+    exported: Option<ExportedParts>,
+    /// The turret station of each tool of the program.
+    stations: intuicam_tooling::ToolStationMap,
+    /// The real machine's read under way, and where from.
     #[cfg(not(target_arch = "wasm32"))]
     loading: Option<(String, LoadSlot)>,
     /// What the 3D view draws the machine from, for the caption.
     pub source: String,
+    /// Whether the machine's real geometry can be read from a sim checkout and is not yet.
+    pub simplified: bool,
+    /// How the machine stands at rest.
+    pub upright: view3d::Upright,
     /// Machine-part `z` of the plan's frame origin: part `z` minus the chuck face.
     chuck_face: f64,
     /// Where the view looks and how far it reaches, mm.
@@ -494,13 +503,37 @@ pub struct Machine3d {
 
 /// Where the background read leaves the B-rep machine.
 #[cfg(not(target_arch = "wasm32"))]
-type LoadSlot = Arc<std::sync::Mutex<Option<Result<crate::machine_brep::BrepMachine, String>>>>;
+type LoadSlot = Arc<std::sync::Mutex<Option<Result<crate::machine_brep::RealMachine, String>>>>;
 
 /// The machine's B-rep parts as drawn: mesh and kinematic group.
 struct BrepParts {
     parts: Vec<(PartMesh, intuicam_io::machine_model::full::Group)>,
     model_pose: MachinePose,
 }
+
+/// The parts of a machine exported from its own CAD as drawn; without the lid, which hides
+/// the rest.
+struct ExportedParts {
+    machine: ExportedMachine,
+    /// Mesh and index into `machine.parts`.
+    parts: Vec<(PartMesh, usize)>,
+    /// As `machine.bellows`.
+    bellows: Vec<PartMesh>,
+}
+
+/// Longest edge drawn of a machine exported from its CAD, mm ([`PartMesh::split`]).
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_EDGE: f64 = 20.0;
+
+/// What stands between the eye and the machine room, or is of no use in this view.
+fn hides_the_work(p: &ExportedPart) -> bool {
+    p.group == ExportedGroup::Lid
+        || (p.group == ExportedGroup::Static && p.name.starts_with("display"))
+}
+
+/// The machines whose real geometry a `linuxcnc-lathe-sim` checkout has.
+#[cfg(not(target_arch = "wasm32"))]
+const REAL_MACHINES: [&str; 2] = ["modulathe-v2", "intui-lathe"];
 
 /// Half the thickness the holders and inserts are drawn with, mm: a 12 mm shank
 /// (Paulimot set) and a 4.76 mm insert (ISO 1832 thickness code 04), drawn only.
@@ -556,6 +589,7 @@ impl Machine3d {
         machine: &MachineProfile,
         plan: &Plan,
         program: &Program,
+        library: &intuicam_tooling::ToolLibrary,
         theme: &intuicam_theme::Theme,
         #[cfg(target_arch = "wasm32")] ctx: &egui::Context,
     ) -> Result<Self, String> {
@@ -669,33 +703,41 @@ impl Machine3d {
                 .find(|o| !o.centre.is_empty())
                 .map(|o| PartMesh::new(&centre_mesh(&o.centre), Color32::from_gray(150))),
             brep: None,
+            exported: None,
+            stations: intuicam_tooling::ToolStationMap::of_library(library, machine),
             #[cfg(not(target_arch = "wasm32"))]
             loading: None,
             source: "simplified machine model (clearance envelopes)".into(),
+            #[cfg(not(target_arch = "wasm32"))]
+            simplified: REAL_MACHINES.contains(&machine.id.as_str()),
+            #[cfg(target_arch = "wasm32")]
+            simplified: false,
+            upright: view3d::Upright::MACHINE,
             chuck_face: w.chuck_face,
             centre: DVec3::new(30.0, 0.0, mid),
             radius: 110.0 + 0.5 * length,
         })
     }
 
-    /// Starts reading the ModuLathe and its chuck from exact B-rep in a checkout of
-    /// `linuxcnc-lathe-sim` at `sim`, in the background; the clearance envelopes stand in
-    /// until it is read. Only for the ModuLathe v2.
+    /// Starts reading the machine's real geometry from a checkout of `linuxcnc-lathe-sim` at
+    /// `sim`, in the background; the clearance envelopes stand in until it is read. Only for
+    /// the machines a checkout has ([`REAL_MACHINES`]).
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn load_brep(&mut self, sim: &std::path::Path, grip_radius: f64) {
-        if self.key.0 != "modulathe-v2" {
+    pub fn load_real(&mut self, sim: &std::path::Path, grip_radius: f64) {
+        let id = self.key.0.clone();
+        if !REAL_MACHINES.contains(&id.as_str()) {
             return;
         }
         let slot = Arc::new(std::sync::Mutex::new(None));
         let (out, sim_dir) = (slot.clone(), sim.to_path_buf());
         std::thread::spawn(move || {
-            let r = std::panic::catch_unwind(|| {
-                crate::machine_brep::load_modulathe(&sim_dir, grip_radius)
-            })
-            .unwrap_or_else(|_| Err("the reader stopped on a part (panic)".into()));
+            let r =
+                std::panic::catch_unwind(|| crate::machine_brep::load(&sim_dir, &id, grip_radius))
+                    .unwrap_or_else(|_| Err("the reader stopped on a part (panic)".into()));
             *out.lock().expect("load slot") = Some(r);
         });
-        self.source = format!("reading the ModuLathe B-rep from {} …", sim.display());
+        self.source = format!("reading the machine from {} …", sim.display());
+        self.simplified = false;
         self.loading = Some((sim.display().to_string(), slot));
     }
 
@@ -723,7 +765,32 @@ impl Machine3d {
             let from = from.clone();
             self.loading = None;
             match done {
-                Ok(m) => {
+                Ok(crate::machine_brep::RealMachine::Exported(machine)) => {
+                    let color = |c: [u8; 3]| Color32::from_rgb(c[0], c[1], c[2]);
+                    let parts: Vec<(PartMesh, usize)> = machine
+                        .parts
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, p)| !hides_the_work(p))
+                        .map(|(i, p)| (PartMesh::new(&p.mesh, color(p.color)).split(MAX_EDGE), i))
+                        .collect();
+                    let tris: usize = parts.iter().map(|p| p.0.len()).sum();
+                    self.source = format!(
+                        "the machine from its own CAD, lid left out ({from}, {} parts, {tris} triangles)",
+                        parts.len()
+                    );
+                    self.upright = view3d::Upright::SLANT_BED;
+                    self.exported = Some(ExportedParts {
+                        bellows: machine
+                            .bellows
+                            .iter()
+                            .map(|b| PartMesh::new(&b.mesh, color(b.color)))
+                            .collect(),
+                        parts,
+                        machine,
+                    });
+                }
+                Ok(crate::machine_brep::RealMachine::Brep(m)) => {
                     use intuicam_io::machine_model::full::Group;
                     let v = &theme.view;
                     let frame = Color32::from_gray(150);
@@ -759,7 +826,8 @@ impl Machine3d {
                 }
                 Err(e) => {
                     self.source =
-                        format!("simplified machine model: the B-rep could not be read ({e})");
+                        format!("simplified machine model: the real one could not be read ({e})");
+                    self.simplified = true;
                 }
             }
             refining
@@ -828,6 +896,48 @@ impl Machine3d {
         });
         let spin = tf.spindle;
         let tool_at3 = DMat4::from_translation(DVec3::new(x, 0.0, z));
+        if let Some(e) = &self.exported {
+            // the disc with the tool's station at the work; without a tool, station 1
+            let station = tool.and_then(|n| self.stations.pocket_of(n)).unwrap_or(1);
+            let pose = MachinePose {
+                x,
+                z,
+                turret_angle_rad: e.machine.station_angle(station),
+                spindle_angle_rad: std::f64::consts::TAU * revs / SPINDLE_SLOWDOWN,
+            };
+            // the program's own tool stands for the CAD's at that station
+            let at_work = tool.map(|_| format!("station_{station}"));
+            let mut out: Vec<Placed<'_>> = e
+                .parts
+                .iter()
+                .map(|(part, i)| (part, &e.machine.parts[*i]))
+                .filter(|(_, p)| {
+                    p.group != ExportedGroup::TurretTools || Some(&p.name) != at_work.as_ref()
+                })
+                .map(|(part, p)| Placed {
+                    part,
+                    transform: e.machine.motion(p.group, &pose, 0.0),
+                })
+                .collect();
+            out.extend(
+                e.bellows
+                    .iter()
+                    .zip(&e.machine.bellows)
+                    .map(|(part, b)| Placed {
+                        part,
+                        transform: e.machine.stretched(b, &pose),
+                    }),
+            );
+            self.add_work(
+                &mut out,
+                tool,
+                tool_at3,
+                live,
+                shift,
+                stock.map(|s| (s, shift * spin)),
+            );
+            return out;
+        }
         if let Some(b) = &self.brep {
             use intuicam_io::machine_model::full::group_motion;
             let pose = MachinePose {
@@ -844,28 +954,14 @@ impl Machine3d {
                     transform: DMat4::from_cols_array_2d(&group_motion(*g, &b.model_pose, &pose)),
                 })
                 .collect();
-            out.extend(live.map(|part| Placed {
-                part,
-                transform: shift,
-            }));
-            if let Some(s) = stock {
-                out.push(Placed {
-                    part: s,
-                    transform: shift * spin,
-                });
-            }
-            if let Some((_, holder, insert)) =
-                tool.and_then(|n| self.tools.iter().find(|t| t.0 == n))
-            {
-                out.push(Placed {
-                    part: holder,
-                    transform: tool_at3,
-                });
-                out.push(Placed {
-                    part: insert,
-                    transform: tool_at3,
-                });
-            }
+            self.add_work(
+                &mut out,
+                tool,
+                tool_at3,
+                live,
+                shift,
+                stock.map(|s| (s, shift * spin)),
+            );
             return out;
         }
         let mut out = vec![
@@ -900,29 +996,41 @@ impl Machine3d {
                 transform: DMat4::IDENTITY,
             });
         }
+        // the tool's reference point is the pose (the cross slide's origin)
+        self.add_work(
+            &mut out,
+            tool,
+            tf.cross_slide,
+            live,
+            shift,
+            stock.map(|s| (s, shift * spin)),
+        );
+        out
+    }
+
+    /// Adds what the program works with: the live centre, the stock and the tool at `at`.
+    fn add_work<'a>(
+        &'a self,
+        out: &mut Vec<Placed<'a>>,
+        tool: Option<u32>,
+        at: DMat4,
+        live: Option<&'a PartMesh>,
+        shift: DMat4,
+        stock: Option<(&'a PartMesh, DMat4)>,
+    ) {
         out.extend(live.map(|part| Placed {
             part,
             transform: shift,
         }));
-        if let Some(s) = stock {
-            out.push(Placed {
-                part: s,
-                transform: shift * spin,
-            });
-        }
+        out.extend(stock.map(|(part, transform)| Placed { part, transform }));
         if let Some((_, holder, insert)) = tool.and_then(|n| self.tools.iter().find(|t| t.0 == n)) {
-            // the tool's reference point is the pose (the cross slide's origin)
-            let at = tf.cross_slide;
-            out.push(Placed {
-                part: holder,
-                transform: at,
-            });
-            out.push(Placed {
-                part: insert,
-                transform: at,
-            });
+            for part in [holder, insert] {
+                out.push(Placed {
+                    part,
+                    transform: at,
+                });
+            }
         }
-        out
     }
 }
 

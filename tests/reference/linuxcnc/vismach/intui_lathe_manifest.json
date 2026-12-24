@@ -1,0 +1,519 @@
+{
+ "about": "Intui lathe, written by IntuiLATHE mechanics/design/sim_model.py. Do not edit.",
+ "frame": "ISO 841, mm: z = 0 front of the chuck jaws, +Z to the tailstock, +X away from the spindle axis to the turret, +Y out of the bed; slides at pose zero, tool tip on x = 0, z = 0",
+ "groups": {
+  "static": "stands still",
+  "lid": "stands still, shut",
+  "spindle": "turns about Z",
+  "tailstock": "stands still, parked",
+  "carriage_z": "moves in Z",
+  "cross_slide_x": "moves in X and Z",
+  "turret_disc": "as cross_slide_x and turns about the index axis",
+  "turret_tools": "as turret_disc, one file per station",
+  "bellows": "stretched, see there"
+ },
+ "chord_mm": {
+  "machine_room": 0.1,
+  "outside": 0.3,
+  "thinned_by": [
+   0.033,
+   0.1
+  ]
+ },
+ "travel": {
+  "x": [
+   -35.0,
+   65.0
+  ],
+  "z": [
+   2.5,
+   260.5
+  ]
+ },
+ "turret": {
+  "index_axis_x": 90.0,
+  "stations": [
+   3,
+   7,
+   1,
+   5,
+   null,
+   6,
+   4,
+   8
+  ],
+  "station_deg": -45.0,
+  "lift_z": -2.8
+ },
+ "jaw_grip_radius": 20.5,
+ "slope_deg": 45.0,
+ "parts": [
+  {
+   "group": "carriage_z",
+   "part": "apron",
+   "color": "#d08a3c",
+   "triangles": 56
+  },
+  {
+   "group": "carriage_z",
+   "part": "cable_clamp",
+   "color": "#23272a",
+   "triangles": 606
+  },
+  {
+   "group": "carriage_z",
+   "part": "cable_shelf",
+   "color": "#55606b",
+   "triangles": 192
+  },
+  {
+   "group": "carriage_z",
+   "part": "saddle",
+   "color": "#4f6d8a",
+   "triangles": 14434
+  },
+  {
+   "group": "carriage_z",
+   "part": "scanner",
+   "color": "#2f6db3",
+   "triangles": 3288
+  },
+  {
+   "group": "carriage_z",
+   "part": "scanner_cables",
+   "color": "#3b82d6",
+   "triangles": 19306
+  },
+  {
+   "group": "carriage_z",
+   "part": "x_motor",
+   "color": "#222222",
+   "triangles": 2540
+  },
+  {
+   "group": "carriage_z",
+   "part": "x_rail_1",
+   "color": "#b8bec5",
+   "triangles": 672
+  },
+  {
+   "group": "carriage_z",
+   "part": "x_rail_2",
+   "color": "#b8bec5",
+   "triangles": 672
+  },
+  {
+   "group": "carriage_z",
+   "part": "x_screw",
+   "color": "#d0d0d0",
+   "triangles": 8638
+  },
+  {
+   "group": "carriage_z",
+   "part": "x_screw_supports",
+   "color": "#7d868e",
+   "triangles": 7242
+  },
+  {
+   "group": "carriage_z",
+   "part": "x_shoulder",
+   "color": "#e0c060",
+   "triangles": 12
+  },
+  {
+   "group": "carriage_z",
+   "part": "z_blocks_1",
+   "color": "#c96a2b",
+   "triangles": 1464
+  },
+  {
+   "group": "carriage_z",
+   "part": "z_blocks_2",
+   "color": "#c96a2b",
+   "triangles": 1464
+  },
+  {
+   "group": "carriage_z",
+   "part": "z_nut",
+   "color": "#c7b26a",
+   "triangles": 6774
+  },
+  {
+   "group": "cross_slide_x",
+   "part": "turret_cover",
+   "color": "#68825b",
+   "triangles": 2204
+  },
+  {
+   "group": "cross_slide_x",
+   "part": "turret_foot",
+   "color": "#6f93b8",
+   "triangles": 11470
+  },
+  {
+   "group": "cross_slide_x",
+   "part": "turret_housing",
+   "color": "#68825b",
+   "triangles": 13936
+  },
+  {
+   "group": "cross_slide_x",
+   "part": "x_blocks_1",
+   "color": "#c96a2b",
+   "triangles": 1528
+  },
+  {
+   "group": "cross_slide_x",
+   "part": "x_blocks_2",
+   "color": "#c96a2b",
+   "triangles": 1528
+  },
+  {
+   "group": "cross_slide_x",
+   "part": "x_lip",
+   "color": "#d08a3c",
+   "triangles": 24
+  },
+  {
+   "group": "cross_slide_x",
+   "part": "x_nut",
+   "color": "#c7b26a",
+   "triangles": 6824
+  },
+  {
+   "group": "lid",
+   "part": "lid",
+   "color": "#68825b",
+   "triangles": 6486
+  },
+  {
+   "group": "lid",
+   "part": "window",
+   "color": "#8fb9cf",
+   "triangles": 12
+  },
+  {
+   "group": "spindle",
+   "part": "chuck",
+   "color": "#8b9299",
+   "triangles": 8824
+  },
+  {
+   "group": "spindle",
+   "part": "chuck_jaw_1",
+   "color": "#c4c9cd",
+   "triangles": 20
+  },
+  {
+   "group": "spindle",
+   "part": "chuck_jaw_2",
+   "color": "#c4c9cd",
+   "triangles": 20
+  },
+  {
+   "group": "spindle",
+   "part": "chuck_jaw_3",
+   "color": "#c4c9cd",
+   "triangles": 20
+  },
+  {
+   "group": "spindle",
+   "part": "spindle_shaft",
+   "color": "#c4c9cd",
+   "triangles": 10276
+  },
+  {
+   "group": "static",
+   "part": "bed",
+   "color": "#6b7785",
+   "triangles": 15618
+  },
+  {
+   "group": "static",
+   "part": "cable_chain",
+   "color": "#1b1e21",
+   "triangles": 12
+  },
+  {
+   "group": "static",
+   "part": "chip_drawer",
+   "color": "#a7afb6",
+   "triangles": 1586
+  },
+  {
+   "group": "static",
+   "part": "chutes",
+   "color": "#a7afb6",
+   "triangles": 108
+  },
+  {
+   "group": "static",
+   "part": "covers",
+   "color": "#68825b",
+   "triangles": 224
+  },
+  {
+   "group": "static",
+   "part": "display",
+   "color": "#68825b",
+   "triangles": 216
+  },
+  {
+   "group": "static",
+   "part": "display_arm",
+   "color": "#d5d9dc",
+   "triangles": 5466
+  },
+  {
+   "group": "static",
+   "part": "display_glass",
+   "color": "#25465a",
+   "triangles": 60
+  },
+  {
+   "group": "static",
+   "part": "drive_cover",
+   "color": "#68825b",
+   "triangles": 628
+  },
+  {
+   "group": "static",
+   "part": "hand_wheel",
+   "color": "#d5d9dc",
+   "triangles": 1226
+  },
+  {
+   "group": "static",
+   "part": "headstock",
+   "color": "#557a55",
+   "triangles": 14240
+  },
+  {
+   "group": "static",
+   "part": "motor_box",
+   "color": "#8b7765",
+   "triangles": 124
+  },
+  {
+   "group": "static",
+   "part": "scanner_pocket",
+   "color": "#dcd9cc",
+   "triangles": 28
+  },
+  {
+   "group": "static",
+   "part": "seals_and_feet",
+   "color": "#23272a",
+   "triangles": 4778
+  },
+  {
+   "group": "static",
+   "part": "side_walls",
+   "color": "#dcd9cc",
+   "triangles": 888
+  },
+  {
+   "group": "static",
+   "part": "spindle_collar",
+   "color": "#dcd9cc",
+   "triangles": 536
+  },
+  {
+   "group": "static",
+   "part": "stop_button",
+   "color": "#c8202a",
+   "triangles": 194
+  },
+  {
+   "group": "static",
+   "part": "tailstock_rail",
+   "color": "#c4c9cd",
+   "triangles": 4294
+  },
+  {
+   "group": "static",
+   "part": "tub_front",
+   "color": "#68825b",
+   "triangles": 36
+  },
+  {
+   "group": "static",
+   "part": "tub_handle",
+   "color": "#d5d9dc",
+   "triangles": 3186
+  },
+  {
+   "group": "static",
+   "part": "z_covers",
+   "color": "#d08a3c",
+   "triangles": 386
+  },
+  {
+   "group": "static",
+   "part": "z_motor",
+   "color": "#222222",
+   "triangles": 2484
+  },
+  {
+   "group": "static",
+   "part": "z_rail_1",
+   "color": "#b8bec5",
+   "triangles": 1200
+  },
+  {
+   "group": "static",
+   "part": "z_rail_2",
+   "color": "#b8bec5",
+   "triangles": 1200
+  },
+  {
+   "group": "static",
+   "part": "z_screw",
+   "color": "#d0d0d0",
+   "triangles": 6524
+  },
+  {
+   "group": "static",
+   "part": "z_screw_supports",
+   "color": "#7d868e",
+   "triangles": 8676
+  },
+  {
+   "group": "static",
+   "part": "z_shoulder",
+   "color": "#e0c060",
+   "triangles": 12
+  },
+  {
+   "group": "tailstock",
+   "part": "live_centre",
+   "color": "#e0c060",
+   "triangles": 1594
+  },
+  {
+   "group": "tailstock",
+   "part": "tailstock",
+   "color": "#557a55",
+   "triangles": 22036
+  },
+  {
+   "group": "tailstock",
+   "part": "tailstock_levers",
+   "color": "#23272a",
+   "triangles": 2460
+  },
+  {
+   "group": "tailstock",
+   "part": "tailstock_quill",
+   "color": "#c4c9cd",
+   "triangles": 3652
+  },
+  {
+   "group": "turret_disc",
+   "part": "turret_disc",
+   "color": "#b8bec5",
+   "triangles": 21234
+  },
+  {
+   "group": "turret_tools",
+   "part": "station_1",
+   "color": "#4a5057",
+   "triangles": 732
+  },
+  {
+   "group": "turret_tools",
+   "part": "station_2",
+   "color": "#6f7780",
+   "triangles": 4698
+  },
+  {
+   "group": "turret_tools",
+   "part": "station_3",
+   "color": "#4a5057",
+   "triangles": 656
+  },
+  {
+   "group": "turret_tools",
+   "part": "station_4",
+   "color": "#6f7780",
+   "triangles": 2350
+  },
+  {
+   "group": "turret_tools",
+   "part": "station_6",
+   "color": "#59616a",
+   "triangles": 10228
+  },
+  {
+   "group": "turret_tools",
+   "part": "station_7",
+   "color": "#4a5057",
+   "triangles": 756
+  },
+  {
+   "group": "turret_tools",
+   "part": "station_8",
+   "color": "#6f7780",
+   "triangles": 3134
+  }
+ ],
+ "bellows": [
+  {
+   "part": "bellows_z",
+   "axis": "z",
+   "color": "#2b2b2b",
+   "triangles": 140,
+   "far_in": "static",
+   "far_at": 489.2,
+   "near_in": "carriage_z",
+   "near_at": 190.0
+  },
+  {
+   "part": "bellows_x",
+   "axis": "x",
+   "color": "#2b2b2b",
+   "triangles": 140,
+   "far_in": "carriage_z",
+   "far_at": 241.0,
+   "near_in": "cross_slide_x",
+   "near_at": 155.0
+  }
+ ],
+ "contacts": [
+  {
+   "a": "static/z_rail_1",
+   "b": "carriage_z/z_blocks_1",
+   "why": "carriages on their rail"
+  },
+  {
+   "a": "static/z_rail_2",
+   "b": "carriage_z/z_blocks_2",
+   "why": "carriages on their rail"
+  },
+  {
+   "a": "static/z_screw",
+   "b": "carriage_z/z_nut",
+   "why": "ball nut on its screw"
+  },
+  {
+   "a": "carriage_z/x_rail_1",
+   "b": "cross_slide_x/x_blocks_1",
+   "why": "carriages on their rail"
+  },
+  {
+   "a": "carriage_z/x_rail_2",
+   "b": "cross_slide_x/x_blocks_2",
+   "why": "carriages on their rail"
+  },
+  {
+   "a": "carriage_z/x_screw",
+   "b": "cross_slide_x/x_nut",
+   "why": "ball nut on its screw"
+  },
+  {
+   "a": "static/cable_chain",
+   "b": "carriage_z/cable_shelf",
+   "why": "the chain's moving end is bolted to the shelf's arm; the chain is drawn as the room it takes over the whole travel"
+  }
+ ]
+}
