@@ -8,14 +8,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use intuicam_geom::lathe::Zr;
-use intuicam_geom::mesh::TriMesh;
-use intuicam_nc::{MachineBody, MachineKinematics, MachineScene, Moves};
+use intuicam_nc::MachineKinematics;
 use intuicam_project::verify::{
     twin_work_zero, verify, verify_multi_setup, RunInput, StageId, Verdict, VerifyOptions,
     VerifyReport,
 };
 use intuicam_project::{post_setup, Job, MultiSetupOptions, SetupStrategy};
 
+use crate::twin::Twin;
 use crate::verify_render::{pose_png, section_svg, PosedBody};
 
 /// Exit status of `intuicam verify` for each verdict (0 when the part is proven).
@@ -99,79 +99,6 @@ fn read_text(path: &Path) -> Result<String, String> {
     } else {
         String::from_utf8(bytes).map_err(|_| format!("{}: not UTF-8", path.display()))
     }
-}
-
-/// The ModuLathe v2's designed contacts (C1 gate), by part name.
-const MODULATHE_CONTACTS: &str =
-    include_str!("../../../tests/reference/machines/modulathe_v2/contacts.json");
-
-/// The machine twin's meshes from the sim checkout, by group (pose zero, twin frame).
-pub fn twin_meshes(sim: &Path) -> Result<Vec<(String, Moves, TriMesh)>, String> {
-    let mut out = Vec::new();
-    for (group, moves) in [
-        ("static", Moves::Fixed),
-        ("tailstock", Moves::Fixed),
-        ("spindle", Moves::Spindle),
-        ("carriage_z", Moves::CarriageZ),
-        ("cross_slide_x", Moves::CrossSlideX),
-    ] {
-        let dir = sim.join("vismach/models/modulathe_v2").join(group);
-        let mut files: Vec<_> = std::fs::read_dir(&dir)
-            .map_err(|e| format!("{}: {e}", dir.display()))?
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|x| x == "stl"))
-            .collect();
-        files.sort();
-        for f in files {
-            let bytes = std::fs::read(&f).map_err(|e| format!("{}: {e}", f.display()))?;
-            let mesh =
-                intuicam_geom::stl::read(&bytes).map_err(|e| format!("{}: {e}", f.display()))?;
-            let label = f
-                .file_stem()
-                .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-            out.push((format!("{group}/{label}"), moves, mesh));
-        }
-    }
-    Ok(out)
-}
-
-/// The pairs of the twin that overlap through a fault of the model with an open issue
-/// (`known_faults` of the contact list): left out of the check like the C3 gate does, and
-/// named in every report so they stay visible.
-pub fn known_faults() -> Vec<String> {
-    let decl: serde_json::Value = serde_json::from_str(MODULATHE_CONTACTS).unwrap_or_default();
-    decl["known_faults"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|c| {
-            format!(
-                "{} / {} (issue #{}): {}",
-                c["a"].as_str().unwrap_or("?"),
-                c["b"].as_str().unwrap_or("?"),
-                c["issue"],
-                c["why"].as_str().unwrap_or("")
-            )
-        })
-        .collect()
-}
-
-/// The 3D scene of `meshes` with the designed contacts, flush pairs and known model
-/// faults left out.
-pub fn twin_scene(meshes: &[(String, Moves, TriMesh)]) -> Result<MachineScene, String> {
-    let decl: serde_json::Value =
-        serde_json::from_str(MODULATHE_CONTACTS).map_err(|e| e.to_string())?;
-    let designed: Vec<(String, String)> = ["contacts", "flush", "known_faults"]
-        .iter()
-        .filter_map(|k| decl[*k].as_array())
-        .flatten()
-        .filter_map(|c| Some((c["a"].as_str()?.to_string(), c["b"].as_str()?.to_string())))
-        .collect();
-    let bodies = meshes
-        .iter()
-        .map(|(n, m, mesh)| MachineBody::new(n.clone(), *m, mesh))
-        .collect();
-    Ok(MachineScene::new(bodies, &designed))
 }
 
 /// One headless LinuxCNC run of `program` (sim repo `runner/run_sim.py --trace`), one at a
@@ -309,183 +236,197 @@ pub fn run(
     }
     std::fs::create_dir_all(&renders).map_err(|e| format!("{}: {e}", renders.display()))?;
     let kin = MachineKinematics::for_machine(&job.settings.machine.id);
-    let is_twin = job.settings.machine.id == "modulathe-v2";
 
     let sim = env_dir(a.lathe_sim.as_ref(), "LINUXCNC_LATHE_SIM_DIR");
     let lcnc = env_dir(a.linuxcnc.as_ref(), "LINUXCNC_DIR");
-    let meshes = match (&sim, is_twin) {
-        (Some(s), true) => Some(twin_meshes(s)?),
-        _ => None,
+    let machine_id = job.settings.machine.id.clone();
+    let twin_for = |stock_radius: f64| match &sim {
+        Some(s) => Twin::load(s, &machine_id, stock_radius),
+        None => Ok(None),
     };
-    let scene = meshes.as_deref().map(twin_scene).transpose()?;
 
-    let (report, work_zero, g55_zero, op1_wp, op2_wp) = if let Some(strategy) = multi_setup {
-        let an_warnings = job.analysis().map_err(|e| e.to_string())?.warnings.clone();
-        let multi = job
-            .multi_setup_plan(MultiSetupOptions {
-                strategy,
-                stock_form: job.settings.analysis.stock.form,
-                ..MultiSetupOptions::default()
-            })
-            .map_err(|e| e.to_string())?;
-        let (mut prog1, _) = post_setup(&multi, 1, &job.settings, &an_warnings)
-            .expect("setup 1 is always planned")
-            .map_err(|e| e.to_string())?;
-        if let Some(p) = &a.program {
-            prog1.text = read_text(p)?;
-        }
-        let mut prog2 = match post_setup(&multi, 2, &job.settings, &an_warnings) {
-            Some(r) => Some(r.map_err(|e| e.to_string())?.0),
-            None => None,
-        };
-        if let (Some(p), Some(p2)) = (&a.program_op2, &mut prog2) {
-            p2.text = read_text(p)?;
-        }
+    let (report, work_zero, g55_zero, op1_wp, op2_wp, twin, twin2) =
+        if let Some(strategy) = multi_setup {
+            let an_warnings = job.analysis().map_err(|e| e.to_string())?.warnings.clone();
+            let multi = job
+                .multi_setup_plan(MultiSetupOptions {
+                    strategy,
+                    stock_form: job.settings.analysis.stock.form,
+                    ..MultiSetupOptions::default()
+                })
+                .map_err(|e| e.to_string())?;
+            let (mut prog1, _) = post_setup(&multi, 1, &job.settings, &an_warnings)
+                .expect("setup 1 is always planned")
+                .map_err(|e| e.to_string())?;
+            if let Some(p) = &a.program {
+                prog1.text = read_text(p)?;
+            }
+            let mut prog2 = match post_setup(&multi, 2, &job.settings, &an_warnings) {
+                Some(r) => Some(r.map_err(|e| e.to_string())?.0),
+                None => None,
+            };
+            if let (Some(p), Some(p2)) = (&a.program_op2, &mut prog2) {
+                p2.text = read_text(p)?;
+            }
 
-        let work_zero = match &a.g54 {
-            Some(t) => parse_work_offset("--g54", t)?,
-            None => twin_work_zero(&kin, multi.op1.plan.workpiece.chuck_face),
-        };
-        let g55_zero = match &multi.op2 {
-            Some(s2) => Some(match &a.g55 {
-                Some(t) => parse_work_offset("--g55", t)?,
-                None => twin_work_zero(&kin, s2.plan.workpiece.chuck_face),
-            }),
-            None => None,
-        };
+            let work_zero = match &a.g54 {
+                Some(t) => parse_work_offset("--g54", t)?,
+                None => twin_work_zero(&kin, multi.op1.plan.workpiece.chuck_face),
+            };
+            let g55_zero = match &multi.op2 {
+                Some(s2) => Some(match &a.g55 {
+                    Some(t) => parse_work_offset("--g55", t)?,
+                    None => twin_work_zero(&kin, s2.plan.workpiece.chuck_face),
+                }),
+                None => None,
+            };
 
-        let (trace1, errors1) = if let Some(t) = &a.trace {
-            (Some(read_text(t)?), Vec::new())
-        } else if let (Some(l), Some(s)) = (&lcnc, &sim) {
-            eprintln!(
-                "running setup 1 ({} lines) on LinuxCNC ({})…",
-                prog1.text.lines().count(),
-                job.settings.machine.id
-            );
-            let (t, e) = run_live(
-                l,
-                s,
-                &job.settings,
-                &prog1,
-                work_zero,
-                None,
-                a.feed_override,
-                &a.out,
-                "",
-            )?;
-            (Some(t).filter(|t| !t.is_empty()), e)
-        } else {
-            (None, Vec::new())
-        };
-
-        let (trace2, errors2) = if let (Some(p2), Some(g55)) = (&prog2, g55_zero) {
-            if let Some(t) = &a.trace_op2 {
+            let (trace1, errors1) = if let Some(t) = &a.trace {
                 (Some(read_text(t)?), Vec::new())
             } else if let (Some(l), Some(s)) = (&lcnc, &sim) {
                 eprintln!(
-                    "running setup 2 ({} lines) on LinuxCNC ({})…",
-                    p2.text.lines().count(),
+                    "running setup 1 ({} lines) on LinuxCNC ({})…",
+                    prog1.text.lines().count(),
                     job.settings.machine.id
                 );
                 let (t, e) = run_live(
                     l,
                     s,
                     &job.settings,
-                    p2,
+                    &prog1,
                     work_zero,
-                    Some(g55),
+                    None,
                     a.feed_override,
                     &a.out,
-                    "_op2",
+                    "",
                 )?;
                 (Some(t).filter(|t| !t.is_empty()), e)
             } else {
                 (None, Vec::new())
-            }
-        } else {
-            (None, Vec::new())
-        };
+            };
 
-        let op1_input = RunInput {
-            program: &prog1,
-            trace: trace1.as_deref(),
-            run_errors: &errors1,
-            work_zero,
-            kinematics: kin,
-            scene: scene.as_ref(),
-        };
-        let op2_input = prog2.as_ref().zip(g55_zero).map(|(p2, g55)| RunInput {
-            program: p2,
-            trace: trace2.as_deref(),
-            run_errors: &errors2,
-            work_zero: g55,
-            kinematics: kin,
-            scene: scene.as_ref(),
-        });
-        let report = verify_multi_setup(
-            &mut job,
-            &multi,
-            &op1_input,
-            op2_input.as_ref(),
-            &VerifyOptions::default(),
-            &mut clock,
-        );
-        (
-            report,
-            work_zero,
-            g55_zero,
-            multi.op1.plan.workpiece.clone(),
-            multi.op2.as_ref().map(|s2| s2.plan.workpiece.clone()),
-        )
-    } else {
-        // the program: posted now, or the one given
-        let posted = job.program().map_err(|e| e.to_string())?.clone();
-        let mut program = posted.clone();
-        if let Some(p) = &a.program {
-            program.text = read_text(p)?;
-        }
-        let plan = job.plan().map_err(|e| e.to_string())?.clone();
-        let work_zero = match &a.g54 {
-            Some(t) => parse_work_offset("--g54", t)?,
-            None => twin_work_zero(&kin, plan.workpiece.chuck_face),
-        };
+            let (trace2, errors2) = if let (Some(p2), Some(g55)) = (&prog2, g55_zero) {
+                if let Some(t) = &a.trace_op2 {
+                    (Some(read_text(t)?), Vec::new())
+                } else if let (Some(l), Some(s)) = (&lcnc, &sim) {
+                    eprintln!(
+                        "running setup 2 ({} lines) on LinuxCNC ({})…",
+                        p2.text.lines().count(),
+                        job.settings.machine.id
+                    );
+                    let (t, e) = run_live(
+                        l,
+                        s,
+                        &job.settings,
+                        p2,
+                        work_zero,
+                        Some(g55),
+                        a.feed_override,
+                        &a.out,
+                        "_op2",
+                    )?;
+                    (Some(t).filter(|t| !t.is_empty()), e)
+                } else {
+                    (None, Vec::new())
+                }
+            } else {
+                (None, Vec::new())
+            };
 
-        // the run
-        let (trace, errors) = if let Some(t) = &a.trace {
-            (Some(read_text(t)?), Vec::new())
-        } else if let (Some(l), Some(s)) = (&lcnc, &sim) {
-            eprintln!(
-                "running {} lines on LinuxCNC ({})…",
-                program.text.lines().count(),
-                job.settings.machine.id
+            // the jaws grip another diameter in each setup
+            let twin = twin_for(multi.op1.plan.workpiece.stock_radius)?;
+            let twin2 = match &multi.op2 {
+                Some(s2) => twin_for(s2.plan.workpiece.stock_radius)?,
+                None => None,
+            };
+            let (scene, scene2) = (
+                twin.as_ref().map(Twin::scene),
+                twin2.as_ref().map(Twin::scene),
             );
-            let (t, e) = run_live(
-                l,
-                s,
-                &job.settings,
-                &program,
+            let op1_input = RunInput {
+                program: &prog1,
+                trace: trace1.as_deref(),
+                run_errors: &errors1,
                 work_zero,
-                None,
-                a.feed_override,
-                &a.out,
-                "",
-            )?;
-            (Some(t).filter(|t| !t.is_empty()), e)
+                kinematics: kin,
+                scene: scene.as_ref(),
+            };
+            let op2_input = prog2.as_ref().zip(g55_zero).map(|(p2, g55)| RunInput {
+                program: p2,
+                trace: trace2.as_deref(),
+                run_errors: &errors2,
+                work_zero: g55,
+                kinematics: kin,
+                scene: scene2.as_ref(),
+            });
+            let report = verify_multi_setup(
+                &mut job,
+                &multi,
+                &op1_input,
+                op2_input.as_ref(),
+                &VerifyOptions::default(),
+                &mut clock,
+            );
+            (
+                report,
+                work_zero,
+                g55_zero,
+                multi.op1.plan.workpiece.clone(),
+                multi.op2.as_ref().map(|s2| s2.plan.workpiece.clone()),
+                twin,
+                twin2,
+            )
         } else {
-            (None, Vec::new())
-        };
+            // the program: posted now, or the one given
+            let posted = job.program().map_err(|e| e.to_string())?.clone();
+            let mut program = posted.clone();
+            if let Some(p) = &a.program {
+                program.text = read_text(p)?;
+            }
+            let plan = job.plan().map_err(|e| e.to_string())?.clone();
+            let work_zero = match &a.g54 {
+                Some(t) => parse_work_offset("--g54", t)?,
+                None => twin_work_zero(&kin, plan.workpiece.chuck_face),
+            };
 
-        let input = RunInput {
-            program: &program,
-            trace: trace.as_deref(),
-            run_errors: &errors,
-            work_zero,
-            kinematics: kin,
-            scene: scene.as_ref(),
+            // the run
+            let (trace, errors) = if let Some(t) = &a.trace {
+                (Some(read_text(t)?), Vec::new())
+            } else if let (Some(l), Some(s)) = (&lcnc, &sim) {
+                eprintln!(
+                    "running {} lines on LinuxCNC ({})…",
+                    program.text.lines().count(),
+                    job.settings.machine.id
+                );
+                let (t, e) = run_live(
+                    l,
+                    s,
+                    &job.settings,
+                    &program,
+                    work_zero,
+                    None,
+                    a.feed_override,
+                    &a.out,
+                    "",
+                )?;
+                (Some(t).filter(|t| !t.is_empty()), e)
+            } else {
+                (None, Vec::new())
+            };
+
+            let twin = twin_for(plan.workpiece.stock_radius)?;
+            let scene = twin.as_ref().map(Twin::scene);
+            let input = RunInput {
+                program: &program,
+                trace: trace.as_deref(),
+                run_errors: &errors,
+                work_zero,
+                kinematics: kin,
+                scene: scene.as_ref(),
+            };
+            let report = verify(&mut job, &input, &VerifyOptions::default(), &mut clock);
+            (report, work_zero, None, plan.workpiece, None, twin, None)
         };
-        let report = verify(&mut job, &input, &VerifyOptions::default(), &mut clock);
-        (report, work_zero, None, plan.workpiece, None)
-    };
 
     // renders: one per finding above information that has a place. On the machine, the
     // first contact of its parts is the crash: what touches in the same 2 ms (the other
@@ -538,16 +479,22 @@ pub fn run(
         } else {
             report.trace.as_ref()
         };
-        if let (Some(m), Some(tr)) = (&meshes, tr) {
+        let shown = if f.setup == Some(2) { &twin2 } else { &twin };
+        if let (Some(m), Some(tr)) = (shown, tr) {
             let bodies: Vec<PosedBody<'_>> = m
+                .meshes
                 .iter()
+                .filter(|(n, ..)| {
+                    !Twin::hides_the_room(n)
+                        || f.run.as_ref().is_some_and(|r| r.a == *n || r.b == *n)
+                })
                 .map(|(n, mv, mesh)| PosedBody {
                     name: n,
                     moves: *mv,
                     mesh,
                 })
                 .collect();
-            if let Some(png) = pose_png(&bodies, &kin, tr, f) {
+            if let Some(png) = pose_png(&bodies, m.view, &kin, tr, f) {
                 let p = renders.join(format!("{stem}-pose.png"));
                 std::fs::write(&p, png).map_err(|e| format!("{}: {e}", p.display()))?;
                 files.push(format!("renders/{stem}-pose.png"));
@@ -558,12 +505,15 @@ pub fn run(
 
     let json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
     write(&a.out.join("report.json"), &json)?;
-    let md = markdown(&job, &report, work_zero, g55_zero, &names, a);
+    let md = markdown(&job, &report, work_zero, g55_zero, &names, a, twin.as_ref());
     write(&a.out.join("report.md"), &md)?;
     print!("{}", summary(&report));
-    if scene.is_some() {
-        for f in known_faults() {
+    if let Some(t) = &twin {
+        for f in &t.known_faults {
             println!("known     model fault left out of the 3D check: {f}");
+        }
+        if !t.not_covered.is_empty() {
+            println!("note      {}", t.not_covered);
         }
     }
     eprintln!("report: {}", a.out.join("report.md").display());
@@ -613,6 +563,7 @@ fn markdown(
     g55_zero: Option<Zr>,
     renders: &[Vec<String>],
     a: &VerifyRunArgs,
+    twin: Option<&Twin>,
 ) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "# Verification of {}\n", job.part_name());
@@ -655,18 +606,21 @@ fn markdown(
             st.summary
         );
     }
-    if r.stages
-        .iter()
-        .any(|st| st.id == StageId::Machine && st.summary.starts_with("3D"))
-    {
-        let faults = known_faults();
-        if !faults.is_empty() {
+    if let Some(t) = twin.filter(|_| {
+        r.stages
+            .iter()
+            .any(|st| st.id == StageId::Machine && st.summary.starts_with("3D"))
+    }) {
+        if !t.known_faults.is_empty() {
             s.push_str(
                 "\nKnown faults of the machine model, left out of the 3D check until fixed:\n\n",
             );
-            for f in faults {
+            for f in &t.known_faults {
                 let _ = writeln!(s, "- {f}");
             }
+        }
+        if !t.not_covered.is_empty() {
+            let _ = writeln!(s, "\n{}", t.not_covered);
         }
     }
     s.push_str("\n## Findings\n\n");

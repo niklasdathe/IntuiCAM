@@ -213,6 +213,11 @@ pub struct TurretBody {
     pub disc_radius: f64,
     /// Back face of the disc.
     pub disc_back_z: f64,
+    /// How far the lugs behind the tools reach from the index axis towards the spindle axis;
+    /// the disc's radius without lugs. Taken at every station, also at one without a lug.
+    pub lug_reach: f64,
+    /// Back face of the lugs.
+    pub lug_back_z: f64,
     /// Front and back of the cross slide and the turret's housing on it.
     pub slide_z: [f64; 2],
     /// How far the cross slide reaches past the index axis, across the spindle axis.
@@ -648,10 +653,13 @@ impl MachineProfile {
                 slot_floor_z: 16.0,
                 face_z: 8.0,
                 // the solids of linuxcnc-lathe-sim's `vismach/models/intui_lathe` (`turret_disc`
-                // and `cross_slide_x`, the lip over the X rails)
+                // and `cross_slide_x`, the lip over the X rails); the lugs as in IntuiLATHE
+                // `mechanics/params/turret.yaml` (`slot.lug_r`, `lug_z`)
                 body: Some(TurretBody {
                     disc_radius: 73.0,
                     disc_back_z: 38.0,
+                    lug_reach: 80.0,
+                    lug_back_z: 32.0,
                     slide_z: [40.0, 160.0],
                     slide_reach: 124.0,
                 }),
