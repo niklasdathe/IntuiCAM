@@ -52,7 +52,7 @@
    "group": "carriage_z",
    "part": "apron",
    "color": "#d08a3c",
-   "triangles": 56
+   "triangles": 116
   },
   {
    "group": "carriage_z",
@@ -76,13 +76,13 @@
    "group": "carriage_z",
    "part": "scanner",
    "color": "#2f6db3",
-   "triangles": 3288
+   "triangles": 3304
   },
   {
    "group": "carriage_z",
    "part": "scanner_cables",
    "color": "#3b82d6",
-   "triangles": 19306
+   "triangles": 18896
   },
   {
    "group": "carriage_z",
@@ -238,13 +238,13 @@
    "group": "static",
    "part": "chip_drawer",
    "color": "#a7afb6",
-   "triangles": 1586
+   "triangles": 1582
   },
   {
    "group": "static",
    "part": "chutes",
    "color": "#a7afb6",
-   "triangles": 108
+   "triangles": 132
   },
   {
    "group": "static",
@@ -334,7 +334,7 @@
    "group": "static",
    "part": "tub_front",
    "color": "#68825b",
-   "triangles": 36
+   "triangles": 40
   },
   {
    "group": "static",
@@ -346,7 +346,7 @@
    "group": "static",
    "part": "z_covers",
    "color": "#d08a3c",
-   "triangles": 386
+   "triangles": 554
   },
   {
    "group": "static",
