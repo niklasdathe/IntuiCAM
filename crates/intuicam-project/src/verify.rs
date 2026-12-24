@@ -43,8 +43,8 @@ use intuicam_cam::{
 use intuicam_geom::lathe::Zr;
 use intuicam_nc::trace::TRACE_SIMPLIFY_MM;
 use intuicam_nc::{
-    check_run, simulate_trace, spindle_load, MachineKinematics, MachineScene, MachineTrace,
-    NcProgram, RunCheckOptions, RunFinding, RunFindingKind, ToolTableEntry,
+    check_run, simulate_trace, spindle_load, turret_collisions, MachineKinematics, MachineScene,
+    MachineTrace, NcProgram, RunCheckOptions, RunFinding, RunFindingKind, ToolTableEntry,
 };
 use intuicam_post::Program;
 use serde::{Deserialize, Serialize};
@@ -297,6 +297,7 @@ fn run_kind(k: RunFindingKind) -> &'static str {
         RunFindingKind::MachineClearance => "machine_clearance",
         RunFindingKind::Fixture => "fixture",
         RunFindingKind::Holder => "holder",
+        RunFindingKind::Turret => "turret",
         RunFindingKind::RapidIntoMaterial => "rapid_into_material",
         RunFindingKind::CutSpindleStopped => "cut_spindle_stopped",
         RunFindingKind::SoftLimit => "soft_limit",
@@ -653,7 +654,7 @@ fn verify_plan(
         &travel,
         &opts.run,
     );
-    let (load, peak) = spindle_load(
+    let (mut load, peak) = spindle_load(
         &plan,
         &trace,
         &tools,
@@ -662,6 +663,15 @@ fn verify_plan(
         &machine,
         &job.settings.material,
     );
+    load.extend(turret_collisions(
+        &plan,
+        &machine,
+        &job.settings.tools,
+        &trace,
+        &tools,
+        input.work_zero,
+        first_line,
+    ));
     for f in in_time(&run.findings, &load) {
         r.findings.push(VerifyFinding {
             setup: None,
@@ -681,10 +691,10 @@ fn verify_plan(
     let t1 = clock();
     let summary = match &run.machine {
         Some(m) => format!(
-            "3D: {} part pairs over {} samples ({} designed contacts left out); tool, holder and chuck in 2D; soft limits",
+            "3D: {} part pairs over {} samples ({} designed contacts left out); tool, holder, turret and chuck in 2D; soft limits",
             m.pairs, m.samples, m.designed
         ),
-        None => "3D check skipped: no machine meshes; tool, holder and chuck in 2D; soft limits"
+        None => "3D check skipped: no machine meshes; tool, holder, turret and chuck in 2D; soft limits"
             .into(),
     };
     let summary = format!("{summary}; {}", spindle_summary(peak.worst_ratio));
@@ -1160,7 +1170,7 @@ pub fn verify_multi_setup(
         &travel,
         &opts.run,
     );
-    let (load1, peak1) = spindle_load(
+    let (mut load1, peak1) = spindle_load(
         &multi.op1.plan,
         &t1_run.trace,
         &tools1,
@@ -1169,6 +1179,15 @@ pub fn verify_multi_setup(
         &machine,
         &job.settings.material,
     );
+    load1.extend(turret_collisions(
+        &multi.op1.plan,
+        &machine,
+        &job.settings.tools,
+        &t1_run.trace,
+        &tools1,
+        op1.work_zero,
+        t1_run.first_line,
+    ));
     for f in in_time(&run1.findings, &load1) {
         r.findings.push(VerifyFinding {
             setup: Some(1),
@@ -1196,7 +1215,7 @@ pub fn verify_multi_setup(
         &travel,
         &opts.run,
     );
-    let (load2, peak2) = spindle_load(
+    let (mut load2, peak2) = spindle_load(
         &op2_actual_plan,
         &t2_run.trace,
         &tools2,
@@ -1205,6 +1224,15 @@ pub fn verify_multi_setup(
         &machine,
         &job.settings.material,
     );
+    load2.extend(turret_collisions(
+        &op2_actual_plan,
+        &machine,
+        &job.settings.tools,
+        &t2_run.trace,
+        &tools2,
+        op2_in.work_zero,
+        t2_run.first_line,
+    ));
     for f in in_time(&run2.findings, &load2) {
         r.findings.push(VerifyFinding {
             setup: Some(2),
@@ -1225,10 +1253,10 @@ pub fn verify_multi_setup(
     let machine_ran = run1.machine.is_some() && run2.machine.is_some();
     let summary = match (&run1.machine, &run2.machine) {
         (Some(m1), Some(m2)) => format!(
-            "3D: setup 1 {} pairs / {} samples, setup 2 {} pairs / {} samples ({} designed contacts left out); tool, holder and chuck in 2D; soft limits",
+            "3D: setup 1 {} pairs / {} samples, setup 2 {} pairs / {} samples ({} designed contacts left out); tool, holder, turret and chuck in 2D; soft limits",
             m1.pairs, m1.samples, m2.pairs, m2.samples, m1.designed
         ),
-        _ => "3D check skipped: no machine meshes; tool, holder and chuck in 2D; soft limits"
+        _ => "3D check skipped: no machine meshes; tool, holder, turret and chuck in 2D; soft limits"
             .into(),
     };
     let peak = peak1.worst_ratio.max(peak2.worst_ratio);

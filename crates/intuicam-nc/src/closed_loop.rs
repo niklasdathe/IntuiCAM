@@ -1,7 +1,7 @@
 //! Every collision along a recorded run (closed-loop verification, phase C3;
 //! `docs/plans/closed-loop-verification.md`).
 //!
-//! The run is LinuxCNC's servo-rate trace ([`crate::trace`]). Three checks walk it:
+//! The run is LinuxCNC's servo-rate trace ([`crate::trace`]). Four checks walk it:
 //!
 //! * **Machine, 3D** ([`machine_collisions`]): the parts of the slides (carriage, cross
 //!   slide, toolpost) against everything they move against: the static machine
@@ -15,6 +15,8 @@
 //!   a feed into material with the spindle stopped, a holder rubbing the in-process stock,
 //!   a tool or holder in the chuck. The first sample at which each appears is found by
 //!   bisection over the trace, so the finding carries its program line and time.
+//! * **Turret, 2D** ([`turret_collisions`]): the tools beside the cutting one, the turret's
+//!   disc and what stands behind it against the work, the chuck and the tailstock centre.
 //! * **Trace** ([`trace_findings`]): a position beyond the soft limits, a spindle reversal
 //!   during a feed.
 //!
@@ -39,6 +41,7 @@
 use std::collections::BTreeSet;
 use std::f64::consts::PI;
 
+use intuicam_cam::neighbours::neighbour_findings;
 use intuicam_cam::plan::COLLISION_DEPTH;
 use intuicam_cam::simulate::Verification;
 use intuicam_cam::{Finding, Plan, Severity};
@@ -48,7 +51,7 @@ use intuicam_geom::distance::{
 use intuicam_geom::lathe::Zr;
 use intuicam_geom::mesh::{revolve, TriMesh};
 use intuicam_geom::{Aabb, DMat4, DVec3, Frame};
-use intuicam_tooling::Travel;
+use intuicam_tooling::{MachineProfile, ToolLibrary, Travel};
 use serde::{Deserialize, Serialize};
 
 use crate::check::ToolTableEntry;
@@ -319,6 +322,9 @@ pub enum RunFindingKind {
     Fixture,
     /// A holder runs through material (2D).
     Holder,
+    /// The turret, a tool beside the cutting one or the slide behind it runs into the
+    /// work, the chuck or the tailstock centre (2D).
+    Turret,
     /// A rapid runs through material (2D).
     RapidIntoMaterial,
     /// A feed runs through material with the spindle stopped (2D).
@@ -706,6 +712,84 @@ pub fn stock_collisions(
         });
     }
     out
+}
+
+/// What rides on the turret and its slide beside the cutting tool against the work, the
+/// chuck and the tailstock centre, along `trace`: the plan's own check
+/// ([`intuicam_cam::neighbours`]) on the path the machine ran, each hit located at its
+/// first sample by bisection. Empty for a machine whose turret is not known.
+#[must_use]
+pub fn turret_collisions(
+    plan: &Plan,
+    machine: &MachineProfile,
+    library: &ToolLibrary,
+    trace: &MachineTrace,
+    tools: &[ToolTableEntry],
+    work_zero: Zr,
+    first_line: i32,
+) -> Vec<RunFinding> {
+    if machine.turret_geometry.is_none() || library.stations.is_empty() {
+        return Vec::new();
+    }
+    let stations = intuicam_cam::stations::plan_stations(&plan.operations, library, machine);
+    let run = |k: usize| -> Vec<String> {
+        let prefix = MachineTrace {
+            samples: trace.samples[..k].to_vec(),
+        };
+        let cuts = trace_cuts_by(plan, &prefix, tools, work_zero, first_line, must_not_cut);
+        let ops: Vec<_> = cuts
+            .cuts
+            .into_iter()
+            .zip(cuts.tools)
+            .filter_map(|(cut, tool)| {
+                let mut op = plan
+                    .operations
+                    .iter()
+                    .find(|o| o.tool_number == tool)?
+                    .clone();
+                (op.path, op.outline, op.centre) = (cut.path, cut.outline, cut.centre);
+                Some(op)
+            })
+            .collect();
+        neighbour_findings(&ops, library, machine, &plan.workpiece, &stations)
+            .into_iter()
+            .filter(Finding::is_critical)
+            .map(|f| f.message)
+            .collect()
+    };
+    let n = trace.samples.len();
+    let mut hits = run(n);
+    hits.sort();
+    hits.dedup();
+    hits.into_iter()
+        .filter_map(|message| {
+            let (mut lo, mut hi) = (0, n);
+            while hi - lo > 1 {
+                let mid = (lo + hi) / 2;
+                if run(mid).contains(&message) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            let s = trace.samples.get(hi - 1)?;
+            Some(RunFinding {
+                kind: RunFindingKind::Turret,
+                severity: Severity::Critical,
+                sample: hi - 1,
+                t_s: s.t_s,
+                line: s.line,
+                x_mm: s.x_mm,
+                z_mm: s.z_mm,
+                a: format!("turret with T{}", s.tool),
+                b: "workpiece, chuck or centre".into(),
+                value_mm: 0.0,
+                point_a: None,
+                point_b: None,
+                message: format!("{message}, at X {:.3} Z {:.3}", s.x_mm, s.z_mm),
+            })
+        })
+        .collect()
 }
 
 /// What the trace alone shows (module docs): the first sample beyond each soft limit,

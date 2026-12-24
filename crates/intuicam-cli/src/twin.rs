@@ -130,8 +130,9 @@ impl Twin {
             designed: m.contacts.into_iter().map(|c| (c.a, c.b)).collect(),
             running: m.running_gaps.into_iter().map(|g| (g.a, g.b)).collect(),
             known_faults: Vec::new(),
-            not_covered: "The tools on the turret are checked in 2D only (against the bar and \
-                          the chuck), the tailstock only where it is parked.",
+            not_covered: "The turret and its tools meet the bar and the chuck in the 2D check \
+                          only (with a tool set that names their stations), the tailstock \
+                          stands where it is parked.",
             view: (DVec3::new(1.0, 1.0, 0.0), DVec3::new(-1.0, 1.0, 0.0)),
         }
     }
