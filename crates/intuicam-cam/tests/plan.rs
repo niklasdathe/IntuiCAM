@@ -480,12 +480,12 @@ fn the_tool_changer_limits_the_plan() {
         stations: max.max(n),
         index_axis: intuicam_tooling::IndexAxis::Perpendicular,
     };
-    assert!(tool_changer_findings(&p.operations, &roomy).is_empty());
+    assert!(tool_changer_findings(&p.operations, &roomy, &[]).is_empty());
     let small = ToolChanger::Turret {
         stations: n - 1,
         index_axis: intuicam_tooling::IndexAxis::Perpendicular,
     };
-    let f = tool_changer_findings(&p.operations, &small);
+    let f = tool_changer_findings(&p.operations, &small, &[]);
     assert!(
         f.iter()
             .any(|f| f.severity == Severity::Incomplete && f.contains(&format!("uses {n} tools"))),
@@ -496,7 +496,7 @@ fn the_tool_changer_limits_the_plan() {
         .windows(2)
         .filter(|w| w[0].tool_number != w[1].tool_number)
         .count();
-    let f = tool_changer_findings(&p.operations, &ToolChanger::Toolpost { positions: 1 });
+    let f = tool_changer_findings(&p.operations, &ToolChanger::Toolpost { positions: 1 }, &[]);
     assert!(
         f.iter()
             .any(|f| f.severity == Severity::Info && f.contains(&format!("{changes} times"))),
