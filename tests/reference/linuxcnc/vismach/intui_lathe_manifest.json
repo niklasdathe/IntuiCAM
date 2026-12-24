@@ -226,7 +226,7 @@
    "group": "static",
    "part": "bed",
    "color": "#6b7785",
-   "triangles": 15618
+   "triangles": 17204
   },
   {
    "group": "static",
@@ -514,6 +514,20 @@
    "a": "static/cable_chain",
    "b": "carriage_z/cable_shelf",
    "why": "the chain's moving end is bolted to the shelf's arm; the chain is drawn as the room it takes over the whole travel"
+  }
+ ],
+ "running_gaps": [
+  {
+   "a": "carriage_z/apron",
+   "b": "static/z_covers",
+   "gap": 0.5,
+   "why": "the apron slides over the cover of the Z screw to keep chips out"
+  },
+  {
+   "a": "carriage_z/scanner",
+   "b": "static/scanner_pocket",
+   "gap": 0.8,
+   "why": "the scanner parks in its pocket beside the headstock"
   }
  ]
 }

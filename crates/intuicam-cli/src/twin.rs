@@ -142,7 +142,12 @@ impl Twin {
         name.starts_with("lid/")
             || matches!(
                 name,
-                "static/side_walls" | "static/covers" | "static/drive_cover"
+                "static/side_walls"
+                    | "static/covers"
+                    | "static/drive_cover"
+                    | "static/seals_and_feet"
+                    | "static/hand_wheel"
+                    | "static/stop_button"
             )
             || name.starts_with("static/display")
     }
