@@ -27,7 +27,7 @@ use intuicam_project::verify::{
     twin_work_zero, verify, verify_multi_setup, RunInput, StageId, Verdict, VerifyOptions,
 };
 use intuicam_project::{post_setup, Job, MultiSetupOptions, Settings, SetupStrategy};
-use intuicam_tooling::ToolLibrary;
+use intuicam_tooling::{TailstockUse, ToolLibrary};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -668,7 +668,7 @@ fn a_shaft_turned_in_a_tailstock_centre_verifies() {
     );
     let mut settings = Settings {
         tools: ToolLibrary::paulimot_12mm_with_drills(),
-        tailstock: true,
+        tailstock: TailstockUse::Auto,
         ..Settings::default()
     };
     settings.edges.deburr = false;
