@@ -186,11 +186,9 @@ impl Load<'_> {
         lo
     }
 
-    /// Net cutting power (kW) of [`Self::cut`].
-    fn power_kw(&self, p: Zr, dir: Zr, f: f64, boundary: &[(Zr, Zr)]) -> f64 {
-        let torque = self
-            .cut(p, dir, f, boundary)
-            .map_or(0.0, |c| c.force_n * c.at.r);
+    /// Net cutting power (kW) of `cut`, the [`Self::cut`] at `p`.
+    fn power_kw(&self, p: Zr, cut: Option<&PeakCut>) -> f64 {
+        let torque = cut.map_or(0.0, |c| c.force_n * c.at.r);
         TAU * self.rpm(p) / 60.0 * torque / 1e6
     }
 
@@ -209,7 +207,10 @@ impl Load<'_> {
         let dir = (to - from).normalized();
         #[allow(clippy::cast_precision_loss)]
         (0..=n)
-            .map(|k| self.power_kw(from.lerp(to, k as f64 / n.max(1) as f64), dir, f, &boundary))
+            .map(|k| {
+                let p = from.lerp(to, k as f64 / n.max(1) as f64);
+                self.power_kw(p, self.cut(p, dir, f, &boundary).as_ref())
+            })
             .collect()
     }
 
@@ -295,14 +296,17 @@ impl Load<'_> {
         let feeds = (0..=n)
             .map(|k| {
                 let p = from.lerp(to, k as f64 / n as f64);
-                let power = self.power_kw(p, dir, f, &boundary);
+                let cut = self.cut(p, dir, f, &boundary);
+                let power = self.power_kw(p, cut.as_ref());
                 let limit = POWER_SHARE * self.machine.available_power_kw(self.rpm(p));
                 let mut feed = f;
                 if power > limit && limit > 0.0 {
                     feed = (f * (limit / power).powf(1.0 / (1.0 - self.material.mc)))
                         .clamp(MIN_FEED.min(f), f);
                 }
-                feed = self.held_feed(p, dir, feed, &boundary);
+                if feed < f || cut.is_some_and(|c| !(self.held)(&c, self.rpm(p))) {
+                    feed = self.held_feed(p, dir, feed, &boundary);
+                }
                 over |= feed < f;
                 feed
             })
