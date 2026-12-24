@@ -144,9 +144,16 @@ fn binary<A: GridOps + ?Sized, B: GridOps>(a: &A, b: &B, rule: OverlayRule) -> M
     overlay(&pa, &pb, rule, FillRule::EvenOdd)
 }
 
-/// Union of many polygons in one pass on the grid: where any of them covers. One pass,
-/// unlike a pairwise merge, also leaves the result free of the order the pieces come
-/// in.
+/// Pieces merged at once in [`union_all`].
+const GROUP: usize = 4;
+
+/// Union of many polygons on the grid: where any of them covers.
+///
+/// Neighbours in the list are merged first, [`GROUP`] at a time, then the groups, and so
+/// on: the hulls along a part's outline overlap many of the next ones, and one pass over
+/// all of them splits every edge at every crossing inside the union (#472). A merge moves
+/// a crossing by at most the grid's step, a quarter of a picometre, so the order of the
+/// pieces shows only there.
 #[must_use]
 pub fn union_all(parts: Vec<Polygon<f64>>) -> MultiPolygon<f64> {
     if parts.is_empty() {
@@ -155,6 +162,29 @@ pub fn union_all(parts: Vec<Polygon<f64>>) -> MultiPolygon<f64> {
     if !parts.iter().all(|p| on_grid(&p.grid_rings())) {
         return union_pairwise(parts);
     }
+    if parts.len() > GROUP {
+        let n = parts.len();
+        let mut parts = parts.into_iter();
+        let mut merged = Vec::with_capacity(n / GROUP + 1);
+        loop {
+            let group: Vec<_> = parts.by_ref().take(GROUP).collect();
+            if group.is_empty() {
+                break;
+            }
+            merged.extend(one_pass(group).0);
+        }
+        // pieces that lie apart stay as many as they were
+        return if merged.len() <= n / 2 {
+            union_all(merged)
+        } else {
+            one_pass(merged)
+        };
+    }
+    one_pass(parts)
+}
+
+/// [`union_all`] of pieces on the grid, all at once.
+fn one_pass(parts: Vec<Polygon<f64>>) -> MultiPolygon<f64> {
     // exteriors counter-clockwise, holes clockwise: the non-zero rule then fills where
     // any piece covers
     let mut paths: Vec<Path> = Vec::new();
