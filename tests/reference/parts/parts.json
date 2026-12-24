@@ -101,11 +101,8 @@
     "faces": 30
    },
    "expect": {
-    "outcome": "failed",
-    "failing": [
-     "power"
-    ],
-    "why": "a cut needs more power than the spindle has (#520); no drill of the size of its hole"
+    "outcome": "partly",
+    "why": "no drill of the size of its hole"
    }
   },
   {
@@ -151,7 +148,7 @@
      "power",
      "order-changes"
     ],
-    "why": "rough boring runs 1 m outside the part (#526); a cut needs more power than the spindle has (#520); bar too large to part off with this blade; more tool changes than needed (#525)"
+    "why": "rough boring runs 1 m outside the part (#526); the cut at the foot of a shoulder needs more power than the spindle has (#536); bar too large to part off with this blade; more tool changes than needed (#525)"
    }
   },
   {
@@ -351,12 +348,11 @@
     "faces": 25
    },
    "expect": {
-    "outcome": "failed",
+    "outcome": "partly",
     "failing": [
-     "power",
      "order-changes"
     ],
-    "why": "a cut needs more power than the spindle has (#520); bar too large to part off with this blade; more tool changes than needed (#525)"
+    "why": "bar too large to part off with this blade; more tool changes than needed (#525)"
    }
   },
   {
@@ -391,12 +387,11 @@
     "faces": 5
    },
    "expect": {
-    "outcome": "failed",
+    "outcome": "made",
     "failing": [
-     "power",
      "order-changes"
     ],
-    "why": "a cut needs more power than the spindle has (#520); more tool changes than needed (#525)"
+    "why": "more tool changes than needed (#525)"
    }
   },
   {
@@ -413,12 +408,11 @@
     "faces": 4
    },
    "expect": {
-    "outcome": "failed",
+    "outcome": "made",
     "failing": [
-     "power",
      "order-changes"
     ],
-    "why": "a cut needs more power than the spindle has (#520); more tool changes than needed (#525)"
+    "why": "more tool changes than needed (#525)"
    }
   },
   {
@@ -435,12 +429,11 @@
     "faces": 7
    },
    "expect": {
-    "outcome": "failed",
+    "outcome": "made",
     "failing": [
-     "power",
      "order-changes"
     ],
-    "why": "a cut needs more power than the spindle has (#520); more tool changes than needed (#525)"
+    "why": "more tool changes than needed (#525)"
    }
   },
   {
@@ -751,10 +744,9 @@
     "outcome": "failed",
     "failing": [
      "volume",
-     "power",
      "order-changes"
     ],
-    "why": "a recess in the front face is left out (#528); a cut needs more power than the spindle has (#520); bar too large to part off with this blade; more tool changes than needed (#525)"
+    "why": "a recess in the front face is left out (#528); bar too large to part off with this blade; more tool changes than needed (#525)"
    }
   },
   {
@@ -792,12 +784,11 @@
     "faces": 4
    },
    "expect": {
-    "outcome": "failed",
+    "outcome": "made",
     "failing": [
-     "power",
      "order-changes"
     ],
-    "why": "a cut needs more power than the spindle has (#520); more tool changes than needed (#525)"
+    "why": "more tool changes than needed (#525)"
    }
   },
   {
@@ -836,7 +827,7 @@
     "failing": [
      "power"
     ],
-    "why": "a cut needs more power than the spindle has (#520); no drill of the size of its hole"
+    "why": "the cut at the foot of a shoulder needs more power than the spindle has (#536); no drill of the size of its hole"
    }
   },
   {
@@ -892,12 +883,11 @@
     "faces": 8
    },
    "expect": {
-    "outcome": "failed",
+    "outcome": "partly",
     "failing": [
-     "power",
      "order-changes"
     ],
-    "why": "a cut needs more power than the spindle has (#520); bar too large to part off with this blade; the bore widens behind its mouth, where the boring bar does not fit; more tool changes than needed (#525)"
+    "why": "bar too large to part off with this blade; the bore widens behind its mouth, where the boring bar does not fit; more tool changes than needed (#525)"
    }
   }
  ]
