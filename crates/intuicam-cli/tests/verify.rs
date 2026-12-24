@@ -266,9 +266,11 @@ fn a_crash_into_the_tailstock_of_the_intui_lathe_is_refused() {
         .into_iter()
         .filter(|f| f["stage"] == "machine")
         .collect();
-    assert_eq!(contacts.len(), 1, "{contacts:#?}");
+    // The first contact is the reference; the rapid runs on, so the parts behind the sheet
+    // (the coolant tube) follow, all in the same line.
+    assert!(!contacts.is_empty());
+    assert!(contacts.iter().all(|c| c["line"] == line), "{contacts:#?}");
     let run = &contacts[0]["run"];
-    assert_eq!(contacts[0]["line"], line);
     assert_eq!(run["a"], "cross_slide_x/x_lip");
     assert_eq!(run["b"], "tailstock/tailstock");
     let x = run["x_mm"].as_f64().unwrap();
