@@ -1740,6 +1740,13 @@ fn plan_setup_with_relief(
         };
         evaluate_clamping(&wh_spec, &load).holding_ratio >= SAFETY_FRICTION
     };
+    // what each operation cuts so far (blade or insert outline and path), for a later
+    // operation to plan against the material actually left (parting, #394)
+    let cut_log: std::cell::RefCell<Vec<(Vec<Zr>, Toolpath)>> = std::cell::RefCell::new(Vec::new());
+    // the same with the turning inserts' edges at their real angles: the opened outline
+    // of `cut_log` takes slivers off that stand in the way of the next cut (#547)
+    let chip_log: std::cell::RefCell<Vec<(Vec<Zr>, Toolpath)>> =
+        std::cell::RefCell::new(Vec::new());
     // `path` kept within the spindle's power and the chuck's grip, and its peak cuts noted
     // (#485), with the cutting data to run it at: above its base speed a spindle has less
     // torque the faster it turns, so where not even the lowest feed keeps the spindle from
@@ -1749,7 +1756,7 @@ fn plan_setup_with_relief(
     let guard = |edges: &[Zr],
                  c: &CuttingData,
                  path: &Toolpath,
-                 outside: Option<&Tool>,
+                 outside: Option<(&Tool, &[Zr])>,
                  log: &std::cell::RefCell<Vec<(Vec<Zr>, Toolpath)>>| {
         let standing = &crate::simulate::remove(&bar, &log.borrow());
         let load = |c: &CuttingData| Load {
@@ -1770,28 +1777,34 @@ fn plan_setup_with_relief(
             c.max_rpm = base;
             limited = load(&c).limit(path, standing);
         }
-        if let Some(tool) = outside {
-            // what rapids and holder run into on a path: a ramp leaves material in place
+        if let Some((tool, outline)) = outside {
+            // how deep rapids and holder run into material on a path, as the plan's own
+            // simulation finds it: a ramp leaves material in place
             let none = MultiPolygon(Vec::new());
-            let hits = |path: &Toolpath| {
+            let left = crate::simulate::remove(&bar, &cut_log.borrow());
+            let hit = |path: &Toolpath| {
                 let mut path = path.clone();
                 path.rapid(Zr::new(path.end().z, tool_change.r));
                 let cut = Cut {
-                    outline: edges.to_vec(),
+                    outline: outline.to_vec(),
                     holder: tool.holder_parts(),
                     path,
                     centre: Vec::new(),
                 };
-                let v = verify_with(standing, &none, &none, &none, &[cut]).0;
-                v.rapid_collision_area + v.holder_collision_area
+                let v = verify_with(&left, &none, &none, &none, &[cut]).0;
+                v.rapid_collision_depth.max(v.holder_collision_depth)
             };
             let mut path = path.clone();
             // what one pass leaves on its ramp is cut by the next one: a few rounds
             for _ in 0..4 {
-                let ramped = load(&c).ramped(&path, &limited, standing);
-                if ramped == path || hits(&ramped) > hits(&path) + 1e-3 {
+                let free = [0.0, 2.0, 4.0].iter().find_map(|&flatter| {
+                    let ramped = load(&c).ramped(&path, &limited, standing, flatter);
+                    (ramped != path && hit(&ramped) <= hit(&path).max(COLLISION_DEPTH))
+                        .then_some(ramped)
+                });
+                let Some(ramped) = free else {
                     break;
-                }
+                };
                 limited = load(&c).limit(&ramped, standing);
                 path = ramped;
             }
@@ -1852,13 +1865,6 @@ fn plan_setup_with_relief(
             None => contour,
         }
     };
-    // what each operation cuts so far (blade or insert outline and path), for a later
-    // operation to plan against the material actually left (parting, #394)
-    let cut_log: std::cell::RefCell<Vec<(Vec<Zr>, Toolpath)>> = std::cell::RefCell::new(Vec::new());
-    // the same with the turning inserts' edges at their real angles: the opened outline
-    // of `cut_log` takes slivers off that stand in the way of the next cut (#547)
-    let chip_log: std::cell::RefCell<Vec<(Vec<Zr>, Toolpath)>> =
-        std::cell::RefCell::new(Vec::new());
     let mut push = |kind: OperationKind,
                     tool: &Tool,
                     internal: bool,
@@ -2731,7 +2737,7 @@ fn plan_setup_with_relief(
         &cutting_outline(gr),
         &rough_data,
         &roughing,
-        Some(rough.tool),
+        Some((rough.tool, &kr)),
         &chip_log,
     );
     let after_roughing = crate::simulate::remove(&faced, &[(kr.clone(), roughing.clone())]);
@@ -2851,7 +2857,7 @@ fn plan_setup_with_relief(
             &cutting_outline(gf),
             &rest_data,
             &rest,
-            Some(finish.tool),
+            Some((finish.tool, &kf)),
             &chip_log,
         );
         push(
@@ -3164,7 +3170,7 @@ fn plan_setup_with_relief(
         &cutting_outline(gf),
         &finish_data,
         &finishing,
-        Some(finish.tool),
+        Some((finish.tool, &kf)),
         &chip_log,
     );
     push(
