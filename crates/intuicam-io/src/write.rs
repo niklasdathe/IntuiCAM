@@ -40,6 +40,7 @@ pub fn revolved_section_step(
             color: None,
             faces: vec![],
             layer: String::new(),
+            material: None,
         }],
         &Header {
             file_name: format!("{name}.step"),

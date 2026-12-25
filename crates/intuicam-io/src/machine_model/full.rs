@@ -450,6 +450,8 @@ impl FullAssembly {
     pub fn step_of(&self, which: &[usize]) -> Result<String, ModelError> {
         let mut list = vec![ExportProduct {
             name: "modulathe-v2".into(),
+            part_number: String::new(),
+            revision: String::new(),
             bodies: vec![],
             children: which
                 .iter()
@@ -466,12 +468,15 @@ impl FullAssembly {
         for (name, record) in &self.parts {
             list.push(ExportProduct {
                 name: name.clone(),
+                part_number: String::new(),
+                revision: String::new(),
                 bodies: vec![ExportBody {
                     name: name.clone(),
                     record,
                     color: None,
                     faces: vec![],
                     layer: String::new(),
+                    material: None,
                 }],
                 children: vec![],
             });

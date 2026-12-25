@@ -182,6 +182,11 @@ impl Trims for KernelTrims {
             Ok(p) => return Ok(p),
             Err(e) => e.to_string(),
         };
+        // the kernel's own trims, as SolidCraft imports; a fitted polyline costs far more, as
+        // the reader proves its distance from the edge span by span
+        if let Ok(p) = solidcore_ops::pcurve::KernelTrims.trims(face) {
+            return Ok(p);
+        }
         // the exact ones where there are, fitted ones for the rest
         let exact = exact_pcurves(surface, &loops, face.tolerance, Some(face.domain))
             .map_err(|e| format!("{whole}; exact pcurves: {e}"))?;
