@@ -38,7 +38,7 @@ use solidcore_step::write::product::{products, ExportBody, ExportProduct, Header
 pub mod exported;
 pub mod full;
 
-use crate::step::mesh_brep;
+use crate::step::{mesh_brep, Brep};
 use crate::write::revolve_section;
 
 /// `make` of every item, in their order, on all processors (one after the other in a browser).
@@ -230,9 +230,95 @@ fn rotated_about_z(name: &str, body: &Body, angle: f64) -> Result<(), ModelError
 ///
 /// [`ModelError::Kernel`] when the kernel refuses a step.
 pub fn modulathe_chuck_body() -> Result<Body, ModelError> {
+    chuck_body_of(&modulathe_chuck_body_section())
+}
+
+/// `body` without `tool`.
+fn cut(name: &str, body: Body, tool: Body) -> Result<Body, ModelError> {
+    kernel(
+        name,
+        solidcore_ops::boolean::boolean(body, tool, BooleanOp::Subtract),
+    )?
+    .ok_or_else(|| ModelError::Kernel {
+        name: name.into(),
+        reason: "nothing is left of it".into(),
+    })
+}
+
+/// The chuck for a picture, its body and three jaws (`chuck_body`, `chuck_jaw_1` to `_3`)
+/// gripping at `grip_radius`: the solids of [`modulathe_v2`] with a few details more.
+///
+/// # Errors
+///
+/// [`ModelError::Kernel`] when the kernel refuses a step.
+pub fn modulathe_chuck_shown(grip_radius: f64) -> Result<Vec<(String, Brep)>, ModelError> {
+    let mut parts = vec![("chuck_body".to_string(), chuck_body_shown()?)];
+    for k in 0..3 {
+        let name = format!("chuck_jaw_{}", k + 1);
+        let jaw = chuck_jaw_shown(&name, grip_radius, TAU * f64::from(k) / 3.0)?;
+        parts.push((name, jaw));
+    }
+    parts
+        .into_iter()
+        .map(|(name, body)| {
+            let (record, _) = kernel(&name, body.to_record())?;
+            Ok((name, record))
+        })
+        .collect()
+}
+
+/// The chuck body for a picture: [`modulathe_chuck_body`] with 1 mm broken edges and a key
+/// socket (8 mm square in a flat Ø18 recess) between every two jaws. These details are
+/// **assumed**, they are in no sheet we have; checks use the plain body, which holds them.
+fn chuck_body_shown() -> Result<Body, ModelError> {
     const NAME: &str = "chuck_body";
     let section = modulathe_chuck_body_section();
-    let mut body = kernel(NAME, revolve_section(&section))?;
+    let far = |of: fn(&Zr) -> f64| section.iter().map(of).fold(f64::NEG_INFINITY, f64::max);
+    let (r, front) = (far(|p| p.r), far(|p| p.z));
+    let back = -far(|p| -p.z);
+    let mut broken = Vec::new();
+    for p in &section {
+        if p.r < r {
+            broken.push(*p);
+        } else if p.z == front {
+            broken.extend([Zr::new(front, r - 1.0), Zr::new(front - 1.0, r)]);
+        } else {
+            broken.extend([Zr::new(back + 1.0, r), Zr::new(back, r - 1.0)]);
+        }
+    }
+    let mut body = chuck_body_of(&broken)?;
+    // the pinions lie behind the jaws' slots
+    let z = back + 22.0;
+    for k in 0..3 {
+        // made along Z, turned to stand along X
+        let recess = kernel(NAME, make_cylinder([-z, 0.0, r - 1.5], 9.0, 10.0))?;
+        let along_x = affine::rotation([0.0; 3], [0.0, 1.0, 0.0], TAU / 4.0);
+        kernel(NAME, recess.transform(&kernel(NAME, along_x)?))?;
+        let square = kernel(NAME, make_box([r - 13.0, -4.0, z - 4.0], [20.0, 8.0, 8.0]))?;
+        for tool in [recess, square] {
+            rotated_about_z(NAME, &tool, TAU * (f64::from(k) + 0.5) / 3.0)?;
+            body = cut(NAME, body, tool)?;
+        }
+    }
+    Ok(body)
+}
+
+/// A jaw for a picture: [`modulathe_chuck_jaw`] with the groove on each side that its guide
+/// in the body runs in (4 mm wide, 3 mm deep, **assumed**).
+fn chuck_jaw_shown(name: &str, grip_radius: f64, angle: f64) -> Result<Body, ModelError> {
+    let mut jaw = modulathe_chuck_jaw(name, grip_radius, angle)?;
+    let w = MachineProfile::MODULATHE_CHUCK_JAW_WIDTH;
+    for y in [w / 2.0 - 3.0, -w / 2.0 - 5.0] {
+        let groove = kernel(name, make_box([-10.0, y, -36.0], [200.0, 8.0, 4.0]))?;
+        rotated_about_z(name, &groove, angle)?;
+        jaw = cut(name, jaw, groove)?;
+    }
+    Ok(jaw)
+}
+
+fn chuck_body_of(section: &[Zr]) -> Result<Body, ModelError> {
+    const NAME: &str = "chuck_body";
+    let mut body = kernel(NAME, revolve_section(section))?;
     let jaw = MachineProfile::modulathe_chuck_jaw();
     let floor = jaw.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
     let front = section
@@ -251,14 +337,7 @@ pub fn modulathe_chuck_body() -> Result<Body, ModelError> {
             ),
         )?;
         rotated_about_z(NAME, &slot, TAU * f64::from(k) / 3.0)?;
-        body = kernel(
-            NAME,
-            solidcore_ops::boolean::boolean(body, slot, BooleanOp::Subtract),
-        )?
-        .ok_or_else(|| ModelError::Kernel {
-            name: NAME.into(),
-            reason: "slot removed the whole body".into(),
-        })?;
+        body = cut(NAME, body, slot)?;
     }
     Ok(body)
 }
