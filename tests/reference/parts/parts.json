@@ -737,7 +737,7 @@
    },
    "expect": {
     "outcome": "partly",
-    "why": "the drill's holder ends its hole at 46.6 of 75 mm, and no boring bar follows it"
+    "why": "the drill is too short for the hole"
    }
   },
   {
