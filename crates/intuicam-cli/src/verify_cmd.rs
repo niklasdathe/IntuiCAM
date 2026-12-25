@@ -66,7 +66,10 @@ pub struct VerifyRunArgs {
     /// Directory for the report (`report.json`, `report.md`) and the renders.
     #[arg(long, value_name = "DIR", default_value = "verify")]
     pub out: PathBuf,
-    /// Feed override of a live run, % (LinuxCNC caps it by the ini's `MAX_FEED_OVERRIDE`).
+    /// How many times the programmed feed a live run goes at, up to what the axes reach: the
+    /// default saves time. With 1 it takes as long as the real part, and a simulated machine
+    /// that knows its spindle motor (the Intui lathe) also gives the motor's load and stops
+    /// where a cut overloads it.
     #[arg(long, default_value_t = 100.0)]
     pub feed_override: f64,
 }
@@ -101,31 +104,99 @@ fn read_text(path: &Path) -> Result<String, String> {
     }
 }
 
+/// A live run: the recorded trace, the run's errors and, where the simulator estimates it,
+/// the highest load on the spindle motor (% of its rated torque).
+#[derive(Default)]
+struct LiveRun {
+    trace: Option<String>,
+    errors: Vec<String>,
+    load_peak: Option<f64>,
+}
+
+/// The options that tell `run_sim.py` the bar in the chuck, its material and the tools that
+/// are blades, so that it estimates the spindle's load. Empty where that estimate does not
+/// hold: a machine without one (`has_load`), a tube, a hexagonal or square bar or the turned
+/// blank of a second setup (the simulator knows a solid round bar only), or a run at more
+/// than the programmed feed, which cuts thicker chips than the program.
+fn load_args(
+    settings: &intuicam_project::Settings,
+    wp: &intuicam_cam::workpiece::Workpiece,
+    feed_override: f64,
+    has_load: bool,
+) -> Vec<String> {
+    let round = matches!(
+        settings.analysis.stock.form,
+        intuicam_tooling::workholding::StockForm::RoundBar
+    ) && wp.stock_inner_radius <= 1e-6
+        && wp.initial_stock.is_none();
+    if !has_load || !round || feed_override > 1.0 {
+        return Vec::new();
+    }
+    let blades: Vec<String> = settings
+        .tools
+        .tools
+        .iter()
+        .filter_map(|t| match t.kind {
+            intuicam_tooling::ToolKind::Grooving { width, .. }
+            | intuicam_tooling::ToolKind::Parting { width, .. } => {
+                Some(format!("{}:{width:?}", t.number))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut args = Vec::new();
+    let mut add = |name: &str, value: String| args.extend([name.to_string(), value]);
+    add("--stock-diameter", format!("{:.4}", 2.0 * wp.stock_radius));
+    add(
+        "--stock-length",
+        format!("{:.4}", wp.stock_front - wp.stock_back()),
+    );
+    add("--stock-front", format!("{:.4}", wp.stock_front));
+    add("--stock-kc11", format!("{:.4}", settings.material.kc11));
+    add("--stock-mc", format!("{:.4}", settings.material.mc));
+    add("--blades", blades.join(","));
+    args
+}
+
+/// Whether the simulated machine of `ini` estimates the spindle's load: `[SPINDLE_LOAD]` in
+/// the ini or in a file beside it that it includes, and a runner that takes the material.
+fn estimates_load(ini: &Path, runner: &str) -> bool {
+    let beside = ini.parent().and_then(|d| std::fs::read_dir(d).ok());
+    runner.contains("--stock-kc11")
+        && beside
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p == ini || p.extension().is_some_and(|x| x == "inc"))
+            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .any(|t| t.lines().any(|l| l.trim() == "[SPINDLE_LOAD]"))
+}
+
 /// One headless LinuxCNC run of `program` (sim repo `runner/run_sim.py --trace`), one at a
-/// time on this computer: the trace CSV and LinuxCNC's errors.
+/// time on this computer.
 #[allow(clippy::too_many_arguments)]
 fn run_live(
     lcnc: &Path,
     sim: &Path,
     settings: &intuicam_project::Settings,
     program: &intuicam_post::Program,
+    wp: &intuicam_cam::workpiece::Workpiece,
     g54: Zr,
     g55: Option<Zr>,
     feed_override: f64,
     out: &Path,
     suffix: &str,
-) -> Result<(String, Vec<String>), String> {
+) -> Result<LiveRun, String> {
     let machine_id = &settings.machine.id;
     let runner_path = sim.join("runner/run_sim.py");
-    if g55.is_some() {
-        let runner_text = std::fs::read_to_string(&runner_path)
-            .map_err(|e| format!("{}: {e}", runner_path.display()))?;
-        if !runner_text.contains("--g55-x") {
-            return Err(format!(
-                "{} does not support --g55-x / --g55-z (update linuxcnc-lathe-sim for live two-setup verification)",
-                runner_path.display()
-            ));
-        }
+    let runner_text = std::fs::read_to_string(&runner_path)
+        .map_err(|e| format!("{}: {e}", runner_path.display()))?;
+    if g55.is_some() && !runner_text.contains("--g55-x") {
+        return Err(format!(
+            "{} does not support --g55-x / --g55-z (update linuxcnc-lathe-sim for live two-setup verification)",
+            runner_path.display()
+        ));
     }
     let index: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(sim.join("machines.json"))
@@ -179,6 +250,14 @@ fn run_live(
                 &format!("{:.6}", g55.z),
             ]);
         }
+        let has_load = estimates_load(&ini, &runner_text);
+        if has_load && feed_override > 1.0 {
+            eprintln!(
+                "at {feed_override} times the feed the simulator leaves the spindle motor's \
+                 load out: --feed-override 1 includes it"
+            );
+        }
+        cmd.args(load_args(settings, wp, feed_override, has_load));
         let o = cmd
             .args([
                 "--feed-override",
@@ -208,7 +287,11 @@ fn run_live(
             errors.push("the run did not finish".into());
         }
         let text = std::fs::read_to_string(&csv).unwrap_or_default();
-        Ok((text, errors))
+        Ok(LiveRun {
+            trace: Some(text).filter(|t| !t.is_empty()),
+            errors,
+            load_peak: json["spindle_load_peak_percent"].as_f64(),
+        })
     })();
     let _ = std::fs::remove_file(&lock);
     result
@@ -281,56 +364,62 @@ pub fn run(
                 None => None,
             };
 
-            let (trace1, errors1) = if let Some(t) = &a.trace {
-                (Some(read_text(t)?), Vec::new())
+            let run1 = if let Some(t) = &a.trace {
+                LiveRun {
+                    trace: Some(read_text(t)?),
+                    ..LiveRun::default()
+                }
             } else if let (Some(l), Some(s)) = (&lcnc, &sim) {
                 eprintln!(
                     "running setup 1 ({} lines) on LinuxCNC ({})…",
                     prog1.text.lines().count(),
                     job.settings.machine.id
                 );
-                let (t, e) = run_live(
+                run_live(
                     l,
                     s,
                     &job.settings,
                     &prog1,
+                    &multi.op1.plan.workpiece,
                     work_zero,
                     None,
                     a.feed_override,
                     &a.out,
                     "",
-                )?;
-                (Some(t).filter(|t| !t.is_empty()), e)
+                )?
             } else {
-                (None, Vec::new())
+                LiveRun::default()
             };
 
-            let (trace2, errors2) = if let (Some(p2), Some(g55)) = (&prog2, g55_zero) {
+            let run2 = if let (Some(p2), Some(s2), Some(g55)) = (&prog2, &multi.op2, g55_zero) {
                 if let Some(t) = &a.trace_op2 {
-                    (Some(read_text(t)?), Vec::new())
+                    LiveRun {
+                        trace: Some(read_text(t)?),
+                        ..LiveRun::default()
+                    }
                 } else if let (Some(l), Some(s)) = (&lcnc, &sim) {
                     eprintln!(
                         "running setup 2 ({} lines) on LinuxCNC ({})…",
                         p2.text.lines().count(),
                         job.settings.machine.id
                     );
-                    let (t, e) = run_live(
+                    run_live(
                         l,
                         s,
                         &job.settings,
                         p2,
+                        &s2.plan.workpiece,
                         work_zero,
                         Some(g55),
                         a.feed_override,
                         &a.out,
                         "_op2",
-                    )?;
-                    (Some(t).filter(|t| !t.is_empty()), e)
+                    )?
                 } else {
-                    (None, Vec::new())
+                    LiveRun::default()
                 }
             } else {
-                (None, Vec::new())
+                LiveRun::default()
             };
 
             // the jaws grip another diameter in each setup
@@ -345,21 +434,21 @@ pub fn run(
             );
             let op1_input = RunInput {
                 program: &prog1,
-                trace: trace1.as_deref(),
-                run_errors: &errors1,
+                trace: run1.trace.as_deref(),
+                run_errors: &run1.errors,
                 work_zero,
                 kinematics: kin,
                 scene: scene.as_ref(),
             };
             let op2_input = prog2.as_ref().zip(g55_zero).map(|(p2, g55)| RunInput {
                 program: p2,
-                trace: trace2.as_deref(),
-                run_errors: &errors2,
+                trace: run2.trace.as_deref(),
+                run_errors: &run2.errors,
                 work_zero: g55,
                 kinematics: kin,
                 scene: scene2.as_ref(),
             });
-            let report = verify_multi_setup(
+            let mut report = verify_multi_setup(
                 &mut job,
                 &multi,
                 &op1_input,
@@ -367,6 +456,7 @@ pub fn run(
                 &VerifyOptions::default(),
                 &mut clock,
             );
+            report.spindle_load_peak_percent = run1.load_peak;
             (
                 report,
                 work_zero,
@@ -390,41 +480,45 @@ pub fn run(
             };
 
             // the run
-            let (trace, errors) = if let Some(t) = &a.trace {
-                (Some(read_text(t)?), Vec::new())
+            let run = if let Some(t) = &a.trace {
+                LiveRun {
+                    trace: Some(read_text(t)?),
+                    ..LiveRun::default()
+                }
             } else if let (Some(l), Some(s)) = (&lcnc, &sim) {
                 eprintln!(
                     "running {} lines on LinuxCNC ({})…",
                     program.text.lines().count(),
                     job.settings.machine.id
                 );
-                let (t, e) = run_live(
+                run_live(
                     l,
                     s,
                     &job.settings,
                     &program,
+                    &plan.workpiece,
                     work_zero,
                     None,
                     a.feed_override,
                     &a.out,
                     "",
-                )?;
-                (Some(t).filter(|t| !t.is_empty()), e)
+                )?
             } else {
-                (None, Vec::new())
+                LiveRun::default()
             };
 
             let twin = twin_for(plan.workpiece.stock_radius)?;
             let scene = twin.as_ref().map(Twin::scene);
             let input = RunInput {
                 program: &program,
-                trace: trace.as_deref(),
-                run_errors: &errors,
+                trace: run.trace.as_deref(),
+                run_errors: &run.errors,
                 work_zero,
                 kinematics: kin,
                 scene: scene.as_ref(),
             };
-            let report = verify(&mut job, &input, &VerifyOptions::default(), &mut clock);
+            let mut report = verify(&mut job, &input, &VerifyOptions::default(), &mut clock);
+            report.spindle_load_peak_percent = run.load_peak;
             (report, work_zero, None, plan.workpiece, None, twin, None)
         };
 
@@ -524,6 +618,16 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
     std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// The simulator's load on the spindle motor in words. Where the cut stops the spindle its
+/// number is meaningless: the chip per turn grows without end.
+fn load_text(percent: f64) -> String {
+    if percent > 1000.0 {
+        "more than it can turn".into()
+    } else {
+        format!("up to {percent:.0} % of its rated torque")
+    }
+}
+
 /// The verdict and the findings above information, for the terminal.
 fn summary(r: &VerifyReport) -> String {
     let mut s = String::new();
@@ -535,6 +639,13 @@ fn summary(r: &VerifyReport) -> String {
             st.verdict.label(),
             st.time_s,
             st.summary
+        );
+    }
+    if let Some(p) = r.spindle_load_peak_percent {
+        let _ = writeln!(
+            s,
+            "load      spindle motor: {} (simulator's estimate)",
+            load_text(p)
         );
     }
     for f in r
@@ -604,6 +715,20 @@ fn markdown(
             st.verdict.label(),
             st.time_s,
             st.summary
+        );
+    }
+    if let Some(p) = r.spindle_load_peak_percent {
+        let _ = writeln!(
+            s,
+            "\nLoad on the spindle motor: **{}** (the \
+             simulator's estimate for the bar in the chuck, not measured; drilling and \
+             threading are not in it{}).",
+            load_text(p),
+            if r.setups == Some(2) {
+                ", nor is setup 2"
+            } else {
+                ""
+            }
         );
     }
     if let Some(t) = twin.filter(|_| {

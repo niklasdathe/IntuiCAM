@@ -497,6 +497,77 @@ fn rapid_into_the_bar_is_refused_live() {
     assert_eq!(hit["line"], line);
 }
 
+/// Turns the Ø30 bar of [`c2_shaft_stl`] at the programmed feed on the simulated Intui lathe with `cut` and reads
+/// the report: (exit code, report.json).
+fn turn_on_the_intui_lathe(name: &str, cut: &str) -> Option<(Option<i32>, Value)> {
+    let (lcnc, sim) = live()?;
+    let _one = LIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let out = out_dir(name);
+    let program = out.join("turn.ngc");
+    let head = "%\nG7 G18 G21 G40 G80 G90 G94\nG64 P0.001\nG53 G0 X120.\nT1 M06 G43\n";
+    std::fs::write(&program, format!("{head}{cut}G0 X40.\nM5\nM2\n%\n")).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+        .arg("verify")
+        .arg(c2_shaft_stl())
+        .args(["--machine", "intui-lathe", "--material", "c45"])
+        .args(["--stock-diameter", "30", "--edge-break", "0"])
+        .args(["--feed-override", "1", "--program"])
+        .arg(&program)
+        .arg("--linuxcnc")
+        .arg(&lcnc)
+        .arg("--lathe-sim")
+        .arg(&sim)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    eprintln!(
+        "== {name}\n{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let report = std::fs::read_to_string(out.join("report.json")).unwrap();
+    Some((o.status.code(), serde_json::from_str(&report).unwrap()))
+}
+
+// The run check knows the bar (issue #554): a pass 1 mm deep at 0.1 mm per turn along the
+// Ø30 bar. Reference: O. Kienzle, VDI-Z 94 (1952): M = kc1.1·ap·f^(1−mc)·r with C45 (group 2
+// of VDI 3323: kc1.1 1500 N/mm², mc 0.22) at the middle of the chip, r = 14.5 mm, against the
+// 6.13 Nm the Intui lathe's motor holds at the spindle up to 2000 rpm.
+#[test]
+fn the_simulator_reports_the_spindle_load_of_the_bar_live() {
+    let cut = "G97 S1000 M03\nG0 X28. Z2.\nG1 Z-10. F100.\n";
+    let Some((_, r)) = turn_on_the_intui_lathe("live_load", cut) else {
+        eprintln!("skipped live load: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
+        return;
+    };
+    let want = 100.0 * 1500.0 * 0.1_f64.powf(1.0 - 0.22) * 14.5e-3 / 6.13;
+    let got = r["spindle_load_peak_percent"].as_f64().expect("a load");
+    assert!((got / want - 1.0).abs() < 0.05, "{got} % against {want} %");
+}
+
+// 3 mm deep at 0.25 mm per turn asks for 3.4 times what the motor holds, over 40 mm. Reference:
+// Kienzle's law as above (the ratio), and LinuxCNC's motion component documentation: an external
+// drive fault (`spindle.N.amp-fault-in`) stops the run, so it can not be proven.
+#[test]
+fn a_cut_that_overloads_the_spindle_is_refused_live() {
+    let cut = "G97 S1000 M03\nG0 X24. Z2.\nG1 Z-35. F250.\n";
+    let Some((code, r)) = turn_on_the_intui_lathe("live_overload", cut) else {
+        eprintln!("skipped live overload: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
+        return;
+    };
+    assert_eq!(code, Some(4));
+    assert!(
+        critical(&r)
+            .iter()
+            .any(|f| f["message"].as_str().unwrap().contains("overload")),
+        "{:#?}",
+        critical(&r)
+    );
+}
+
 // Reference: LinuxCNC's recorded run of the R2 fillet head (the C4 fillet gate holds on it:
 // every face's core within the post's deviation + P + s, the fillet solid within its
 // closed-form volume) and the plan's readback, which finds no collision. The run check
