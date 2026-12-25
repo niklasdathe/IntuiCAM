@@ -288,7 +288,7 @@ fn the_disc_hits_a_thick_bar_behind_a_deep_cut() {
             form: StockForm::RoundBar,
             diameter: d,
             length: len + 30.0,
-            front_allowance: 0.0,
+            front_allowance: 1.0, // faced with T1
             chuck_face_z: -len - 40.0,
             parting_z: -len,
             fits_chuck: true,
