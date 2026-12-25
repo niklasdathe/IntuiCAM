@@ -444,7 +444,7 @@ impl Load<'_> {
                 let d = m.to - a;
                 matches!(m.kind, MoveKind::Feed { .. })
                     && d.z < 1e-6
-                    && d.r < -slope * d.z.abs() // steeper than the edge
+                    && d.r < -slope * d.z.abs() - 1e-6 // steeper than the edge
                     && (m.to.r..=a.r).contains(&p.r)
                     && (d.cross(p - a) / d.length()).abs() < 1e-6
             });
