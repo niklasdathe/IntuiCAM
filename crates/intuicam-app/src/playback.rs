@@ -820,11 +820,12 @@ impl Machine3d {
                     let v = &theme.view;
                     let frame = Color32::from_gray(150);
                     let slide = Color32::from_rgb(120, 130, 145);
-                    let mut parts: Vec<(PartMesh, Group)> = m
+                    let parts: Vec<(PartMesh, Group)> = m
                         .parts
                         .iter()
-                        .map(|(_, g, solid)| {
+                        .map(|(label, g, solid)| {
                             let c = match g {
+                                _ if label.starts_with("chuck_jaw") => v.jaw.c(),
                                 Group::Static | Group::Tailstock => frame,
                                 Group::Spindle => v.chuck_fill.c(),
                                 Group::CarriageZ | Group::CrossSlideX => slide,
@@ -833,16 +834,8 @@ impl Machine3d {
                             (exact_part(c, move |chord| solid.surface(chord)), *g)
                         })
                         .collect();
-                    for (kind, solid) in m.chuck {
-                        let c = match kind {
-                            crate::machine_brep::ChuckPart::Jaw => v.jaw.c(),
-                            _ => v.chuck_fill.c(),
-                        };
-                        let part = exact_part(c, move |chord| solid.surface(chord));
-                        parts.push((part, Group::Spindle));
-                    }
                     self.source = format!(
-                        "ModuLathe v2 and VEVOR 125 chuck from exact B-rep ({from}, {} parts)",
+                        "ModuLathe v2 from exact B-rep ({from}, {} parts)",
                         parts.len()
                     );
                     self.brep = Some(BrepParts {
