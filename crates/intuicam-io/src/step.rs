@@ -183,6 +183,13 @@ impl Trims for KernelTrims {
             Ok(p) => return Ok(p),
             Err(e) => e.to_string(),
         };
+        // the kernel's own trims, as SolidCraft imports; a fitted polyline costs far more, as
+        // the reader proves its distance from the edge span by span
+        if let Ok(p) = solidcore_ops::pcurve::KernelTrims.trims(face) {
+            if on_their_edges(&p, &loops) {
+                return Ok(p);
+            }
+        }
         // the exact ones where there are, fitted ones for the rest
         let exact = exact_pcurves(surface, &loops, face.tolerance, Some(face.domain))
             .map_err(|e| format!("{whole}; exact pcurves: {e}"))?;
@@ -207,6 +214,22 @@ impl Trims for KernelTrims {
         }
         Ok(out)
     }
+}
+
+/// Whether every pcurve has the parameter interval of its edge, within the 1e-9 the reader
+/// allows. The kernel's own trims can end a little off it (2.4e-6 in NIST's FTC 7), and
+/// the reader then refuses the face.
+fn on_their_edges(pcurves: &[Vec<Curve2>], loops: &[Vec<EdgeUse<'_>>]) -> bool {
+    pcurves.len() == loops.len()
+        && pcurves.iter().zip(loops).all(|(made, uses)| {
+            made.len() == uses.len()
+                && made.iter().zip(uses).all(|(c, u)| {
+                    let [t0, t1] = u.interval;
+                    let slack = 1e-9 * t0.abs().max(t1.abs()).max(1.0);
+                    c.interval()
+                        .is_some_and(|[a, b]| (a - t0).abs() <= slack && (b - t1).abs() <= slack)
+                })
+        })
 }
 
 /// A pcurve of `curve` on `interval` (in the curve's own parameter and direction) on the

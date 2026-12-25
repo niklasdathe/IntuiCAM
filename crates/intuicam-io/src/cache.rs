@@ -18,7 +18,7 @@ use crate::step::{read_step_solids, StepSolid};
 
 /// The commit of solidcore this workspace is built with (`Cargo.toml`), and a count for
 /// changes of our own reader. Files of another version are not used.
-const VERSION: &str = "41c171a3cd8cff8fe011716084b2c2103e546435-2";
+const VERSION: &str = "91bb5536298f63077b19b136eec90a1d610e42ec-1";
 
 /// Every solid of the STEP file at `path`, as [`read_step_solids`] gives them, from the cache
 /// when it has them. A cache that cannot be read or written only costs time.
