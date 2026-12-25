@@ -295,6 +295,11 @@ jobs:
         run: >
           cargo run --locked --release -p intuicam-bench --
           corpus --ci --github --failures 0 --out bench-ci.json
+      - name: Real parts downloaded by an earlier run (their SHA-256 is checked again)
+        uses: actions/cache@v6
+        with:
+          path: target/real-parts
+          key: real-parts-${{ hashFiles('tests/reference/parts/parts.json') }}
       - name: Real parts (not in the repository) and published orders of work
         # A part that fares other than tests/reference/parts/parts.json records fails the job.
         run: |
