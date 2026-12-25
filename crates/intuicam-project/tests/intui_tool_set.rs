@@ -59,6 +59,73 @@ fn nut(thread: &str, d: f64, pitch: f64, len: f64, od: f64) -> Job {
     )
 }
 
+/// A bush with a drilled hole of diameter `d` whose front edge is broken by 0.2 × 45°.
+fn bush(d: f64) -> Job {
+    let r = d / 2.0;
+    let section = [
+        (0.0, r + 0.2),
+        (0.0, 7.0),
+        (-8.0, 7.0),
+        (-8.0, r),
+        (-0.2, r),
+    ]
+    .map(|(z, r)| Zr::new(z, r));
+    job(&section, None, false)
+}
+
+/// A bush with the groove of a Ø16 circlip in its bore (DIN 472: Ø16.8 × 1.1).
+fn circlip_bush() -> Job {
+    let section = [
+        (0.0, 8.0),
+        (0.0, 15.0),
+        (-20.0, 15.0),
+        (-20.0, 8.0),
+        (-11.1, 8.0),
+        (-11.1, 8.4),
+        (-10.0, 8.4),
+        (-10.0, 8.0),
+    ]
+    .map(|(z, r)| Zr::new(z, r));
+    job(&section, None, false)
+}
+
+/// A neck 5 mm deep behind a collar, both walls at 45°, turned with the neutral holder
+/// (κr 62.5° both ways): T1 (κr 93°) cannot follow the wall behind the collar.
+fn neck() -> Job {
+    let section = [
+        (0.0, 0.0),
+        (0.0, 13.0),
+        (-10.0, 13.0),
+        (-15.0, 8.0),
+        (-17.0, 8.0),
+        (-22.0, 13.0),
+        (-30.0, 13.0),
+        (-30.0, 0.0),
+    ]
+    .map(|(z, r)| Zr::new(z, r));
+    job(&section, None, false)
+}
+
+// Reference: ISO 5608 position 5 and the drawing: both walls rise at 45°, less than the 62.5°
+// of the neutral holder's edges, so it follows them; T1 trails at 180° − 93° − 55° = 32° and
+// cannot. A neutral tool turns no square face, so T1 keeps the front.
+#[test]
+fn a_neck_is_finished_with_the_neutral_tool_in_one_setup() {
+    let mut j = neck();
+    let m = j.setups().unwrap().clone();
+    assert!(m.op2.is_none());
+    let tool = |kind| {
+        let mut ops = m.op1.plan.operations.iter();
+        let op = ops.find(|o| o.kind == kind).unwrap();
+        assert!(!op.edited, "{}", op.reason);
+        op.tool_id.clone()
+    };
+    assert_eq!(tool(OperationKind::FinishTurning), "is-neutral");
+    assert_eq!(tool(OperationKind::FinishFacing), "is-turn");
+    let v = &m.op1.plan.verification;
+    assert!(v.leftover_area < 0.05 && v.gouge_area < 1e-3, "{v:?}");
+}
+
 fn plans(m: &MultiSetupPlan) -> impl Iterator<Item = &intuicam_cam::Plan> {
     std::iter::once(&m.op1.plan).chain(m.op2.as_ref().map(|s| &s.plan))
 }
@@ -66,7 +133,7 @@ fn plans(m: &MultiSetupPlan) -> impl Iterator<Item = &intuicam_cam::Plan> {
 /// Reference: IntuiLATHE `mechanics/tools/README.md`: which drill and bar cut which
 /// inside thread, M2 outside with the insert 16ER 0.4 ISO, and that the seven tools and
 /// their swap parts cover them. The planner may take T8 for M10, whose maker's smallest
-/// bore is Ø8 (ISO 724: D1 of M10 is 8.376). Every plan must simulate without a collision
+/// bore is Ø8 (ISO 724: D1 of M10 is 8.376). The spotting drill breaks the edge of the holes. Every plan must simulate without a collision
 /// and read back.
 #[test]
 fn every_tool_of_the_set_makes_a_part_in_simulation() {
@@ -102,6 +169,22 @@ fn every_tool_of_the_set_makes_a_part_in_simulation() {
             job(&part(&[(-90.0, 12.0), (-120.0, 14.0)], 0.0), None, true),
             vec![1, 5],
         ),
+        (
+            "M2.5 outside",
+            job(
+                &part(&[(-5.0, 1.25), (-10.0, 3.0), (-36.0, 8.0)], 0.0),
+                Some(("M2.5-6g", false)),
+                false,
+            ),
+            vec![32],
+        ),
+        ("circlip groove", circlip_bush(), vec![25]),
+        ("neck", neck(), vec![2]),
+        ("hole 2.0", bush(2.0), vec![10, 41]),
+        ("hole 2.3", bush(2.3), vec![10, 42]),
+        ("hole 2.6", bush(2.6), vec![10, 43]),
+        ("hole 7.5", bush(7.5), vec![10, 44]),
+        ("hole 7.8", bush(7.8), vec![10, 45]),
     ];
     let mut used = BTreeSet::new();
     for (name, j, want) in &mut jobs {
@@ -218,7 +301,7 @@ fn a_thread_bar_never_touches_the_wall_behind_it() {
 }
 
 /// Reference: the plan's outlines come from ISO 1832 / ISO 5608 codes and IntuiLATHE's
-/// data, the models from SolidCraft with the same data. Each of the 18 models, stood on the
+/// data, the models from SolidCraft with the same data. Each of the 27 models, stood on the
 /// machine, covers its insert outline at the cutting corner. The holder plan is an envelope:
 /// it stands up to 3.3 mm out of the blade's chamfered head and 1.4 mm out of the rounded
 /// ER20 nut; a wrong stand is off by tens of millimetres.
@@ -283,7 +366,7 @@ fn a_bore_drawn_at_the_tap_drill_size_is_drilled_and_threaded() {
 
 /// A sleeve whose stepped bore takes two drills of station 6 stops for the change by hand.
 ///
-/// Reference: IntuiLATHE `mechanics/params/tools.yaml` (T6 and its swap parts T11 to T16
+/// Reference: IntuiLATHE `mechanics/params/tools.yaml` (T6 and its swap parts
 /// share station 6); ISO 6983-1 `M05` spindle stop, `M00` program stop. The time is the
 /// closed form: a change by hand each ([`MachineProfile::HAND_CHANGE_S`], assumed) on top
 /// of the same program with every tool in a station of its own.
@@ -376,7 +459,11 @@ fn the_second_setup_asks_for_its_tool_in_a_shared_station() {
     let op2 = &m.op2.as_ref().expect("second setup").plan;
     assert!(tools(&m.op1.plan).contains(&6) && !tools(op2).contains(&6));
     assert!(tools(op2).contains(&14), "{:?}", tools(op2));
-    assert!(m.op1.plan.check_at_start().is_empty() && op2.hand_changes().is_empty());
+    assert!(m.op1.plan.check_at_start().is_empty());
+    // T14 drills first; the spotting drill that breaks its edge comes from station 6 too
+    let changes = op2.hand_changes();
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!((changes[0].out, changes[0].into), (14, 10));
     assert!(op2
         .warnings
         .iter()

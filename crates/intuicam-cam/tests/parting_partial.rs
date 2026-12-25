@@ -35,6 +35,7 @@ fn bodiless(mut lib: ToolLibrary) -> ToolLibrary {
 fn profile(r: f64, bore_r: Option<f64>) -> TurnProfile {
     let inner = bore_r.map_or(vec![], |b| vec![Zr::new(-40.0, b), Zr::new(0.0, b)]);
     TurnProfile {
+        face_recesses: Vec::new(),
         outer: vec![
             Zr::new(0.0, bore_r.unwrap_or(0.0)),
             Zr::new(0.0, r),

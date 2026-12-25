@@ -19,6 +19,32 @@ pub enum MissingTool {
     },
     /// A 90° spotting drill, which breaks the edge of a drilled hole.
     SpottingDrill,
+    /// A face grooving tool for a ring-shaped recess.
+    FaceGrooving {
+        /// Insert width (mm).
+        width: f64,
+        /// Depth it must reach (mm).
+        depth: f64,
+        /// Outside diameter (mm) of the groove its support must fit.
+        diameter: f64,
+    },
+}
+
+/// Insert widths (mm) asked for: the usual sizes a small spindle can plunge at full width.
+const FACE_WIDTHS: [f64; 5] = [1.0, 1.5, 2.0, 2.5, 3.0];
+
+impl MissingTool {
+    /// The face grooving tool for a recess `width` wide and `depth` deep whose outer wall
+    /// has `diameter` (mm); `None` for one narrower than any insert.
+    #[must_use]
+    pub fn for_face_recess(width: f64, depth: f64, diameter: f64) -> Option<Self> {
+        let width = FACE_WIDTHS.into_iter().rev().find(|w| *w <= width + 1e-3)?;
+        Some(Self::FaceGrooving {
+            width,
+            depth,
+            diameter,
+        })
+    }
 }
 
 impl std::fmt::Display for MissingTool {
@@ -26,6 +52,14 @@ impl std::fmt::Display for MissingTool {
         match self {
             Self::Drill { diameter } => write!(f, "Ø{diameter:.1} mm drill"),
             Self::SpottingDrill => write!(f, "90° spotting drill"),
+            Self::FaceGrooving {
+                width,
+                depth,
+                diameter,
+            } => write!(
+                f,
+                "{width:.1} mm face grooving tool, {depth:.1} mm deep at Ø{diameter:.1}"
+            ),
         }
     }
 }
@@ -118,6 +152,14 @@ impl ToolLibrary {
         if let MissingTool::Drill { diameter } = tool {
             return self.with_drill(diameter);
         }
+        if let MissingTool::FaceGrooving {
+            width,
+            depth,
+            diameter,
+        } = tool
+        {
+            return self.with_face_tool(width, depth, diameter);
+        }
         let Some(like) = self.drills().pop() else {
             return self.clone();
         };
@@ -134,6 +176,27 @@ impl ToolLibrary {
                 (k.diameter, k.point_angle_deg, k.flute_length) = (10.0, 90.0, 25.0);
             },
         )
+    }
+
+    /// This library with a face grooving tool added. Unchanged when it has one of that size.
+    fn with_face_tool(&self, width: f64, max_depth: f64, diameter: f64) -> Self {
+        let kind = ToolKind::FaceGrooving {
+            width,
+            corner_radius: 0.2,
+            max_depth,
+            min_diameter: diameter,
+            max_diameter: diameter,
+        };
+        let mut out = self.clone();
+        if !self.tools.iter().any(|t| t.kind == kind) {
+            out.tools.push(Tool {
+                id: format!("face-groove-{width:.1}-{diameter:.1}"),
+                name: format!("Face grooving {width:.1} mm at diameter {diameter:.1}, to get"),
+                number: 1 + self.tools.iter().map(|t| t.number).max().unwrap_or(0),
+                kind,
+            });
+        }
+        out
     }
 
     /// This library with a stub drill of `diameter` mm (DIN 1897) added, held like its drill
@@ -634,6 +697,8 @@ impl ToolLibrary {
                         corner_radius: 0.2,
                         max_depth: 6.0,
                         internal: false,
+                        min_bore_diameter: 0.0,
+                        body: None,
                     },
                 },
                 Tool {
@@ -703,6 +768,8 @@ impl ToolLibrary {
                         corner_radius: 0.2,
                         max_depth: 3.0,
                         internal: true,
+                        min_bore_diameter: 0.0,
+                        body: None,
                     },
                 },
                 // Typical DIN 340 long-series / DIN 1869-1 extra-long flute lengths
@@ -1063,8 +1130,8 @@ mod tests {
         assert!(ToolLibrary::builtin_by_id("generic-25mm").is_some());
     }
 
-    // References: IntuiLATHE `mechanics/tools/README.md` (seven tools in the turret, T2
-    // free, the order round the disc, which part swaps into which place); ISO 5608 holder
+    // References: IntuiLATHE `mechanics/tools/README.md` (seven tools in the turret and
+    // the spare T2, the order round the disc, which part swaps into which place); ISO 5608 holder
     // code (12 x 12 shank, κr 93°), ISO 1832 insert code; DIN 1897:2006-11 Table 1 (43 mm
     // flute for Ø10.2); and closed form for the round bar: with the tip at the wall of the
     // smallest bore, Ø10, a point of a circle of radius a about e lies at most |e| + a from
@@ -1075,12 +1142,12 @@ mod tests {
         let first: Vec<_> = (1..=8)
             .map(|p| lib.at_station(p).next().map(|t| t.number))
             .collect();
-        let order = [3, 7, 1, 5, 0, 6, 4, 8].map(|t| (t > 0).then_some(t));
+        let order = [3, 7, 1, 5, 2, 6, 4, 8].map(Some);
         assert_eq!(first, order);
         let swaps = |p| -> Vec<_> { lib.at_station(p).skip(1).map(|t| t.number).collect() };
-        assert_eq!(swaps(6), [11, 12, 13, 14, 15, 16]);
-        assert_eq!(swaps(7), [31]);
-        assert_eq!(swaps(8), [21, 22, 23, 24]);
+        assert_eq!(swaps(6), [11, 12, 13, 14, 15, 16, 10, 41, 42, 43, 44, 45]);
+        assert_eq!(swaps(7), [31, 32]);
+        assert_eq!(swaps(8), [21, 22, 23, 24, 25]);
         assert_eq!(lib.stations.len(), lib.tools.len());
         let t = lib.get("is-turn").unwrap();
         assert!((t.geometry().unwrap().entering_angle_deg - 93.0).abs() < 1e-9);
@@ -1121,7 +1188,7 @@ mod tests {
     // Reference: ISO 724 minor diameters D1 = D − 1.0825·P of the coarse threads of ISO 261:
     // for each one the set covers, a drill no larger than D1 with a drilled wall at most
     // 6H-wide of it, and an inside thread tool of the pitch that enters D1. Outside: a tool
-    // for each pitch. The gaps are the ones IntuiLATHE names (M18 inside, M2.5 outside).
+    // for each pitch. The gap is the one IntuiLATHE names (M18 inside).
     #[test]
     fn intui_standard_set_threads() {
         let lib = ToolLibrary::intui_standard();
@@ -1154,10 +1221,15 @@ mod tests {
             assert!(drill.is_some(), "M{d}: no drill");
         }
         assert!(tool(2.5, true, 18.0 - 1.082_532 * 2.5).is_none(), "M18");
-        for (d, p) in [(2.0, 0.4), (3.0, 0.5), (12.0, 1.75), (24.0, 3.0)] {
+        for (d, p) in [
+            (2.0, 0.4),
+            (2.5, 0.45),
+            (3.0, 0.5),
+            (12.0, 1.75),
+            (24.0, 3.0),
+        ] {
             assert!(tool(p, false, 0.0).is_some(), "M{d}");
         }
-        assert!(tool(0.45, false, 0.0).is_none(), "M2.5");
     }
 
     // References: Paulimot 2285 (Ø17 minimum bore), 11038 (Ø17–18 collet),

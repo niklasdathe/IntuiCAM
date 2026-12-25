@@ -424,7 +424,7 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **What:** where LinuxCNC's Vismach puts the Intui lathe's tool tip and three box corners of
   one part per moving group (slides, spindle, turret disc and tool, tailstock), at 20 poses
   with assorted spindle and turret angles and the disc lifted or not. The manifest is the one
-  written with the machine's meshes. The reference of
+  written with the machine's STEP model, IntuiLATHE 9a0c137, 2026-12-25. The reference of
   `crates/intuicam-io/tests/exported_machine.rs`.
 - **Source:** `runner/vismach_poses.py --machine intui-lathe` of
   `niklasdathe/linuxcnc-lathe-sim` (sim PR 50), running LinuxCNC's own
@@ -483,6 +483,19 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   programs are IntuiCAM test input and output (proprietary, see `LICENSE`).
 - **Regenerate** when the corpus or the planner changes a program (the replay test says
   so): run the live test with `INTUICAM_KEEP_C3_TRACES` set.
+
+## `closed_loop/intui_turret_into_tailstock.{ngc,csv.gz}` (verify on the Intui lathe, #543)
+
+- **What:** a program written by hand: a rapid to machine Z 70 at X 20 (diameter) with the
+  tailstock parked, back, a stop at which the operator slides the tailstock to 274 on its
+  scale, and the same rapid again (`(EXPECT)`), in which the back of the turret's disc runs into
+  its head. The 1 kHz trace of its run ends where the simulator switched the machine off.
+  Replayed by `a_crash_into_the_tailstock_where_the_operator_put_it_is_refused` in
+  `crates/intuicam-cli/tests/verify.rs`.
+- **Source:** `intuicam verify c2_shaft.stl --machine intui-lathe --edge-break 0 --tools
+  paulimot-12mm --feed-override 1 --program … --linuxcnc … --lathe-sim …` on
+  `niklasdathe/linuxcnc-lathe-sim` `9247e7c`, 2026-12-25 (gzip level 9).
+- **Licence:** as above.
 
 ## `closed_loop/intui_x_slide_into_tailstock.{ngc,csv.gz}` (verify on the Intui lathe, #474)
 
@@ -543,9 +556,9 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   on the jaw face). The reference of `crates/intuicam-project/tests/verify_threads.rs`.
 - **Source:** `intuicam verify assets/models/showcase_sleeve.intuicam --linuxcnc <lcnc>
   --lathe-sim <sim> --out <dir>` (its `program.ngc`, `tool.tbl`, `trace.csv`, then
-  `gzip -9 -n`), `niklasdathe/linuxcnc-lathe-sim` at 1eca890 on LinuxCNC
-  `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-24, recorded again after
-  the operations were put in the order with the fewest tool changes (issue #525). A run of 61.3 s.
+  `gzip -9 -n`), `niklasdathe/linuxcnc-lathe-sim` at bb27071 on LinuxCNC
+  `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-25, recorded again after
+  the load of a pass was taken with the insert's real edges (issue #547). A run of 61.3 s.
 - **Licence:** LinuxCNC is GPL-2.0; the trace is program *output* for our input. The
   program is IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the sleeve or the post changes its program (the test says so).

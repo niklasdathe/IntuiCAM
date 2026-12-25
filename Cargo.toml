@@ -69,6 +69,7 @@ i_overlay = { version = "9.2", default-features = false }
 # UI / rendering
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "persistence", "x11", "wayland", "clipboard", "links", "accesskit"] }
 egui = "0.38"
+egui_kittest = { version = "0.38", features = ["eframe"] }
 rfd = "0.18"
 env_logger = "0.11"
 wasm-bindgen-futures = "0.4"

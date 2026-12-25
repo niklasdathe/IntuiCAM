@@ -11,7 +11,7 @@ use crate::grid::GridOps;
 use geo::{Area, BoundingRect, MultiPolygon};
 use intuicam_analysis::TurnProfile;
 use intuicam_geom::lathe::Zr;
-use intuicam_tooling::Tool;
+use intuicam_tooling::{Tool, ToolKind};
 
 use crate::config::ConfigSpace;
 use crate::ops::CLEARANCE;
@@ -208,6 +208,36 @@ pub fn bar_section_conflict(
         }
     }
     None
+}
+
+/// `true` when the internal grooving bar `tool` (corner radius `rc`) reaches a groove's
+/// floor radius `r_floor` at every plunge position `at` (its reference point's `z`): the
+/// bore in front of the groove is at least the bar's smallest one, and its body
+/// (`intuicam_tooling::Tool::boring_bar_parts`), standing at the floor, clears the finished
+/// wall `inner`, so it is no wider than the bore and reaches no deeper than its neck. A bar
+/// without a known body is held to its smallest bore alone.
+#[must_use]
+pub fn groove_bar_fits(tool: &Tool, rc: f64, inner: &[Zr], at: &[f64], r_floor: f64) -> bool {
+    let ToolKind::Grooving {
+        internal: true,
+        min_bore_diameter,
+        ..
+    } = tool.kind
+    else {
+        return false;
+    };
+    let deepest = at.iter().copied().fold(f64::INFINITY, f64::min);
+    let narrowest = inner
+        .iter()
+        .filter(|q| q.z >= deepest - 1e-6)
+        .map(|q| q.r)
+        .fold(f64::INFINITY, f64::min);
+    let r_tip = r_floor - rc;
+    let parts = tool.boring_bar_parts(r_tip);
+    2.0 * narrowest >= min_bore_diameter - 1e-9
+        && at
+            .iter()
+            .all(|&z| bar_wall_conflict(inner, &parts, r_tip, z).is_none())
 }
 
 /// Smallest leftover (mm²) in a bore interval that is worth a rest operation: below it
@@ -456,6 +486,7 @@ mod tests {
     #[test]
     fn sections_are_the_cylindrical_walls() {
         let p = TurnProfile {
+            face_recesses: Vec::new(),
             outer: vec![],
             inner: inner(&[
                 (0.0, 12.0),

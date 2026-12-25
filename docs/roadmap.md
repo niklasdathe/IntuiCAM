@@ -216,14 +216,18 @@ In order; each item names its reference, as in the phase tables above.
    centred in a fit's zone (#448), a blind hole's cone gets a dwell (#450), and
    a cylinder that can bend out of its fit is reported (#449). P5 real parts **done**:
    45 parts fetched by `scripts/fetch_real_parts.py`, measured by Open CASCADE, run by
-   `intuicam-bench real` (`tests/reference/parts/`); 14 are made completely in the
-   simulation once the drills the plan asks for are added (#544, #545, #546), the rest is
-   recorded with its reason. P6 order of work **done**: eight rules
+   `intuicam-bench real` (`tests/reference/parts/`); 16 are made completely in the
+   simulation, none fails, the rest is recorded with its reason (#544, #545, #546). P6 order of work **done**: eight rules
    and the fewest tool changes on every plan (`order-*`), Kendall's τ against published
    programs (`intuicam-bench order`, `tests/reference/order/`). Every plan takes the
-   fewest tool changes its order rules allow (#525). Open: cutting a recess in the front
-   face (#528, it is named since), #547, and programs by
-   turners at the machine.
+   fewest tool changes its order rules allow (#525), and no turning cut asks more of the
+   spindle than it stands: the pass slows down to the spindle's base speed or ramps in
+   (#524, #547). A ring-shaped recess in the front face is
+   cut with a face grooving tool, or the plan names the one to get (#528). A neck
+   behind a collar is finished with a neutral tool where that saves the second setup
+   (#558). Thin parts get lighter cuts, a roughing pass that would snap one is refused,
+   and a bar that already has the finished diameter keeps its surface (#556). Open:
+   programs by turners at the machine.
 7. **Releases**: a native build offered for download (Windows, macOS, Linux) beside
    the web build; CI green on every push (`fmt`, `clippy -D warnings`, tests, wasm
    build).

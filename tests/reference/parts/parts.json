@@ -178,8 +178,7 @@
    "expect": {
     "outcome": "partly",
     "extra": [
-     "Ø8.0 mm drill",
-     "90° spotting drill"
+     "Ø8.0 mm drill"
     ],
     "why": "the bore widens behind its drilled mouth and no boring bar fits"
    }
@@ -216,11 +215,7 @@
     "faces": 5
    },
    "expect": {
-    "outcome": "made",
-    "extra": [
-     "Ø2.3 mm drill",
-     "90° spotting drill"
-    ]
+    "outcome": "made"
    }
   },
   {
@@ -239,8 +234,7 @@
    "expect": {
     "outcome": "refused",
     "extra": [
-     "Ø1.0 mm drill",
-     "90° spotting drill"
+     "Ø1.0 mm drill"
     ],
     "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
    }
@@ -259,11 +253,7 @@
     "faces": 4
    },
    "expect": {
-    "outcome": "made",
-    "extra": [
-     "Ø2.3 mm drill",
-     "90° spotting drill"
-    ]
+    "outcome": "made"
    }
   },
   {
@@ -280,11 +270,7 @@
     "faces": 6
    },
    "expect": {
-    "outcome": "made",
-    "extra": [
-     "Ø2.0 mm drill",
-     "90° spotting drill"
-    ]
+    "outcome": "made"
    }
   },
   {
@@ -302,10 +288,6 @@
    },
    "expect": {
     "outcome": "partly",
-    "extra": [
-     "Ø2.3 mm drill",
-     "90° spotting drill"
-    ],
     "why": "the back edge of the hole is out of reach"
    }
   },
@@ -341,8 +323,7 @@
     "faces": 5
    },
    "expect": {
-    "outcome": "refused",
-    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+    "outcome": "made"
    }
   },
   {
@@ -449,11 +430,7 @@
     "faces": 4
    },
    "expect": {
-    "outcome": "made",
-    "extra": [
-     "Ø2.3 mm drill",
-     "90° spotting drill"
-    ]
+    "outcome": "made"
    }
   },
   {
@@ -471,9 +448,6 @@
    },
    "expect": {
     "outcome": "partly",
-    "extra": [
-     "90° spotting drill"
-    ],
     "why": "the back edge of the hole is out of reach"
    }
   },
@@ -491,10 +465,7 @@
     "faces": 6
    },
    "expect": {
-    "outcome": "made",
-    "extra": [
-     "90° spotting drill"
-    ]
+    "outcome": "made"
    }
   },
   {
@@ -511,11 +482,8 @@
     "faces": 1
    },
    "expect": {
-    "outcome": "failed",
-    "failing": [
-     "power"
-    ],
-    "why": "one pass needs 2 % more than the spindle gives (#547); bar too large to part off with this blade"
+    "outcome": "partly",
+    "why": "bar too large to part off with this blade"
    }
   },
   {
@@ -532,10 +500,7 @@
     "faces": 7
    },
    "expect": {
-    "outcome": "made",
-    "extra": [
-     "90° spotting drill"
-    ]
+    "outcome": "made"
    }
   },
   {
@@ -606,12 +571,7 @@
     "faces": 4
    },
    "expect": {
-    "outcome": "refused",
-    "extra": [
-     "Ø2.6 mm drill",
-     "90° spotting drill"
-    ],
-    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+    "outcome": "made"
    }
   },
   {
@@ -628,11 +588,7 @@
     "faces": 4
    },
    "expect": {
-    "outcome": "made",
-    "extra": [
-     "Ø2.6 mm drill",
-     "90° spotting drill"
-    ]
+    "outcome": "made"
    }
   },
   {
@@ -649,11 +605,7 @@
     "faces": 5
    },
    "expect": {
-    "outcome": "made",
-    "extra": [
-     "Ø2.3 mm drill",
-     "90° spotting drill"
-    ]
+    "outcome": "made"
    }
   },
   {
@@ -670,11 +622,7 @@
     "faces": 5
    },
    "expect": {
-    "outcome": "made",
-    "extra": [
-     "Ø7.8 mm drill",
-     "90° spotting drill"
-    ]
+    "outcome": "made"
    }
   },
   {
@@ -709,11 +657,7 @@
     "faces": 4
    },
    "expect": {
-    "outcome": "made",
-    "extra": [
-     "Ø7.5 mm drill",
-     "90° spotting drill"
-    ]
+    "outcome": "made"
    }
   },
   {
@@ -748,12 +692,11 @@
     "faces": 9
    },
    "expect": {
-    "outcome": "refused",
+    "outcome": "partly",
     "extra": [
-     "Ø3.6 mm drill",
-     "90° spotting drill"
+     "Ø3.6 mm drill"
     ],
-    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+    "why": "the drill's holder stops it 1.35 mm short of the bore's bottom, and no boring bar follows the drills"
    }
   },
   {
@@ -770,11 +713,11 @@
     "faces": 6
    },
    "expect": {
-    "outcome": "failed",
-    "failing": [
-     "volume"
+    "outcome": "partly",
+    "extra": [
+     "3.0 mm face grooving tool, 1.1 mm deep at Ø59.7"
     ],
-    "why": "a recess in the front face is left out (#528); bar too large to part off with this blade"
+    "why": "bar too large to part off with this blade"
    }
   },
   {
@@ -791,8 +734,8 @@
     "faces": 5
    },
    "expect": {
-    "outcome": "refused",
-    "why": "drilling 120 mm of work standing in front of the chuck brings the X slide into the tailstock parked at the end of its rail (IntuiLATHE #152)"
+    "outcome": "partly",
+    "why": "the drill is too short for the hole"
    }
   },
   {
@@ -827,9 +770,6 @@
    },
    "expect": {
     "outcome": "partly",
-    "extra": [
-     "90° spotting drill"
-    ],
     "why": "the drill is too short for the hole"
    }
   },
@@ -848,10 +788,6 @@
    },
    "expect": {
     "outcome": "partly",
-    "extra": [
-     "Ø2.0 mm drill",
-     "90° spotting drill"
-    ],
     "why": "the bore widens behind its drilled mouth and no boring bar fits; the back edge of the hole is out of reach"
    }
   },

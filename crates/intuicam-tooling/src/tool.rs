@@ -41,6 +41,28 @@ pub enum ToolKind {
         max_depth: f64,
         /// `true` for internal grooving.
         internal: bool,
+        /// Smallest bore the bar enters (mm, diameter); ignored for external tools.
+        #[serde(default)]
+        min_bore_diameter: f64,
+        /// The holder's body as measured, when known (no ISO code describes it).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<HolderBody>,
+    },
+    /// Grooving tool with a flat-bottomed insert that plunges into the end face, along
+    /// the axis. Its support is curved to run in the groove it cuts.
+    FaceGrooving {
+        /// Insert width (mm).
+        width: f64,
+        /// Corner radius (mm).
+        corner_radius: f64,
+        /// Deepest groove (mm, along the axis).
+        max_depth: f64,
+        /// Smallest outside diameter (mm) of a groove it starts (`DAXN`, ISO 13399): in a
+        /// smaller one the support rubs on the outer wall.
+        min_diameter: f64,
+        /// Largest outside diameter (mm) of a groove it starts (`DAXX`, ISO 13399): in a
+        /// larger one the support rubs on the inner wall.
+        max_diameter: f64,
     },
     /// Parting-off blade.
     Parting {
@@ -210,6 +232,7 @@ impl Tool {
                 corner_radius,
                 max_depth,
                 internal,
+                ..
             } => CuttingGeometry {
                 nose_radius: *corner_radius,
                 entering_angle_deg: 90.0,
@@ -217,6 +240,19 @@ impl Tool {
                 edge_length: *max_depth,
                 width: *width,
                 internal: *internal,
+            },
+            ToolKind::FaceGrooving {
+                width,
+                corner_radius,
+                max_depth,
+                ..
+            } => CuttingGeometry {
+                nose_radius: *corner_radius,
+                entering_angle_deg: 90.0,
+                included_angle_deg: 0.0,
+                edge_length: *max_depth,
+                width: *width,
+                internal: false,
             },
             ToolKind::Parting {
                 width, max_depth, ..
@@ -332,7 +368,12 @@ impl Tool {
                 body,
                 ..
             } => (Some(holder), body),
-            ToolKind::Threading {
+            ToolKind::Grooving {
+                internal: true,
+                body,
+                ..
+            }
+            | ToolKind::Threading {
                 internal: true,
                 body,
                 ..
@@ -382,11 +423,12 @@ impl Tool {
     pub fn body(&self) -> Option<&HolderBody> {
         match &self.kind {
             ToolKind::Turning { body, .. }
+            | ToolKind::Grooving { body, .. }
             | ToolKind::Parting { body, .. }
             | ToolKind::Threading { body, .. } => body.as_ref(),
-            ToolKind::Grooving { .. } | ToolKind::Drill { .. } | ToolKind::CentreDrill { .. } => {
-                None
-            }
+            ToolKind::FaceGrooving { .. }
+            | ToolKind::Drill { .. }
+            | ToolKind::CentreDrill { .. } => None,
         }
     }
 
@@ -468,9 +510,10 @@ impl Tool {
             ToolKind::Turning { internal, .. }
             | ToolKind::Grooving { internal, .. }
             | ToolKind::Threading { internal, .. } => *internal,
-            ToolKind::Parting { .. } | ToolKind::Drill { .. } | ToolKind::CentreDrill { .. } => {
-                false
-            }
+            ToolKind::FaceGrooving { .. }
+            | ToolKind::Parting { .. }
+            | ToolKind::Drill { .. }
+            | ToolKind::CentreDrill { .. } => false,
         }
     }
 
@@ -489,6 +532,7 @@ impl Tool {
             } => "turning",
             ToolKind::Turning { internal: true, .. } => "boring",
             ToolKind::Grooving { .. } => "grooving",
+            ToolKind::FaceGrooving { .. } => "face grooving",
             ToolKind::Parting { .. } => "parting",
             ToolKind::Threading { .. } => "threading",
             ToolKind::Drill { .. } => "drill",

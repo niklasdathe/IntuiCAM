@@ -43,3 +43,7 @@ web-sys = { workspace = true, features = ["Window", "Document", "HtmlCanvasEleme
 wasm-bindgen.workspace = true
 js-sys = "0.3"
 intuicam-kernel-web.workspace = true
+
+# the app driven as a screen reader sees it (tests only)
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+egui_kittest.workspace = true

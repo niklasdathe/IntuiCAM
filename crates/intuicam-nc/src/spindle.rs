@@ -32,9 +32,7 @@ use crate::trace::{MachineTrace, TraceSample, TRACE_SIMPLIFY_MM};
 pub const STALL: f64 = 1.6;
 /// Longest time (s) an overload below [`STALL`] may last, from the same clause.
 pub const OVERLOAD_S: f64 = 15.0;
-/// Shortest overload (s) beyond [`STALL`] that is reported: over a shorter one the
-/// spindle's own inertia carries the cut. An assumption, no standard.
-pub const INERTIA_S: f64 = 0.2;
+pub use intuicam_cam::load::INERTIA_S;
 
 /// The spindle's load along a run.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -172,7 +170,7 @@ pub fn spindle_load(
             let first = from + a;
             a = b;
             let length = w[0].distance(w[1]);
-            let swept = sweep(&op.outline, w[0], w[1]);
+            let swept = sweep(&edges, w[0], w[1]);
             let (Some(motion), Some((mode, word))) = (motion, motion.and_then(feed_of)) else {
                 done.push(swept);
                 continue;
@@ -337,9 +335,12 @@ fn speed_of(m: &Motion, machine: &MachineProfile) -> Spindle {
 fn edges_of(op: &Operation) -> Vec<Zr> {
     use OperationKind as K;
     match op.kind {
-        K::Drilling | K::CentreDrilling | K::Grooving | K::PartingOff | K::Threading => {
-            op.outline.clone()
-        }
+        K::Drilling
+        | K::CentreDrilling
+        | K::Grooving
+        | K::FaceGrooving
+        | K::PartingOff
+        | K::Threading => op.outline.clone(),
         _ => real_insert(&op.outline, op.nose_radius),
     }
 }

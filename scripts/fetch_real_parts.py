@@ -21,7 +21,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "tests/reference/parts/parts.json"
-TRIES = 4
+# Waits 1, 2, 4 ... 32 s between tries, about a minute in all: GitHub's file server answers
+# 503 for longer than a few seconds when it is busy.
+TRIES = 7
 
 
 def url(source: dict, path: str) -> str:

@@ -19,6 +19,7 @@ use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary};
 fn render(out: &std::path::Path, name: &str, bar_d: f64, r: f64) {
     let len = 40.0;
     let prof = TurnProfile {
+        face_recesses: Vec::new(),
         outer: vec![
             Zr::new(0.0, 0.0),
             Zr::new(0.0, r),

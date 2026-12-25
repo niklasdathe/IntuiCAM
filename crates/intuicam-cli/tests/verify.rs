@@ -277,6 +277,65 @@ fn a_crash_into_the_tailstock_of_the_intui_lathe_is_refused() {
     assert!((x + 2.0).abs() < 0.01, "contact at X {x}");
 }
 
+// The tailstock moved by the operator at a stop (issue #543). Reference: linuxcnc-lathe-sim's
+// own tailstock (`hal/tailstock.py`), which switched the machine off in this recorded run, and
+// its closed form for the place: the back of the disc stands 38 mm behind the tool plane, which
+// reads Z + 100 + 74.5 on the scale of the rail; it meets the head at 274 at Z 61.5. The same
+// rapid before the stop, with the tailstock parked, is free, and so is all of it with the
+// tailstock told to stand at 290 (contact at Z 77.5, the rapids end at Z 70 or before).
+#[test]
+fn a_crash_into_the_tailstock_where_the_operator_put_it_is_refused() {
+    let has_model = sim().is_some_and(|s| s.join("vismach/models/intui_lathe").is_dir());
+    if !has_model {
+        eprintln!("skipped: no model of the Intui lathe (LINUXCNC_LATHE_SIM_DIR)");
+        return;
+    }
+    let name = "intui_turret_into_tailstock";
+    let trace = corpus().join(format!("{name}.csv.gz"));
+    let text = std::fs::read_to_string(corpus().join(format!("{name}.ngc"))).unwrap();
+    let contacts = |name: &str, text: &str| -> Vec<Value> {
+        let program = out_dir(name).join("moved.ngc");
+        std::fs::write(&program, text).unwrap();
+        let (_, r) = verify_on(
+            "intui-lathe",
+            name,
+            &c2_shaft_stl(),
+            &[
+                "--tools",
+                "paulimot-12mm",
+                "--edge-break",
+                "0",
+                "--program",
+                program.to_str().unwrap(),
+                "--trace",
+                trace.to_str().unwrap(),
+            ],
+        );
+        let machine = r["stages"].as_array().unwrap().iter();
+        let mut machine = machine.filter(|s| s["id"] == "machine");
+        let summary = machine.next().unwrap()["summary"].as_str().unwrap();
+        assert!(summary.starts_with("3D:"), "{summary}");
+        critical(&r)
+            .into_iter()
+            .filter(|f| f["run"]["kind"] == "machine_contact")
+            .cloned()
+            .collect()
+    };
+    let hit = contacts(name, &text);
+    assert_eq!(hit.len(), 1, "{hit:#?}");
+    assert_eq!(hit[0]["line"], expect_line(&text));
+    let run = &hit[0]["run"];
+    assert_eq!(run["a"], "turret_disc/turret_disc");
+    assert_eq!(run["b"], "tailstock/tailstock");
+    let z = run["z_mm"].as_f64().unwrap();
+    assert!((z - 61.5).abs() < 0.01, "contact at Z {z}");
+
+    let farther = text.replace("TAILSTOCK TO 274.", "TAILSTOCK TO 290.");
+    assert_ne!(farther, text);
+    let hit = contacts("intui_turret_beside_tailstock", &farther);
+    assert!(hit.is_empty(), "{hit:#?}");
+}
+
 // Reference: differential with the 2D plan check. The clean program of the C3 corpus
 // (posted for the chamfered shaft) has no critical finding in its readback (the plan's
 // simulation) and none on the twin (C3, issue #234): the command must not refuse it.
@@ -495,6 +554,124 @@ fn rapid_into_the_bar_is_refused_live() {
         .find(|f| f["kind"] == "rapid_into_material")
         .expect("the rapid into the bar");
     assert_eq!(hit["line"], line);
+}
+
+/// Turns the Ø30 bar of [`c2_shaft_stl`] at the programmed feed on the simulated Intui lathe with `cut` and reads
+/// the report: (exit code, report.json).
+fn turn_on_the_intui_lathe(name: &str, cut: &str) -> Option<(Option<i32>, Value)> {
+    let (lcnc, sim) = live()?;
+    let _one = LIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let out = out_dir(name);
+    let program = out.join("turn.ngc");
+    let head = "%\nG7 G18 G21 G40 G80 G90 G94\nG64 P0.001\nG53 G0 X120.\nT1 M06 G43\n";
+    std::fs::write(&program, format!("{head}{cut}G0 X40.\nM5\nM2\n%\n")).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+        .arg("verify")
+        .arg(c2_shaft_stl())
+        .args(["--machine", "intui-lathe", "--material", "c45"])
+        .args(["--stock-diameter", "30", "--edge-break", "0"])
+        .args(["--feed-override", "1", "--program"])
+        .arg(&program)
+        .arg("--linuxcnc")
+        .arg(&lcnc)
+        .arg("--lathe-sim")
+        .arg(&sim)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    eprintln!(
+        "== {name}\n{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let report = std::fs::read_to_string(out.join("report.json")).unwrap();
+    Some((o.status.code(), serde_json::from_str(&report).unwrap()))
+}
+
+// The other side of the recorded crash: a Ø20 x 120 shaft held in the tailstock centre runs as
+// planned. Reference: linuxcnc-lathe-sim's own tailstock, which would switch the machine off
+// (an error of the run) when the turret meets it, stands at the same places and does not. The
+// lugs of the turret's disc pass the quill by their hollow only, so the disc counts as it
+// stands, not as the solid it sweeps when it turns.
+#[test]
+fn a_shaft_in_the_tailstock_centre_is_not_refused_live() {
+    let Some((lcnc, sim)) = live() else {
+        eprintln!("skipped live tailstock: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
+        return;
+    };
+    let _one = LIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let out = out_dir("live_tailstock");
+    let section =
+        [(-120.0, 0.0), (-120.0, 10.0), (0.0, 10.0), (0.0, 0.0)].map(|(z, r)| Zr::new(z, r));
+    let part = out.join("shaft.stl");
+    let mesh = revolve(&section, 160, &Frame::default());
+    std::fs::write(&part, intuicam_io::write_stl("shaft", &mesh)).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+        .arg("verify")
+        .arg(&part)
+        .args(["--machine", "intui-lathe", "--material", "c45"])
+        .args(["--edge-break", "0", "--tools", "intui-standard"])
+        .arg("--tailstock")
+        .arg("--linuxcnc")
+        .arg(&lcnc)
+        .arg("--lathe-sim")
+        .arg(&sim)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    eprintln!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let program = std::fs::read_to_string(out.join("program.ngc")).unwrap();
+    assert!(program.contains("SLIDE THE TAILSTOCK TO"), "{program}");
+    let report = std::fs::read_to_string(out.join("report.json")).unwrap();
+    let r: Value = serde_json::from_str(&report).unwrap();
+    assert!(critical(&r).is_empty(), "{:#?}", critical(&r));
+    assert_eq!(o.status.code(), Some(0));
+}
+
+// The run check knows the bar (issue #554): a pass 1 mm deep at 0.1 mm per turn along the
+// Ø30 bar. Reference: O. Kienzle, VDI-Z 94 (1952): M = kc1.1·ap·f^(1−mc)·r with C45 (group 2
+// of VDI 3323: kc1.1 1500 N/mm², mc 0.22) at the middle of the chip, r = 14.5 mm, against the
+// 6.13 Nm the Intui lathe's motor holds at the spindle up to 2000 rpm.
+#[test]
+fn the_simulator_reports_the_spindle_load_of_the_bar_live() {
+    let cut = "G97 S1000 M03\nG0 X28. Z2.\nG1 Z-10. F100.\n";
+    let Some((_, r)) = turn_on_the_intui_lathe("live_load", cut) else {
+        eprintln!("skipped live load: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
+        return;
+    };
+    let want = 100.0 * 1500.0 * 0.1_f64.powf(1.0 - 0.22) * 14.5e-3 / 6.13;
+    let got = r["spindle_load_peak_percent"].as_f64().expect("a load");
+    assert!((got / want - 1.0).abs() < 0.05, "{got} % against {want} %");
+}
+
+// 3 mm deep at 0.25 mm per turn asks for 3.4 times what the motor holds, over 40 mm. Reference:
+// Kienzle's law as above (the ratio), and LinuxCNC's motion component documentation: an external
+// drive fault (`spindle.N.amp-fault-in`) stops the run, so it can not be proven.
+#[test]
+fn a_cut_that_overloads_the_spindle_is_refused_live() {
+    let cut = "G97 S1000 M03\nG0 X24. Z2.\nG1 Z-35. F250.\n";
+    let Some((code, r)) = turn_on_the_intui_lathe("live_overload", cut) else {
+        eprintln!("skipped live overload: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
+        return;
+    };
+    assert_eq!(code, Some(4));
+    assert!(
+        critical(&r)
+            .iter()
+            .any(|f| f["message"].as_str().unwrap().contains("overload")),
+        "{:#?}",
+        critical(&r)
+    );
 }
 
 // Reference: LinuxCNC's recorded run of the R2 fillet head (the C4 fillet gate holds on it:

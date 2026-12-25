@@ -16,8 +16,10 @@ const TOL: f64 = 1e-3;
 const MAX_CHAMFER: f64 = 3.0;
 /// Widest recess still called a groove (mm).
 const MAX_GROOVE_WIDTH: f64 = 12.0;
-/// Shallowest recess still called a groove (mm).
-const MIN_GROOVE_DEPTH: f64 = 0.2;
+/// Shallowest recess still called a groove (mm). The shallowest circlip grooves are 0.2 mm
+/// deep (DIN 471 and DIN 472 up to 10 mm, from makers' tables), and breaking their edges
+/// ([`crate::edges::finish_edges`]) may take half of that wall.
+const MIN_GROOVE_DEPTH: f64 = 0.09;
 /// Largest direction change between segments of a sampled arc (degrees).
 const MAX_ARC_TURN_DEG: f64 = 25.0;
 /// Longest segment of a sampled arc (mm).
@@ -450,6 +452,7 @@ mod tests {
     #[test]
     fn shaft_with_groove_chamfer_and_blind_bore() {
         let prof = TurnProfile {
+            face_recesses: Vec::new(),
             outer: vec![
                 p(0.0, 4.0),
                 p(0.0, 9.0),

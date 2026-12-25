@@ -1,24 +1,47 @@
 //! The machine for the 3D check of `intuicam verify`, read from a checkout of
 //! `linuxcnc-lathe-sim`: the ModuLathe v2 or the Intui lathe.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use intuicam_geom::lathe::Zr;
 use intuicam_geom::mesh::{revolve, TriMesh};
 use intuicam_geom::{DMat4, DVec3, Frame};
 use intuicam_io::machine_model::exported::{ExportedGroup, ExportedMachine};
+use intuicam_io::machine_model::full::{self, Group};
 use intuicam_nc::closed_loop::{
-    spindle_envelope, MachineBody, MachineScene, Moves, ENVELOPE_SEGMENTS, ENVELOPE_STEP_MM,
+    spindle_envelope, During, MachineBody, MachineScene, Moves, Stand, ENVELOPE_SEGMENTS,
+    ENVELOPE_STEP_MM,
 };
+use intuicam_post::tailstock_orders;
+use intuicam_tooling::assembly::MachinePose;
+use intuicam_tooling::{MachineProfile, TailstockPlace, ToolLibrary, ToolStationMap};
 
 /// The ModuLathe v2's designed contacts (C1 gate), by part name.
 const MODULATHE_CONTACTS: &str =
     include_str!("../../../tests/reference/machines/modulathe_v2/contacts.json");
 
-/// A machine's meshes at pose zero and what is known about their contacts.
+/// Largest distance of the ModuLathe's triangles from its exact surfaces, mm.
+const MODULATHE_CHORD: f64 = 0.05;
+
+/// One part of a [`Twin`].
+pub struct TwinPart {
+    /// `group/label`.
+    pub name: String,
+    /// How it moves.
+    pub moves: Moves,
+    /// At pose zero.
+    pub mesh: TriMesh,
+    /// Where the operator moves it to at the program's stops.
+    pub stands: Vec<Stand>,
+    /// When it is there.
+    pub during: During,
+}
+
+/// A machine's parts at pose zero and what is known about their contacts.
 pub struct Twin {
-    /// `group/label`, how it moves, the mesh.
-    pub meshes: Vec<(String, Moves, TriMesh)>,
+    /// Its parts.
+    pub parts: Vec<TwinPart>,
     /// Pairs that are left out of the check.
     designed: Vec<(String, String)>,
     /// Pairs that run past each other with a small gap: only a contact counts.
@@ -33,10 +56,19 @@ pub struct Twin {
 }
 
 impl Twin {
-    /// The machine `id` from the checkout at `sim`, with the jaws on a bar of
-    /// `stock_radius` where the model allows it. `None` when the checkout has no meshes of
-    /// the machine.
-    pub fn load(sim: &Path, id: &str, stock_radius: f64) -> Result<Option<Self>, String> {
+    /// The `machine` from the checkout at `sim`, with the jaws on a bar of `stock_radius`
+    /// the turret's disc turned to the stations of `tools`, and the tailstock moved as `program` tells the operator, where the model allows it.
+    /// `place` is where the plan has the tailstock at work. `None` when the checkout has no
+    /// meshes of the machine.
+    pub fn load(
+        sim: &Path,
+        machine: &MachineProfile,
+        tools: &ToolLibrary,
+        stock_radius: f64,
+        program: &str,
+        place: Option<TailstockPlace>,
+    ) -> Result<Option<Self>, String> {
+        let id = machine.id.as_str();
         if id == "modulathe-v2" {
             return Self::modulathe(sim).map(Some);
         }
@@ -47,40 +79,56 @@ impl Twin {
             return Ok(None);
         };
         m.grip(stock_radius);
-        Ok(Some(Self::exported(m)))
+        let stops: Vec<TailstockStop> = machine.tailstock.as_ref().map_or_else(Vec::new, |t| {
+            let at_work = place.map_or(t.quill_work, |p| p.quill_out);
+            tailstock_orders(program)
+                .into_iter()
+                .map(|o| TailstockStop {
+                    line: o.line,
+                    reading: o.reading,
+                    parked: t.parked,
+                    quill_out: if o.centre_in { at_work } else { t.quill_out[0] },
+                    quill_back: t.quill_out[0],
+                })
+                .collect()
+        });
+        Ok(Some(Self::exported(
+            m,
+            &stops,
+            &ToolStationMap::of_library(tools, machine),
+        )))
     }
 
     fn modulathe(sim: &Path) -> Result<Self, String> {
-        let mut meshes = Vec::new();
-        for (group, moves) in [
-            ("static", Moves::Fixed),
-            ("tailstock", Moves::Fixed),
-            ("spindle", Moves::Spindle),
-            ("carriage_z", Moves::CarriageZ),
-            ("cross_slide_x", Moves::CrossSlideX),
-        ] {
-            let dir = sim.join("vismach/models/modulathe_v2").join(group);
-            let mut files: Vec<_> = std::fs::read_dir(&dir)
-                .map_err(|e| format!("{}: {e}", dir.display()))?
-                .filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|p| p.extension().is_some_and(|x| x == "stl"))
-                .collect();
-            files.sort();
-            for f in files {
-                let bytes = std::fs::read(&f).map_err(|e| format!("{}: {e}", f.display()))?;
-                let mesh = intuicam_geom::stl::read(&bytes)
-                    .map_err(|e| format!("{}: {e}", f.display()))?;
-                let label = f
-                    .file_stem()
-                    .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-                meshes.push((format!("{group}/{label}"), moves, mesh));
-            }
-        }
+        // the bar the machine is drawn with, 30 mm across; the tools on the toolpost are
+        // checked with the program's own
+        let parts = full::from_sim(sim, 15.0)?
+            .at_pose_zero()
+            .meshes(MODULATHE_CHORD)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|(label, _, _)| !full::is_a_tool(label))
+            .map(|(label, group, mesh)| {
+                let moves = match group {
+                    Group::Static | Group::Tailstock => Moves::Fixed,
+                    Group::Spindle => Moves::Spindle,
+                    Group::CarriageZ => Moves::CarriageZ,
+                    Group::CrossSlideX => Moves::CrossSlideX,
+                };
+                TwinPart {
+                    name: format!("{}/{label}", group.name()),
+                    moves,
+                    mesh,
+                    stands: Vec::new(),
+                    during: During::Always,
+                }
+            })
+            .collect();
         let decl: serde_json::Value =
             serde_json::from_str(MODULATHE_CONTACTS).map_err(|e| e.to_string())?;
         let list = |k: &str| decl[k].as_array().cloned().unwrap_or_default();
         Ok(Self {
-            meshes,
+            parts,
             designed: ["contacts", "flush", "known_faults"]
                 .iter()
                 .flat_map(|k| list(k))
@@ -105,11 +153,28 @@ impl Twin {
     }
 
     /// The lid counts as a standing part: a program runs only with it shut. The turret's disc
-    /// is taken as the solid it sweeps about its index axis, so every station is covered.
-    fn exported(m: ExportedMachine) -> Self {
+    /// stands with the tool's station at the work; while it changes the tool, and with a tool
+    /// that no station is known for, it is taken as the solid it sweeps about its index axis.
+    fn exported(m: ExportedMachine, stops: &[TailstockStop], map: &ToolStationMap) -> Self {
         use ExportedGroup as G;
         let axis = DVec3::new(m.index_axis_x, 0.0, 0.0);
-        let meshes = m
+        let mut stations: BTreeMap<u32, Vec<i32>> = BTreeMap::new();
+        for a in &map.assignments {
+            stations
+                .entry(a.pocket)
+                .or_default()
+                .extend(i32::try_from(a.tool));
+        }
+        let turned = |mesh: &TriMesh, station: u32| {
+            let pose = MachinePose {
+                turret_angle_rad: m.station_angle(station),
+                ..MachinePose::default()
+            };
+            let mut mesh = mesh.clone();
+            mesh.transform(&m.motion(G::TurretDisc, &pose, 0.0));
+            mesh
+        };
+        let mut parts: Vec<TwinPart> = m
             .parts
             .iter()
             .filter_map(|p| {
@@ -122,17 +187,45 @@ impl Twin {
                     // checked in 2D with the plan's own outlines
                     G::TurretTools => return None,
                 };
-                Some((p.label(), moves, mesh))
+                let stands = stops.iter().filter(|_| p.group == G::Tailstock).map(|s| {
+                    let at =
+                        ExportedMachine::slid(p, s.reading, s.parked, s.quill_out, s.quill_back);
+                    Stand {
+                        line: s.line,
+                        shift: at.w_axis.truncate(),
+                    }
+                });
+                Some(TwinPart {
+                    name: p.label(),
+                    moves,
+                    mesh,
+                    stands: stands.collect(),
+                    during: if p.group == G::TurretDisc {
+                        During::Changes(stations.values().flatten().copied().collect())
+                    } else {
+                        During::Always
+                    },
+                })
             })
             .collect();
+        for disc in m.parts.iter().filter(|p| p.group == G::TurretDisc) {
+            parts.extend(stations.iter().map(|(&station, tools)| TwinPart {
+                name: disc.label(),
+                moves: Moves::CrossSlideX,
+                mesh: turned(&disc.mesh, station),
+                stands: Vec::new(),
+                during: During::Tools(tools.clone()),
+            }));
+        }
         Self {
-            meshes,
+            parts,
             designed: m.contacts.into_iter().map(|c| (c.a, c.b)).collect(),
             running: m.running_gaps.into_iter().map(|g| (g.a, g.b)).collect(),
             known_faults: Vec::new(),
             not_covered: "The turret and its tools meet the bar and the chuck in the 2D check \
-                          only (with a tool set that names their stations), the tailstock \
-                          stands where it is parked.",
+                          only (with a tool set that names their stations). The tailstock \
+                          stands where the program's stops tell the operator to put it, parked \
+                          otherwise; no sensor confirms its place.",
             view: (DVec3::new(1.0, 1.0, 0.0), DVec3::new(-1.0, 1.0, 0.0)),
         }
     }
@@ -156,12 +249,28 @@ impl Twin {
     /// The 3D scene: the pairs that are meant to touch left out.
     pub fn scene(&self) -> MachineScene {
         let bodies = self
-            .meshes
+            .parts
             .iter()
-            .map(|(n, m, mesh)| MachineBody::new(n.clone(), *m, mesh))
+            .map(|p| {
+                MachineBody::new(p.name.clone(), p.moves, &p.mesh)
+                    .with_stands(p.stands.clone())
+                    .only(p.during.clone())
+            })
             .collect();
         MachineScene::new(bodies, &self.designed).with_running_gaps(&self.running)
     }
+}
+
+/// The tailstock at one stop of the program.
+struct TailstockStop {
+    /// The stop's program line.
+    line: i32,
+    /// Where it is put, and where the model has it, on its scale (mm).
+    reading: f64,
+    parked: f64,
+    /// How far the quill stands out of the head there, and in the model (mm).
+    quill_out: f64,
+    quill_back: f64,
 }
 
 /// The solid that `mesh` sweeps turning about the line through `axis` parallel to `Z`

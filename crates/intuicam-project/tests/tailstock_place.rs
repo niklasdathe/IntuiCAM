@@ -10,7 +10,7 @@ use intuicam_geom::{DMat4, DVec3, Frame};
 use intuicam_io::machine_model::exported::{ExportedGroup as G, ExportedMachine};
 use intuicam_project::{Job, Settings};
 use intuicam_tooling::assembly::MachinePose;
-use intuicam_tooling::{MachineProfile, TailstockUse, ToolLibrary};
+use intuicam_tooling::{CentreHole, MachineProfile, TailstockUse, ToolKind, ToolLibrary};
 
 fn shaft(d: f64, length: f64, tailstock: TailstockUse) -> Job {
     let r = d / 2.0;
@@ -27,6 +27,23 @@ fn shaft(d: f64, length: f64, tailstock: TailstockUse) -> Job {
     });
     let frame = Frame::from_z(DVec3::ZERO, DVec3::Z, DVec3::X);
     j.set_part("shaft", revolve(&section, 160, &frame));
+    j
+}
+
+/// A shaft `d` thick with a flat bore of radius `r`, `deep` mm deep, in its front face.
+fn drilled(d: f64, r: f64, deep: f64, length: f64) -> Job {
+    let p = Zr::new;
+    let section = [
+        p(-deep, 0.0),
+        p(-deep, r),
+        p(0.0, r),
+        p(0.0, d / 2.0),
+        p(-length, d / 2.0),
+        p(-length, 0.0),
+    ];
+    let mut j = shaft(d, length, TailstockUse::Off);
+    let frame = Frame::from_z(DVec3::ZERO, DVec3::Z, DVec3::X);
+    j.set_part("drilled shaft", revolve(&section, 160, &frame));
     j
 }
 
@@ -136,16 +153,22 @@ fn turret_and_slides_stay_clear_of_the_tailstock_on_the_solids() {
         eprintln!("skipped: this checkout has no meshes of the Intui lathe");
         return;
     };
-    // the last one is held in the chuck alone, the tailstock left standing near it
+    // the last three are held in the chuck alone, the tailstock left standing near or parked
     let cases = [
-        (18.0, 100.0, TailstockUse::Auto),
+        (10.0, 90.0, TailstockUse::Auto),
         (20.0, 120.0, TailstockUse::Auto),
-        (40.0, 170.0, TailstockUse::Auto),
         (40.0, 185.0, TailstockUse::Auto),
         (40.0, 65.0, TailstockUse::At(190.0)),
+        (40.0, 139.0, TailstockUse::Off),
+        (40.0, 160.0, TailstockUse::Off),
     ];
     let check = |(d, length, at): (f64, f64, TailstockUse)| -> u32 {
-        let plan = shaft(d, length, at).plan().unwrap().clone();
+        let mut job = if at == TailstockUse::Off {
+            drilled(d, 5.2, 30.0, length)
+        } else {
+            shaft(d, length, at)
+        };
+        let plan = job.plan().unwrap().clone();
         assert_eq!(plan.tailstock.unwrap().supports, at == TailstockUse::Auto);
         let warnings = tailstock_criticals(&plan);
         let mut warned = 0;
@@ -164,8 +187,8 @@ fn turret_and_slides_stay_clear_of_the_tailstock_on_the_solids() {
         let runs = cases.map(|c| s.spawn(move || check(c)));
         runs.into_iter().map(|r| r.join().unwrap()).collect()
     });
-    assert_eq!(warned[..3], [0, 0, 0]);
-    assert!(warned[3] > 0 && warned[4] > 0, "{warned:?}");
+    let hit = warned.iter().map(|w| *w > 0).collect::<Vec<_>>();
+    assert_eq!(hit, [false, false, false, true, false, true], "{warned:?}");
 }
 
 /// The place on the scale, by hand from IntuiLATHE's `mechanics/params/tailstock.yaml`.
@@ -249,26 +272,60 @@ fn a_given_place_is_kept_or_refused() {
     assert!(tailstock_criticals(&short).is_empty());
 }
 
-/// A thin shaft brings the turret so near the axis that the lugs behind the outside tools
-/// meet the quill; the plan says so and stays in the chuck.
+/// Thin shafts are held in the centre as far as its point leaves the tool room: the lugs
+/// behind the outside tools are hollowed out for the quill.
 ///
-/// Reference: closed form with IntuiLATHE's sizes: the tool tip is 90 mm from the index axis,
-/// the lugs reach 80 mm out and the quill is Ø35, so they meet below a radius of
-/// 80 + 17.5 − 90 = 7.5 mm. The solids gave 0.00 mm for a Ø12 shaft.
+/// Reference: IntuiLATHE `mechanics/tailstock/README.md`, on the solids of the CAD: a Ø6
+/// shaft is turned up to its end at the tailstock, the quill 1.35 mm from the lug and the
+/// centre's point 0.3 mm from T1; below Ø6 the tool meets the point. Closed form for the
+/// lug: hollow Ø37 about 92.5 mm from the index axis, tool tip at 90 mm, quill Ø35, so
+/// 18.5 − 17.5 = 1 mm all round with the tip at a radius of 2.5 mm.
 #[test]
-fn a_shaft_too_thin_for_the_turret_is_not_supported() {
-    for (d, supported) in [(12.0, false), (14.0, false), (18.0, true)] {
-        let plan = shaft(d, 90.0, TailstockUse::Auto).plan().unwrap().clone();
-        assert_eq!(
-            plan.tailstock.is_some_and(|t| t.supports),
-            supported,
-            "Ø{d}"
-        );
+fn thin_shafts_are_held_down_to_6_mm() {
+    // the set's one centre drill makes a Ø6.7 hole; the smallest of ISO 6411 for these faces
+    let small = CentreHole::sizes()[1];
+    assert_eq!(small.pilot_diameter, 1.6);
+    for (d, supported) in [(5.0, false), (6.0, true), (8.0, true), (12.0, true)] {
+        let mut j = shaft(d, 60.0, TailstockUse::Auto);
+        for t in &mut j.settings.tools.tools {
+            if let ToolKind::CentreDrill { hole, .. } = &mut t.kind {
+                *hole = small;
+            }
+        }
+        let plan = j.plan().unwrap();
         let said = |w: &str| plan.warnings.iter().any(|f| f.message.contains(w));
-        assert_eq!(said("the turret disc would run into it"), !supported);
-        assert!(plan
-            .operations
-            .iter()
-            .all(|o| supported || o.centre.is_empty()));
+        assert_eq!(plan.tailstock.unwrap().supports, supported, "Ø{d}");
+        assert_eq!(said("it leaves no room for rough turning"), !supported);
+        assert!(!said("the turret disc would run into it"));
     }
+}
+
+/// With a drill on the axis the back of the turret's housing comes to the parked quill first.
+///
+/// Reference: closed form with IntuiLATHE's sizes. The housing stands 10 mm from the axis up
+/// to 128.5 mm behind the tool plane, the quill (radius 17.5) ends at 440 − 4 mm from the
+/// spindle nose, the jaws at 74.5, and 2 mm are kept.
+#[test]
+fn a_long_shaft_is_drilled_only_as_far_as_the_housing_has_room() {
+    let lib = ToolLibrary::intui_standard();
+    let mut warned = Vec::new();
+    for length in [130.0, 139.0, 146.0, 160.0] {
+        let plan = drilled(40.0, 5.2, 30.0, length).plan().unwrap().clone();
+        let op = plan.operations.iter().find(|o| o.kind == K::Drilling);
+        let op = op.unwrap();
+        let tool = lib.tools.iter().find(|t| t.number == op.tool_number);
+        let back = tool.unwrap().holder_parts();
+        let back = back.iter().flatten().map(|p| p.z).fold(0.0, f64::max);
+        // the disc's front face, 8 mm behind the tool plane, holds the drill's back end
+        let on_axis = op.path.segments().flat_map(|(a, m)| [a, m.to]);
+        let tip = on_axis.filter(|p| p.r < 1e-6).map(|p| p.z);
+        let plane = 74.5 - plan.workpiece.chuck_face + tip.fold(f64::MIN, f64::max) + back - 8.0;
+        let room = 440.0 - 4.0 - (plane + 128.5);
+        let said = tailstock_criticals(&plan);
+        println!("{length}: plane {plane}, room {room:.1}, {said:?}");
+        assert_eq!(!said.is_empty(), room < 2.0, "{length}: {room} {said:?}");
+        assert!(said.iter().all(|w| w.contains("the turret housing")));
+        warned.push(!said.is_empty());
+    }
+    assert_eq!(warned, [false, false, true, true]);
 }

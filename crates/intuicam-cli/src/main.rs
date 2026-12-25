@@ -248,6 +248,10 @@ struct PlanArgs {
     /// Bar stock outer diameter in mm, instead of the next EN 10060 size.
     #[arg(long)]
     stock_diameter: Option<f64>,
+    /// The bar already has the part's largest diameter (cold drawn or ground bar, h class
+    /// of ISO 286): that surface stays as it is and is not turned.
+    #[arg(long, conflicts_with = "stock_diameter")]
+    finished_bar: bool,
     /// Raw stock cross-section form (`round`, `tube`, or `hex`).
     #[arg(long, value_enum, default_value_t = StockFormArg::Round)]
     stock_form: StockFormArg,
@@ -512,7 +516,7 @@ fn machine_model(a: &MachineModelArgs) -> Result<(), String> {
 }
 
 fn machine_model_full(a: &MachineModelArgs, dir: &Path) -> Result<(), String> {
-    use intuicam_io::machine_model::full::{full_assembly_from, part_stems, read_part_text};
+    use intuicam_io::machine_model::full::{full_assembly_from, part_stems, read_parts};
     if a.machine != "modulathe-v2" {
         return Err(format!(
             "no full model for machine '{}' (available: modulathe-v2)",
@@ -525,38 +529,10 @@ fn machine_model_full(a: &MachineModelArgs, dir: &Path) -> Result<(), String> {
         .unwrap_or_else(|| dir.join("manifest.json"));
     let manifest =
         std::fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
-    // the kernel needs seconds to a minute for each part: read them in parallel
     let stems = part_stems(&manifest).map_err(|e| e.to_string())?;
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let done = std::sync::Mutex::new(std::collections::HashMap::new());
-    let workers = std::thread::available_parallelism()
-        .map_or(2, usize::from)
-        .min(stems.len())
-        .min(3);
-    let failure = std::sync::Mutex::new(None);
-    std::thread::scope(|s| {
-        for _ in 0..workers {
-            s.spawn(|| loop {
-                let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                let Some(stem) = stems.get(i) else { break };
-                let p = dir.join(format!("{stem}.step"));
-                let r = std::fs::read_to_string(&p)
-                    .map_err(|e| format!("{}: {e}", p.display()))
-                    .and_then(|t| read_part_text(stem, &t).map_err(|e| e.to_string()));
-                match r {
-                    Ok(b) => {
-                        done.lock().expect("lock").insert(stem.clone(), b);
-                    }
-                    Err(e) => *failure.lock().expect("lock") = Some(e),
-                }
-            });
-        }
-    });
-    if let Some(e) = failure.into_inner().expect("lock") {
-        return Err(e);
-    }
-    let mut model = full_assembly_from(&manifest, done.into_inner().expect("lock"), a.grip_radius)
-        .map_err(|e| e.to_string())?;
+    let parts = read_parts(dir, &stems)?;
+    let mut model =
+        full_assembly_from(&manifest, parts, a.grip_radius).map_err(|e| e.to_string())?;
     model.place_at(match a.pose.as_str() {
         "zero" => intuicam_tooling::assembly::MachinePose::default(),
         "start" => intuicam_io::machine_model::modulathe_start_pose(),
@@ -726,6 +702,12 @@ fn build_job(a: &PlanArgs) -> Result<Job, String> {
             return Err(format!("--stock-diameter: {d} must be > 0"));
         }
         s.analysis.stock.diameter = Some(d);
+    }
+    if a.finished_bar {
+        if matches!(a.stock_form, StockFormArg::Hex) {
+            return Err("--finished-bar is for round bar and tube".into());
+        }
+        s.analysis.stock.finished_outside = true;
     }
     s.analysis.stock.form = match a.stock_form {
         StockFormArg::Round => {
