@@ -512,7 +512,7 @@ fn machine_model(a: &MachineModelArgs) -> Result<(), String> {
 }
 
 fn machine_model_full(a: &MachineModelArgs, dir: &Path) -> Result<(), String> {
-    use intuicam_io::machine_model::full::{full_assembly_from, part_stems, read_part_text};
+    use intuicam_io::machine_model::full::{full_assembly_from, part_stems, read_parts};
     if a.machine != "modulathe-v2" {
         return Err(format!(
             "no full model for machine '{}' (available: modulathe-v2)",
@@ -525,38 +525,10 @@ fn machine_model_full(a: &MachineModelArgs, dir: &Path) -> Result<(), String> {
         .unwrap_or_else(|| dir.join("manifest.json"));
     let manifest =
         std::fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
-    // the kernel needs seconds to a minute for each part: read them in parallel
     let stems = part_stems(&manifest).map_err(|e| e.to_string())?;
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let done = std::sync::Mutex::new(std::collections::HashMap::new());
-    let workers = std::thread::available_parallelism()
-        .map_or(2, usize::from)
-        .min(stems.len())
-        .min(3);
-    let failure = std::sync::Mutex::new(None);
-    std::thread::scope(|s| {
-        for _ in 0..workers {
-            s.spawn(|| loop {
-                let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                let Some(stem) = stems.get(i) else { break };
-                let p = dir.join(format!("{stem}.step"));
-                let r = std::fs::read_to_string(&p)
-                    .map_err(|e| format!("{}: {e}", p.display()))
-                    .and_then(|t| read_part_text(stem, &t).map_err(|e| e.to_string()));
-                match r {
-                    Ok(b) => {
-                        done.lock().expect("lock").insert(stem.clone(), b);
-                    }
-                    Err(e) => *failure.lock().expect("lock") = Some(e),
-                }
-            });
-        }
-    });
-    if let Some(e) = failure.into_inner().expect("lock") {
-        return Err(e);
-    }
-    let mut model = full_assembly_from(&manifest, done.into_inner().expect("lock"), a.grip_radius)
-        .map_err(|e| e.to_string())?;
+    let parts = read_parts(dir, &stems)?;
+    let mut model =
+        full_assembly_from(&manifest, parts, a.grip_radius).map_err(|e| e.to_string())?;
     model.place_at(match a.pose.as_str() {
         "zero" => intuicam_tooling::assembly::MachinePose::default(),
         "start" => intuicam_io::machine_model::modulathe_start_pose(),
