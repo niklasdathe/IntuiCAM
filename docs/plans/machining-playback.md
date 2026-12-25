@@ -81,7 +81,7 @@ the view has focus, so they never fire inside a text field.
 | Block times and velocity profiles | `intuicam-nc::timing` (`SegmentTiming`, trapezoidal closed forms) |
 | Blocks, motions, line numbers | `intuicam-nc::read` (the readback every job already runs) |
 | Material removed up to `t` | the readback simulation and `MaterialCache` (`lathe.rs`); `simulate_trace` for recorded runs |
-| Machine meshes and moving groups | `machine_model::full`, `group_motion`; the decimated STLs used for the sim's Vismach |
+| Machine meshes and moving groups | `machine_model::full`, `group_motion`; the sim repo's STEP parts, which its Vismach scenes draw too |
 | Poses from a recorded run | `MachineTrace::pose`, `label_lead` (#286) |
 | Findings on the time bar | release gate, readback, C3 collisions, C5 `verify` report (each carries a program line) |
 | Holder and insert outlines | the same outlines the 2D view draws today |

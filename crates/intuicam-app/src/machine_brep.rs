@@ -66,9 +66,20 @@ impl Solid {
 /// When the file cannot be read or holds no body and three jaws.
 pub fn vevor_chuck(step: &Path, grip_radius: f64) -> Result<Vec<(ChuckPart, Solid)>, String> {
     let mut solids = Vec::new();
-    for (_, b) in intuicam_io::load_step_breps(step)? {
-        let mesh = mesh_brep(&b, MACHINE_CHORD).map_err(|e| e.to_string())?;
-        solids.push((b, mesh));
+    for s in intuicam_io::load_step_solids(step)? {
+        let mesh = mesh_brep(&s.brep, MACHINE_CHORD)?;
+        let brep = Arc::new(vec![s.brep]);
+        for at in s.at {
+            let mut mesh = mesh.clone();
+            mesh.transform(&at);
+            solids.push((
+                Solid {
+                    brep: brep.clone(),
+                    at,
+                },
+                mesh,
+            ));
+        }
     }
     // the body is the largest solid; jaws are the three of the next size, each off the axis
     solids.sort_by(|a, b| b.1.volume().abs().total_cmp(&a.1.volume().abs()));
@@ -78,7 +89,7 @@ pub fn vevor_chuck(step: &Path, grip_radius: f64) -> Result<Vec<(ChuckPart, Soli
             solids.len()
         ));
     }
-    let place = |(i, (brep, m)): (usize, (Brep, TriMesh))| {
+    let place = |(i, (mut solid, m)): (usize, (Solid, TriMesh))| {
         let kind = match i {
             0 => ChuckPart::Body,
             1..=3 => ChuckPart::Jaw,
@@ -92,10 +103,7 @@ pub fn vevor_chuck(step: &Path, grip_radius: f64) -> Result<Vec<(ChuckPart, Soli
             let along = m.positions.iter().map(|p| p.dot(dir));
             shift += dir * (grip_radius - along.fold(f64::INFINITY, f64::min));
         }
-        let solid = Solid {
-            brep: Arc::new(vec![brep]),
-            at: DMat4::from_translation(shift),
-        };
+        solid.at = DMat4::from_translation(shift) * solid.at;
         (kind, solid)
     };
     Ok(solids.into_iter().enumerate().map(place).collect())

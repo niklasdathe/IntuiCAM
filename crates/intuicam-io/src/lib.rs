@@ -26,7 +26,7 @@ use intuicam_geom::mesh::TriMesh;
 use serde::{Deserialize, Serialize};
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use cache::load_step_breps;
+pub use cache::{load_step_breps, load_step_solids};
 pub use pmi::{
     geometric_specification, tolerance_callouts, GeometricSpecification, ToleranceCallout,
 };
