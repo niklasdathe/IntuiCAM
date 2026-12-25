@@ -17,6 +17,7 @@ fn main() {
     std::fs::create_dir_all(&out).unwrap();
     let p = Zr::new;
     let prof = TurnProfile {
+        face_recesses: Vec::new(),
         outer: vec![
             p(0.0, 10.0),
             p(-15.0, 10.0),
