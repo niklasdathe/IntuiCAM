@@ -42,6 +42,7 @@ fn step_of(curves: &[Curve]) -> (String, f64) {
             color: None,
             faces: vec![],
             layer: String::new(),
+            material: None,
         }],
         &Header {
             file_name: "part.step".into(),
