@@ -55,6 +55,30 @@
    "pocket": 6
   },
   {
+   "tool": 10,
+   "pocket": 6
+  },
+  {
+   "tool": 41,
+   "pocket": 6
+  },
+  {
+   "tool": 42,
+   "pocket": 6
+  },
+  {
+   "tool": 43,
+   "pocket": 6
+  },
+  {
+   "tool": 44,
+   "pocket": 6
+  },
+  {
+   "tool": 45,
+   "pocket": 6
+  },
+  {
    "tool": 21,
    "pocket": 8
   },
@@ -73,6 +97,18 @@
   {
    "tool": 31,
    "pocket": 7
+  },
+  {
+   "tool": 32,
+   "pocket": 7
+  },
+  {
+   "tool": 25,
+   "pocket": 8
+  },
+  {
+   "tool": 2,
+   "pocket": 5
   }
  ],
  "tools": [
@@ -92,7 +128,7 @@
      "f": 16,
      "l1": 64,
      "l2": 17,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: read",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read",
      "plan": [
       [
        -0.09,
@@ -142,7 +178,7 @@
      "f": 14.25,
      "l1": 64,
      "l2": 36,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: read: f 14.25 and reach 14 (Haas; other sellers say 14.5, 15 and 16 for the same code, the smallest is used), head 36 (64 of 100 mm can be clamped); insert_l, insert_h, corner_r, blade_t, head_up, head_down assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read: f 14.25 and reach 14 (Haas; other sellers say 14.5, 15 and 16 for the same code, the smallest is used), head 36 (64 of 100 mm can be clamped); insert_l, insert_h, corner_r, blade_t, head_up, head_down assumed",
      "plan": [
       [
        0.5,
@@ -205,7 +241,7 @@
      "f": 16,
      "l1": 64,
      "l2": 22,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: read: shank, f, head and length; pitch range as read for the 16ER A60 insert; edge_x, edge_y, insert_s assumed (usual 16ER AG60 values)",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read: shank, f, head and length; pitch range as read for the 16ER A60 insert; edge_x, edge_y, insert_s assumed (usual 16ER AG60 values)",
      "plan": [
       [
        2.894,
@@ -343,7 +379,7 @@
      "f": 5,
      "l1": 37,
      "l2": 16,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: read: D8, smallest bore 10 (Sandvik and Garant), f 5 (S08K-SCLCR 06 of the same size), head 16, flat 7; stick-out 4 x D chosen; tilt (radial rake) and head stub assumed so that the insert clears a 10 mm bore",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read: D8, smallest bore 10 (Sandvik and Garant), f 5 (S08K-SCLCR 06 of the same size), head 16, flat 7; stick-out 4 x D chosen; tilt (radial rake) and head stub assumed so that the insert clears a 10 mm bore",
      "plan": [
       [
        0.5,
@@ -397,7 +433,7 @@
      "f": 3.6,
      "l1": 32.4,
      "l2": 20.4,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
      "plan": [
       [
        -1.65,
@@ -585,6 +621,156 @@
    }
   },
   {
+   "id": "is-spot",
+   "name": "Spotting drill 10 mm 90 deg, ER20 chuck",
+   "number": 10,
+   "kind": {
+    "type": "drill",
+    "diameter": 10.0,
+    "point_angle_deg": 90.0,
+    "flute_length": 25.0,
+    "material": "hss",
+    "holder": {
+     "kind": {
+      "type": "er_collet_chuck",
+      "collet": "Er20",
+      "nut": "MiniM",
+      "body_diameter": 28.0,
+      "body_length": 20.0,
+      "adapter": null
+     },
+     "stickout": 29.0,
+     "mount": "turret_axial",
+     "source": "read: shank 20 x 80, head D28 x 40; nut length assumed; shank cut from 80 to 30. A second shop lists D28 x 37 for the same type: measure (https://www.shop-apt.co.uk/straight-shank-collet-chucks-mini-and-standard-type/straight-shank-collet-chuck-mini-type-for-er20-collets-20mm-dia-shank-80mm-shank-length.html)"
+    }
+   }
+  },
+  {
+   "id": "is-drill-2.0",
+   "name": "Drill 2.0 mm DIN 1897, ER20 chuck",
+   "number": 41,
+   "kind": {
+    "type": "drill",
+    "diameter": 2.0,
+    "point_angle_deg": 118.0,
+    "flute_length": 12.0,
+    "material": "hss",
+    "holder": {
+     "kind": {
+      "type": "er_collet_chuck",
+      "collet": "Er20",
+      "nut": "MiniM",
+      "body_diameter": 28.0,
+      "body_length": 20.0,
+      "adapter": null
+     },
+     "stickout": 16.0,
+     "mount": "turret_axial",
+     "source": "read: shank 20 x 80, head D28 x 40; nut length assumed; shank cut from 80 to 30. A second shop lists D28 x 37 for the same type: measure (https://www.shop-apt.co.uk/straight-shank-collet-chucks-mini-and-standard-type/straight-shank-collet-chuck-mini-type-for-er20-collets-20mm-dia-shank-80mm-shank-length.html)"
+    }
+   }
+  },
+  {
+   "id": "is-drill-2.3",
+   "name": "Drill 2.3 mm DIN 1897, ER20 chuck",
+   "number": 42,
+   "kind": {
+    "type": "drill",
+    "diameter": 2.3,
+    "point_angle_deg": 118.0,
+    "flute_length": 13.0,
+    "material": "hss",
+    "holder": {
+     "kind": {
+      "type": "er_collet_chuck",
+      "collet": "Er20",
+      "nut": "MiniM",
+      "body_diameter": 28.0,
+      "body_length": 20.0,
+      "adapter": null
+     },
+     "stickout": 17.0,
+     "mount": "turret_axial",
+     "source": "read: shank 20 x 80, head D28 x 40; nut length assumed; shank cut from 80 to 30. A second shop lists D28 x 37 for the same type: measure (https://www.shop-apt.co.uk/straight-shank-collet-chucks-mini-and-standard-type/straight-shank-collet-chuck-mini-type-for-er20-collets-20mm-dia-shank-80mm-shank-length.html)"
+    }
+   }
+  },
+  {
+   "id": "is-drill-2.6",
+   "name": "Drill 2.6 mm DIN 1897, ER20 chuck",
+   "number": 43,
+   "kind": {
+    "type": "drill",
+    "diameter": 2.6,
+    "point_angle_deg": 118.0,
+    "flute_length": 14.0,
+    "material": "hss",
+    "holder": {
+     "kind": {
+      "type": "er_collet_chuck",
+      "collet": "Er20",
+      "nut": "MiniM",
+      "body_diameter": 28.0,
+      "body_length": 20.0,
+      "adapter": null
+     },
+     "stickout": 18.0,
+     "mount": "turret_axial",
+     "source": "read: shank 20 x 80, head D28 x 40; nut length assumed; shank cut from 80 to 30. A second shop lists D28 x 37 for the same type: measure (https://www.shop-apt.co.uk/straight-shank-collet-chucks-mini-and-standard-type/straight-shank-collet-chuck-mini-type-for-er20-collets-20mm-dia-shank-80mm-shank-length.html)"
+    }
+   }
+  },
+  {
+   "id": "is-drill-7.5",
+   "name": "Drill 7.5 mm DIN 1897, ER20 chuck",
+   "number": 44,
+   "kind": {
+    "type": "drill",
+    "diameter": 7.5,
+    "point_angle_deg": 118.0,
+    "flute_length": 34.0,
+    "material": "hss",
+    "holder": {
+     "kind": {
+      "type": "er_collet_chuck",
+      "collet": "Er20",
+      "nut": "MiniM",
+      "body_diameter": 28.0,
+      "body_length": 20.0,
+      "adapter": null
+     },
+     "stickout": 38.0,
+     "mount": "turret_axial",
+     "source": "read: shank 20 x 80, head D28 x 40; nut length assumed; shank cut from 80 to 30. A second shop lists D28 x 37 for the same type: measure (https://www.shop-apt.co.uk/straight-shank-collet-chucks-mini-and-standard-type/straight-shank-collet-chuck-mini-type-for-er20-collets-20mm-dia-shank-80mm-shank-length.html)"
+    }
+   }
+  },
+  {
+   "id": "is-drill-7.8",
+   "name": "Drill 7.8 mm DIN 1897, ER20 chuck",
+   "number": 45,
+   "kind": {
+    "type": "drill",
+    "diameter": 7.8,
+    "point_angle_deg": 118.0,
+    "flute_length": 37.0,
+    "material": "hss",
+    "holder": {
+     "kind": {
+      "type": "er_collet_chuck",
+      "collet": "Er20",
+      "nut": "MiniM",
+      "body_diameter": 28.0,
+      "body_length": 20.0,
+      "adapter": null
+     },
+     "stickout": 41.0,
+     "mount": "turret_axial",
+     "source": "read: shank 20 x 80, head D28 x 40; nut length assumed; shank cut from 80 to 30. A second shop lists D28 x 37 for the same type: measure (https://www.shop-apt.co.uk/straight-shank-collet-chucks-mini-and-standard-type/straight-shank-collet-chuck-mini-type-for-er20-collets-20mm-dia-shank-80mm-shank-length.html)"
+    }
+   }
+  },
+  {
    "id": "is-thread-m3",
    "name": "MIR 2 L8 A60 inside threads M3 and M4",
    "number": 21,
@@ -601,7 +787,7 @@
      "f": 1.0,
      "l1": 15.5,
      "l2": 7.5,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
      "plan": [
       [
        -0.55,
@@ -655,7 +841,7 @@
      "f": 1.8,
      "l1": 22.1,
      "l2": 14.1,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
      "plan": [
       [
        -0.95,
@@ -709,7 +895,7 @@
      "f": 2.6,
      "l1": 28.7,
      "l2": 20.7,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
      "plan": [
       [
        -1.35,
@@ -763,7 +949,7 @@
      "f": 9.2,
      "l1": 37.3,
      "l2": 30.3,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: read: shank 16, reach 32, length 150, smallest bore 16; pitch range as for the 16ER insert; d_neck from the code; f, tilt, relief, insert position and stick-out assumed: ask the maker",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read: shank 16, reach 32, length 150, smallest bore 16; pitch range as for the 16ER insert; d_neck from the code; f, tilt, relief, insert position and stick-out assumed: ask the maker",
      "plan": [
       [
        -1.75,
@@ -817,7 +1003,7 @@
      "f": 16,
      "l1": 64,
      "l2": 22,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.2.1: holder as T4; read: insert code and pitch; edge_x, edge_y, insert_s assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: holder as T4; read: insert code and pitch; edge_x, edge_y, insert_s assumed",
      "plan": [
       [
        1.336,
@@ -873,6 +1059,195 @@
        63.95,
        3.95,
        15.95
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "id": "is-thread-m2.5",
+   "name": "SER1212F16 with the insert for M2.5",
+   "number": 32,
+   "kind": {
+    "type": "threading",
+    "profile_angle_deg": 60.0,
+    "min_pitch": 0.45,
+    "max_pitch": 0.45,
+    "internal": false,
+    "min_bore_diameter": 0.0,
+    "body": {
+     "h": 12,
+     "b": 12,
+     "f": 16,
+     "l1": 64,
+     "l2": 22,
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: holder as T4; read: insert code and pitch; edge_x, edge_y, insert_s assumed",
+     "plan": [
+      [
+       1.336,
+       -0.85,
+       1.311
+      ],
+      [
+       3.15,
+       -0.85,
+       4.453
+      ],
+      [
+       3.15,
+       -1.25,
+       4.453
+      ],
+      [
+       8.337,
+       -1.25,
+       13.437
+      ],
+      [
+       8.737,
+       -1.25,
+       12.745
+      ],
+      [
+       10.01,
+       -1.25,
+       14.95
+      ],
+      [
+       11.01,
+       -1.25,
+       15.95
+      ],
+      [
+       16.75,
+       -1.25,
+       15.95
+      ],
+      [
+       20.95,
+       2.95,
+       15.95
+      ],
+      [
+       21.95,
+       3.95,
+       15.95
+      ],
+      [
+       63.95,
+       3.95,
+       15.95
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "id": "is-groove-in",
+   "name": "MGR 8 B1.0 L22 grooves inside a bore",
+   "number": 25,
+   "kind": {
+    "type": "grooving",
+    "width": 1.0,
+    "corner_radius": 0.1,
+    "max_depth": 1.7,
+    "internal": true,
+    "min_bore_diameter": 8.1,
+    "body": {
+     "h": 8,
+     "b": 8,
+     "f": 3.8,
+     "l1": 34.0,
+     "l2": 22.0,
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read: D, F, B, L, reach, smallest bore, and H 1.7, taken as the depth of the groove; corner_r as on the maker's face grooving bars; edge_z, neck, relief and stick-out assumed",
+     "plan": [
+      [
+       -0.05,
+       1.7,
+       7.65
+      ],
+      [
+       21.95,
+       1.7,
+       7.65
+      ],
+      [
+       23.95,
+       -0.25,
+       7.75
+      ],
+      [
+       28.95,
+       -0.25,
+       7.75
+      ],
+      [
+       28.95,
+       -9.25,
+       16.75
+      ],
+      [
+       33.95,
+       -9.25,
+       16.75
+      ]
+     ],
+     "round": true
+    }
+   }
+  },
+  {
+   "id": "is-neutral",
+   "name": "SDNCN1212F07 profiles, both ways",
+   "number": 2,
+   "kind": {
+    "type": "turning",
+    "insert": "DCMT070204",
+    "holder": "SDNCN1212F07",
+    "internal": false,
+    "min_bore_diameter": 0.0,
+    "body": {
+     "h": 12,
+     "b": 12,
+     "f": 6,
+     "l1": 64,
+     "l2": 11,
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read; head length taken as gauge length A",
+     "plan": [
+      [
+       -0.108,
+       -0.0,
+       0.0
+      ],
+      [
+       9.6,
+       -5.054,
+       5.054
+      ],
+      [
+       9.6,
+       -6.4,
+       5.6
+      ],
+      [
+       10.649,
+       -6.4,
+       5.6
+      ],
+      [
+       12.186,
+       -6.4,
+       5.6
+      ],
+      [
+       13.6,
+       -6.4,
+       5.6
+      ],
+      [
+       63.6,
+       -6.4,
+       5.6
       ]
      ]
     }

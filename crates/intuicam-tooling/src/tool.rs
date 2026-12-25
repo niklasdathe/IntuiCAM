@@ -41,6 +41,12 @@ pub enum ToolKind {
         max_depth: f64,
         /// `true` for internal grooving.
         internal: bool,
+        /// Smallest bore the bar enters (mm, diameter); ignored for external tools.
+        #[serde(default)]
+        min_bore_diameter: f64,
+        /// The holder's body as measured, when known (no ISO code describes it).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<HolderBody>,
     },
     /// Parting-off blade.
     Parting {
@@ -210,6 +216,7 @@ impl Tool {
                 corner_radius,
                 max_depth,
                 internal,
+                ..
             } => CuttingGeometry {
                 nose_radius: *corner_radius,
                 entering_angle_deg: 90.0,
@@ -332,7 +339,12 @@ impl Tool {
                 body,
                 ..
             } => (Some(holder), body),
-            ToolKind::Threading {
+            ToolKind::Grooving {
+                internal: true,
+                body,
+                ..
+            }
+            | ToolKind::Threading {
                 internal: true,
                 body,
                 ..
@@ -382,11 +394,10 @@ impl Tool {
     pub fn body(&self) -> Option<&HolderBody> {
         match &self.kind {
             ToolKind::Turning { body, .. }
+            | ToolKind::Grooving { body, .. }
             | ToolKind::Parting { body, .. }
             | ToolKind::Threading { body, .. } => body.as_ref(),
-            ToolKind::Grooving { .. } | ToolKind::Drill { .. } | ToolKind::CentreDrill { .. } => {
-                None
-            }
+            ToolKind::Drill { .. } | ToolKind::CentreDrill { .. } => None,
         }
     }
 
