@@ -1,5 +1,5 @@
 //! Prints the ModuLathe v2 twin's group transforms (row-vector matrices, from the sim's
-//! STL export at pose zero) for LinuxCNC machine positions, as JSON, for renders:
+//! model at pose zero) for LinuxCNC machine positions, as JSON, for renders:
 //! `cargo run -p intuicam-io --example twin_pose -- X Z REVS [X Z REVS ...]`.
 
 use intuicam_io::machine_model::full::{group_motion, Group};

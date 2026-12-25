@@ -7,6 +7,7 @@ use intuicam_geom::lathe::Zr;
 use intuicam_geom::mesh::{revolve, TriMesh};
 use intuicam_geom::{DMat4, DVec3, Frame};
 use intuicam_io::machine_model::exported::{ExportedGroup, ExportedMachine};
+use intuicam_io::machine_model::full::{self, Group};
 use intuicam_nc::closed_loop::{
     spindle_envelope, MachineBody, MachineScene, Moves, ENVELOPE_SEGMENTS, ENVELOPE_STEP_MM,
 };
@@ -15,7 +16,10 @@ use intuicam_nc::closed_loop::{
 const MODULATHE_CONTACTS: &str =
     include_str!("../../../tests/reference/machines/modulathe_v2/contacts.json");
 
-/// A machine's meshes at pose zero and what is known about their contacts.
+/// Largest distance of the ModuLathe's triangles from its exact surfaces, mm.
+const MODULATHE_CHORD: f64 = 0.05;
+
+/// A machine's parts at pose zero and what is known about their contacts.
 pub struct Twin {
     /// `group/label`, how it moves, the mesh.
     pub meshes: Vec<(String, Moves, TriMesh)>,
@@ -51,31 +55,24 @@ impl Twin {
     }
 
     fn modulathe(sim: &Path) -> Result<Self, String> {
-        let mut meshes = Vec::new();
-        for (group, moves) in [
-            ("static", Moves::Fixed),
-            ("tailstock", Moves::Fixed),
-            ("spindle", Moves::Spindle),
-            ("carriage_z", Moves::CarriageZ),
-            ("cross_slide_x", Moves::CrossSlideX),
-        ] {
-            let dir = sim.join("vismach/models/modulathe_v2").join(group);
-            let mut files: Vec<_> = std::fs::read_dir(&dir)
-                .map_err(|e| format!("{}: {e}", dir.display()))?
-                .filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|p| p.extension().is_some_and(|x| x == "stl"))
-                .collect();
-            files.sort();
-            for f in files {
-                let bytes = std::fs::read(&f).map_err(|e| format!("{}: {e}", f.display()))?;
-                let mesh = intuicam_geom::stl::read(&bytes)
-                    .map_err(|e| format!("{}: {e}", f.display()))?;
-                let label = f
-                    .file_stem()
-                    .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-                meshes.push((format!("{group}/{label}"), moves, mesh));
-            }
-        }
+        // the bar the machine is drawn with, 30 mm across; the tools on the toolpost are
+        // checked with the program's own
+        let meshes = full::from_sim(sim, 15.0)?
+            .at_pose_zero()
+            .meshes(MODULATHE_CHORD)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|(label, _, _)| !full::is_a_tool(label))
+            .map(|(label, group, mesh)| {
+                let moves = match group {
+                    Group::Static | Group::Tailstock => Moves::Fixed,
+                    Group::Spindle => Moves::Spindle,
+                    Group::CarriageZ => Moves::CarriageZ,
+                    Group::CrossSlideX => Moves::CrossSlideX,
+                };
+                (format!("{}/{label}", group.name()), moves, mesh)
+            })
+            .collect();
         let decl: serde_json::Value =
             serde_json::from_str(MODULATHE_CONTACTS).map_err(|e| e.to_string())?;
         let list = |k: &str| decl[k].as_array().cloned().unwrap_or_default();
