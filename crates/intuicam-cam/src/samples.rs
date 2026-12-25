@@ -79,6 +79,34 @@ pub fn threaded_sleeve_mesh() -> TriMesh {
     revolve(&threaded_sleeve_section(), 160, &frame)
 }
 
+/// Section of a disc Ø40 × 10 with a ring recess Ø20 to Ø30, 2 mm deep, in its front face
+/// (issue #528), as a seal or a spring seat has: it takes a face grooving tool. The outside
+/// steps down to Ø36 over the first 5 mm.
+#[must_use]
+pub fn recessed_disc_section() -> Vec<Zr> {
+    [
+        (0.0, 0.0),
+        (0.0, 10.0),
+        (-2.0, 10.0),
+        (-2.0, 15.0),
+        (0.0, 15.0),
+        (0.0, 18.0),
+        (-5.0, 18.0),
+        (-5.0, 20.0),
+        (-10.0, 20.0),
+        (-10.0, 0.0),
+    ]
+    .map(|(z, r)| Zr::new(z, r))
+    .to_vec()
+}
+
+/// The recessed disc as a mesh.
+#[must_use]
+pub fn recessed_disc_mesh() -> TriMesh {
+    let frame = Frame::from_z(DVec3::ZERO, DVec3::Z, DVec3::X);
+    revolve(&recessed_disc_section(), 256, &frame)
+}
+
 /// Section of the "showcase shaft", the first sample part (`assets/models/`), drawn to
 /// use every outside feature the planner has, in two setups. Front to back (setup 1):
 /// a Ø30 × 14 collar with a 1 × 45° chamfer, which setup 2 grips; a Ø12 × 6 counterbore
