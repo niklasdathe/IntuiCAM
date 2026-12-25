@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
+exclude = ["third_party"]
 default-members = [
     "crates/intuicam-geom",
     "crates/intuicam-tooling",
@@ -46,6 +47,10 @@ solidcore-step = { git = "https://github.com/tangency-labs/solidcore", rev = "41
 solidcore-tess = { git = "https://github.com/tangency-labs/solidcore", rev = "41c171a3cd8cff8fe011716084b2c2103e546435" }
 solidcore-ops = { git = "https://github.com/tangency-labs/solidcore", rev = "41c171a3cd8cff8fe011716084b2c2103e546435" }
 solidcore-record = { git = "https://github.com/tangency-labs/solidcore", rev = "41c171a3cd8cff8fe011716084b2c2103e546435" }
+
+# SolidCraft's viewport, taken over unchanged (third_party/solidcraft/README.md)
+solidcraft-viewport-gpu = { path = "third_party/solidcraft/viewport-gpu" }
+solidcraft-viewport-egui = { path = "third_party/solidcraft/viewport-egui" }
 
 # Shared third-party crates
 clap = { version = "4", features = ["derive"] }
