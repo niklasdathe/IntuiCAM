@@ -2199,31 +2199,40 @@ fn c2_gate(p: &Plan, machine: &MachineProfile, program: &str, csv: &str, g54: Zr
 // Closed-loop phase C3: every collision along the run (docs/plans/closed-loop-verification.md)
 // ---------------------------------------------------------------------------------------
 
-/// The ModuLathe v2 for the 3D check: the sim repo's Vismach STLs (pose zero, twin frame;
-/// decision 2 of the plan's §8) and the designed contacts of the C1 gate.
+/// The parts of the ModuLathe v2 in the sim repo's STEP model, `group/label`, at pose zero in
+/// the twin's frame, with the chuck's jaws on the 30 mm bar.
+fn modulathe_parts(
+    sim: &Path,
+    chord: f64,
+) -> Vec<(String, intuicam_nc::Moves, intuicam_geom::mesh::TriMesh)> {
+    use intuicam_io::machine_model::full::{self, Group};
+    use intuicam_nc::Moves;
+    full::from_sim(sim, 15.0)
+        .unwrap()
+        .at_pose_zero()
+        .meshes(chord)
+        .unwrap()
+        .into_iter()
+        .filter(|(label, _, _)| !full::is_a_tool(label))
+        .map(|(label, group, mesh)| {
+            let moves = match group {
+                Group::Static | Group::Tailstock => Moves::Fixed,
+                Group::Spindle => Moves::Spindle,
+                Group::CarriageZ => Moves::CarriageZ,
+                Group::CrossSlideX => Moves::CrossSlideX,
+            };
+            (format!("{}/{label}", group.name()), moves, mesh)
+        })
+        .collect()
+}
+
+/// The ModuLathe v2 for the 3D check and the designed contacts of the C1 gate.
 fn modulathe_scene(sim: &Path) -> intuicam_nc::MachineScene {
-    use intuicam_nc::{MachineBody, MachineScene, Moves};
-    let mut bodies = Vec::new();
-    for (group, moves) in [
-        ("static", Moves::Fixed),
-        ("tailstock", Moves::Fixed),
-        ("spindle", Moves::Spindle),
-        ("carriage_z", Moves::CarriageZ),
-        ("cross_slide_x", Moves::CrossSlideX),
-    ] {
-        let dir = sim.join("vismach/models/modulathe_v2").join(group);
-        let mut files: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
-            .map(|e| e.unwrap().path())
-            .filter(|p| p.extension().is_some_and(|x| x == "stl"))
-            .collect();
-        files.sort();
-        for f in files {
-            let mesh = intuicam_geom::stl::read(&std::fs::read(&f).unwrap()).unwrap();
-            let label = f.file_stem().unwrap().to_string_lossy().into_owned();
-            bodies.push(MachineBody::new(format!("{group}/{label}"), moves, &mesh));
-        }
-    }
+    use intuicam_nc::{MachineBody, MachineScene};
+    let bodies = modulathe_parts(sim, 0.05)
+        .iter()
+        .map(|(name, moves, mesh)| MachineBody::new(name.clone(), *moves, mesh))
+        .collect();
     let decl: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2370,9 +2379,9 @@ fn c3_corpus(p: &Plan, tools: &[intuicam_nc::ToolTableEntry]) -> Vec<C3Case> {
     let mut t1_parts: Vec<Vec<Zr>> = vec![op.outline.clone()];
     t1_parts.extend(op.holder.iter().cloned());
 
-    // Jaw steps of the twin's chuck (the sim's `spindle/chuck_jaw_1.stl`, x and y of its
+    // Jaw steps of the twin's chuck (`spindle/chuck_jaw_1`, x and y of its
     // corners): radius √(33.6² + 8²) = 34.539 over z −9…0, √(53² + 8²) = 53.600 over
-    // −18…−9, √(71² + 8²) = 71.449 behind. The toolpost (`Toolpost60.stl`) spans
+    // −18…−9, √(71² + 8²) = 71.449 behind. The toolpost (`Toolpost60`) spans
     // x 20…80, y 20…80, z 0…60 about the tool-tip reference (the tip sits in its chuck-side
     // face, issue #234), so its nearest radius at machine X is √((X + 20)² + 20²).
     let toolpost_r = |x: f64| (x + 20.0).hypot(20.0);
@@ -2411,9 +2420,9 @@ fn c3_corpus(p: &Plan, tools: &[intuicam_nc::ToolTableEntry]) -> Vec<C3Case> {
     }
 
     // 2. The cross slide runs into the tailstock. The top-plate guards
-    //    (`TopPlateGuardLong1/2.stl`, y 80…123, and `TopPlateGuardShort2.stl`, whose edge
+    //    (`TopPlateGuardLong1/2`, y 80…123, and `TopPlateGuardShort2`, whose edge
     //    reaches the plate's x = −90 at X 70, issue #260; all up to z 163 about the tip) meet the
-    //    tailstock plate (`TailstockPlate.stl`, y 100…140, from z 344 in the twin): tip at
+    //    tailstock plate (`TailstockPlate`, y 100…140, from z 344 in the twin): tip at
     //    twin z 344 − 163 = 181, machine Z = 181 − 40 = 141. Nothing of the slides reaches
     //    the tailstock before (the carriage's bellows at 162.485 against z 344 at 181.515,
     //    its rail blocks at 160 against 342.5 at 182.5, the top plate at 160 against the
@@ -2813,8 +2822,8 @@ fn c3_clean_case(program: &str) -> C3Case {
 // Reference: Open CASCADE 8.0.1.1 `BRepExtrema_DistShapeShape` on the ModuLathe B-rep parts
 // (`tests/reference/closed_loop/occt_distances.json`, made offline by `occt_distances.py`
 // from the part STEP files), 50 poses of slide parts approaching the tailstock and the
-// headstock. The C3 check's mesh distance (the sim's STLs, BVH) agrees within the two
-// meshes' tessellation chord (the `intuicam machine-model --stl-dir` default, 0.01 mm each)
+// headstock. The C3 check's mesh distance (BVH) agrees within the two
+// meshes' chord (0.01 mm each)
 // plus 1 µm (the plan's C3 gate).
 #[test]
 fn mesh_distances_agree_with_open_cascade() {
@@ -2822,7 +2831,7 @@ fn mesh_distances_agree_with_open_cascade() {
         eprintln!("skipped C3 distance oracle: set LINUXCNC_LATHE_SIM_DIR for the machine meshes");
         return;
     };
-    use intuicam_nc::{MachineBody, MachineScene, Moves};
+    use intuicam_nc::{MachineBody, MachineScene};
     let refs: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2842,23 +2851,12 @@ fn mesh_distances_agree_with_open_cascade() {
             }
         }
     }
-    let bodies: Vec<MachineBody> = names
+    let bodies: Vec<MachineBody> = modulathe_parts(&sim, 0.01)
         .iter()
-        .map(|n| {
-            let (group, label) = n.split_once('/').unwrap();
-            let moves = match group {
-                "cross_slide_x" => Moves::CrossSlideX,
-                "carriage_z" => Moves::CarriageZ,
-                _ => Moves::Fixed,
-            };
-            let f = sim.join(format!("vismach/models/modulathe_v2/{group}/{label}.stl"));
-            MachineBody::new(
-                n.clone(),
-                moves,
-                &intuicam_geom::stl::read(&std::fs::read(&f).unwrap()).unwrap(),
-            )
-        })
+        .filter(|(n, _, _)| names.contains(n))
+        .map(|(n, moves, mesh)| MachineBody::new(n.clone(), *moves, mesh))
         .collect();
+    assert_eq!(bodies.len(), names.len());
     let scene = MachineScene::new(bodies, &[]);
     let bound = 0.01 + 0.01 + 0.001;
     let mut worst: f64 = 0.0;

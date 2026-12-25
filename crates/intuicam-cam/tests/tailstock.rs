@@ -117,15 +117,15 @@ fn a_shaft_too_slender_for_the_chuck_is_turned_in_a_centre() {
         assert!(says(&held, Severity::Quality, "ISO 6411-A2.5/5.3"));
 
         let kinds: Vec<_> = held.operations.iter().map(|o| o.kind).collect();
-        // the face is finished before the centre stands in it (#445)
-        assert_eq!(
-            kinds[..3],
-            [
-                OperationKind::Facing,
-                OperationKind::FinishFacing,
-                OperationKind::CentreDrilling
-            ]
-        );
+        // the face is finished before the centre stands in it (#445); the light cuts a Ø8 bar
+        // is faced with leave nothing for a finishing pass (#556)
+        let faces = [OperationKind::Facing, OperationKind::FinishFacing];
+        let drilled = kinds
+            .iter()
+            .position(|k| *k == OperationKind::CentreDrilling);
+        let drilled = drilled.expect("a centre hole");
+        assert_eq!(kinds[..drilled], faces[..if d > 10.0 { 2 } else { 1 }]);
+        assert!(!kinds[drilled..].iter().any(|k| faces.contains(k)), "Ø{d}");
         assert_eq!(kinds.last(), Some(&OperationKind::PartingOff));
         for op in &held.operations {
             let turning = matches!(

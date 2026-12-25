@@ -28,7 +28,7 @@ fn bar(d: f64, machine: &MachineProfile, tools: &ToolLibrary) -> Plan {
         form: StockForm::RoundBar,
         diameter: d,
         length: LEN + 30.0,
-        front_allowance: 0.0,
+        front_allowance: 1.0, // faced with T1
         chuck_face_z: -LEN - 40.0,
         parting_z: -LEN,
         fits_chuck: true,
@@ -80,8 +80,8 @@ fn plunge(r: f64) -> MachineTrace {
 }
 
 /// Reference: manifold3d 4.0.0 on the exported meshes: with station 3 (T1) at the work and a Ø50
-/// bar that reaches 30 mm past the tool plane, disc and bar first touch with the tip at X 15.000
-/// (bisection on their intersection). A Ø30 bar is touched only at X 5.
+/// bar that reaches 30 mm past the tool plane, disc and bar first touch with the tip at X 10.951
+/// (bisection on their intersection), at the corners of the hollow in the lug. A Ø30 bar is touched only at X 5.
 #[test]
 fn the_disc_hits_the_bar_at_the_line_it_happens() {
     let (machine, tools) = (MachineProfile::intui_lathe(), ToolLibrary::intui_standard());
@@ -103,6 +103,6 @@ fn the_disc_hits_the_bar_at_the_line_it_happens() {
     assert_eq!(f.len(), 1, "{f:#?}");
     assert_eq!((f[0].kind, f[0].line), (RunFindingKind::Turret, 9));
     assert_eq!(f[0].severity, Severity::Critical);
-    assert!((f[0].x_mm - 15.0).abs() < 0.05, "{}", f[0].x_mm);
+    assert!((f[0].x_mm - 10.951).abs() < 0.05, "{}", f[0].x_mm);
     assert!(run(30.0).is_empty(), "{:#?}", run(30.0));
 }

@@ -981,8 +981,17 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
 fn plan_between(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Result<Plan, PlanError> {
     let mut free = plan_held(req, setup_opts, Hold::default())?;
     if !setup_opts.tailstock.wanted() || !free.warnings.iter().any(asks_for_support) {
-        return with_lighter_cuts(free, req, setup_opts);
+        return Ok(lighter_in_the_chuck(free, req, setup_opts));
     }
+    let hold_in = |centre: CentreUse<'_>, light: Option<LightCuts>| {
+        let hold = Hold {
+            centre: Some(centre),
+            light,
+        };
+        plan_held(req, setup_opts, hold)
+            .map_err(|e| e.to_string())
+            .and_then(|p| crate::centre::hold(p, req, setup_opts.tailstock))
+    };
     let held = crate::centre::fitting_drills(req).and_then(|drills| {
         let mut held = Err(String::new());
         for drill in drills {
@@ -993,11 +1002,10 @@ fn plan_between(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Result<
                     drill,
                     slim_roughing,
                 };
-                held = plan_held(req, setup_opts, centre.into())
-                    .map_err(|e| e.to_string())
-                    .and_then(|p| crate::centre::hold(p, req, setup_opts.tailstock));
-                if held.is_ok() {
-                    return held;
+                held = hold_in(centre, None);
+                if let Ok(p) = held {
+                    // the face is turned before the centre stands in it
+                    return Ok(with_lighter_cuts(p, |c| hold_in(centre, Some(c)).ok()));
                 }
             }
         }
@@ -1009,46 +1017,54 @@ fn plan_between(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Result<
             free.warnings.push(Finding::incomplete(format!(
                 "tailstock centre: {why}; the part is planned in the chuck only"
             )));
-            with_lighter_cuts(free, req, setup_opts)
+            Ok(lighter_in_the_chuck(free, req, setup_opts))
         }
     }
 }
 
-/// `free`, planned in the chuck only, or where a cut bends its part too far, the first plan
-/// with lighter cuts on the outside ([`crate::slender`]) that does not (#556).
-fn with_lighter_cuts(
-    free: Plan,
-    req: &PlanRequest<'_>,
-    setup_opts: &SetupPlanOptions,
-) -> Result<Plan, PlanError> {
+/// [`with_lighter_cuts`] of `free`, planned in the chuck only, unless its part reaches too far
+/// out of it ([`crate::slender::MAX_LENGTH_RATIO`]).
+fn lighter_in_the_chuck(free: Plan, req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Plan {
+    let out_of_chuck = free.workpiece.stock_front - free.workpiece.chuck_face;
+    if out_of_chuck > crate::slender::MAX_LENGTH_RATIO * 2.0 * req.profile.max_radius {
+        return free;
+    }
+    with_lighter_cuts(free, |light| {
+        let hold = Hold {
+            centre: None,
+            light: Some(light),
+        };
+        plan_held(req, setup_opts, hold).ok()
+    })
+}
+
+/// `first`, or where a cut bends its part too far, the first plan with lighter cuts on the
+/// outside ([`crate::slender`], made by `again`) that does not (#556).
+fn with_lighter_cuts(first: Plan, again: impl Fn(LightCuts) -> Option<Plan>) -> Plan {
     let bends = |p: &Plan| {
         p.warnings
             .iter()
             .any(|f| f.is_critical() && f.message.starts_with(SLENDER))
     };
     let critical = |p: &Plan| p.warnings.iter().filter(|w| w.is_critical()).count();
-    let out_of_chuck = free.workpiece.stock_front - free.workpiece.chuck_face;
-    let too_long = out_of_chuck > crate::slender::MAX_LENGTH_RATIO * 2.0 * req.profile.max_radius;
-    if !bends(&free) || too_long {
-        return Ok(free);
+    if !bends(&first) {
+        return first;
     }
     for cuts in crate::slender::LIGHTER {
-        let hold = Hold {
-            centre: None,
-            light: Some(cuts),
+        let Some(mut light) = again(cuts) else {
+            continue;
         };
-        let mut light = plan_held(req, setup_opts, hold)?;
-        if !bends(&light) && critical(&light) < critical(&free) {
+        if !bends(&light) && critical(&light) < critical(&first) {
             light.warnings.push(Finding::info(format!(
                 "thin part: the outside is turned with lighter cuts, roughing at most {} mm deep \
                  at {} mm/rev and finishing {} mm at {} mm/rev, so that it does not bend away \
                  from the tool",
                 cuts.rough.0, cuts.rough.1, cuts.finish.0, cuts.finish.1
             )));
-            return Ok(light);
+            return light;
         }
     }
-    Ok(free)
+    first
 }
 
 /// What a plan does for thin work.
@@ -1058,15 +1074,6 @@ struct Hold<'a> {
     centre: Option<CentreUse<'a>>,
     /// Cuts its outside no heavier than this.
     light: Option<LightCuts>,
-}
-
-impl<'a> From<CentreUse<'a>> for Hold<'a> {
-    fn from(centre: CentreUse<'a>) -> Self {
-        Self {
-            centre: Some(centre),
-            light: None,
-        }
-    }
 }
 
 /// How a plan makes room for a tailstock centre.
