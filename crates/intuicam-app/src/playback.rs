@@ -797,9 +797,8 @@ impl Machine3d {
                             (exact_part(color(p.color), move |c| p.surface(c)), i)
                         })
                         .collect();
-                    let tris: usize = parts.iter().map(|p| p.0.len()).sum();
                     self.source = format!(
-                        "the machine from its own CAD, lid left out ({from}, {} parts, {tris} triangles)",
+                        "the machine from its exact CAD solids, lid left out ({from}, {} parts)",
                         parts.len()
                     );
                     self.upright = view3d::Upright::SLANT_BED;
@@ -842,9 +841,8 @@ impl Machine3d {
                         let part = exact_part(c, move |chord| solid.surface(chord));
                         parts.push((part, Group::Spindle));
                     }
-                    let tris: usize = parts.iter().map(|p| p.0.len()).sum();
                     self.source = format!(
-                        "ModuLathe v2 and VEVOR 125 chuck from exact B-rep ({from}, {} parts, {tris} triangles)",
+                        "ModuLathe v2 and VEVOR 125 chuck from exact B-rep ({from}, {} parts)",
                         parts.len()
                     );
                     self.brep = Some(BrepParts {
