@@ -630,3 +630,12 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   LGPL-2.1 with exception; used offline only) with the script beside it, 2026-12-25. The part is ours.
 - **Content:** a turned shaft with a rounded shoulder and a Ø6 hole across it; volume and area of
   the exact solid. Used by `crates/intuicam-io/tests/step.rs`.
+
+## `step/write_material.py`, `step/collar_shaft_material_occt.step`, `step/cylinder_material_solidcraft.step`
+
+- **Source:** our collar shaft given the material C45 ("Carbon steel", 7.85 g/cm³) and written by
+  Open CASCADE 8.0 with the script beside it, 2026-12-25; and a cylinder Ø20 x 40 drawn by
+  SolidCraft 0.72.0's CLI (`solid.cylinder`, then `physical_material.assign` with "Steel").
+- **Content:** the material's name and density as each program writes it. Open CASCADE writes the
+  density in g³·cm², which is no unit of density. Used by `crates/intuicam-io/tests/step.rs` and
+  the app's tests.
