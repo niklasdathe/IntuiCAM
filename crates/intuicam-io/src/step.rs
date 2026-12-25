@@ -15,6 +15,7 @@ use solidcore_step::topology::read_solids_with;
 use solidcore_tess::MeshTolerance;
 
 use crate::ImportError;
+use intuicam_tooling::StatedMaterial;
 
 /// How finely bodies are meshed.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -150,6 +151,8 @@ pub struct StepModel {
     pub callouts: Vec<crate::pmi::ToleranceCallout>,
     /// The geometrical tolerances and datums of its semantic PMI.
     pub gdt: crate::pmi::GeometricSpecification,
+    /// The materials the file states for its parts, each once.
+    pub materials: Vec<StatedMaterial>,
 }
 
 /// The kernel's own pcurves for edge uses the file gives none of (SMLib's trims, through
@@ -872,7 +875,52 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
         failures,
         callouts,
         gdt,
+        materials: stated_materials(&ex),
     })
+}
+
+/// The different materials a file states for its parts or solids, by the CAx-IF recommended
+/// practices for material identification and density (`solidcore_step::material`). The
+/// kernel gives the description of a `DESCRIPTIVE_REPRESENTATION_ITEM` as the name; the item's
+/// own name is the identifier, where Open CASCADE writes the grade, so both are kept.
+fn stated_materials(ex: &p21::Exchange) -> Vec<StatedMaterial> {
+    let texts = |e: &p21::Entity| -> Option<[String; 2]> {
+        let p = e.record("DESCRIPTIVE_REPRESENTATION_ITEM")?;
+        let text = |i: usize| {
+            let t = p.get(i).and_then(p21::Param::as_str).unwrap_or_default();
+            t.trim().to_string()
+        };
+        Some([text(0), text(1)])
+    };
+    let mut found: Vec<StatedMaterial> = Vec::new();
+    for s in solidcore_step::material::read(ex) {
+        let mut names: Vec<String> = Vec::new();
+        if let Some(name) = s.name {
+            let mut ids = ex
+                .entities
+                .values()
+                .filter_map(texts)
+                .filter(|[_, description]| *description == name)
+                .map(|[id, _]| id)
+                .filter(|id| !id.is_empty() && *id != name)
+                .collect::<Vec<_>>();
+            ids.sort_unstable();
+            ids.dedup();
+            // one description of two identifiers does not say which is meant
+            if ids.len() == 1 {
+                names.append(&mut ids);
+            }
+            names.push(name);
+        }
+        let stated = StatedMaterial {
+            names,
+            density: s.density,
+        };
+        if !found.contains(&stated) {
+            found.push(stated);
+        }
+    }
+    found
 }
 
 /// The exact B-rep records of every solid of a STEP file's text (named as in the file,

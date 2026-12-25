@@ -133,6 +133,9 @@ pub struct IntuiCamApp {
     thread_choice: Option<intuicam_tooling::MetricThread>,
     view2: View2,
     material: MaterialCache,
+    /// What the part's file says about its material, and whether the user should check it;
+    /// gone once they choose one.
+    material_note: Option<(String, bool)>,
     /// Show and edit the second setup (`G55`, part flipped) instead of the first.
     setup2: bool,
     /// Plan the views were made for (setup, operation count and cycle time as a cheap
@@ -233,6 +236,7 @@ impl IntuiCamApp {
             thread_choice: None,
             view2: View2::default(),
             material: MaterialCache::default(),
+            material_note: None,
             setup2: false,
             plan_key: None,
             playback: None,
@@ -384,7 +388,12 @@ impl IntuiCamApp {
     /// was not loaded.
     fn show_loaded(&mut self, name: &str, loaded: Result<Loaded, String>) {
         match loaded {
-            Ok(Loaded { job, warnings }) => {
+            Ok(Loaded {
+                job,
+                warnings,
+                material_note,
+            }) => {
+                self.material_note = material_note;
                 self.settings = job.settings.clone();
                 self.job = job;
                 self.planning.new_part();
@@ -434,6 +443,7 @@ impl IntuiCamApp {
         let loaded = solved.map(|s| Loaded {
             job: Job::from_solved(s),
             warnings: Vec::new(),
+            material_note: None,
         });
         self.show_loaded("Sample part", loaded);
     }
@@ -546,6 +556,7 @@ impl IntuiCamApp {
         ui.separator();
 
         let s = &mut self.settings;
+        let before = s.material.id.clone();
         let name = ui.label("Material").id;
         egui::ComboBox::from_id_salt("material")
             .selected_text(s.material.name.clone())
@@ -561,6 +572,17 @@ impl IntuiCamApp {
             })
             .response
             .labelled_by(name);
+        if s.material.id != before {
+            self.material_note = None;
+        }
+        if let Some((note, check)) = &self.material_note {
+            if *check {
+                let warn = th(ui).ui.warning.c();
+                ui.colored_label(warn, note);
+            } else {
+                ui.weak(note);
+            }
+        }
         let name = ui.label("Machine").id;
         egui::ComboBox::from_id_salt("machine")
             .selected_text(s.machine.name.clone())
@@ -2928,6 +2950,8 @@ impl FileKind {
 pub(crate) struct Loaded {
     pub(crate) job: Job,
     warnings: Vec<String>,
+    /// As [`IntuiCamApp::material_note`].
+    material_note: Option<(String, bool)>,
 }
 
 /// Reads a STEP/STL model, to be planned with `settings`, or a saved `.intuicam` project.
@@ -2955,6 +2979,7 @@ fn load_project(bytes: &[u8]) -> Result<Loaded, String> {
     Ok(Loaded {
         job,
         warnings: Vec::new(),
+        material_note: None,
     })
 }
 
@@ -2980,6 +3005,14 @@ fn load_model(settings: &Settings, name: &str, m: intuicam_io::Model) -> Loaded 
     // the part's own ISO 286 classes (STEP semantic PMI)
     let (fits, left_out, notes) = FitRequest::from_linked_callouts(&m.callouts, &m.faces);
     job.settings.fits = fits;
+    // and its material, where the file names one of ours
+    let stated = intuicam_tooling::material_from_file(&m.materials, &job.settings.material);
+    let material_note = stated.map(|found| {
+        if let Some(material) = found.material {
+            job.settings.material = material;
+        }
+        (found.note, found.check)
+    });
     job.set_pending();
     let mut warnings = m.warnings;
     warnings.extend(notes);
@@ -2988,7 +3021,11 @@ fn load_model(settings: &Settings, name: &str, m: intuicam_io::Model) -> Loaded 
             .into_iter()
             .map(|w| format!("tolerance class in the file not used: {w}")),
     );
-    Loaded { job, warnings }
+    Loaded {
+        job,
+        warnings,
+        material_note,
+    }
 }
 
 /// The part of a sample's STEP file with the sample's setup: everything but the ISO 286
@@ -3001,6 +3038,7 @@ fn apply_sample(mut loaded: Loaded, sample: &Sample) -> Loaded {
         fits,
         ..(sample.settings)()
     };
+    loaded.material_note = None;
     job.set_pending();
     loaded
 }
@@ -3077,6 +3115,30 @@ mod tests {
         ] {
             assert_eq!(FileKind::of(name), kind, "{name}");
         }
+    }
+
+    // Reference: the material Open CASCADE wrote into the file (C45; see
+    // tests/reference/SOURCE.md) and the one SolidCraft wrote ("Steel", no grade).
+    #[test]
+    fn a_part_brings_its_material() {
+        let c45 = include_bytes!("../../../tests/reference/step/collar_shaft_material_occt.step");
+        let steel =
+            include_bytes!("../../../tests/reference/step/cylinder_material_solidcraft.step");
+        let settings = Settings {
+            material: intuicam_tooling::builtin_material("en-aw-6082").unwrap(),
+            ..Settings::default()
+        };
+
+        let loaded = load_bytes(&settings, "shaft.step", c45).unwrap();
+        assert_eq!(loaded.job.settings.material.id, "c45");
+        let (note, check) = loaded.material_note.unwrap();
+        assert!(note.contains("C45") && !check, "{note}");
+
+        // no grade: the material stays, and the user is asked
+        let loaded = load_bytes(&settings, "cylinder.step", steel).unwrap();
+        assert_eq!(loaded.job.settings.material.id, "en-aw-6082");
+        let (note, check) = loaded.material_note.unwrap();
+        assert!(note.contains("Steel") && check, "{note}");
     }
 
     // Reference: GitHub issue #185 — threads are picked on one part's cylinders, so
