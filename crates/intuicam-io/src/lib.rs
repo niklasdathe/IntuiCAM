@@ -11,9 +11,9 @@
 //! Everything here works on bytes in memory, so the crate builds for the browser too;
 //! reading files is the front end's job.
 
-mod closed_faces;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cache;
+mod closed_faces;
 pub mod machine_model;
 pub mod pmi;
 pub mod step;
@@ -25,11 +25,11 @@ pub mod write;
 use intuicam_geom::mesh::TriMesh;
 use serde::{Deserialize, Serialize};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use cache::load_step_breps;
 pub use pmi::{
     geometric_specification, tolerance_callouts, GeometricSpecification, ToleranceCallout,
 };
-#[cfg(not(target_arch = "wasm32"))]
-pub use cache::load_step_breps;
 pub use step::{mesh_brep, read_step, read_step_breps, AnalyticFace, Body, StepModel, StepOptions};
 pub use stl::{read_stl, write_stl};
 pub use write::{revolved_section_step, WriteError};

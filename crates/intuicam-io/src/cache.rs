@@ -59,7 +59,11 @@ pub fn load_with(path: &Path, folder: Option<&Path>) -> Result<Vec<(String, Brep
 
 /// `INTUI_CACHE`, else the user's cache folder of the system.
 fn folder() -> Option<PathBuf> {
-    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let var = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
     if let Some(own) = var("INTUI_CACHE") {
         return Some(own);
     }
@@ -164,10 +168,16 @@ mod tests {
         let plain = load_with(&file, None).unwrap();
         let first = load_with(&file, Some(&dir)).unwrap();
         let kept = dir.join(VERSION).join(format!("{}.scbreps", key(&text)));
-        assert!(same(&unpack(&std::fs::read(&kept).unwrap()).unwrap(), &plain));
+        assert!(same(
+            &unpack(&std::fs::read(&kept).unwrap()).unwrap(),
+            &plain
+        ));
         assert!(same(&first, &plain) && same(&load_with(&file, Some(&dir)).unwrap(), &plain));
         let volume = crate::mesh_brep(&plain[0].1, 1e-3).unwrap().volume();
-        assert!((volume - 250.0 * std::f64::consts::PI).abs() < 0.5, "{volume}");
+        assert!(
+            (volume - 250.0 * std::f64::consts::PI).abs() < 0.5,
+            "{volume}"
+        );
         // a spoilt file is read again from STEP
         std::fs::write(&kept, b"spoilt").unwrap();
         assert!(same(&load_with(&file, Some(&dir)).unwrap(), &plain));

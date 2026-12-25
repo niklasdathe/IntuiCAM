@@ -78,14 +78,14 @@ pub struct ExportedPart {
 }
 
 impl ExportedPart {
-    /// What a view shows of it at pose zero without the shift, at most `chord` mm off the
+    /// What a view shows of it at pose zero with the shift, at most `chord` mm off the
     /// exact surfaces.
     ///
     /// # Errors
     ///
     /// When the kernel cannot make the surface drawable.
     pub fn surface(&self, chord: f64) -> Result<SurfaceMesh, String> {
-        surface_of(&self.breps, chord)
+        Ok(surface_of(&self.breps, chord)?.moved(&DMat4::from_translation(self.shift)))
     }
 
     /// `group/name`, as in the list of designed contacts.
@@ -110,6 +110,17 @@ pub struct Bellows {
     along_x: bool,
     /// Group and place on the axis (pose zero) of the near end and of the far end.
     ends: [(ExportedGroup, f64); 2],
+}
+
+impl Bellows {
+    /// As [`ExportedPart::surface`], as long as drawn.
+    ///
+    /// # Errors
+    ///
+    /// When the kernel cannot make the surface drawable.
+    pub fn surface(&self, chord: f64) -> Result<SurfaceMesh, String> {
+        surface_of(&self.breps, chord)
+    }
 }
 
 /// Two parts that touch by design.
