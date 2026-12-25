@@ -29,6 +29,7 @@ pub mod samples;
 mod sequence;
 pub mod shape;
 pub mod simulate;
+mod slender;
 pub mod standing;
 pub mod stations;
 pub mod stepnc;

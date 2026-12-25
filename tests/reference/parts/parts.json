@@ -323,8 +323,7 @@
     "faces": 5
    },
    "expect": {
-    "outcome": "refused",
-    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+    "outcome": "made"
    }
   },
   {
@@ -572,8 +571,7 @@
     "faces": 4
    },
    "expect": {
-    "outcome": "refused",
-    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+    "outcome": "made"
    }
   },
   {
@@ -694,11 +692,11 @@
     "faces": 9
    },
    "expect": {
-    "outcome": "refused",
+    "outcome": "partly",
     "extra": [
      "Ø3.6 mm drill"
     ],
-    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+    "why": "the drill's holder stops it 1.35 mm short of the bore's bottom, and no boring bar follows the drills"
    }
   },
   {

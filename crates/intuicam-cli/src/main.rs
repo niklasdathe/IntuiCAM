@@ -248,6 +248,10 @@ struct PlanArgs {
     /// Bar stock outer diameter in mm, instead of the next EN 10060 size.
     #[arg(long)]
     stock_diameter: Option<f64>,
+    /// The bar already has the part's largest diameter (cold drawn or ground bar, h class
+    /// of ISO 286): that surface stays as it is and is not turned.
+    #[arg(long, conflicts_with = "stock_diameter")]
+    finished_bar: bool,
     /// Raw stock cross-section form (`round`, `tube`, or `hex`).
     #[arg(long, value_enum, default_value_t = StockFormArg::Round)]
     stock_form: StockFormArg,
@@ -698,6 +702,12 @@ fn build_job(a: &PlanArgs) -> Result<Job, String> {
             return Err(format!("--stock-diameter: {d} must be > 0"));
         }
         s.analysis.stock.diameter = Some(d);
+    }
+    if a.finished_bar {
+        if matches!(a.stock_form, StockFormArg::Hex) {
+            return Err("--finished-bar is for round bar and tube".into());
+        }
+        s.analysis.stock.finished_outside = true;
     }
     s.analysis.stock.form = match a.stock_form {
         StockFormArg::Round => {

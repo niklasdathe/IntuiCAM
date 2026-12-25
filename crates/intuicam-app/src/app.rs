@@ -659,22 +659,32 @@ impl IntuiCamApp {
             self.hovered = None;
         }
         let s = &mut self.settings;
+        ui.checkbox(
+            &mut s.analysis.stock.finished_outside,
+            "Bar already has the finished diameter",
+        )
+        .on_hover_text(
+            "Cold drawn or ground bar as large as the part: that surface is not turned, only \
+             what lies inside it.",
+        );
         let mut fixed = s.analysis.stock.diameter.is_some();
-        ui.horizontal(|ui| {
-            let name = ui.checkbox(&mut fixed, "Bar Ø").id;
-            let mut d = s.analysis.stock.diameter.unwrap_or(0.0);
-            if fixed {
-                ui.add(
-                    egui::DragValue::new(&mut d)
-                        .range(1.0..=500.0)
-                        .suffix(" mm"),
-                )
-                .labelled_by(name);
-                s.analysis.stock.diameter = Some(if d > 0.0 { d } else { 40.0 });
-            } else {
-                s.analysis.stock.diameter = None;
-                ui.label("next EN 10060 size");
-            }
+        ui.add_enabled_ui(!s.analysis.stock.finished_outside, |ui| {
+            ui.horizontal(|ui| {
+                let name = ui.checkbox(&mut fixed, "Bar Ø").id;
+                let mut d = s.analysis.stock.diameter.unwrap_or(0.0);
+                if fixed {
+                    ui.add(
+                        egui::DragValue::new(&mut d)
+                            .range(1.0..=500.0)
+                            .suffix(" mm"),
+                    )
+                    .labelled_by(name);
+                    s.analysis.stock.diameter = Some(if d > 0.0 { d } else { 40.0 });
+                } else {
+                    s.analysis.stock.diameter = None;
+                    ui.label("next EN 10060 size");
+                }
+            });
         });
         let mut wanted = s.tailstock.wanted();
         ui.checkbox(&mut wanted, "Tailstock centre for slender parts")
