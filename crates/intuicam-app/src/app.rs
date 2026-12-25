@@ -546,7 +546,7 @@ impl IntuiCamApp {
         ui.separator();
 
         let s = &mut self.settings;
-        ui.label("Material");
+        let name = ui.label("Material").id;
         egui::ComboBox::from_id_salt("material")
             .selected_text(s.material.name.clone())
             .width(200.0)
@@ -558,8 +558,10 @@ impl IntuiCamApp {
                         s.material = m;
                     }
                 }
-            });
-        ui.label("Machine");
+            })
+            .response
+            .labelled_by(name);
+        let name = ui.label("Machine").id;
         egui::ComboBox::from_id_salt("machine")
             .selected_text(s.machine.name.clone())
             .width(200.0)
@@ -570,9 +572,11 @@ impl IntuiCamApp {
                         s.machine = m;
                     }
                 }
-            });
+            })
+            .response
+            .labelled_by(name);
         tool_changer_ui(ui, &mut s.machine.tool_changer);
-        ui.label("Tools");
+        let name = ui.label("Tools").id;
         egui::ComboBox::from_id_salt("tools")
             .selected_text(s.tools.name.clone())
             .width(200.0)
@@ -583,17 +587,21 @@ impl IntuiCamApp {
                         s.tools = l;
                     }
                 }
-            });
+            })
+            .response
+            .labelled_by(name);
         if s.machine.tool_changer.is_turret() {
             turret_ui(ui, &s.tools);
         }
         ui.separator();
         let r = ui.label("Surface roughness Ra (µm, ISO 21920-2)");
+        let name = r.id;
         self.tips.attach(r, TipId::SurfaceRoughness);
-        let r =
-            ui.add(egui::Slider::new(&mut s.quality.roughness_ra_um, 0.4..=12.5).logarithmic(true));
+        let r = ui
+            .add(egui::Slider::new(&mut s.quality.roughness_ra_um, 0.4..=12.5).logarithmic(true))
+            .labelled_by(name);
         self.tips.attach(r, TipId::SurfaceRoughness);
-        ui.label("General tolerance (ISO 2768-1)");
+        let name = ui.label("General tolerance (ISO 2768-1)").id;
         egui::ComboBox::from_id_salt("tolerance")
             .selected_text(format!("{:?}", s.quality.general_tolerance))
             .show_ui(ui, |ui| {
@@ -605,7 +613,9 @@ impl IntuiCamApp {
                 ] {
                     ui.selectable_value(&mut s.quality.general_tolerance, t, format!("{t:?}"));
                 }
-            });
+            })
+            .response
+            .labelled_by(name);
         ui.separator();
         ui.label("Setup");
         let strategy_label = |st: SetupStrategy| match st {
@@ -613,7 +623,7 @@ impl IntuiCamApp {
             SetupStrategy::SingleSetup => "One setup (back turning)",
             SetupStrategy::TwoSetup => "Two setups (G54 + G55)",
         };
-        ui.label("Setup strategy");
+        let name = ui.label("Setup strategy").id;
         egui::ComboBox::from_id_salt("setup_strategy")
             .selected_text(strategy_label(s.setup_strategy))
             .width(220.0)
@@ -627,6 +637,7 @@ impl IntuiCamApp {
                 }
             })
             .response
+            .labelled_by(name)
             .on_hover_text(
                 "Auto: two setups when a rear shoulder blocks right-hand turning. \
                  One setup: keeps one setup and uses a left-hand tool (back turning). \
@@ -650,14 +661,15 @@ impl IntuiCamApp {
         let s = &mut self.settings;
         let mut fixed = s.analysis.stock.diameter.is_some();
         ui.horizontal(|ui| {
-            ui.checkbox(&mut fixed, "Bar Ø");
+            let name = ui.checkbox(&mut fixed, "Bar Ø").id;
             let mut d = s.analysis.stock.diameter.unwrap_or(0.0);
             if fixed {
                 ui.add(
                     egui::DragValue::new(&mut d)
                         .range(1.0..=500.0)
                         .suffix(" mm"),
-                );
+                )
+                .labelled_by(name);
                 s.analysis.stock.diameter = Some(if d > 0.0 { d } else { 40.0 });
             } else {
                 s.analysis.stock.diameter = None;
@@ -684,10 +696,13 @@ impl IntuiCamApp {
             let [near, far] = t.travel;
             ui.horizontal(|ui| {
                 let mut fixed = matches!(s.tailstock, TailstockUse::At(_));
-                ui.checkbox(&mut fixed, "It stands at").on_hover_text(
-                    "The front of the tailstock's head on the scale of its rail. Without it \
-                     the program says where to put it",
-                );
+                let name = ui
+                    .checkbox(&mut fixed, "It stands at")
+                    .on_hover_text(
+                        "The front of the tailstock's head on the scale of its rail. Without it \
+                         the program says where to put it",
+                    )
+                    .id;
                 let mut at = match s.tailstock {
                     TailstockUse::At(mm) => mm,
                     _ => t.parked,
@@ -699,7 +714,8 @@ impl IntuiCamApp {
                         .range(near..=far)
                         .max_decimals(1)
                         .suffix(" mm"),
-                );
+                )
+                .labelled_by(name);
                 s.tailstock = if fixed {
                     TailstockUse::At(at)
                 } else {
@@ -715,7 +731,7 @@ impl IntuiCamApp {
         self.fits_section(ui);
         let s = &mut self.settings;
         ui.separator();
-        ui.label("G-code");
+        let name = ui.label("G-code").id;
         let current = s.dialect();
         egui::ComboBox::from_id_salt("dialect")
             .selected_text(format!("{current:?}"))
@@ -728,7 +744,9 @@ impl IntuiCamApp {
                         s.dialect = Some(d);
                     }
                 }
-            });
+            })
+            .response
+            .labelled_by(name);
         ui.checkbox(&mut s.post.line_numbers, "Line numbers");
         let mut arcs = s.post.arc_tolerance > 0.0;
         if ui
@@ -817,7 +835,9 @@ impl IntuiCamApp {
                         });
                     }
                 }
-            });
+            })
+            .response
+            .accessible_name("Add a thread");
     }
 
     /// The edge finish: the ISO 13715 break on every sharp edge (on by default, with
@@ -826,19 +846,22 @@ impl IntuiCamApp {
         ui.label("Edges (ISO 13715)");
         let e = &mut self.settings.edges;
         ui.horizontal(|ui| {
-            ui.checkbox(&mut e.deburr, "Break sharp edges")
+            let name = ui
+                .checkbox(&mut e.deburr, "Break sharp edges")
                 .on_hover_text(
                     "Every sharp outside or bore edge without a chamfer or roundover gets a \
                      45° break; \
                      edges of the back face are left to parting off",
-                );
+                )
+                .id;
             if e.deburr {
                 ui.add(
                     egui::DragValue::new(&mut e.break_size)
                         .range(0.02..=2.0)
                         .speed(0.01)
                         .suffix(" mm"),
-                );
+                )
+                .labelled_by(name);
             }
         });
         if e.deburr {
@@ -937,10 +960,12 @@ impl IntuiCamApp {
                     f.side().is_none_or(|s| s == side)
                         && (d - f.diameter()).abs() <= intuicam_cam::fit::MATCH
                 });
-                ui.label(match side {
-                    Side::Outer => format!("Ø{d:.3}"),
-                    Side::Inner => format!("Ø{d:.3} bore"),
-                });
+                let name = ui
+                    .label(match side {
+                        Side::Outer => format!("Ø{d:.3}"),
+                        Side::Inner => format!("Ø{d:.3} bore"),
+                    })
+                    .id;
                 let (first, all) = match side {
                     Side::Outer => (&FIRST_CHOICE_SHAFTS[..], &GENERAL_SHAFTS[..]),
                     Side::Inner => (&FIRST_CHOICE_HOLES[..], &GENERAL_HOLES[..]),
@@ -989,7 +1014,9 @@ impl IntuiCamApp {
                             choice = Some(Some(class));
                         }
                     }
-                });
+                })
+                .response
+                .labelled_by(name);
                 if let Some(c) = choice {
                     if let Some(i) = at {
                         fits.remove(i);
@@ -1248,8 +1275,16 @@ impl IntuiCamApp {
                 };
                 let r = ui
                     .horizontal(|ui| {
-                        ui.label("Finishing allowance");
-                        opt_drag(ui, &mut ov.finish_allowance, 0.2, 0.0..=3.0, 0.01, " mm");
+                        let name = ui.label("Finishing allowance").id;
+                        opt_drag(
+                            ui,
+                            name,
+                            &mut ov.finish_allowance,
+                            0.2,
+                            0.0..=3.0,
+                            0.01,
+                            " mm",
+                        );
                     })
                     .response;
                 self.tips.attach(r, TipId::FinishingAllowance);
@@ -1304,15 +1339,15 @@ impl IntuiCamApp {
                 );
                 ui.add_enabled_ui(o.enabled, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label("Tool");
+                        let name = ui.label("Tool").id;
                         let shown = o.tool_id.clone().unwrap_or_else(|| op.tool_id.clone());
-                        let name = tools
+                        let tool = tools
                             .tools
                             .iter()
                             .find(|t| t.id == shown)
                             .map_or(shown.to_string(), |t| format!("T{} {}", t.number, t.name));
                         egui::ComboBox::from_id_salt("op_tool")
-                            .selected_text(name)
+                            .selected_text(tool)
                             .width(150.0)
                             .show_ui(ui, |ui| {
                                 for t in tools.tools.iter().filter(|t| fits_kind(t)) {
@@ -1327,7 +1362,9 @@ impl IntuiCamApp {
                                         o.tool_id = Some(t.id.clone());
                                     }
                                 }
-                            });
+                            })
+                            .response
+                            .labelled_by(name);
                         if ui
                             .add_enabled(o.tool_id.is_some(), egui::Button::new("reset"))
                             .clicked()
@@ -1337,9 +1374,10 @@ impl IntuiCamApp {
                     });
                     let c = &op.cutting;
                     ui.horizontal(|ui| {
-                        ui.label("vc");
+                        let name = ui.label("vc").id;
                         opt_drag(
                             ui,
+                            name,
                             &mut o.cutting_speed,
                             c.cutting_speed,
                             1.0..=600.0,
@@ -1349,9 +1387,10 @@ impl IntuiCamApp {
                     });
                     if kind != OperationKind::Threading {
                         ui.horizontal(|ui| {
-                            ui.label("fn");
+                            let name = ui.label("fn").id;
                             opt_drag(
                                 ui,
+                                name,
                                 &mut o.feed_per_rev,
                                 c.feed_per_rev,
                                 0.01..=1.5,
@@ -1367,9 +1406,10 @@ impl IntuiCamApp {
                             | OperationKind::RoughBoring
                     ) {
                         ui.horizontal(|ui| {
-                            ui.label("ap");
+                            let name = ui.label("ap").id;
                             opt_drag(
                                 ui,
+                                name,
                                 &mut o.depth_of_cut,
                                 c.depth_of_cut,
                                 0.05..=10.0,
@@ -1391,7 +1431,7 @@ impl IntuiCamApp {
                     ui.add_enabled_ui(o.enabled, |ui| {
                         let r = ui
                             .horizontal(|ui| {
-                                ui.label("Strategy");
+                                let name = ui.label("Strategy").id;
                                 egui::ComboBox::from_id_salt("rough_strategy")
                                     .selected_text(shown.label())
                                     .width(170.0)
@@ -1403,7 +1443,9 @@ impl IntuiCamApp {
                                                     (s != RoughingStrategy::default()).then_some(s);
                                             }
                                         }
-                                    });
+                                    })
+                                    .response
+                                    .labelled_by(name);
                             })
                             .response;
                         tips.attach(r, TipId::RoughingStrategy);
@@ -1946,7 +1988,9 @@ impl IntuiCamApp {
                     };
                     ui.selectable_value(&mut choice, *t, RichText::new(label).monospace());
                 }
-            });
+            })
+            .response
+            .accessible_name("Thread");
         self.thread_choice = Some(choice);
         if ui.button(RichText::new("Add thread").strong()).clicked() {
             threads.push(ThreadRequest {
@@ -1995,6 +2039,7 @@ impl IntuiCamApp {
                         .speed(0.05)
                         .prefix("R"),
                 )
+                .accessible_name("Roundover radius (mm)")
                 .changed()
             {
                 rounds[i].radius = radius;
@@ -2011,6 +2056,7 @@ impl IntuiCamApp {
                 .speed(0.05)
                 .prefix("R"),
         )
+        .accessible_name("Roundover radius (mm)")
         .on_hover_text("radius (mm) of an arc tangent to both faces (ISO 129-1 R0.5)");
         if ui.button(RichText::new(verb).strong()).clicked() {
             rounds.push(RoundRequest {
@@ -2040,6 +2086,7 @@ impl IntuiCamApp {
                         .speed(0.05)
                         .prefix("C"),
                 )
+                .accessible_name("Chamfer size (mm)")
                 .changed()
             {
                 chamfers[i].size = size;
@@ -2056,6 +2103,7 @@ impl IntuiCamApp {
                 .speed(0.05)
                 .prefix("C"),
         )
+        .accessible_name("Chamfer size (mm)")
         .on_hover_text("legs along both faces (mm): C0.5 is 0.5 × 45° on a square edge");
         if ui.button(RichText::new(verb).strong()).clicked() {
             chamfers.push(ChamferRequest {
@@ -2781,7 +2829,7 @@ fn tool_changer_ui(ui: &mut Ui, tc: &mut intuicam_tooling::ToolChanger) {
         ToolChanger::Gang { .. } => 2,
     };
     let mut n = tc.stations();
-    ui.label("Tool changer");
+    let name = ui.label("Tool changer").id;
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt("tool_changer")
             .selected_text(KINDS[kind])
@@ -2789,8 +2837,11 @@ fn tool_changer_ui(ui: &mut Ui, tc: &mut intuicam_tooling::ToolChanger) {
                 for (i, k) in KINDS.iter().enumerate() {
                     ui.selectable_value(&mut kind, i, *k);
                 }
-            });
-        ui.add(egui::DragValue::new(&mut n).range(1..=24).suffix(" tools"));
+            })
+            .response
+            .labelled_by(name);
+        ui.add(egui::DragValue::new(&mut n).range(1..=24).suffix(" tools"))
+            .accessible_name("Number of tools");
     });
     let axis = match tc {
         ToolChanger::Turret { index_axis, .. } => *index_axis,
@@ -2945,8 +2996,10 @@ fn apply_sample(mut loaded: Loaded, sample: &Sample) -> Loaded {
 
 /// A drag value for an optional override: shows `default` (the planner's value) while
 /// unset, sets `Some` when changed, and "reset" clears it back to `None`.
+/// `name` is the text beside it that names it.
 fn opt_drag(
     ui: &mut Ui,
+    name: egui::Id,
     value: &mut Option<f64>,
     default: f64,
     range: std::ops::RangeInclusive<f64>,
@@ -2963,6 +3016,7 @@ fn opt_drag(
                 .max_decimals(decimals)
                 .suffix(suffix),
         )
+        .labelled_by(name)
         .changed()
     {
         *value = Some(v);
@@ -3072,5 +3126,125 @@ mod tests {
         assert_eq!(job.settings.threads.len(), 1);
         assert!(job.settings.analysis.flip);
         assert_eq!(job.settings.threads[0].thread.designation(), "M24x1.5-6H");
+    }
+
+    /// Draws frames until the plan is made (at most a minute).
+    fn settle(app: &mut egui_kittest::Harness<'_, IntuiCamApp>) {
+        for _ in 0..1200 {
+            app.step();
+            let state = app.state_mut();
+            if !state.outdated() && state.job.plan().is_ok() {
+                app.run_steps(3);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("the part was not planned in time");
+    }
+
+    // Reference: WCAG 2.2, success criterion 4.1.2 (Name, Role, Value): every control has a
+    // name a screen reader can say. What has none is found by egui's own check
+    // (`egui_kittest::Harness::unnamed_widgets`) in the tree the app gives the reader; the
+    // names asked for are the texts a sighted user reads beside the controls (#518).
+    #[test]
+    fn every_control_has_a_name_for_screen_readers() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+
+        let mut app = egui_kittest::Harness::builder()
+            .with_size([1400.0, 2400.0])
+            .build_eframe(|cc| IntuiCamApp::new(cc));
+        settle(&mut app);
+        app.check_accessibility();
+        for (role, name) in [
+            (Role::ComboBox, "Material"),
+            (Role::ComboBox, "Machine"),
+            (Role::ComboBox, "Tool changer"),
+            (Role::ComboBox, "Tools"),
+            (Role::ComboBox, "General tolerance (ISO 2768-1)"),
+            (Role::ComboBox, "Setup strategy"),
+            (Role::ComboBox, "G-code"),
+        ] {
+            app.get_by_role_and_label(role, name);
+        }
+        // the slider of the roughness and the number beside it
+        let ra = "Surface roughness Ra (µm, ISO 21920-2)";
+        app.get_by_role_and_label(Role::Slider, ra);
+
+        // the numbers that show once their box is ticked, and the tailstock's place
+        let s = &mut app.state_mut().settings;
+        s.analysis.stock.diameter = Some(45.0);
+        s.machine = intuicam_tooling::MachineProfile::builtin()
+            .into_iter()
+            .find(|m| m.tailstock.is_some())
+            .expect("a machine with a tailstock");
+        s.tailstock = TailstockUse::At(s.machine.tailstock.as_ref().unwrap().parked);
+        app.run_steps(3);
+        app.get_by_role_and_label(Role::SpinButton, "Bar Ø");
+        app.get_by_role_and_label(Role::SpinButton, "It stands at");
+        app.check_accessibility();
+        settle(&mut app);
+
+        // the editor of every operation
+        let count = app.state_mut().shown_plan().unwrap().operations.len();
+        assert!(count > 3);
+        for i in 0..count {
+            app.state_mut().selected = Some(i);
+            app.run_steps(3);
+            app.get_by_role_and_label(Role::ComboBox, "Tool");
+            app.get_by_role_and_label(Role::SpinButton, "vc");
+            app.check_accessibility();
+        }
+        app.state_mut().selected = None;
+
+        // every page
+        for tab in [Tab::GCode, Tab::Scan, Tab::Part] {
+            app.state_mut().tab = tab;
+            app.run_steps(3);
+            app.check_accessibility();
+        }
+
+        // the tools for a picked edge and a picked cylinder: to add, then to change
+        let profile = app.state_mut().job.analysis().unwrap().profile.clone();
+        let edge = intuicam_analysis::edges::corners(&profile)
+            .into_iter()
+            .find(|c| c.is_sharp() && !c.parted)
+            .expect("a sharp edge");
+        let (a, b) = profile
+            .outer
+            .windows(2)
+            .map(|w| (w[0], w[1]))
+            .find(|(a, b)| a.r == b.r && (2.0 * a.r - 24.0).abs() < 1e-6)
+            .expect("the shaft's Ø24 thread");
+        app.state_mut().selection = Some(Pick::Edge(edge));
+        app.run_steps(3);
+        app.check_accessibility();
+        let names = ["Chamfer size (mm)", "Roundover radius (mm)"];
+        for name in names {
+            app.get_by_role_and_label(Role::SpinButton, name);
+        }
+        let edges = &mut app.state_mut().settings.edges;
+        edges.chamfers.push(ChamferRequest {
+            corner: edge.at,
+            size: 0.5,
+        });
+        edges.rounds.push(RoundRequest {
+            corner: edge.at,
+            radius: 0.5,
+        });
+        app.run_steps(3);
+        app.check_accessibility();
+        for name in names {
+            app.get_by_role_and_label(Role::SpinButton, name);
+        }
+        app.state_mut().settings.threads.clear();
+        app.state_mut().selection = Some(Pick::Face {
+            side: Side::Outer,
+            a,
+            b,
+        });
+        app.run_steps(3);
+        app.get_by_role_and_label(Role::ComboBox, "Thread");
+        app.check_accessibility();
     }
 }
