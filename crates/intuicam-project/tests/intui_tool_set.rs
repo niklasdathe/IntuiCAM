@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use intuicam_cam::{MultiSetupPlan, OperationKind, OperationOverride, Severity};
+use intuicam_cam::{MultiSetupPlan, OperationKind, Severity};
 use intuicam_geom::lathe::Zr;
 use intuicam_geom::mesh::revolve;
 use intuicam_geom::{DVec3, Frame};
@@ -90,8 +90,7 @@ fn circlip_bush() -> Job {
 }
 
 /// A neck 5 mm deep behind a collar, both walls at 45°, turned with the neutral holder
-/// (κr 62.5° both ways): T1 (κr 93°) cannot follow the wall behind the collar. The planner
-/// does not choose it by itself (#558), so the job asks for it.
+/// (κr 62.5° both ways): T1 (κr 93°) cannot follow the wall behind the collar.
 fn neck() -> Job {
     let section = [
         (0.0, 0.0),
@@ -104,18 +103,27 @@ fn neck() -> Job {
         (-30.0, 0.0),
     ]
     .map(|(z, r)| Zr::new(z, r));
-    let mut j = job(&section, None, false);
-    j.settings.overrides.operations = [
-        (OperationKind::FinishTurning, "is-neutral"),
-        (OperationKind::FinishFacing, "is-turn"),
-    ]
-    .map(|(kind, id)| OperationOverride {
-        kind,
-        tool_id: Some(id.into()),
-        ..OperationOverride::default()
-    })
-    .to_vec();
-    j
+    job(&section, None, false)
+}
+
+// Reference: ISO 5608 position 5 and the drawing: both walls rise at 45°, less than the 62.5°
+// of the neutral holder's edges, so it follows them; T1 trails at 180° − 93° − 55° = 32° and
+// cannot. A neutral tool turns no square face, so T1 keeps the front.
+#[test]
+fn a_neck_is_finished_with_the_neutral_tool_in_one_setup() {
+    let mut j = neck();
+    let m = j.setups().unwrap().clone();
+    assert!(m.op2.is_none());
+    let tool = |kind| {
+        let mut ops = m.op1.plan.operations.iter();
+        let op = ops.find(|o| o.kind == kind).unwrap();
+        assert!(!op.edited, "{}", op.reason);
+        op.tool_id.clone()
+    };
+    assert_eq!(tool(OperationKind::FinishTurning), "is-neutral");
+    assert_eq!(tool(OperationKind::FinishFacing), "is-turn");
+    let v = &m.op1.plan.verification;
+    assert!(v.leftover_area < 0.05 && v.gouge_area < 1e-3, "{v:?}");
 }
 
 fn plans(m: &MultiSetupPlan) -> impl Iterator<Item = &intuicam_cam::Plan> {
