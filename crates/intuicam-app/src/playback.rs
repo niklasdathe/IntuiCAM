@@ -525,6 +525,21 @@ struct ExportedParts {
     bellows: Vec<PartMesh>,
 }
 
+/// A part of a real machine, drawn from its exact B-rep: `surface` gives what is seen of it to
+/// a chord. The view asks again, finer, when the part is seen larger.
+#[cfg(not(target_arch = "wasm32"))]
+fn exact_part(
+    color: Color32,
+    surface: impl Fn(f64) -> Result<intuicam_geom::SurfaceMesh, String> + Send + Sync + 'static,
+) -> PartMesh {
+    let chord = crate::machine_brep::MACHINE_CHORD;
+    let mesh = surface(chord).unwrap_or_else(|e| {
+        log::warn!("a machine part is not drawn: {e}");
+        intuicam_geom::SurfaceMesh::default()
+    });
+    PartMesh::from_surface(&mesh, color).refined_by(chord, move |c| surface(c).ok())
+}
+
 /// What stands between the eye and the machine room, or is of no use in this view.
 #[cfg(not(target_arch = "wasm32"))]
 fn hides_the_work(p: &intuicam_io::machine_model::exported::ExportedPart) -> bool {
@@ -777,7 +792,10 @@ impl Machine3d {
                         .iter()
                         .enumerate()
                         .filter(|(_, p)| !hides_the_work(p))
-                        .map(|(i, p)| (PartMesh::new(&p.mesh, color(p.color)), i))
+                        .map(|(i, p)| {
+                            let p = p.clone();
+                            (exact_part(color(p.color), move |c| p.surface(c)), i)
+                        })
                         .collect();
                     let tris: usize = parts.iter().map(|p| p.0.len()).sum();
                     self.source = format!(
@@ -789,7 +807,10 @@ impl Machine3d {
                         bellows: machine
                             .bellows
                             .iter()
-                            .map(|b| PartMesh::new(&b.mesh, color(b.color)))
+                            .map(|b| {
+                                let b = b.clone();
+                                exact_part(color(b.color), move |c| b.surface(c))
+                            })
                             .collect(),
                         parts,
                         machine,
@@ -803,21 +824,23 @@ impl Machine3d {
                     let mut parts: Vec<(PartMesh, Group)> = m
                         .parts
                         .iter()
-                        .map(|(_, g, mesh)| {
+                        .map(|(_, g, solid)| {
                             let c = match g {
                                 Group::Static | Group::Tailstock => frame,
                                 Group::Spindle => v.chuck_fill.c(),
                                 Group::CarriageZ | Group::CrossSlideX => slide,
                             };
-                            (PartMesh::new(mesh, c), *g)
+                            let solid = solid.clone();
+                            (exact_part(c, move |chord| solid.surface(chord)), *g)
                         })
                         .collect();
-                    for (kind, mesh) in &m.chuck {
+                    for (kind, solid) in m.chuck {
                         let c = match kind {
                             crate::machine_brep::ChuckPart::Jaw => v.jaw.c(),
                             _ => v.chuck_fill.c(),
                         };
-                        parts.push((PartMesh::new(mesh, c), Group::Spindle));
+                        let part = exact_part(c, move |chord| solid.surface(chord));
+                        parts.push((part, Group::Spindle));
                     }
                     let tris: usize = parts.iter().map(|p| p.0.len()).sum();
                     self.source = format!(

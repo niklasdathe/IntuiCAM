@@ -10,15 +10,19 @@
 //! Desktop only: the web build has no checkout to read. It draws the clearance envelopes
 //! and the tools, which its kernel worker makes ([`crate::kernel`]).
 
+use std::path::Path;
+use std::sync::Arc;
+
 use intuicam_geom::mesh::TriMesh;
-use intuicam_geom::{DMat4, DVec3};
+use intuicam_geom::{DMat4, DVec3, SurfaceMesh};
 use intuicam_io::machine_model::exported::ExportedMachine;
 use intuicam_io::machine_model::full::Group;
-use intuicam_io::StepOptions;
+use intuicam_io::mesh_brep;
+use intuicam_io::step::{surface_of, Brep};
 
-/// Chord of the machine and chuck tessellation, mm: fine enough that a Ø125 chuck shows
-/// round, coarse enough to draw at frame rate.
-pub const MACHINE_CHORD: f64 = 0.3;
+/// Chord the machine's surfaces are first drawn to, mm. The view asks for finer ones by itself
+/// where a part is seen large ([`PartMesh::refined_by`](crate::view3d::PartMesh)).
+pub const MACHINE_CHORD: f64 = 0.1;
 
 /// What a chuck solid is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,60 +40,73 @@ pub enum ChuckPart {
 /// jaw face `z = 0`.
 pub const VEVOR_JAW_TOP_Z: f64 = 83.3;
 
-/// The VEVOR 125 mm chuck from its STEP text, in the machine frame, with each jaw moved
+/// One solid of a machine and where it stands, in the machine frame at the model pose.
+#[derive(Clone)]
+pub struct Solid {
+    brep: Arc<Vec<Brep>>,
+    at: DMat4,
+}
+
+impl Solid {
+    /// What a view shows of it, at most `chord` mm off the exact surfaces.
+    ///
+    /// # Errors
+    ///
+    /// When the kernel cannot make a surface drawable.
+    pub fn surface(&self, chord: f64) -> Result<SurfaceMesh, String> {
+        Ok(surface_of(&self.brep, chord)?.moved(&self.at))
+    }
+}
+
+/// The VEVOR 125 mm chuck from its STEP file, in the machine frame, with each jaw moved
 /// radially so that its innermost face touches `grip_radius` (the bar).
 ///
 /// # Errors
 ///
 /// When the file cannot be read or holds no body and three jaws.
-pub fn vevor_chuck(step: &str, grip_radius: f64) -> Result<Vec<(ChuckPart, TriMesh)>, String> {
-    let model = intuicam_io::read_step(
-        step,
-        &StepOptions {
-            chord: MACHINE_CHORD,
-        },
-    )
-    .map_err(|e| e.to_string())?;
-    let mut out = Vec::new();
-    let to_machine = DMat4::from_translation(DVec3::new(0.0, 0.0, -VEVOR_JAW_TOP_Z));
+pub fn vevor_chuck(step: &Path, grip_radius: f64) -> Result<Vec<(ChuckPart, Solid)>, String> {
+    let mut solids = Vec::new();
+    for (_, b) in intuicam_io::load_step_breps(step)? {
+        let mesh = mesh_brep(&b, MACHINE_CHORD).map_err(|e| e.to_string())?;
+        solids.push((b, mesh));
+    }
     // the body is the largest solid; jaws are the three of the next size, each off the axis
-    let mut bodies: Vec<TriMesh> = model.bodies.iter().map(|b| b.mesh.clone()).collect();
-    bodies.sort_by(|a, b| b.volume().abs().total_cmp(&a.volume().abs()));
-    if bodies.len() < 4 {
+    solids.sort_by(|a, b| b.1.volume().abs().total_cmp(&a.1.volume().abs()));
+    if solids.len() < 4 {
         return Err(format!(
             "{} solids in the chuck file, expected a body and 3 jaws",
-            bodies.len()
+            solids.len()
         ));
     }
-    for (i, mut m) in bodies.into_iter().enumerate() {
-        m.transform(&to_machine);
+    let place = |(i, (brep, m)): (usize, (Brep, TriMesh))| {
         let kind = match i {
             0 => ChuckPart::Body,
             1..=3 => ChuckPart::Jaw,
             _ => ChuckPart::Other,
         };
+        let mut shift = DVec3::new(0.0, 0.0, -VEVOR_JAW_TOP_Z);
         if kind == ChuckPart::Jaw {
             let c = m.positions.iter().fold(DVec3::ZERO, |a, p| a + *p)
                 / m.positions.len().max(1) as f64;
             let dir = DVec3::new(c.x, c.y, 0.0).normalize_or_zero();
-            let inner = m
-                .positions
-                .iter()
-                .map(|p| p.dot(dir))
-                .fold(f64::INFINITY, f64::min);
-            m.transform(&DMat4::from_translation(dir * (grip_radius - inner)));
+            let along = m.positions.iter().map(|p| p.dot(dir));
+            shift += dir * (grip_radius - along.fold(f64::INFINITY, f64::min));
         }
-        out.push((kind, m));
-    }
-    Ok(out)
+        let solid = Solid {
+            brep: Arc::new(vec![brep]),
+            at: DMat4::from_translation(shift),
+        };
+        (kind, solid)
+    };
+    Ok(solids.into_iter().enumerate().map(place).collect())
 }
 
 /// The ModuLathe v2 from exact B-rep, in the machine frame at the assembly's model pose.
 pub struct BrepMachine {
-    /// Each instance: its label, kinematic group and mesh at the model pose.
-    pub parts: Vec<(String, Group, TriMesh)>,
-    /// The chuck, in the machine frame (turns with the spindle).
-    pub chuck: Vec<(ChuckPart, TriMesh)>,
+    /// Each instance: its label, kinematic group and solid.
+    pub parts: Vec<(String, Group, Solid)>,
+    /// The chuck (turns with the spindle).
+    pub chuck: Vec<(ChuckPart, Solid)>,
     /// The slides' pose the parts stand at.
     pub model_pose: intuicam_tooling::assembly::MachinePose,
 }
@@ -121,17 +138,27 @@ pub fn load_modulathe(sim: &std::path::Path, grip_radius: f64) -> Result<BrepMac
             .ok_or("machines.json has no modulathe-v2 step.chuck")?,
     );
     let assembly = full::from_sim(sim, grip_radius)?;
-    let parts = assembly
-        .meshes(MACHINE_CHORD)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .filter(|(label, _, _)| !left_out(label))
+    let shapes: Vec<_> = assembly
+        .parts
+        .iter()
+        .map(|(_, b)| Arc::new(vec![b.clone()]))
         .collect();
-    let chuck_text = std::fs::read_to_string(&chuck_path)
-        .map_err(|e| format!("{}: {e}", chuck_path.display()))?;
+    let parts = assembly
+        .instances
+        .iter()
+        .enumerate()
+        .filter(|(_, inst)| !left_out(&inst.label))
+        .map(|(i, inst)| {
+            let solid = Solid {
+                brep: shapes[inst.part].clone(),
+                at: DMat4::from_cols_array_2d(&assembly.matrix(i)),
+            };
+            (inst.label.clone(), inst.group, solid)
+        })
+        .collect();
     Ok(BrepMachine {
         parts,
-        chuck: vevor_chuck(&chuck_text, grip_radius)?,
+        chuck: vevor_chuck(&chuck_path, grip_radius)?,
         model_pose: assembly.model_pose,
     })
 }
@@ -155,7 +182,7 @@ pub fn load(sim: &std::path::Path, id: &str, grip_radius: f64) -> Result<RealMac
         return load_modulathe(sim, grip_radius).map(RealMachine::Brep);
     }
     let mut m = ExportedMachine::from_sim(sim, id)?
-        .ok_or_else(|| format!("{} has no meshes of {id}", sim.display()))?;
+        .ok_or_else(|| format!("{} has no model of {id}", sim.display()))?;
     m.grip(grip_radius);
     Ok(RealMachine::Exported(m))
 }
@@ -234,7 +261,16 @@ mod sim_tests {
         }
         let t = std::time::Instant::now();
         let m = load_modulathe(&sim, 15.0).expect("ModuLathe from STEP");
-        let tris: usize = m.parts.iter().map(|p| p.2.triangles.len()).sum();
+        let tris: usize = m
+            .parts
+            .iter()
+            .map(|p| {
+                p.2.surface(MACHINE_CHORD)
+                    .expect("drawable")
+                    .triangles
+                    .len()
+            })
+            .sum();
         eprintln!(
             "{} parts, {tris} triangles in {:?}",
             m.parts.len(),
@@ -242,8 +278,9 @@ mod sim_tests {
         );
         // every upstream instance but the two tools; the chuck replaces the envelopes
         assert_eq!(m.parts.len(), 107 - 2);
-        let body = &m.chuck.iter().find(|c| c.0 == ChuckPart::Body).unwrap().1;
-        let b = body.bounds();
+        let shown = |s: &Solid| s.surface(MACHINE_CHORD).expect("drawable").tri_mesh();
+        let body = m.chuck.iter().find(|c| c.0 == ChuckPart::Body).unwrap();
+        let b = shown(&body.1).bounds();
         let (lo, hi) = (b.min, b.max);
         assert!((hi.x - lo.x - 125.0).abs() < 0.5, "{lo:?} {hi:?}");
         assert!(
@@ -252,6 +289,7 @@ mod sim_tests {
         let jaws: Vec<_> = m.chuck.iter().filter(|c| c.0 == ChuckPart::Jaw).collect();
         assert_eq!(jaws.len(), 3);
         for (_, j) in jaws {
+            let j = shown(j);
             // the jaw's gripping face is flat: its nearest approach to the axis, along
             // the jaw's own radial direction
             let c = j.positions.iter().fold(DVec3::ZERO, |a, p| a + *p) / j.positions.len() as f64;

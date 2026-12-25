@@ -95,6 +95,10 @@ fn grid(lo: f64, hi: f64, step: f64) -> Vec<f64> {
 
 /// A pair of parts, `group/label` each.
 type Pair = (String, String);
+/// The pair in alphabetical order: which part comes first in the model says nothing.
+fn pair(a: &str, b: &str) -> Pair {
+    (a.min(b).to_string(), a.max(b).to_string())
+}
 /// Machine `X`, `Z`, spindle revolutions.
 type Pose = (f64, f64, f64);
 /// Poses touched, then the `X` and `Z` ranges (min, max) they span.
@@ -162,12 +166,7 @@ fn only_designed_contacts_touch_across_the_travel() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|c| {
-                (
-                    c["a"].as_str().unwrap().to_string(),
-                    c["b"].as_str().unwrap().to_string(),
-                )
-            })
+            .map(|c| pair(c["a"].as_str().unwrap(), c["b"].as_str().unwrap()))
             .collect()
     };
     // faults with an open issue: reported on every run, kept out of the failure below,
@@ -176,7 +175,7 @@ fn only_designed_contacts_touch_across_the_travel() {
     let mut designed = pairs("contacts");
     designed.extend(known.iter().cloned());
     let kin = MachineKinematics::MODULATHE_V2_SIM;
-    let zero = MachinePose::default(); // the STLs are exported at pose zero
+    let zero = MachinePose::default(); // the parts stand at pose zero
     let margin: f64 = 0.5; // mm: pairs closer than this get the exact mesh distance
     let mut seen: BTreeMap<(String, String), Seen> = BTreeMap::new();
     // undeclared contacts per pose
@@ -228,9 +227,9 @@ fn only_designed_contacts_touch_across_the_travel() {
                 let d = prepared_distance(&a.mesh, &mats[gi(a.group)], &b.mesh, &mats[gi(b.group)])
                     .unwrap()
                     .distance;
-                let key = (
-                    format!("{}/{}", a.group.name(), a.label),
-                    format!("{}/{}", b.group.name(), b.label),
+                let key = pair(
+                    &format!("{}/{}", a.group.name(), a.label),
+                    &format!("{}/{}", b.group.name(), b.label),
                 );
                 let e = seen.entry(key.clone()).or_insert(Seen {
                     min_distance: f64::INFINITY,
@@ -263,10 +262,7 @@ fn only_designed_contacts_touch_across_the_travel() {
         }
     }
     for c in decl["known_faults"].as_array().unwrap() {
-        let key = (
-            c["a"].as_str().unwrap().to_string(),
-            c["b"].as_str().unwrap().to_string(),
-        );
+        let key = pair(c["a"].as_str().unwrap(), c["b"].as_str().unwrap());
         let n = seen.get(&key).map_or(0, |s| s.touching_poses);
         eprintln!(
             "KNOWN FAULT (issue #{}) {} / {}: {n} poses: {}",
@@ -281,10 +277,7 @@ fn only_designed_contacts_touch_across_the_travel() {
     // below 1 µm somewhere on the grid, else the list is stale
     if std::env::var("TWIN_POSES").is_err() {
         for c in decl["flush"].as_array().unwrap() {
-            let key = (
-                c["a"].as_str().unwrap().to_string(),
-                c["b"].as_str().unwrap().to_string(),
-            );
+            let key = pair(c["a"].as_str().unwrap(), c["b"].as_str().unwrap());
             let d = seen.get(&key).map_or(f64::INFINITY, |s| s.min_distance);
             assert!(
                 d < 1e-3,

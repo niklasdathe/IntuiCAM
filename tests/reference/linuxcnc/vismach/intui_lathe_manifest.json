@@ -3853,11 +3853,11 @@
      "outlines": [
       [
        [
-        -34.0,
+        25.0,
         -48.5
        ],
        [
-        -34.0,
+        25.0,
         -50.0
        ],
        [
@@ -7207,7 +7207,7 @@
    "group": "carriage_z",
    "part": "apron",
    "color": "#d08a3c",
-   "volume": 101201.0,
+   "volume": 100870.4,
    "solids": 3
   },
   {
@@ -7220,37 +7220,37 @@
   {
    "group": "carriage_z",
    "part": "cable_shelf",
-   "color": "#55606b",
-   "volume": 32793.1,
-   "solids": 5
+   "color": "#d08a3c",
+   "volume": 43460.0,
+   "solids": 6
   },
   {
    "group": "carriage_z",
    "part": "saddle",
    "color": "#4f6d8a",
-   "volume": 1587292.5,
+   "volume": 1585507.8,
    "solids": 1
   },
   {
    "group": "carriage_z",
    "part": "scanner",
    "color": "#2f6db3",
-   "volume": 2606448.1,
-   "solids": 12
+   "volume": 2682584.1,
+   "solids": 14
   },
   {
    "group": "carriage_z",
    "part": "scanner_cables",
    "color": "#e08a1e",
-   "volume": 47008.3,
+   "volume": 43046.8,
    "solids": 147
   },
   {
    "group": "carriage_z",
    "part": "x_motor",
    "color": "#222222",
-   "volume": 393230.1,
-   "solids": 5
+   "volume": 523745.9,
+   "solids": 6
   },
   {
    "group": "carriage_z",
@@ -7277,7 +7277,7 @@
    "group": "carriage_z",
    "part": "x_screw_supports",
    "color": "#7d868e",
-   "volume": 71502.2,
+   "volume": 70533.7,
    "solids": 4
   },
   {
@@ -7326,7 +7326,7 @@
    "group": "cross_slide_x",
    "part": "turret_foot",
    "color": "#6f93b8",
-   "volume": 221806.0,
+   "volume": 221624.2,
    "solids": 1
   },
   {
@@ -7354,7 +7354,7 @@
    "group": "cross_slide_x",
    "part": "x_lip",
    "color": "#d08a3c",
-   "volume": 22320.0,
+   "volume": 8089.2,
    "solids": 2
   },
   {
@@ -7370,6 +7370,13 @@
    "color": "#68825b",
    "volume": 752403.0,
    "solids": 5
+  },
+  {
+   "group": "lid",
+   "part": "lid_key",
+   "color": "#c8202a",
+   "volume": 14384.0,
+   "solids": 1
   },
   {
    "group": "lid",
@@ -7417,7 +7424,7 @@
    "group": "static",
    "part": "bed",
    "color": "#6b7785",
-   "volume": 5313303.7,
+   "volume": 5312722.2,
    "solids": 18
   },
   {
@@ -7445,7 +7452,7 @@
    "group": "static",
    "part": "covers",
    "color": "#68825b",
-   "volume": 790103.5,
+   "volume": 804912.2,
    "solids": 6
   },
   {
@@ -7473,7 +7480,7 @@
    "group": "static",
    "part": "drive_cover",
    "color": "#68825b",
-   "volume": 429612.3,
+   "volume": 429483.5,
    "solids": 1
   },
   {
@@ -7489,6 +7496,13 @@
    "color": "#557a55",
    "volume": 1266048.0,
    "solids": 6
+  },
+  {
+   "group": "static",
+   "part": "lid_lock",
+   "color": "#e8b820",
+   "volume": 114528.6,
+   "solids": 2
   },
   {
    "group": "static",
@@ -7515,7 +7529,7 @@
    "group": "static",
    "part": "side_walls",
    "color": "#dcd9cc",
-   "volume": 820113.5,
+   "volume": 819451.7,
    "solids": 2
   },
   {
@@ -7557,7 +7571,7 @@
    "group": "static",
    "part": "z_covers",
    "color": "#d08a3c",
-   "volume": 95824.2,
+   "volume": 97098.9,
    "solids": 4
   },
   {
@@ -7707,6 +7721,16 @@
    "far_at": 241.0,
    "near_in": "cross_slide_x",
    "near_at": 155.0
+  },
+  {
+   "part": "bellows_x_low",
+   "axis": "x",
+   "color": "#2b2b2b",
+   "length": 76.0,
+   "far_in": "cross_slide_x",
+   "far_at": 25.0,
+   "near_in": "carriage_z",
+   "near_at": -31.0
   }
  ],
  "contacts": [
