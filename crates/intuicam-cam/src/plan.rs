@@ -1666,6 +1666,7 @@ fn plan_setup_with_relief(
     let guard = |edges: &[Zr],
                  c: &CuttingData,
                  path: &Toolpath,
+                 outside: Option<&Tool>,
                  log: &std::cell::RefCell<Vec<(Vec<Zr>, Toolpath)>>| {
         let standing = &crate::simulate::remove(&bar, &log.borrow());
         let load = |c: &CuttingData| Load {
@@ -1686,15 +1687,31 @@ fn plan_setup_with_relief(
             c.max_rpm = base;
             limited = load(&c).limit(path, standing);
         }
-        // what one pass leaves on its ramp is cut by the next one: a few rounds
-        let mut path = path.clone();
-        for _ in 0..4 {
-            let ramped = load(&c).ramped(&path, &limited, standing);
-            if ramped == path {
-                break;
+        if let Some(tool) = outside {
+            // what rapids and holder run into on a path: a ramp leaves material in place
+            let none = MultiPolygon(Vec::new());
+            let hits = |path: &Toolpath| {
+                let mut path = path.clone();
+                path.rapid(Zr::new(path.end().z, tool_change.r));
+                let cut = Cut {
+                    outline: edges.to_vec(),
+                    holder: tool.holder_parts(),
+                    path,
+                    centre: Vec::new(),
+                };
+                let v = verify_with(standing, &none, &none, &none, &[cut]).0;
+                v.rapid_collision_area + v.holder_collision_area
+            };
+            let mut path = path.clone();
+            // what one pass leaves on its ramp is cut by the next one: a few rounds
+            for _ in 0..4 {
+                let ramped = load(&c).ramped(&path, &limited, standing);
+                if ramped == path || hits(&ramped) > hits(&path) + 1e-3 {
+                    break;
+                }
+                limited = load(&c).limit(&ramped, standing);
+                path = ramped;
             }
-            limited = load(&c).limit(&ramped, standing);
-            path = ramped;
         }
         peak_cuts.set(load(&c).peaks(&limited, standing, kienzle_force(req.material, &c)));
         (limited, c)
@@ -2620,7 +2637,13 @@ fn plan_setup_with_relief(
             &faced,
         ));
     }
-    let (roughing, rough_data) = guard(&cutting_outline(gr), &rough_data, &roughing, &chip_log);
+    let (roughing, rough_data) = guard(
+        &cutting_outline(gr),
+        &rough_data,
+        &roughing,
+        Some(rough.tool),
+        &chip_log,
+    );
     let after_roughing = crate::simulate::remove(&faced, &[(kr.clone(), roughing.clone())]);
     push(
         OperationKind::RoughTurning,
@@ -2736,7 +2759,13 @@ fn plan_setup_with_relief(
                 rest.append(&pass);
             }
         }
-        let (rest, rest_data) = guard(&cutting_outline(gf), &rest_data, &rest, &chip_log);
+        let (rest, rest_data) = guard(
+            &cutting_outline(gf),
+            &rest_data,
+            &rest,
+            Some(finish.tool),
+            &chip_log,
+        );
         push(
             OperationKind::RoughTurning,
             finish.tool,
@@ -2967,6 +2996,7 @@ fn plan_setup_with_relief(
                 &mirror_outline(&cutting_outline(&gbr)),
                 &br_data,
                 &mirror_path(&path),
+                None,
                 &chip_log,
             );
             push(
@@ -3041,7 +3071,13 @@ fn plan_setup_with_relief(
         )
     };
     slow_down_on_fits(&mut finishing, gf.nose_radius, false, &outer_marks);
-    let (finishing, finish_data) = guard(&cutting_outline(gf), &finish_data, &finishing, &chip_log);
+    let (finishing, finish_data) = guard(
+        &cutting_outline(gf),
+        &finish_data,
+        &finishing,
+        Some(finish.tool),
+        &chip_log,
+    );
     push(
         OperationKind::FinishTurning,
         finish.tool,
@@ -3121,7 +3157,13 @@ fn plan_setup_with_relief(
                 let c = data_for(OperationKind::FinishBoring, tool, d_bore);
                 let mut path = mirror_path(&path);
                 slow_down_on_fits(&mut path, g.nose_radius, true, &inner_marks);
-                let (path, c) = guard(&mirror_outline(&cutting_outline(&g)), &c, &path, &chip_log);
+                let (path, c) = guard(
+                    &mirror_outline(&cutting_outline(&g)),
+                    &c,
+                    &path,
+                    None,
+                    &chip_log,
+                );
                 push(
                     OperationKind::FinishBoring,
                     tool,
