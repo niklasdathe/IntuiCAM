@@ -69,6 +69,7 @@ fn reference_moves() -> Vec<(bool, Zr)> {
 
 fn shaft() -> Workpiece {
     let profile = TurnProfile {
+        face_recesses: Vec::new(),
         outer: [
             (0.0, 0.0),
             (0.0, 10.0),

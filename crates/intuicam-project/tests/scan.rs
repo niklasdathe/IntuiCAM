@@ -262,6 +262,7 @@ fn each_diameter_follows_the_decision_rules() {
 fn the_planned_radius_follows_a_cone_and_stops_at_steps() {
     let t = 2f64.to_radians().tan();
     let planned = TurnProfile {
+        face_recesses: Vec::new(),
         outer: [
             (0.0, 0.0),
             (0.0, 10.0),
