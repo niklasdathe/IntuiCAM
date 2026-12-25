@@ -11,7 +11,7 @@
 
 use intuicam_cam::OperationKind;
 use intuicam_geom::lathe::Zr;
-use intuicam_tooling::{MetricThread, ToolLibrary};
+use intuicam_tooling::{MetricThread, MissingTool, ToolLibrary};
 
 use crate::{ChamferRequest, OperationOverride, RoundRequest, Settings, ThreadRequest};
 
@@ -93,4 +93,18 @@ pub fn showcase_sleeve_settings() -> Settings {
     }];
     s.post.arc_tolerance = 0.0;
     s
+}
+
+/// The recessed disc ([`intuicam_cam::samples::recessed_disc_mesh`]) on the default machine:
+/// its tools plus the face grooving tool the plan asks for, since no built-in set has one.
+pub fn recessed_disc_settings() -> Settings {
+    let s = Settings::default();
+    Settings {
+        tools: s.tools.with_missing(MissingTool::FaceGrooving {
+            width: 3.0,
+            depth: 2.0,
+            diameter: 30.0,
+        }),
+        ..s
+    }
 }
