@@ -5,7 +5,9 @@
 //!
 //! `cargo run -p intuicam-project --example playback_programs -- <dir>`
 
-use intuicam_cam::samples::{collar_shaft_mesh, recessed_disc_mesh, threaded_sleeve_mesh};
+use intuicam_cam::samples::{
+    collar_shaft_mesh, recessed_disc_mesh, thin_pin_mesh, threaded_sleeve_mesh,
+};
 use intuicam_project::samples::recessed_disc_settings;
 use intuicam_project::{Job, Settings};
 
@@ -24,6 +26,7 @@ fn main() {
             recessed_disc_mesh(),
             recessed_disc_settings(),
         ),
+        ("thin_pin", thin_pin_mesh(), Settings::default()),
     ] {
         let mut job = Job::new(settings);
         job.set_part(name, mesh);
