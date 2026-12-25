@@ -419,3 +419,29 @@ fn a_rounded_shaft_with_a_hole_across_its_shoulder_is_read() {
         "{mine} against {volume} mm3 (within {room})"
     );
 }
+
+// Reference: the files' own writers. Open CASCADE 8.0's material tool was given the material
+// C45, "Carbon steel" (`write_material.py`; it writes the density in g³·cm², no density unit, so
+// none is read); SolidCraft 0.72.0 its "Steel" of 7.85 g/cm³ (`physical_material.assign`).
+#[test]
+fn the_material_a_file_states_is_read() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/step");
+    let of = |name: &str| {
+        let bytes = std::fs::read(dir.join(name)).unwrap();
+        let m = intuicam_io::read_model(name, &bytes).unwrap();
+        m.materials
+            .into_iter()
+            .map(|m| (m.names, m.density.map(|d| (d * 1e6).round() / 1e6)))
+            .collect::<Vec<_>>()
+    };
+    let names = |n: &[&str]| n.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(
+        of("collar_shaft_material_occt.step"),
+        [(names(&["C45", "Carbon steel"]), None)]
+    );
+    assert_eq!(
+        of("cylinder_material_solidcraft.step"),
+        [(names(&["Steel"]), Some(7.85))]
+    );
+    assert_eq!(of("collar_shaft_fits_occt.step"), []);
+}
