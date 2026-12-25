@@ -22,6 +22,7 @@ fn main() {
     let out = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "renders".into()));
     std::fs::create_dir_all(&out).expect("output directory");
     let profile = TurnProfile {
+        face_recesses: Vec::new(),
         outer: [
             (0.0, 0.0),
             (0.0, 10.0),

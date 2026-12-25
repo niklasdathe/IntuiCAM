@@ -19,6 +19,7 @@ fn shaft_plan_with(tools: &ToolLibrary, quality: Quality, overrides: PlanOverrid
     // the stepped shaft of tests/reference/linuxcnc/g71_stepped_shaft.ngc: Ø20 × 20 and
     // Ø26 × 20 from a Ø32 bar, as in tests/g71_linuxcnc.rs
     let profile = TurnProfile {
+        face_recesses: Vec::new(),
         outer: [
             (0.0, 0.0),
             (0.0, 10.0),

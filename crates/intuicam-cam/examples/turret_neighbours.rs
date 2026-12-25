@@ -31,6 +31,7 @@ fn render(out: &Path, name: &str, len: f64, wide: bool) {
     }
     outer.push(Zr::new(-len, 0.0));
     let prof = TurnProfile {
+        face_recesses: Vec::new(),
         outer,
         inner: vec![],
         length: len,

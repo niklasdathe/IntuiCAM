@@ -19,6 +19,32 @@ pub enum MissingTool {
     },
     /// A 90° spotting drill, which breaks the edge of a drilled hole.
     SpottingDrill,
+    /// A face grooving tool for a ring-shaped recess.
+    FaceGrooving {
+        /// Insert width (mm).
+        width: f64,
+        /// Depth it must reach (mm).
+        depth: f64,
+        /// Outside diameter (mm) of the groove its support must fit.
+        diameter: f64,
+    },
+}
+
+/// Insert widths (mm) asked for: the usual sizes a small spindle can plunge at full width.
+const FACE_WIDTHS: [f64; 5] = [1.0, 1.5, 2.0, 2.5, 3.0];
+
+impl MissingTool {
+    /// The face grooving tool for a recess `width` wide and `depth` deep whose outer wall
+    /// has `diameter` (mm); `None` for one narrower than any insert.
+    #[must_use]
+    pub fn for_face_recess(width: f64, depth: f64, diameter: f64) -> Option<Self> {
+        let width = FACE_WIDTHS.into_iter().rev().find(|w| *w <= width + 1e-3)?;
+        Some(Self::FaceGrooving {
+            width,
+            depth,
+            diameter,
+        })
+    }
 }
 
 impl std::fmt::Display for MissingTool {
@@ -26,6 +52,14 @@ impl std::fmt::Display for MissingTool {
         match self {
             Self::Drill { diameter } => write!(f, "Ø{diameter:.1} mm drill"),
             Self::SpottingDrill => write!(f, "90° spotting drill"),
+            Self::FaceGrooving {
+                width,
+                depth,
+                diameter,
+            } => write!(
+                f,
+                "{width:.1} mm face grooving tool, {depth:.1} mm deep at Ø{diameter:.1}"
+            ),
         }
     }
 }
@@ -118,6 +152,14 @@ impl ToolLibrary {
         if let MissingTool::Drill { diameter } = tool {
             return self.with_drill(diameter);
         }
+        if let MissingTool::FaceGrooving {
+            width,
+            depth,
+            diameter,
+        } = tool
+        {
+            return self.with_face_tool(width, depth, diameter);
+        }
         let Some(like) = self.drills().pop() else {
             return self.clone();
         };
@@ -134,6 +176,27 @@ impl ToolLibrary {
                 (k.diameter, k.point_angle_deg, k.flute_length) = (10.0, 90.0, 25.0);
             },
         )
+    }
+
+    /// This library with a face grooving tool added. Unchanged when it has one of that size.
+    fn with_face_tool(&self, width: f64, max_depth: f64, diameter: f64) -> Self {
+        let kind = ToolKind::FaceGrooving {
+            width,
+            corner_radius: 0.2,
+            max_depth,
+            min_diameter: diameter,
+            max_diameter: diameter,
+        };
+        let mut out = self.clone();
+        if !self.tools.iter().any(|t| t.kind == kind) {
+            out.tools.push(Tool {
+                id: format!("face-groove-{width:.1}-{diameter:.1}"),
+                name: format!("Face grooving {width:.1} mm at diameter {diameter:.1}, to get"),
+                number: 1 + self.tools.iter().map(|t| t.number).max().unwrap_or(0),
+                kind,
+            });
+        }
+        out
     }
 
     /// This library with a stub drill of `diameter` mm (DIN 1897) added, held like its drill

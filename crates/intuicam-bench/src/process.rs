@@ -115,6 +115,14 @@ impl ProcessTool {
                 .fold(f64::NEG_INFINITY, f64::max);
             c.push(Zr::new(far - self.nose_radius, 0.0));
         }
+        if self.kind == OperationKind::FaceGrooving {
+            let far = self
+                .outline
+                .iter()
+                .map(|p| p.r)
+                .fold(f64::NEG_INFINITY, f64::max);
+            c.push(Zr::new(0.0, far - self.nose_radius));
+        }
         c
     }
 

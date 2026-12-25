@@ -37,7 +37,9 @@ use crate::ops::{self, CLEARANCE};
 use crate::overrides::{self, PlanOverrides, RoughingStrategy};
 use crate::path::{MoveKind, Spindle, Toolpath};
 use crate::sequence::{fewest_tool_changes, Ties, THIN_WALL};
-use crate::shape::{blade_outline, cutting_outline, real_insert, tool_outline, turning_outline};
+use crate::shape::{
+    blade_outline, cutting_outline, face_blade_outline, real_insert, tool_outline, turning_outline,
+};
 use crate::simulate::{verify_with, Cut, Verification};
 use crate::thread::{self as threading, ThreadCycle, ThreadRequest};
 use crate::workpiece::{mirror_path, Workpiece};
@@ -94,6 +96,8 @@ pub enum OperationKind {
     BackTurning,
     /// Plunging grooves.
     Grooving,
+    /// Plunging a ring-shaped recess into the end face, along the axis.
+    FaceGrooving,
     /// Single-point thread cutting.
     Threading,
     /// Cutting the part off the bar.
@@ -118,7 +122,7 @@ impl OperationKind {
             Self::FinishTurning | Self::FinishBoring | Self::RestBoring | Self::BackTurning => {
                 "contouring_finish"
             }
-            Self::Grooving => "grooving_finish",
+            Self::Grooving | Self::FaceGrooving => "grooving_finish",
             Self::Threading => "threading_finish",
             Self::PartingOff => "cutting_in",
         }
@@ -139,6 +143,7 @@ impl OperationKind {
             Self::RestBoring => "Rest boring",
             Self::BackTurning => "Back turning",
             Self::Grooving => "Grooving",
+            Self::FaceGrooving => "Face grooving",
             Self::Threading => "Threading",
             Self::PartingOff => "Parting off",
         }
@@ -156,7 +161,7 @@ impl OperationKind {
             | Self::FinishBoring
             | Self::RestBoring
             | Self::BackTurning => OperationClass::Finishing,
-            Self::Grooving => OperationClass::Grooving,
+            Self::Grooving | Self::FaceGrooving => OperationClass::Grooving,
             Self::Threading => OperationClass::Threading,
             Self::PartingOff => OperationClass::Parting,
         }
@@ -464,6 +469,21 @@ fn pick_finish<'a, 'b>(c: &'b [Turning<'a>]) -> Option<&'b Turning<'a>> {
             ))
             .unwrap_or(std::cmp::Ordering::Equal)
     })
+}
+
+/// The finishing tool the planner takes by itself (its library id), and the external tools
+/// that turn no square shoulder, the most slender insert first.
+pub(crate) fn finishing_tools(lib: &ToolLibrary) -> (Option<&str>, Vec<&str>) {
+    let mut external = turning_tools(lib, false);
+    let first = pick_finish(&external).map(|t| t.tool.id.as_str());
+    external.retain(|t| !squares_shoulders(t));
+    external.sort_by(|a, b| {
+        a.geometry
+            .included_angle_deg
+            .total_cmp(&b.geometry.included_angle_deg)
+    });
+    let rest = external.iter().map(|t| t.tool.id.as_str());
+    (first, rest.filter(|id| Some(*id) != first).collect())
 }
 
 /// Largest share of a tolerance zone the feed marks may take, crest to valley on the
@@ -944,7 +964,8 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 .join("; "),
         ));
     }
-    let mut plan = plan_between(req, setup_opts)?;
+    let first = plan_between(req, setup_opts)?;
+    let mut plan = crate::neck::or_neutral(first, req, setup_opts, |o| plan_between(req, o));
     crate::centre::stand(&mut plan, req, setup_opts.tailstock);
     Ok(plan)
 }
@@ -1286,6 +1307,9 @@ fn plan_setup_with_relief(
         }
     }
     let mut profile = req.profile.clone();
+    // every other tool is kept out of the recesses in the front face as if they were
+    // solid; the face grooving tool cuts them (7b)
+    let face_recesses = std::mem::take(&mut profile.face_recesses);
     let centre_hole = centre.and_then(|c| match c.drill.kind {
         ToolKind::CentreDrill { hole, .. } => Some(hole),
         _ => None,
@@ -2873,14 +2897,15 @@ fn plan_setup_with_relief(
         let cuts = cut_log.borrow();
         crate::simulate::remove(&wp.stock(), &cuts).difference(&wp.part())
     };
+    let solid_face = wp.clone(); // with the recesses of 7b filled
     let boring_obstacle = |allow: f64| {
-        let mut obs = wp.protected_for_boring(allow);
+        let mut obs = solid_face.protected_for_boring(allow);
         if let Some(z_lim) = bore_z_limit {
             obs = obs.union(&MultiPolygon(vec![crate::config::rect(
-                wp.stock_back() - 1.0,
+                solid_face.stock_back() - 1.0,
                 z_lim,
-                -wp.stock_radius - 1.0,
-                wp.stock_radius + 1.0,
+                -solid_face.stock_radius - 1.0,
+                solid_face.stock_radius + 1.0,
             )]));
         }
         obs
@@ -3553,6 +3578,107 @@ fn plan_setup_with_relief(
         );
     }
 
+    // 7b. ring-shaped recesses in the front face, after the face is finished: plunged along
+    // the axis, the outer wall first, so that the support, curved for that diameter, runs in
+    // the groove its own insert has just cut
+    let recessed = {
+        let mut p = profile.clone();
+        p.face_recesses.clone_from(&face_recesses);
+        p.section()
+    };
+    let mut recess_cuts = 0;
+    for recess in &face_recesses {
+        let (Some(inner), Some(outer)) = (recess.first(), recess.last()) else {
+            continue;
+        };
+        let mouth = inner.z.max(outer.z);
+        let floor = recess.iter().map(|q| q.z).fold(f64::INFINITY, f64::min);
+        let (width, depth, d) = (outer.r - inner.r, mouth - floor, 2.0 * outer.r);
+        let tol = req.quality.tolerance_at(width);
+        let fits = |t: &&Tool| match t.kind {
+            ToolKind::FaceGrooving {
+                width: w,
+                max_depth,
+                min_diameter,
+                max_diameter,
+                ..
+            } => {
+                w <= width + tol
+                    && max_depth >= depth - MODEL_TOL
+                    && (min_diameter - MODEL_TOL..=max_diameter + MODEL_TOL).contains(&d)
+            }
+            _ => false,
+        };
+        let blade_width = |t: &Tool| t.geometry().map_or(0.0, |g| g.width);
+        let named = format!(
+            "the ring-shaped recess in the front face, Ø{:.2} to Ø{d:.2} and {depth:.2} mm deep",
+            2.0 * inner.r
+        );
+        let Some(tool) = req
+            .tools
+            .tools
+            .iter()
+            .filter(fits)
+            .max_by(|a, b| blade_width(a).total_cmp(&blade_width(b)))
+        else {
+            let missing = MissingTool::for_face_recess(width, depth, d);
+            let hint = missing.map_or(String::new(), |t| format!(". A {t} would cut it"));
+            warnings.push(Finding::incomplete(format!(
+                "{named}, is left uncut: no face grooving tool fits it{hint}"
+            )));
+            missing_tool = missing_tool.or(missing);
+            continue;
+        };
+        let (w, rc) = (blade_width(tool), tool.nose_radius());
+        // planned for a blade narrower than the recess by the model's accuracy on each
+        // side, as for a groove (7.)
+        let w_plan = w.min(width - 2.0 * MODEL_TOL);
+        let shift = (w - w_plan) / 2.0;
+        let k = face_blade_outline(w, rc, depth + 5.0);
+        let k_plan: Vec<Zr> = face_blade_outline(w_plan, rc, depth + 5.0)
+            .into_iter()
+            .map(|q| Zr::new(q.z, q.r + shift))
+            .collect();
+        // with z and r exchanged the recess is a groove in the top of the part
+        let part = MultiPolygon(vec![crate::config::polygon(&recessed)]);
+        let cs = ConfigSpace::new(&part, &k_plan).transposed();
+        let pos: Vec<f64> =
+            ops::groove_positions(inner.r + MODEL_TOL, outer.r - MODEL_TOL, w_plan, rc)
+                .into_iter()
+                .map(|r| r - shift)
+                .collect();
+        let c = data_for(OperationKind::FaceGrooving, tool, d);
+        let plunges = ops::plunges(&cs, &pos, mouth + rc + CLEARANCE, c.feed_per_rev).transposed();
+        if plunges.moves.is_empty() {
+            warnings.push(Finding::incomplete(format!(
+                "{named}, is left uncut: {} does not reach into it",
+                tool.name
+            )));
+            continue;
+        }
+        let mut path = Toolpath::new(Zr::new(home.z, plunges.start.r));
+        path.rapid(plunges.start);
+        path.append(&plunges);
+        path.rapid(Zr::new(home.z, path.end().r));
+        push(
+            OperationKind::FaceGrooving,
+            tool,
+            false,
+            c,
+            constant_speed(&c),
+            path,
+            k,
+            rc,
+            format!(
+                "Ø{:.2} to Ø{d:.2}, {depth:.2} mm deep: {} plunge(s) along the axis, the outer \
+                 wall first",
+                2.0 * inner.r,
+                pos.len()
+            ),
+        );
+        recess_cuts += 1;
+    }
+
     // 8. threads, after the undercuts they run into
     let before_threads = placed
         .iter()
@@ -4166,6 +4292,9 @@ fn plan_setup_with_relief(
         .copied()
         .collect();
     let cuts: Vec<Cut> = operations.iter().map(Operation::cut).collect();
+    if recess_cuts == face_recesses.len() && recess_cuts > 0 {
+        wp.section = recessed;
+    }
     let (mut verification, mut standing) = verify_with(
         &wp.stock(),
         &protected_part(&wp, &protect_zones),
@@ -4708,9 +4837,11 @@ pub fn clamping_check(
             _ => None,
         };
         let blade = match tool {
-            Some(ToolKind::Grooving { width, .. } | ToolKind::Parting { width, .. }) => {
-                Some(*width)
-            }
+            Some(
+                ToolKind::Grooving { width, .. }
+                | ToolKind::FaceGrooving { width, .. }
+                | ToolKind::Parting { width, .. },
+            ) => Some(*width),
             _ => None,
         };
         let f_c = match (&op.thread, blade) {
@@ -6273,6 +6404,7 @@ mod tests {
             12.0,
         ));
         let profile = TurnProfile {
+            face_recesses: Vec::new(),
             outer: Vec::new(),
             inner: Vec::new(),
             length: 40.0,
@@ -6310,6 +6442,7 @@ mod tests {
     fn bar(length: f64) -> Workpiece {
         let zr = |z, r| Zr { z, r };
         let profile = TurnProfile {
+            face_recesses: Vec::new(),
             outer: vec![
                 zr(0.0, 0.0),
                 zr(0.0, 10.0),

@@ -33,6 +33,7 @@ const AP: f64 = 1.0;
 
 fn profile() -> TurnProfile {
     TurnProfile {
+        face_recesses: Vec::new(),
         outer: [
             (0.0, 0.0),
             (0.0, 10.0),

@@ -70,6 +70,7 @@ fn profile() -> TurnProfile {
     .map(|&(z, r)| Zr::new(z, r))
     .collect();
     TurnProfile {
+        face_recesses: Vec::new(),
         outer,
         inner: vec![],
         length: 89.8884,

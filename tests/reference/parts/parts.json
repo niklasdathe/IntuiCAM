@@ -715,11 +715,11 @@
     "faces": 6
    },
    "expect": {
-    "outcome": "failed",
-    "failing": [
-     "volume"
+    "outcome": "partly",
+    "extra": [
+     "3.0 mm face grooving tool, 1.1 mm deep at Ø59.7"
     ],
-    "why": "a recess in the front face is left out (#528); bar too large to part off with this blade"
+    "why": "bar too large to part off with this blade"
    }
   },
   {
