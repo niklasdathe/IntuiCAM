@@ -314,11 +314,39 @@ impl Standing {
     }
 }
 
-/// An element of a cutting edge: its middle, outward normal and length.
+/// An element of a cutting edge: its ends, outward normal and length.
 struct Element {
-    at: Zr,
+    from: Zr,
+    to: Zr,
     normal: Zr,
     length: f64,
+}
+
+impl Element {
+    /// The middle and length of the part of the element, moved by `d`, that stands in the
+    /// material. The element where the edge enters it counts in part: counted whole, a cut
+    /// 0.4 mm wide comes out up to a tenth too wide (#547).
+    fn engaged(&self, d: Zr, standing: &Standing) -> Option<(Zr, f64)> {
+        let (a, b) = (self.from + d, self.to + d);
+        match (standing.contains(a), standing.contains(b)) {
+            (false, false) => None,
+            (true, true) => Some((a.lerp(b, 0.5), self.length)),
+            (a_in, _) => {
+                let (within, beyond) = if a_in { (a, b) } else { (b, a) };
+                let (mut lo, mut hi) = (0.0, 1.0);
+                for _ in 0..8 {
+                    let m = 0.5 * (lo + hi);
+                    if standing.contains(within.lerp(beyond, m)) {
+                        lo = m;
+                    } else {
+                        hi = m;
+                    }
+                }
+                let share = 0.5 * (lo + hi);
+                Some((within.lerp(beyond, 0.5 * share), share * self.length))
+            }
+        }
+    }
 }
 
 fn elements(tool: &ProcessTool) -> Vec<Element> {
@@ -333,7 +361,8 @@ fn elements(tool: &ProcessTool) -> Vec<Element> {
         let n = (l / ELEMENT).ceil() as usize;
         #[allow(clippy::cast_precision_loss)]
         out.extend((0..n).map(|k| Element {
-            at: a.lerp(b, (k as f64 + 0.5) / n as f64),
+            from: a.lerp(b, k as f64 / n as f64),
+            to: a.lerp(b, (k + 1) as f64 / n as f64),
             normal: Zr::new(u.r, -u.z), // counter-clockwise: outside is on the right
             length: l / n as f64,
         }));
@@ -357,13 +386,18 @@ fn cut_at(
     for e in elements {
         let facing = e.normal.dot(dir);
         // the middle of the chip lies half a feed ahead of the edge
-        let q = p + e.at + dir * (0.5 * f);
-        if facing <= 1e-6 || q.r <= 0.0 || !standing.contains(q) {
+        if facing <= 1e-6 {
             continue;
         }
-        let force = lips * kienzle(material, e.length, f * facing / lips);
-        c.width += e.length * facing;
-        c.edge += e.length;
+        let Some((q, length)) = e.engaged(p + dir * (0.5 * f), standing) else {
+            continue;
+        };
+        if q.r <= 0.0 {
+            continue;
+        }
+        let force = lips * kienzle(material, length, f * facing / lips);
+        c.width += length * facing;
+        c.edge += length;
         c.force += force;
         c.torque += force * q.r / 1000.0;
         c.radial += force * e.normal.r.abs();
@@ -800,6 +834,47 @@ fn thread_cuts(c: &G76, r_crest: f64, material: &Material) -> Vec<Cut> {
     cuts
 }
 
+/// How far (mm) rounding to the program's 0.001 mm, in Z and in the diameter X, can shift
+/// one end of a move against the other.
+const ROUNDING: f64 = 0.0012;
+
+/// Unit direction of the last of `steps`. The ends of a move shorter than its `feed` are
+/// rounded far enough to turn it, by 6° for 0.01 mm: there the direction is that of the
+/// path over one turn, the distance the chip is as thick as, unless the move turns off it
+/// by more than rounding does (#547).
+fn direction(steps: &[ProcessStep], feed: f64) -> Zr {
+    let last = steps[steps.len() - 1];
+    let own = last.to - last.from;
+    let len = own.length();
+    let own = own * (1.0 / len);
+    if len >= feed {
+        return own;
+    }
+    let (mut from, mut left) = (last.to, feed);
+    for s in steps.iter().rev() {
+        let joined = matches!(s.motion, Motion::Feed(_)) && s.tool == last.tool;
+        if !joined || s.to.distance(from) > 1e-9 {
+            break;
+        }
+        let len = s.from.distance(s.to);
+        if len >= left {
+            from = s.to.lerp(s.from, left / len);
+            break;
+        }
+        (from, left) = (s.from, left - len);
+    }
+    let way = last.to - from;
+    if way.length() < 1e-9 {
+        return own;
+    }
+    let way = way.normalized();
+    if own.distance(way) <= ROUNDING / len {
+        way
+    } else {
+        own
+    }
+}
+
 fn forces(
     stock: &MultiPolygon<f64>,
     steps: &[ProcessStep],
@@ -863,7 +938,7 @@ fn forces(
         if met <= 0.0 {
             continue;
         }
-        let dir = (s.to - s.from) * (1.0 / len);
+        let dir = direction(&steps[..=k], f);
         let standing = Standing::new(&wp, b.min().x - f, b.max().x + f);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let n = (len / FORCE_STEP).ceil().max(4.0) as usize;
@@ -1428,6 +1503,49 @@ mod tests {
             let pc = 200.0 * 2.0 * 0.3 * (fc / 0.6) / 60_000.0;
             assert!((p.power_kw - pc).abs() < 0.015 * pc, "{} kW", p.power_kw);
         }
+    }
+
+    // Reference: the same formula sheet, ap = (D − d)/2: a finishing cut is as wide as its
+    // depth, however the edge is divided into elements (#547).
+    #[test]
+    fn a_shallow_cut_is_as_wide_as_it_is_deep() {
+        for ap in [0.391, 0.4, 0.409] {
+            let f = run(
+                sharp(90.0),
+                (-40.0, 0.0, 0.0, 50.0),
+                step(
+                    z(5.0, 50.0 - ap),
+                    z(-30.0, 50.0 - ap),
+                    0.176,
+                    SpindleSpeed::Rpm(1000.0),
+                ),
+            );
+            let width = f.loads[0].force.cut.width;
+            assert!((width - ap).abs() < 2e-4, "{width} for {ap}");
+        }
+    }
+
+    // Reference: construction. A 45° cone written in steps of 0.01 mm whose last end is
+    // rounded by half a µm is still cut at 45°; a move that turns off square is not rounding.
+    #[test]
+    fn the_rounding_of_a_short_move_does_not_turn_the_cut() {
+        let cone = |end: Zr| {
+            let mut at = z(0.0, 10.0);
+            let mut steps = Vec::new();
+            for i in 1..=30 {
+                let d = 0.007 * f64::from(i);
+                let to = z(-d, 10.0 + d) + if i == 30 { end } else { z(0.0, 0.0) };
+                steps.push(step(at, to, 0.2, SpindleSpeed::Rpm(1000.0)));
+                at = to;
+            }
+            let d = direction(&steps, 0.2);
+            d.r.atan2(-d.z).to_degrees()
+        };
+        let rounded = cone(z(0.0005, 0.0));
+        // over a turn of 0.2 mm the half µm still counts for 0.0005/0.2 rad = 0.14°
+        assert!((rounded - 45.0).abs() < 0.15, "{rounded}");
+        let square = cone(z(0.007, 0.0));
+        assert!((square - 90.0).abs() < 1e-6, "{square}");
     }
 
     // Reference: Sandvik Coromant drilling formulas, Pc = fn·vc·Dc·kc/(240·10³) kW with

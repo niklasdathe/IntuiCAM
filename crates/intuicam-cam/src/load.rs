@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::union_all;
 use crate::grid::GridOps;
 use crate::path::{Move, MoveKind, Spindle, Toolpath};
+use crate::shape::EDGE_CLEARANCE_DEG;
 use crate::simulate::sweep;
 
 /// Share of the spindle's net power a contour pass may use: the feed is chosen at
@@ -34,6 +35,10 @@ const SAME_FEED: f64 = 0.8;
 /// Lowest feed (mm/rev) it goes to, the finishing feed's own floor
 /// ([`intuicam_tooling::cutting::recommend`]): a thinner chip rubs.
 pub const MIN_FEED: f64 = 0.03;
+
+/// Shortest overload (s) that counts: over a shorter one the spindle's own inertia carries
+/// the cut. An assumption, no standard.
+pub const INERTIA_S: f64 = 0.2;
 
 /// Cuts this much alike count as one in [`Load::peaks`].
 const SAME: f64 = 1.01;
@@ -130,6 +135,38 @@ fn inside(a: Zr, b: Zr, boundary: &[(Zr, Zr)]) -> Vec<(Zr, f64)> {
         .map(|w| (a.lerp(b, 0.5 * (w[0] + w[1])), (w[1] - w[0]) * len))
         .filter(|&(m, _)| within(m))
         .collect()
+}
+
+/// `path` with its move `i`, a plunge, and what follows it replaced by a ramp that falls
+/// by `slope` towards the chuck, up to where it meets the path's floor; `None` where it
+/// meets a wall first.
+fn ramp(path: &Toolpath, i: usize, slope: f64) -> Option<Toolpath> {
+    let top = path.segments().nth(i)?.0;
+    let feed = path.moves[i].kind;
+    let above = |p: Zr| p.r - (top.r - slope * (top.z - p.z)); // of the ramp
+    for (k, (a, m)) in path.segments().enumerate().skip(i + 1) {
+        if !matches!(m.kind, MoveKind::Feed { .. }) || m.to.z > a.z + 1e-9 {
+            return None;
+        }
+        let (from, to) = (above(a), above(m.to));
+        if to < 0.0 {
+            continue;
+        }
+        if (m.to.r - a.r).abs() > (m.to.z - a.z).abs() {
+            return None; // a wall
+        }
+        let mut out = Toolpath {
+            start: path.start,
+            moves: path.moves[..i].to_vec(),
+        };
+        out.moves.push(Move {
+            kind: feed,
+            to: a.lerp(m.to, from / (from - to)),
+        });
+        out.moves.extend_from_slice(&path.moves[k..]);
+        return Some(out);
+    }
+    None
 }
 
 impl Load<'_> {
@@ -318,6 +355,116 @@ impl Load<'_> {
         out
     }
 
+    /// The longest time (s) without a break that `path` needs more power than the spindle
+    /// gives, cutting into `standing` (the material before the path).
+    #[must_use]
+    pub fn overloaded_s(&self, path: &Toolpath, standing: &MultiPolygon<f64>) -> f64 {
+        let runs = self.overload_runs(path, standing);
+        runs.iter().map(|r| r.1).fold(0.0, f64::max)
+    }
+
+    /// The stretches of `path` that need more power than the spindle gives, cutting into
+    /// `standing`: a point of the cut in each move they touch, and how long (s) they last.
+    fn overload_runs(&self, path: &Toolpath, standing: &MultiPolygon<f64>) -> Vec<(Zr, f64)> {
+        let mut wp = standing.clone();
+        let mut done = Vec::new(); // sweeps not yet taken off `wp`
+        let mut runs: Vec<(Zr, f64)> = Vec::new();
+        let (mut run, mut first) = (0.0_f64, 0); // its time so far and its first entry of `runs`
+        for (from, m) in path.segments() {
+            let MoveKind::Feed { feed } = m.kind else {
+                run = 0.0;
+                continue;
+            };
+            let length = from.distance(m.to);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let n = (length / STEP).ceil().max(1.0) as usize;
+            // per step: whether it is over at both ends, and how long it takes
+            #[allow(clippy::cast_precision_loss)]
+            let steps = |wp: &MultiPolygon<f64>| -> Vec<(bool, f64)> {
+                self.powers_kw(from, m.to, feed, n, wp)
+                    .windows(2)
+                    .enumerate()
+                    .map(|(k, w)| {
+                        let rpm = self.rpm(from.lerp(m.to, (k as f64 + 0.5) / n as f64));
+                        let net = self.machine.available_power_kw(rpm);
+                        let time = length / n as f64 / (feed * rpm / 60.0);
+                        (net > 0.0 && w[0].min(w[1]) > net, time)
+                    })
+                    .collect()
+            };
+            // material already cut only adds load: it is taken off where that matters
+            let mut on = steps(&wp);
+            if on.iter().any(|s| s.0) && !done.is_empty() {
+                wp = wp.difference(&union_all(std::mem::take(&mut done)));
+                on = steps(&wp);
+            }
+            let mut noted = false;
+            for (k, (over, time)) in on.into_iter().enumerate() {
+                if !over {
+                    (run, noted) = (0.0, false);
+                    continue;
+                }
+                if run <= 0.0 {
+                    first = runs.len();
+                }
+                run += time;
+                if !noted {
+                    #[allow(clippy::cast_precision_loss)]
+                    runs.push((from.lerp(m.to, (k as f64 + 0.5) / n as f64), run));
+                    noted = true;
+                }
+                for r in &mut runs[first..] {
+                    r.1 = run;
+                }
+            }
+            done.push(sweep(self.edges, from, m.to));
+        }
+        runs
+    }
+
+    /// `path` with every plunge that overloads the spindle in `limited` (the same path at
+    /// its limited feeds) for longer than [`INERTIA_S`] turned into a ramp along the
+    /// trailing edge. Below a shoulder that faces the chuck the contour runs down along the
+    /// insert's trailing edge, and where that edge ends it would go straight in, with the
+    /// whole edge in the cut (#524). The ramp goes on at the edge's own angle, less the
+    /// clearance of the planner's outline, down to the floor. It only leaves material: at
+    /// every z it is at least as far out as the path it replaces.
+    #[must_use]
+    pub fn ramped(&self, path: &Toolpath, limited: &Toolpath, wp: &MultiPolygon<f64>) -> Toolpath {
+        let mut out = path.clone();
+        let Some(slope) = self.trailing_slope() else {
+            return out;
+        };
+        for (p, _) in self
+            .overload_runs(limited, wp)
+            .into_iter()
+            .filter(|r| r.1 > INERTIA_S)
+        {
+            let plunge = out.segments().position(|(a, m)| {
+                let d = m.to - a;
+                matches!(m.kind, MoveKind::Feed { .. })
+                    && d.z < 1e-6
+                    && d.r < -slope * d.z.abs() - 1e-6 // steeper than the edge
+                    && (m.to.r..=a.r).contains(&p.r)
+                    && (d.cross(p - a) / d.length()).abs() < 1e-6
+            });
+            if let Some(ramped) = plunge.and_then(|i| ramp(&out, i, slope)) {
+                out = ramped;
+            }
+        }
+        out
+    }
+
+    /// Rise per length (r over z) of the trailing edge, less the clearance the planner
+    /// opens it by; `None` for a tool without one.
+    fn trailing_slope(&self) -> Option<f64> {
+        let n = self.edges.len();
+        let back = (0..n).max_by(|&i, &j| self.edges[i].z.total_cmp(&self.edges[j].z))?;
+        let edge = self.edges[back] - self.edges[(back + n - 1) % n];
+        let deg = edge.r.atan2(edge.z).to_degrees() - EDGE_CLEARANCE_DEG;
+        (deg > 1.0 && deg < 80.0).then(|| deg.to_radians().tan())
+    }
+
     /// The feeds (mm/rev) that keep the power within bounds and the work in the chuck at `n + 1` even positions on
     /// `from → to`, or `None` where the planned feed `f` does everywhere.
     fn feeds(
@@ -460,6 +607,86 @@ mod tests {
         let force = torque / 13.0;
         let f = (force / (material.kc11 * 6.0)).powf(1.0 / (1.0 - material.mc));
         assert!((feeds[1].1 - f).abs() < 0.01 * f, "{} for {f}", feeds[1].1);
+    }
+
+    // Reference: closed form. An insert whose trailing edge rises by 32° has passed a
+    // shoulder 8·cos 32° in front of it; from there a ramp at 32° less the 2° of clearance
+    // meets the floor 6 mm further in after 6/tan 30°. A wall in its way leaves the plunge.
+    #[test]
+    fn a_plunge_with_the_whole_trailing_edge_becomes_a_ramp_down_to_the_floor() {
+        let material = builtin_material("c45").unwrap();
+        let mut machine = MachineProfile::generic_fanuc();
+        machine.spindle_envelope = None;
+        machine.spindle_power_kw = 1.0;
+        let (s, c) = 32.0_f64.to_radians().sin_cos();
+        let edges = [
+            Zr::new(0.0, 0.0),
+            Zr::new(8.0 * c, 8.0 * s),
+            Zr::new(-0.3, 8.0),
+        ];
+        let load = Load {
+            edges: &edges,
+            material: &material,
+            machine: &machine,
+            spindle: Spindle::Fixed { rpm: 1000.0 },
+            held: &|_, _| true,
+            lips: 1.0,
+        };
+        let bar = MultiPolygon(vec![rect(-60.0, 0.0, 0.0, 20.0)]);
+        let z = -10.0 - 8.0 * c;
+        let r = 20.0 - 8.0 * c * 30.0_f64.to_radians().tan();
+        let contour = |floor: f64| {
+            let mut path = Toolpath::new(Zr::new(-10.0, 20.0));
+            path.feed(Zr::new(z, r), 0.1);
+            path.feed(Zr::new(z, r - 6.0), 0.1);
+            path.feed(Zr::new(floor, r - 6.0), 0.1);
+            path.feed(Zr::new(floor, 21.0), 0.1);
+            path
+        };
+        let path = contour(-40.0);
+        let got = load.ramped(&path, &path, &bar);
+        let foot = Zr::new(z - 6.0 / 30.0_f64.to_radians().tan(), r - 6.0);
+        assert_eq!(got.moves.len(), 4);
+        assert!(got.moves[1].to.distance(foot) < 1e-9, "{got:?}");
+        assert_eq!(got.moves[2..], path.moves[2..]);
+        let short = contour(foot.z + 1.0);
+        assert_eq!(load.ramped(&short, &short, &bar), short);
+    }
+
+    // Reference: closed form as above, and the time of a feed, t = L/(f·n). The spindle
+    // gives half the power of the cut along the shaft: overloaded for all of its 19.6 mm.
+    #[test]
+    fn an_overload_lasts_as_long_as_the_cut_that_makes_it() {
+        let material = builtin_material("c45").unwrap();
+        let (rpm, feed) = (3000.0, 0.15);
+        let power = material.kc11 * 0.4 * f64::powf(feed, 1.0 - material.mc) * 10.2 * TAU * rpm
+            / 60.0
+            / 1e6;
+        let mut machine = MachineProfile::generic_fanuc();
+        machine.spindle_envelope = None; // net power is 0.8 of the motor's
+        let edges = [Zr::new(0.0, 0.0), Zr::new(20.0, 1.0), Zr::new(0.0, 20.0)];
+        let stock = MultiPolygon(vec![rect(-19.6, 0.0, 0.0, 10.4)]);
+        let mut path = Toolpath::new(Zr::new(2.0, 10.0));
+        path.feed(Zr::new(-24.0, 10.0), feed);
+        let mut seconds = |share: f64| {
+            machine.spindle_power_kw = power * share / 0.8;
+            Load {
+                edges: &edges,
+                material: &material,
+                machine: &machine,
+                spindle: Spindle::Fixed { rpm },
+                held: &|_, _| true,
+                lips: 1.0,
+            }
+            .overloaded_s(&path, &stock)
+        };
+        let t = 19.6 / (feed * rpm / 60.0);
+        assert!(
+            (seconds(0.5) - t).abs() < 0.02 * t,
+            "{} for {t}",
+            seconds(0.5)
+        );
+        assert_eq!(seconds(1.1), 0.0);
     }
 
     // Reference: closed form as above. The spindle gives 0.95 of the feed along the shaft,

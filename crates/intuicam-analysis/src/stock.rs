@@ -22,6 +22,13 @@ pub const EN_10060_DIAMETERS: [f64; 58] = [
     140.0, 145.0, 150.0, 155.0, 160.0, 165.0, 170.0, 175.0, 180.0, 190.0, 200.0, 220.0,
 ];
 
+/// How much smaller than needed a bar may be and still count as large enough (mm).
+///
+/// STL stores single-precision numbers (IEEE 754 binary32), good to about 1e-5 mm on the
+/// largest bar here, so a Ø24 cylinder can come out a hair above 24. Bars are
+/// rolled to some tenths of a millimetre (EN 10060, **unverified**), far coarser than this.
+const SIZE_TOL: f64 = 1e-4;
+
 /// User choices for the stock.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -181,7 +188,7 @@ pub fn size_stock(profile: &TurnProfile, chuck: &Chuck, opts: &StockOptions) -> 
             let mut msg = format!(
                 "SW{across_flats:.1} hex bar (circumscribed Ø{circ:.2}, inscribed Ø{across_flats:.1})"
             );
-            if across_flats < need - 1e-9 {
+            if across_flats < need - SIZE_TOL {
                 msg.push_str(&format!(
                     "; inscribed flat Ø{across_flats:.1} is smaller than needed Ø{need:.1}"
                 ));
@@ -197,8 +204,8 @@ pub fn size_stock(profile: &TurnProfile, chuck: &Chuck, opts: &StockOptions) -> 
                     sorted
                         .iter()
                         .copied()
-                        .find(|d| *d >= need - 1e-9 && *d > inner_diameter + 1.0)
-                        .unwrap_or_else(|| need.max(inner_diameter + 2.0).ceil())
+                        .find(|d| *d >= need - SIZE_TOL && *d > inner_diameter + 1.0)
+                        .unwrap_or_else(|| (need.max(inner_diameter + 2.0) - SIZE_TOL).ceil())
                 }
             };
             let mut msg = format!("Ø{od:.1} × Ø{inner_diameter:.1} ID tube stock");
@@ -212,7 +219,7 @@ pub fn size_stock(profile: &TurnProfile, chuck: &Chuck, opts: &StockOptions) -> 
             None => {
                 let mut sorted = list.to_vec();
                 sorted.sort_by(f64::total_cmp);
-                match sorted.iter().copied().find(|d| *d >= need - 1e-9) {
+                match sorted.iter().copied().find(|d| *d >= need - SIZE_TOL) {
                     Some(d) => (
                         d,
                         format!(
@@ -222,7 +229,7 @@ pub fn size_stock(profile: &TurnProfile, chuck: &Chuck, opts: &StockOptions) -> 
                         ),
                     ),
                     None => {
-                        let d = need.ceil();
+                        let d = (need - SIZE_TOL).ceil();
                         (d, format!("no standard bar is large enough: Ø{d:.0} needed"))
                     }
                 }
@@ -294,6 +301,35 @@ mod tests {
         assert!((s.z_back() + 100.0).abs() < 1e-9);
         assert!((s.grip_length() - 30.0).abs() < 1e-9);
         assert!(s.fits_chuck);
+    }
+
+    // Reference: EN 10060 Table 1 lists 25 and 26 mm bars. A Ø24 part with 0.5 mm per side
+    // needs 25 mm; the rounding of binary32 numbers (IEEE 754) must not push it to 26 (#519),
+    // while a part really larger, by 0.01 mm, must get the 26 mm bar. Beyond the table's
+    // last size, 220 mm, the whole millimetre needed is asked for in the same way.
+    #[test]
+    fn rounding_of_a_mesh_does_not_cost_a_bar_size() {
+        let bar = |diameter: f64, form| {
+            let p = TurnProfile {
+                max_radius: diameter / 2.0,
+                length: 60.0,
+                ..Default::default()
+            };
+            let opts = StockOptions {
+                form,
+                ..StockOptions::default()
+            };
+            size_stock(&p, &chuck(), &opts).diameter
+        };
+        let tube = StockForm::Tube {
+            inner_diameter: 10.0,
+        };
+        for form in [StockForm::RoundBar, tube] {
+            assert_eq!(bar(24.0, form), 25.0);
+            assert_eq!(bar(24.000_001, form), 25.0);
+            assert_eq!(bar(24.01, form), 26.0);
+            assert_eq!(bar(229.000_01, form), 230.0);
+        }
     }
 
     // Reference: EN 10278 bright hexagon SW30 has circumscribed OD 34.641 mm and DIN EN 10305
