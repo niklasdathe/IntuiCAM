@@ -148,7 +148,10 @@ impl SettingKind {
             ToolKind::Turning { .. } => Self::Outside { nose_radius },
             ToolKind::Threading { internal: true, .. } => Self::ThreadBar,
             ToolKind::Threading { .. } => Self::Thread,
-            ToolKind::Grooving { internal: true, .. } => return None,
+            // no routine for a blade that faces the end of the work
+            ToolKind::Grooving { internal: true, .. } | ToolKind::FaceGrooving { .. } => {
+                return None
+            }
             ToolKind::Grooving { width, .. } | ToolKind::Parting { width, .. } => Self::Blade {
                 width: *width,
                 corner_radius: nose_radius,

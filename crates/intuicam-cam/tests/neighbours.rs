@@ -180,6 +180,7 @@ fn a_shared_station_holds_the_tool_changed_in_last() {
 
     let len = 12.0;
     let prof = TurnProfile {
+        face_recesses: Vec::new(),
         outer: [
             (0.0, 0.0),
             (0.0, 1.0),
@@ -272,6 +273,7 @@ fn the_disc_hits_a_thick_bar_behind_a_deep_cut() {
     let hits = |d: f64, depth: f64, turned: bool| -> Vec<String> {
         let (len, r) = (40.0, d / 2.0);
         let prof = TurnProfile {
+            face_recesses: Vec::new(),
             outer: [(0.0, 0.0), (0.0, r), (-len, r), (-len, 0.0)]
                 .map(|(z, r)| Zr::new(z, r))
                 .to_vec(),

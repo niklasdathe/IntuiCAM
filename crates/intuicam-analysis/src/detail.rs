@@ -7,7 +7,7 @@
 //! make. Reference: the definition of a surface of revolution (ISO 14649-12 §4 builds
 //! every turning feature from such a sweep of a planar profile).
 
-use intuicam_geom::lathe::{point_segment_distance, Zr};
+use intuicam_geom::lathe::{point_segment_distance, simplify, Zr};
 use intuicam_geom::{DVec2, DVec3, TriMesh};
 
 use crate::profile::TurnProfile;
@@ -84,7 +84,7 @@ pub fn off_profile_except(
 }
 
 /// A ring-shaped recess open to one end (in the end face or a shoulder): no material at any angle between two radii.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FaceRecess {
     /// Open to the front; otherwise to the back.
     pub front: bool,
@@ -94,11 +94,15 @@ pub struct FaceRecess {
     pub r_outer: f64,
     /// Greatest depth (mm) below the turned outline.
     pub depth: f64,
+    /// Its section from the inner edge of its mouth over the floor to the outer edge.
+    pub section: Vec<Zr>,
 }
 
 /// Radii at which [`face_recesses`] looks for the ends of the material. A recess narrower
 /// than a 256th of the radius can fall between them.
 const RECESS_RADII: usize = 256;
+/// Steps its floor is followed in.
+const RECESS_FLOOR: usize = 200;
 
 /// Ring-shaped recesses in the end faces of `mesh` (in setup coordinates) that the outline of
 /// `profile`, with its one radius per z, cannot hold (issue #528). At a radius inside the
@@ -114,7 +118,8 @@ pub fn face_recesses(mesh: &TriMesh, profile: &TurnProfile) -> Vec<FaceRecess> {
     }
     for front in [true, false] {
         let side = if front { 1.0 } else { -1.0 };
-        let depth_at = |r: f64| {
+        // side · z of the outline's end and of the material's at `r`, where a ring is missing
+        let ends_at = |r: f64| {
             let outline = (0..section.len())
                 .filter_map(|i| {
                     let (a, b) = (section[i], section[(i + 1) % section.len()]);
@@ -130,8 +135,9 @@ pub fn face_recesses(mesh: &TriMesh, profile: &TurnProfile) -> Vec<FaceRecess> {
                     end_on_cylinder([a, b, c], r, side)
                 })
                 .reduce(f64::max)?;
-            Some(outline - solid).filter(|d| *d > tol)
+            (outline - solid > tol).then_some((outline, solid))
         };
+        let depth_at = |r: f64| ends_at(r).map(|(outline, solid)| outline - solid);
         #[allow(clippy::cast_precision_loss)]
         let radius = |i: usize| profile.max_radius * (i as f64 + 0.5) / RECESS_RADII as f64;
         // the wall between a radius in the recess and one outside it, halved to 1 µm
@@ -146,6 +152,24 @@ pub fn face_recesses(mesh: &TriMesh, profile: &TurnProfile) -> Vec<FaceRecess> {
             }
             within
         };
+        // from edge to edge, the floor at even radii between
+        let section = |inner: f64, outer: f64| {
+            let radii = (0..=RECESS_FLOOR).map(|k| {
+                #[allow(clippy::cast_precision_loss)]
+                let share = k as f64 / RECESS_FLOOR as f64;
+                inner + (outer - inner) * share
+            });
+            let floor: Vec<(f64, f64, f64)> = radii
+                .filter_map(|r| ends_at(r).map(|(outline, solid)| (r, outline, solid)))
+                .collect();
+            let mut s = Vec::new();
+            if let (Some(a), Some(b)) = (floor.first(), floor.last()) {
+                s.push(Zr::new(side * a.1, a.0));
+                s.extend(floor.iter().map(|&(r, _, solid)| Zr::new(side * solid, r)));
+                s.push(Zr::new(side * b.1, b.0));
+            }
+            simplify(&s, 1e-4)
+        };
         let mut open: Option<FaceRecess> = None;
         for i in 0..RECESS_RADII {
             let d = depth_at(radius(i));
@@ -158,12 +182,13 @@ pub fn face_recesses(mesh: &TriMesh, profile: &TurnProfile) -> Vec<FaceRecess> {
                         r_inner: wall(radius(i), before),
                         r_outer: 0.0,
                         depth: d,
+                        section: Vec::new(),
                     });
                 }
                 (None, Some(g)) => {
                     g.r_outer = wall(radius(i - 1), radius(i));
-                    out.push(*g);
-                    open = None;
+                    g.section = section(g.r_inner, g.r_outer);
+                    out.extend(open.take());
                 }
                 (None, None) => {}
             }

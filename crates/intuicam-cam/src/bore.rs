@@ -486,6 +486,7 @@ mod tests {
     #[test]
     fn sections_are_the_cylindrical_walls() {
         let p = TurnProfile {
+            face_recesses: Vec::new(),
             outer: vec![],
             inner: inner(&[
                 (0.0, 12.0),

@@ -452,6 +452,7 @@ mod tests {
     #[test]
     fn shaft_with_groove_chamfer_and_blind_bore() {
         let prof = TurnProfile {
+            face_recesses: Vec::new(),
             outer: vec![
                 p(0.0, 4.0),
                 p(0.0, 9.0),

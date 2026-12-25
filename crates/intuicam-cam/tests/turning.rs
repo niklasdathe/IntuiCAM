@@ -12,6 +12,7 @@ use intuicam_tooling::ToolLibrary;
 fn cylinder() -> Workpiece {
     // Ø20 × 40 from a Ø32 bar, 1 mm to face, chuck face 46 mm behind the front
     let profile = TurnProfile {
+        face_recesses: Vec::new(),
         outer: vec![
             Zr::new(0.0, 0.0),
             Zr::new(0.0, 10.0),

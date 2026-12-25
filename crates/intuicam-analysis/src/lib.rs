@@ -340,21 +340,21 @@ pub fn analyze_with_faces(
     let recesses = off
         .map(|_| detail::face_recesses(&local, &profile))
         .unwrap_or_default();
-    for g in &recesses {
-        let (end, how) = if g.front {
-            ("front", "")
-        } else {
-            ("back", " in a second setup")
-        };
+    // the planner cuts the ones open to the front, and says so where it cannot
+    for g in recesses.iter().filter(|g| !g.front) {
         warnings.push(format!(
-            "a ring-shaped recess open to the {end}, Ø{:.2} to Ø{:.2} and {:.2} mm deep, is not \
-             in the turning plan: it takes a face grooving tool{how}, which the plan does not \
-             use yet",
+            "a ring-shaped recess open to the back, Ø{:.2} to Ø{:.2} and {:.2} mm deep, is not \
+             in the turning plan: it takes a face grooving tool in a second setup",
             2.0 * g.r_inner,
             2.0 * g.r_outer,
             g.depth
         ));
     }
+    profile.face_recesses = recesses
+        .iter()
+        .filter(|g| g.front)
+        .map(|g| g.section.clone())
+        .collect();
     // a detail no deeper than the recess is the recess itself
     let deepest = recesses.iter().map(|g| g.depth).fold(0.0, f64::max);
     let off = off.filter(|o| o.depth > deepest + detail::tolerance(&profile));

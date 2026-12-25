@@ -699,7 +699,7 @@ fn workingstep_from_op(
         OperationKind::RoughBoring | OperationKind::FinishBoring | OperationKind::RestBoring => {
             "inner_diameter"
         }
-        OperationKind::Grooving => "groove",
+        OperationKind::Grooving | OperationKind::FaceGrooving => "groove",
         OperationKind::Threading => "thread",
         OperationKind::PartingOff => "cut_off",
     };
@@ -708,6 +708,10 @@ fn workingstep_from_op(
         Spindle::Fixed { rpm } => (false, rpm),
     };
     let cutting_width_mm = match op.kind {
+        OperationKind::FaceGrooving => {
+            let r = op.outline.iter().map(|p| p.r);
+            Some(r.clone().fold(f64::NEG_INFINITY, f64::max) - r.fold(f64::INFINITY, f64::min))
+        }
         OperationKind::Grooving | OperationKind::PartingOff => {
             let max_z = op
                 .outline
@@ -929,6 +933,7 @@ mod tests {
     fn exports_valid_part21_step_nc_for_multi_setup() {
         let p = Zr::new;
         let prof = TurnProfile {
+            face_recesses: Vec::new(),
             outer: vec![
                 p(0.0, 10.0),
                 p(-15.0, 10.0),
