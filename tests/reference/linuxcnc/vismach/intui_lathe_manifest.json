@@ -7489,7 +7489,7 @@
    "group": "carriage_z",
    "part": "cable_shelf",
    "color": "#d08a3c",
-   "volume": 43460.0,
+   "volume": 45342.4,
    "solids": 6
   },
   {
@@ -7503,7 +7503,7 @@
    "group": "carriage_z",
    "part": "scanner",
    "color": "#2f6db3",
-   "volume": 2682584.1,
+   "volume": 2682417.4,
    "solids": 14
   },
   {
@@ -7636,8 +7636,8 @@
    "group": "lid",
    "part": "lid",
    "color": "#68825b",
-   "volume": 752403.0,
-   "solids": 5
+   "volume": 772040.9,
+   "solids": 10
   },
   {
    "group": "lid",
@@ -7692,14 +7692,14 @@
    "group": "static",
    "part": "bed",
    "color": "#6b7785",
-   "volume": 5313154.6,
+   "volume": 5312311.8,
    "solids": 18
   },
   {
    "group": "static",
    "part": "cable_chain",
    "color": "#c98b2e",
-   "volume": 16200.4,
+   "volume": 17324.8,
    "solids": 2
   },
   {
@@ -7720,8 +7720,8 @@
    "group": "static",
    "part": "covers",
    "color": "#68825b",
-   "volume": 804912.2,
-   "solids": 6
+   "volume": 830238.8,
+   "solids": 13
   },
   {
    "group": "static",
@@ -7733,8 +7733,8 @@
   {
    "group": "static",
    "part": "display_arm",
-   "color": "#d5d9dc",
-   "volume": 473627.5,
+   "color": "#68825b",
+   "volume": 711283.9,
    "solids": 8
   },
   {
@@ -7790,14 +7790,14 @@
    "group": "static",
    "part": "seals_and_feet",
    "color": "#23272a",
-   "volume": 388880.8,
+   "volume": 420909.8,
    "solids": 17
   },
   {
    "group": "static",
    "part": "side_walls",
    "color": "#dcd9cc",
-   "volume": 818824.1,
+   "volume": 819201.9,
    "solids": 2
   },
   {
