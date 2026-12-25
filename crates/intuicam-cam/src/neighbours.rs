@@ -16,8 +16,8 @@
 //!
 //! The disc itself, the turret housing and the sheet of the slide behind it are checked the
 //! same way where their outlines are known ([`MachineProfile::slide_parts`]): a thick bar
-//! that reaches past the tool plane can meet them when the tool goes to the centre. The disc
-//! and the slide are checked against a tailstock whose place is known as well
+//! that reaches past the tool plane can meet them when the tool goes to the centre. The same
+//! outlines are checked against a tailstock whose place is known
 //! ([`Mounted::meets_tailstock`]).
 //!
 //! Compared with IntuiLATHE's `turret.reach`, which measures the same gaps on the solid
@@ -493,6 +493,8 @@ const COLUMN_CLEARANCE: f64 = 0.5;
 /// The tools in a turret while a plan's operations run.
 pub(crate) struct Mounted<'a> {
     turret: &'a TurretGeometry,
+    /// What rides on the `X` slide behind the tools.
+    slide: &'static [SlidePart],
     count: u32,
     library: &'a ToolLibrary,
     stations: &'a DerivedStations,
@@ -520,6 +522,7 @@ impl<'a> Mounted<'a> {
             .filter(|_| machine.tool_changer.is_turret() && !library.stations.is_empty())?;
         Some(Self {
             turret,
+            slide: machine.slide_parts(),
             count: machine.tool_changer.stations(),
             library,
             stations,
@@ -575,9 +578,11 @@ impl<'a> Mounted<'a> {
             .filter(move |(p, t, _)| *p != pocket && self.standing(*p, t.number, i))
     }
 
-    /// What of the turret comes too close to the quill, the head or the column of `t`
-    /// standing at `place`, anywhere on the path of operation `i`. The live centre in front
-    /// of them is not looked at.
+    /// What of the turret and its slide comes too close to the centre, the quill, the head or
+    /// the column of `t` standing at `place`, anywhere on the path of operation `i`.
+    ///
+    /// The tool at work is held against the quill and the head only: it may come as near to
+    /// the centre's point as it does not touch it, which its caller looks at.
     pub(crate) fn meets_tailstock(
         &self,
         op: &Operation,
@@ -586,60 +591,87 @@ impl<'a> Mounted<'a> {
         place: &TailstockPlace,
     ) -> Option<String> {
         let work = self.at_work(op)?;
+        let polygons = |parts: Vec<Vec<Zr>>| parts.into_iter().map(|p| crate::config::polygon(&p));
         // the quill, then the head behind it
-        let mut bodies = t
-            .body(place)
-            .into_iter()
-            .map(|p| crate::config::polygon(&p));
+        let mut bodies = polygons(t.body(place));
         let quill = MultiPolygon(bodies.next().into_iter().collect());
         let head = MultiPolygon(bodies.collect());
+        let mut tip = t.point(place);
         let beside_quill = if place.supports {
             QUILL_CLEARANCE
         } else {
             HEAD_CLEARANCE
         };
-        let near = |f: &dyn Fn(Zr) -> Vec<(f64, f64, f64)>| {
-            [(&quill, beside_quill), (&head, HEAD_CLEARANCE)]
-                .into_iter()
-                .any(|(body, limit)| {
-                    along(&op.path, false, limit, |at| gap(&f(at), body, limit)) < limit
-                })
+        if !place.supports {
+            // set by eye along Z, but always on the spindle axis: a part may pass the centre
+            // closer than it may come at it
+            let nearer = |p: &Zr| Zr::new(p.z - (HEAD_CLEARANCE - QUILL_CLEARANCE), p.r);
+            tip.extend(
+                t.point(place)
+                    .iter()
+                    .map(|c| c.iter().map(nearer).collect()),
+            );
+        }
+        let point = MultiPolygon(polygons(tip).collect());
+        let bodies = [
+            (&quill, beside_quill),
+            (&head, HEAD_CLEARANCE),
+            (&point, QUILL_CLEARANCE),
+        ];
+        let near = |f: &dyn Fn(Zr) -> Vec<(f64, f64, f64)>, bodies: &[(&MultiPolygon, f64)]| {
+            bodies.iter().any(|&(body, limit)| {
+                along(&op.path, false, limit, |at| gap(&f(at), body, limit)) < limit
+            })
         };
-        if let Some(b) = self.turret.body {
-            let index = |at: Zr| at.r + work.solid.ref_x;
-            let plane = |at: Zr| at.z - work.solid.ref_z;
-            if near(&|at| {
-                let front = plane(at) + self.turret.face_z;
-                [(b.disc_back_z, b.disc_radius), (b.lug_back_z, b.lug_reach)]
-                    .map(|(back, out)| (front, plane(at) + back, (index(at) - out).max(0.0)))
-                    .to_vec()
-            }) {
-                return Some("the turret disc".into());
-            }
-            // the slide reaches across the spindle axis below it, so only the column is in
-            // its way
-            let [front, back] = b.slide_z;
-            let slide = along(&op.path, false, HEAD_CLEARANCE, |at| {
-                if index(at) - b.slide_reach + t.column >= COLUMN_CLEARANCE {
-                    return HEAD_CLEARANCE;
-                }
-                (place.head_z - plane(at) - back)
-                    .max(plane(at) + front - t.back(place))
-                    .max(0.0)
-            });
-            if slide < HEAD_CLEARANCE {
-                return Some("the cross slide".into());
+        for part in self.slide {
+            let slices_at =
+                |at: Zr| slide_part_at(part, self.turret, &work.solid, at, work.pocket, self.count);
+            if near(&slices_at, &bodies) || self.meets_column(part, op, &work, t, place) {
+                return Some(called(part).into());
             }
         }
-        if near(&|at| work.solid.beside(&work.solid, at, 0, self.count)) {
+        if near(
+            &|at| work.solid.beside(&work.solid, at, 0, self.count),
+            &bodies[..2],
+        ) {
             return Some(op.tool_name.clone());
         }
         self.beside(&work, i)
             .find(|(p, _, solid)| {
                 let steps = i64::from(*p) - i64::from(work.pocket);
-                near(&|at| solid.beside(&work.solid, at, steps, self.count))
+                near(
+                    &|at| solid.beside(&work.solid, at, steps, self.count),
+                    &bodies,
+                )
             })
             .map(|(p, tool, _)| format!("T{} {} in station {p}", tool.number, tool.name))
+    }
+
+    /// Whether `part` reaches under the spindle axis as far as the column on its other side,
+    /// at the same `z`. The column is no body of revolution, so this is the way in `X` alone.
+    fn meets_column(
+        &self,
+        part: &SlidePart,
+        op: &Operation,
+        work: &AtWork,
+        t: &Tailstock,
+        place: &TailstockPlace,
+    ) -> bool {
+        !part.turns
+            && part.slabs.iter().any(|s| {
+                let nearest = s.outlines.iter().flatten().map(|p| p[0]);
+                let nearest = nearest.fold(f64::INFINITY, f64::min);
+                along(&op.path, false, HEAD_CLEARANCE, |at| {
+                    let x = nearest + at.r + work.solid.ref_x - self.turret.tip_radius;
+                    if x + t.column >= COLUMN_CLEARANCE {
+                        return HEAD_CLEARANCE;
+                    }
+                    let plane = at.z - work.solid.ref_z;
+                    (place.head_z - plane - s.z[1])
+                        .max(plane + s.z[0] - t.back(place))
+                        .max(0.0)
+                }) < HEAD_CLEARANCE
+            })
     }
 }
 
@@ -708,8 +740,8 @@ pub fn neighbour_findings(
         if nearest(&bar, true).is_some() {
             hits.push(("the work", nearest(left(), true)));
         }
-        let slide = machine
-            .slide_parts()
+        let slide = turret
+            .slide
             .iter()
             .filter_map(|part| {
                 let slices_at = |at: Zr| {
