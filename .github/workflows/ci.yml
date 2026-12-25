@@ -49,13 +49,13 @@ jobs:
           sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgtk-3-dev poppler-utils mesa-vulkan-drivers
           echo INTUICAM_NEEDS_GPU=1 >> "$GITHUB_ENV" # the 3D view's test draws with Mesa's software card
       - run: cargo test --workspace --locked
-      - name: Fetch the machine meshes (niklasdathe/linuxcnc-lathe-sim, pinned as below)
+      - name: Fetch the machine models (niklasdathe/linuxcnc-lathe-sim, pinned as below)
         if: runner.os == 'Linux'
         run: |
           git init lathe-sim && cd lathe-sim
-          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git bb27071001c71013c1f1221ca7350f071f1bac44
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 599d46a97c36c63ef26e3018f4b1212862cc2ee4
           git checkout FETCH_HEAD
-      - name: Recorded LinuxCNC runs against the ModuLathe meshes (closed loop C2, C3)
+      - name: Recorded LinuxCNC runs against the ModuLathe's model (closed loop C2, C3)
         if: runner.os == 'Linux'
         run: >
           LINUXCNC_LATHE_SIM_DIR="$PWD/lathe-sim"
@@ -226,7 +226,7 @@ jobs:
           # the virtual LinuxCNC machines and the run_sim.py / read_ini.py harness live in
           # their own repo; bump this commit to pick up sim changes
           git init lathe-sim && cd lathe-sim
-          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git bb27071001c71013c1f1221ca7350f071f1bac44
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 599d46a97c36c63ef26e3018f4b1212862cc2ee4
           git checkout FETCH_HEAD
       - name: Posted programs and machine limits match LinuxCNC
         if: matrix.group == 'posted programs'
