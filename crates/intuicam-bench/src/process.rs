@@ -1542,7 +1542,8 @@ mod tests {
             d.r.atan2(-d.z).to_degrees()
         };
         let rounded = cone(z(0.0005, 0.0));
-        assert!((rounded - 45.0).abs() < 0.1, "{rounded}");
+        // over a turn of 0.2 mm the half µm still counts for 0.0005/0.2 rad = 0.14°
+        assert!((rounded - 45.0).abs() < 0.15, "{rounded}");
         let square = cone(z(0.007, 0.0));
         assert!((square - 90.0).abs() < 1e-6, "{square}");
     }
