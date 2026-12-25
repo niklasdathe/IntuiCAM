@@ -35,6 +35,10 @@ const SAME_FEED: f64 = 0.8;
 /// ([`intuicam_tooling::cutting::recommend`]): a thinner chip rubs.
 pub const MIN_FEED: f64 = 0.03;
 
+/// Shortest overload (s) that counts: over a shorter one the spindle's own inertia carries
+/// the cut. An assumption, no standard.
+pub const INERTIA_S: f64 = 0.2;
+
 /// Cuts this much alike count as one in [`Load::peaks`].
 const SAME: f64 = 1.01;
 
@@ -318,6 +322,50 @@ impl Load<'_> {
         out
     }
 
+    /// The longest time (s) without a break that `path` needs more power than the spindle
+    /// gives, cutting into `standing` (the material before the path).
+    #[must_use]
+    pub fn overloaded_s(&self, path: &Toolpath, standing: &MultiPolygon<f64>) -> f64 {
+        let mut wp = standing.clone();
+        let mut done = Vec::new(); // sweeps not yet taken off `wp`
+        let (mut run, mut longest) = (0.0_f64, 0.0_f64);
+        for (from, m) in path.segments() {
+            let MoveKind::Feed { feed } = m.kind else {
+                run = 0.0;
+                continue;
+            };
+            let length = from.distance(m.to);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let n = (length / STEP).ceil().max(1.0) as usize;
+            // per step: whether it is over at both ends, and how long it takes
+            #[allow(clippy::cast_precision_loss)]
+            let steps = |wp: &MultiPolygon<f64>| -> Vec<(bool, f64)> {
+                self.powers_kw(from, m.to, feed, n, wp)
+                    .windows(2)
+                    .enumerate()
+                    .map(|(k, w)| {
+                        let rpm = self.rpm(from.lerp(m.to, (k as f64 + 0.5) / n as f64));
+                        let net = self.machine.available_power_kw(rpm);
+                        let time = length / n as f64 / (feed * rpm / 60.0);
+                        (net > 0.0 && w[0].min(w[1]) > net, time)
+                    })
+                    .collect()
+            };
+            // material already cut only adds load: it is taken off where that matters
+            let mut on = steps(&wp);
+            if on.iter().any(|s| s.0) && !done.is_empty() {
+                wp = wp.difference(&union_all(std::mem::take(&mut done)));
+                on = steps(&wp);
+            }
+            for (over, time) in on {
+                run = if over { run + time } else { 0.0 };
+                longest = longest.max(run);
+            }
+            done.push(sweep(self.edges, from, m.to));
+        }
+        longest
+    }
+
     /// The feeds (mm/rev) that keep the power within bounds and the work in the chuck at `n + 1` even positions on
     /// `from → to`, or `None` where the planned feed `f` does everywhere.
     fn feeds(
@@ -460,6 +508,42 @@ mod tests {
         let force = torque / 13.0;
         let f = (force / (material.kc11 * 6.0)).powf(1.0 / (1.0 - material.mc));
         assert!((feeds[1].1 - f).abs() < 0.01 * f, "{} for {f}", feeds[1].1);
+    }
+
+    // Reference: closed form as above, and the time of a feed, t = L/(f·n). The spindle
+    // gives half the power of the cut along the shaft: overloaded for all of its 19.6 mm.
+    #[test]
+    fn an_overload_lasts_as_long_as_the_cut_that_makes_it() {
+        let material = builtin_material("c45").unwrap();
+        let (rpm, feed) = (3000.0, 0.15);
+        let power = material.kc11 * 0.4 * f64::powf(feed, 1.0 - material.mc) * 10.2 * TAU * rpm
+            / 60.0
+            / 1e6;
+        let mut machine = MachineProfile::generic_fanuc();
+        machine.spindle_envelope = None; // net power is 0.8 of the motor's
+        let edges = [Zr::new(0.0, 0.0), Zr::new(20.0, 1.0), Zr::new(0.0, 20.0)];
+        let stock = MultiPolygon(vec![rect(-19.6, 0.0, 0.0, 10.4)]);
+        let mut path = Toolpath::new(Zr::new(2.0, 10.0));
+        path.feed(Zr::new(-24.0, 10.0), feed);
+        let mut seconds = |share: f64| {
+            machine.spindle_power_kw = power * share / 0.8;
+            Load {
+                edges: &edges,
+                material: &material,
+                machine: &machine,
+                spindle: Spindle::Fixed { rpm },
+                held: &|_, _| true,
+                lips: 1.0,
+            }
+            .overloaded_s(&path, &stock)
+        };
+        let t = 19.6 / (feed * rpm / 60.0);
+        assert!(
+            (seconds(0.5) - t).abs() < 0.02 * t,
+            "{} for {t}",
+            seconds(0.5)
+        );
+        assert_eq!(seconds(1.1), 0.0);
     }
 
     // Reference: closed form as above. The spindle gives 0.95 of the feed along the shaft,
