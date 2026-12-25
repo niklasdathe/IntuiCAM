@@ -37,7 +37,7 @@ solidcraft-cli run assets/tools/solidcraft/sclcl-1212.json \
 or open a built `.sc` in the SolidCraft app and type the values into the parameter table
 (the measured parameters are listed as favourites, each with a note on how to measure
 it). CI builds the eight generated scripts from the measurement files and keeps the `.sc`, `.step` and a
-render as the `solidcraft-tool-models` artifact. `solidcraft-cli` 0.62 is the release the
+render as the `solidcraft-tool-models` artifact. `solidcraft-cli` 0.72 is the release the
 scripts are checked against.
 
 ## How to measure

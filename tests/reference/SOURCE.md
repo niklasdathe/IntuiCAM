@@ -623,3 +623,10 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **Regenerate:** in an IntuiSCAN checkout, `cargo build --release`, then
   `PYTHONPATH=.:<IntuiCAM>/tests/reference/scan python3
   <IntuiCAM>/tests/reference/scan/scan_collar_shaft_gdt.py out.json` (about 3 minutes).
+
+## `step/write_drilled.py`, `step/drilled_shoulder_occt.step`, `step/drilled_shoulder_occt.json`
+
+- **Source:** built, measured and written by Open CASCADE 8.0 (`pip install cadquery-ocp`,
+  LGPL-2.1 with exception; used offline only) with the script beside it, 2026-12-25. The part is ours.
+- **Content:** a turned shaft with a rounded shoulder and a Ø6 hole across it; volume and area of
+  the exact solid. Used by `crates/intuicam-io/tests/step.rs`.
