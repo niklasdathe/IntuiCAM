@@ -57,7 +57,7 @@ pub use linuxcnc::{
 };
 pub use machine::{
     AxisLimits, Chuck, IndexAxis, MachineDynamics, MachineProfile, SlidePart, SlideSlab,
-    SpindleEnvelope, ToolChanger, ToolIndexing, Travel, TurretBody, TurretEnvelope, TurretGeometry,
+    SpindleEnvelope, ToolChanger, ToolIndexing, Travel, TurretEnvelope, TurretGeometry,
 };
 pub use material::{
     builtin_material, builtin_materials, material_group, IsoGroup, Material, MaterialGroup,
