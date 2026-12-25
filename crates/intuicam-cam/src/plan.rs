@@ -1660,7 +1660,8 @@ fn plan_setup_with_relief(
     // `path` kept within the spindle's power and the chuck's grip, and its peak cuts noted
     // (#485), with the cutting data to run it at: above its base speed a spindle has less
     // torque the faster it turns, so where not even the lowest feed keeps the spindle from
-    // slowing down, the pass runs no faster than the base speed (#524)
+    // slowing down, the pass runs no faster than the base speed, and a plunge with the whole
+    // trailing edge in the cut becomes a ramp (#524)
     let bar = wp.stock();
     let guard = |edges: &[Zr],
                  c: &CuttingData,
@@ -1684,6 +1685,16 @@ fn plan_setup_with_relief(
         if base < c.max_rpm && load(&c).overloaded_s(&limited, standing) > INERTIA_S {
             c.max_rpm = base;
             limited = load(&c).limit(path, standing);
+        }
+        // what one pass leaves on its ramp is cut by the next one: a few rounds
+        let mut path = path.clone();
+        for _ in 0..4 {
+            let ramped = load(&c).ramped(&path, &limited, standing);
+            if ramped == path {
+                break;
+            }
+            limited = load(&c).limit(&ramped, standing);
+            path = ramped;
         }
         peak_cuts.set(load(&c).peaks(&limited, standing, kienzle_force(req.material, &c)));
         (limited, c)
