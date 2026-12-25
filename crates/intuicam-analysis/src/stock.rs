@@ -37,6 +37,10 @@ pub struct StockOptions {
     pub form: StockForm,
     /// Use exactly this diameter (mm) instead of picking a standard bar.
     pub diameter: Option<f64>,
+    /// The bar already has the part's largest diameter, as cold drawn or ground bar is sold
+    /// (EN 10278, tolerance classes h of ISO 286): that surface is not turned (#556).
+    /// [`Self::diameter`] is ignored. Round bar and tube only.
+    pub finished_outside: bool,
     /// Use exactly this length (mm) instead of computing one.
     pub length: Option<f64>,
     /// Smallest radial allowance over the largest part radius (mm).
@@ -107,6 +111,7 @@ impl Default for StockOptions {
         Self {
             form: StockForm::RoundBar,
             diameter: None,
+            finished_outside: false,
             length: None,
             min_radial_allowance: 0.5,
             face_allowance: 1.0,
@@ -180,7 +185,19 @@ pub fn size_stock(profile: &TurnProfile, chuck: &Chuck, opts: &StockOptions) -> 
     } else {
         &opts.available_diameters
     };
+    let finished = 2.0 * profile.max_radius;
     let (diameter, mut reason) = match opts.form {
+        StockForm::RoundBar if opts.finished_outside => (
+            finished,
+            format!("Ø{finished:.2} bar, which already has the part's largest diameter"),
+        ),
+        StockForm::Tube { inner_diameter } if opts.finished_outside => (
+            finished,
+            format!(
+                "Ø{finished:.2} × Ø{inner_diameter:.1} ID tube, which already has the part's \
+                 largest diameter"
+            ),
+        ),
         StockForm::HexBar { across_flats } if across_flats.is_finite() && across_flats > 0.0 => {
             let circ = opts
                 .diameter

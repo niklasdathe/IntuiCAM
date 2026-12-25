@@ -1031,7 +1031,6 @@ fn with_lighter_cuts(
             light: Some(cuts),
         };
         let mut light = plan_held(req, setup_opts, hold)?;
-        if std::env::var("DBG").is_ok() { for w in light.warnings.iter().filter(|w| w.is_critical()) { eprintln!("DBG {:?} {}", cuts, w.message); } }
         if !bends(&light) && critical(&light) < critical(&free) {
             light.warnings.push(Finding::info(format!(
                 "thin part: the outside is turned with lighter cuts, roughing at most {} mm deep \

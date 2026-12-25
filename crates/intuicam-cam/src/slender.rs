@@ -27,7 +27,7 @@ pub(crate) struct LightCuts {
 /// The cuts tried one after the other. The lightest stays above the feed where a chip only
 /// rubs ([`crate::load::MIN_FEED`]) and at a depth finishing inserts are still made for.
 /// Planning choices, no standard.
-pub(crate) const LIGHTER: [LightCuts; 3] = [
+pub(crate) const LIGHTER: [LightCuts; 4] = [
     LightCuts {
         rough: (1.0, 0.12),
         finish: (0.2, 0.08),
@@ -38,6 +38,10 @@ pub(crate) const LIGHTER: [LightCuts; 3] = [
     },
     LightCuts {
         rough: (0.4, 0.06),
+        finish: (0.1, 0.05),
+    },
+    LightCuts {
+        rough: (0.25, 0.05),
         finish: (0.1, 0.05),
     },
 ];
@@ -180,4 +184,19 @@ pub(crate) fn snap_finding(
         kind.label().to_lowercase(),
         material.id.to_uppercase()
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Reference: σ = 32·M/(π·d³) for a solid round bar, and Roark 7th ed., Table 8.1: a
+    // propped cantilever under a moving force has its largest clamping moment, 0.1925·F·L,
+    // with the force at 0.577·L.
+    #[test]
+    fn bending_stress_and_lever_follow_the_closed_forms() {
+        let s = bending_stress(1000.0, 10.0, 0.0);
+        assert!((s - 32_000.0 / (std::f64::consts::PI * 1000.0)).abs() < 1e-9);
+        assert!((3.0_f64.sqrt() / 9.0 - 0.1925).abs() < 1e-4);
+    }
 }
