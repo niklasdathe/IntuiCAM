@@ -2,31 +2,18 @@
 
 use intuicam_analysis::{analyze, AnalysisOptions, PartAnalysis};
 use intuicam_cam::path::MoveKind;
+use intuicam_cam::samples::recessed_disc_mesh;
 use intuicam_cam::{plan, OperationKind, Plan, PlanRequest, Severity};
 use intuicam_geom::lathe::Zr;
-use intuicam_geom::mesh::revolve;
-use intuicam_geom::{DVec3, Frame};
 use intuicam_tooling::{builtin_material, MachineProfile, MissingTool, Quality, ToolLibrary};
 
-/// A disc Ø40 × 10 with a recess Ø20 to Ø30, 2 mm deep, in its front face; the outside steps
-/// down behind it, so that the front is the front.
 fn disc(machine: &MachineProfile) -> PartAnalysis {
-    let s: Vec<Zr> = [
-        (0.0, 0.0),
-        (0.0, 10.0),
-        (-2.0, 10.0),
-        (-2.0, 15.0),
-        (0.0, 15.0),
-        (0.0, 18.0),
-        (-5.0, 18.0),
-        (-5.0, 20.0),
-        (-10.0, 20.0),
-        (-10.0, 0.0),
-    ]
-    .map(|(z, r)| Zr::new(z, r))
-    .to_vec();
-    let mesh = revolve(&s, 256, &Frame::from_z(DVec3::ZERO, DVec3::Z, DVec3::X));
-    analyze(&mesh, &machine.chuck, &AnalysisOptions::default()).expect("analysis")
+    analyze(
+        &recessed_disc_mesh(),
+        &machine.chuck,
+        &AnalysisOptions::default(),
+    )
+    .expect("analysis")
 }
 
 fn planned(tools: &ToolLibrary) -> Plan {

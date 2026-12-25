@@ -424,7 +424,7 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **What:** where LinuxCNC's Vismach puts the Intui lathe's tool tip and three box corners of
   one part per moving group (slides, spindle, turret disc and tool, tailstock), at 20 poses
   with assorted spindle and turret angles and the disc lifted or not. The manifest is the one
-  written with the machine's STEP model, IntuiLATHE 9a0c137, 2026-12-25. The reference of
+  written with the machine's STEP model, IntuiLATHE 35eb8da, 2026-12-25. The reference of
   `crates/intuicam-io/tests/exported_machine.rs`.
 - **Source:** `runner/vismach_poses.py --machine intui-lathe` of
   `niklasdathe/linuxcnc-lathe-sim` (sim PR 50), running LinuxCNC's own
@@ -591,6 +591,10 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   of `niklasdathe/linuxcnc-lathe-sim` at 29f0b16 on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-24, recorded again after
   tall shoulders were faced first, issue #536 (then `gzip -9 -n`). Runs of 145.2 s and 72.5 s.
+- **`recessed_disc`** (issue #571): the same for a disc with a ring recess in its face, cut
+  with a 3 mm face grooving tool as T10. Its tool table comes from the program, so the
+  simulator needs no tool of its own for it. Recorded 2026-12-25 with linuxcnc-lathe-sim at
+  9af7ade on the same LinuxCNC; a run of 78.6 s.
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the planner or post changes the programs: the test reads the
@@ -623,3 +627,10 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **Regenerate:** in an IntuiSCAN checkout, `cargo build --release`, then
   `PYTHONPATH=.:<IntuiCAM>/tests/reference/scan python3
   <IntuiCAM>/tests/reference/scan/scan_collar_shaft_gdt.py out.json` (about 3 minutes).
+
+## `step/write_drilled.py`, `step/drilled_shoulder_occt.step`, `step/drilled_shoulder_occt.json`
+
+- **Source:** built, measured and written by Open CASCADE 8.0 (`pip install cadquery-ocp`,
+  LGPL-2.1 with exception; used offline only) with the script beside it, 2026-12-25. The part is ours.
+- **Content:** a turned shaft with a rounded shoulder and a Ø6 hole across it; volume and area of
+  the exact solid. Used by `crates/intuicam-io/tests/step.rs`.

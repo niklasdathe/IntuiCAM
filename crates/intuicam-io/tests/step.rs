@@ -76,6 +76,7 @@ fn shaft_step() -> String {
             color: None,
             faces: vec![],
             layer: String::new(),
+            material: None,
         }],
         &Header {
             file_name: "collar_shaft.step".into(),
@@ -389,4 +390,32 @@ fn analytic_brep_faces_match_exact_drawing_dimensions() {
             b.name
         );
     }
+}
+
+/// A shaft with rounded edges and a hole across its shoulder comes in as one closed solid of the
+/// right size. The hole meets the rounds in edges without an exact form on the faces; the reader
+/// used to refuse the whole solid ("volume sign is not certified").
+///
+/// Reference: Open CASCADE built, drilled and measured the part
+/// (`tests/reference/step/write_drilled.py`): volume and area of the exact solid. A mesh within
+/// `c` of the surface differs from it by at most `c · area`.
+#[test]
+fn a_rounded_shaft_with_a_hole_across_its_shoulder_is_read() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/step");
+    let text = std::fs::read_to_string(dir.join("drilled_shoulder_occt.step")).unwrap();
+    let measured: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.join("drilled_shoulder_occt.json")).unwrap(),
+    )
+    .unwrap();
+    let chord = 0.01;
+    let m = read_step(&text, &StepOptions { chord }).expect("the solid is read");
+    assert!(m.failures.is_empty(), "{:?}", m.failures);
+    assert_eq!(m.bodies.len(), 1);
+    let volume = measured["volume_mm3"].as_f64().unwrap();
+    let room = chord * measured["area_mm2"].as_f64().unwrap();
+    let mine = m.bodies[0].mesh.volume();
+    assert!(
+        (mine - volume).abs() < room,
+        "{mine} against {volume} mm3 (within {room})"
+    );
 }
