@@ -11,11 +11,12 @@
 //!   regions are compared in the measure that matters for the part, not only in area.
 
 use geo::{Area, BooleanOps, Centroid};
-use intuicam_cam::samples::{collar_shaft_mesh, threaded_sleeve_mesh};
+use intuicam_cam::samples::{collar_shaft_mesh, recessed_disc_mesh, threaded_sleeve_mesh};
 use intuicam_geom::mesh::TriMesh;
 use intuicam_nc::{
     estimate_cycle_time, operation_starts, read, Dialect, MaterialRun, Timeline, ToolTableEntry,
 };
+use intuicam_project::samples::recessed_disc_settings;
 use intuicam_project::{Job, Settings};
 
 fn pappus(region: &geo::MultiPolygon<f64>) -> f64 {
@@ -129,26 +130,60 @@ fn threaded_sleeve_plays_back_to_the_readback_material() {
 // part to the readback within 0.3 µm the same way.
 #[test]
 fn recorded_run_plays_back_to_the_readback_material() {
+    recorded_run("collar_shaft", collar_shaft_mesh(), Settings::default());
+}
+
+// Issue #571: the disc whose ring recess is cut with a face grooving tool, as above.
+// Reference: LinuxCNC's positions as above, and the drawing (`recessed_disc_section`): the
+// recess is Ø20 to Ø30 and 2 mm deep, so the inner corner of the 3 mm blade runs between
+// r 10 and r 15 − 3 = 12, and down to z −2.
+#[test]
+fn recorded_face_groove_plays_back_to_the_readback_material() {
+    let trace = recorded_run(
+        "recessed_disc",
+        recessed_disc_mesh(),
+        recessed_disc_settings(),
+    );
+    let cut: Vec<_> = trace
+        .samples
+        .iter()
+        .filter(|q| q.tool == 10 && q.motion_type == 2)
+        .map(|q| (q.x_mm, q.z_mm + 22.0)) // its G54
+        .filter(|(_, z)| *z < -0.01)
+        .collect();
+    assert!(!cut.is_empty(), "the face grooving tool never cut");
+    let (low, high) = cut
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(l, h), q| (l.min(q.0), h.max(q.0)));
+    let floor = cut.iter().map(|q| q.1).fold(f64::MAX, f64::min);
+    // the walls read from the mesh are within 2 µm, and LinuxCNC follows within 1.4 µm
+    for (is, drawn) in [(low, 10.0), (high, 12.0), (floor, -2.0)] {
+        assert!((is - drawn).abs() < 0.004, "{is} for {drawn}");
+    }
+}
+
+/// Plays the recorded run `name` of `mesh` and returns its trace.
+fn recorded_run(name: &str, mesh: TriMesh, settings: Settings) -> intuicam_nc::MachineTrace {
     use std::io::Read;
     let dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/playback");
-    let mut job = Job::new(Settings::default());
-    job.set_part("collar_shaft", collar_shaft_mesh());
+    let mut job = Job::new(settings);
+    job.set_part(name, mesh);
     let plan = job.plan().unwrap().clone();
     let program = job.program().unwrap().clone();
     let readback = job.readback().unwrap().clone();
-    let recorded = std::fs::read_to_string(dir.join("collar_shaft.ngc")).unwrap();
+    let recorded = std::fs::read_to_string(dir.join(format!("{name}.ngc"))).unwrap();
     assert_eq!(
         recorded, program.text,
         "the posted program changed: record tests/reference/playback again (SOURCE.md)"
     );
-    let g54: Vec<f64> = std::fs::read_to_string(dir.join("collar_shaft.g54"))
+    let g54: Vec<f64> = std::fs::read_to_string(dir.join(format!("{name}.g54")))
         .unwrap()
         .split_whitespace()
         .map(|w| w.parse().unwrap())
         .collect();
     let mut csv = String::new();
-    flate2::read::GzDecoder::new(std::fs::File::open(dir.join("collar_shaft.csv.gz")).unwrap())
+    flate2::read::GzDecoder::new(std::fs::File::open(dir.join(format!("{name}.csv.gz"))).unwrap())
         .read_to_string(&mut csv)
         .unwrap();
     let trace = intuicam_nc::MachineTrace::parse(&csv).unwrap();
@@ -192,4 +227,5 @@ fn recorded_run_plays_back_to_the_readback_material() {
         depth <= bound,
         "the run's part differs by {depth} mm (bound {bound})"
     );
+    trace
 }

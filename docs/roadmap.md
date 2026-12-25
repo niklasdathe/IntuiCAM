@@ -223,7 +223,8 @@ In order; each item names its reference, as in the phase tables above.
    fewest tool changes its order rules allow (#525), and no turning cut asks more of the
    spindle than it stands: the pass slows down to the spindle's base speed or ramps in
    (#524, #547). A ring-shaped recess in the front face is
-   cut with a face grooving tool, or the plan names the one to get (#528). A neck
+   cut with a face grooving tool, or the plan names the one to get (#528);
+   a recorded LinuxCNC run follows the path (#571). A neck
    behind a collar is finished with a neutral tool where that saves the second setup
    (#558). Thin parts get lighter cuts, a roughing pass that would snap one is refused,
    and a bar that already has the finished diameter keeps its surface (#556). Open:

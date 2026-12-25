@@ -5,17 +5,27 @@
 //!
 //! `cargo run -p intuicam-project --example playback_programs -- <dir>`
 
-use intuicam_cam::samples::{collar_shaft_mesh, threaded_sleeve_mesh};
+use intuicam_cam::samples::{collar_shaft_mesh, recessed_disc_mesh, threaded_sleeve_mesh};
+use intuicam_project::samples::recessed_disc_settings;
 use intuicam_project::{Job, Settings};
 
 fn main() {
     let dir = std::path::PathBuf::from(std::env::args().nth(1).expect("output dir"));
     std::fs::create_dir_all(&dir).unwrap();
-    for (name, mesh) in [
-        ("collar_shaft", collar_shaft_mesh()),
-        ("threaded_sleeve", threaded_sleeve_mesh()),
+    for (name, mesh, settings) in [
+        ("collar_shaft", collar_shaft_mesh(), Settings::default()),
+        (
+            "threaded_sleeve",
+            threaded_sleeve_mesh(),
+            Settings::default(),
+        ),
+        (
+            "recessed_disc",
+            recessed_disc_mesh(),
+            recessed_disc_settings(),
+        ),
     ] {
-        let mut job = Job::new(Settings::default());
+        let mut job = Job::new(settings);
         job.set_part(name, mesh);
         let chuck_face = job.plan().unwrap().workpiece.chuck_face;
         let program = job.program().unwrap().clone();
