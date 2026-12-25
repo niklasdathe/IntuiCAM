@@ -11,16 +11,15 @@
 //! that overlap because of a geometry fault with an open issue are listed there under
 //! `known_faults`, printed on every run and checked to still occur.
 //!
-//! Meshes: the sim repo's Vismach STLs (`LINUXCNC_LATHE_SIM_DIR`, as the LinuxCNC CI job
-//! fetches it; decision 2 of the plan's §8), placed by `MachineKinematics` and
+//! Parts: the sim repo's STEP model (`LINUXCNC_LATHE_SIM_DIR`, as the LinuxCNC CI job
+//! fetches it), which its Vismach scene draws too, placed by `MachineKinematics` and
 //! `group_motion` at every 5 mm grid point. Skips without the sim.
 
 use std::collections::BTreeMap;
 
 use intuicam_geom::distance::{aabb_aabb_distance_sq, prepared_distance, PreparedMesh};
 use intuicam_geom::{Aabb, DMat4, DVec3};
-use intuicam_io::machine_model::full::{group_motion, Group};
-use intuicam_io::stl::read_stl;
+use intuicam_io::machine_model::full::{self, group_motion, Group};
 use intuicam_nc::MachineKinematics;
 use intuicam_tooling::assembly::MachinePose;
 
@@ -40,27 +39,23 @@ struct Part {
 }
 
 fn load(sim: &std::path::Path) -> Vec<Part> {
-    let mut parts = Vec::new();
-    for g in GROUPS {
-        let dir = sim.join("vismach/models/modulathe_v2").join(g.name());
-        let mut files: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
-            .map(|e| e.unwrap().path())
-            .filter(|p| p.extension().is_some_and(|x| x == "stl"))
-            .collect();
-        files.sort();
-        for f in files {
-            let mesh = PreparedMesh::new(&read_stl(&std::fs::read(&f).unwrap()).unwrap());
-            let bounds = mesh.bounds();
-            parts.push(Part {
-                label: f.file_stem().unwrap().to_string_lossy().into_owned(),
-                group: g,
+    full::from_sim(sim, 15.0)
+        .expect("the ModuLathe's STEP model")
+        .at_pose_zero()
+        .meshes(0.05)
+        .expect("meshes")
+        .into_iter()
+        .filter(|(label, _, _)| !full::is_a_tool(label))
+        .map(|(label, group, mesh)| {
+            let mesh = PreparedMesh::new(&mesh);
+            Part {
+                label,
+                group,
+                bounds: mesh.bounds(),
                 mesh,
-                bounds,
-            });
-        }
-    }
-    parts
+            }
+        })
+        .collect()
 }
 
 fn to_dmat(m: &[[f64; 4]; 4]) -> DMat4 {
@@ -100,6 +95,10 @@ fn grid(lo: f64, hi: f64, step: f64) -> Vec<f64> {
 
 /// A pair of parts, `group/label` each.
 type Pair = (String, String);
+/// The pair in alphabetical order: which part comes first in the model says nothing.
+fn pair(a: &str, b: &str) -> Pair {
+    (a.min(b).to_string(), a.max(b).to_string())
+}
 /// Machine `X`, `Z`, spindle revolutions.
 type Pose = (f64, f64, f64);
 /// Poses touched, then the `X` and `Z` ranges (min, max) they span.
@@ -167,12 +166,7 @@ fn only_designed_contacts_touch_across_the_travel() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|c| {
-                (
-                    c["a"].as_str().unwrap().to_string(),
-                    c["b"].as_str().unwrap().to_string(),
-                )
-            })
+            .map(|c| pair(c["a"].as_str().unwrap(), c["b"].as_str().unwrap()))
             .collect()
     };
     // faults with an open issue: reported on every run, kept out of the failure below,
@@ -181,7 +175,7 @@ fn only_designed_contacts_touch_across_the_travel() {
     let mut designed = pairs("contacts");
     designed.extend(known.iter().cloned());
     let kin = MachineKinematics::MODULATHE_V2_SIM;
-    let zero = MachinePose::default(); // the STLs are exported at pose zero
+    let zero = MachinePose::default(); // the parts stand at pose zero
     let margin: f64 = 0.5; // mm: pairs closer than this get the exact mesh distance
     let mut seen: BTreeMap<(String, String), Seen> = BTreeMap::new();
     // undeclared contacts per pose
@@ -233,9 +227,9 @@ fn only_designed_contacts_touch_across_the_travel() {
                 let d = prepared_distance(&a.mesh, &mats[gi(a.group)], &b.mesh, &mats[gi(b.group)])
                     .unwrap()
                     .distance;
-                let key = (
-                    format!("{}/{}", a.group.name(), a.label),
-                    format!("{}/{}", b.group.name(), b.label),
+                let key = pair(
+                    &format!("{}/{}", a.group.name(), a.label),
+                    &format!("{}/{}", b.group.name(), b.label),
                 );
                 let e = seen.entry(key.clone()).or_insert(Seen {
                     min_distance: f64::INFINITY,
@@ -268,10 +262,7 @@ fn only_designed_contacts_touch_across_the_travel() {
         }
     }
     for c in decl["known_faults"].as_array().unwrap() {
-        let key = (
-            c["a"].as_str().unwrap().to_string(),
-            c["b"].as_str().unwrap().to_string(),
-        );
+        let key = pair(c["a"].as_str().unwrap(), c["b"].as_str().unwrap());
         let n = seen.get(&key).map_or(0, |s| s.touching_poses);
         eprintln!(
             "KNOWN FAULT (issue #{}) {} / {}: {n} poses: {}",
@@ -282,14 +273,11 @@ fn only_designed_contacts_touch_across_the_travel() {
         );
     }
 
-    // flush pairs (zero gap upstream, a fraction of a micrometre in the f32 STLs) stay
+    // flush pairs (zero gap upstream, a fraction of a micrometre between the triangles) stay
     // below 1 µm somewhere on the grid, else the list is stale
     if std::env::var("TWIN_POSES").is_err() {
         for c in decl["flush"].as_array().unwrap() {
-            let key = (
-                c["a"].as_str().unwrap().to_string(),
-                c["b"].as_str().unwrap().to_string(),
-            );
+            let key = pair(c["a"].as_str().unwrap(), c["b"].as_str().unwrap());
             let d = seen.get(&key).map_or(f64::INFINITY, |s| s.min_distance);
             assert!(
                 d < 1e-3,

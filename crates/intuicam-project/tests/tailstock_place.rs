@@ -133,7 +133,7 @@ fn turret_and_slides_stay_clear_of_the_tailstock_on_the_solids() {
     };
     let Some(m) = ExportedMachine::from_sim(std::path::Path::new(&sim), "intui-lathe").unwrap()
     else {
-        eprintln!("skipped: this checkout has no meshes of the Intui lathe");
+        eprintln!("skipped: this checkout has no model of the Intui lathe");
         return;
     };
     // the last one is held in the chuck alone, the tailstock left standing near it
@@ -164,8 +164,9 @@ fn turret_and_slides_stay_clear_of_the_tailstock_on_the_solids() {
         let runs = cases.map(|c| s.spawn(move || check(c)));
         runs.into_iter().map(|r| r.join().unwrap()).collect()
     });
-    assert_eq!(warned[..3], [0, 0, 0]);
-    assert!(warned[3] > 0 && warned[4] > 0, "{warned:?}");
+    // since the slide's cover sheet ends in front of the column, a long shaft is clear too
+    assert_eq!(warned[..4], [0, 0, 0, 0]);
+    assert!(warned[4] > 0, "{warned:?}");
 }
 
 /// The place on the scale, by hand from IntuiLATHE's `mechanics/params/tailstock.yaml`.

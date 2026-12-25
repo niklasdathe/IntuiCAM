@@ -657,7 +657,7 @@ impl MachineProfile {
             lug_reach: 80.0,
             lug_back_z: 32.0,
             slide_z: [40.0, 160.0],
-            slide_reach: 124.0,
+            slide_reach: 65.0,
         }),
     };
 
