@@ -28,7 +28,7 @@ fn bar(d: f64, machine: &MachineProfile, tools: &ToolLibrary) -> Plan {
         form: StockForm::RoundBar,
         diameter: d,
         length: LEN + 30.0,
-        front_allowance: 0.0,
+        front_allowance: 1.0, // faced with T1
         chuck_face_z: -LEN - 40.0,
         parting_z: -LEN,
         fits_chuck: true,

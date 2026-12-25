@@ -13,6 +13,7 @@
 
 use std::borrow::Cow;
 
+use crate::slender::LightCuts;
 use intuicam_analysis::features::Side;
 use intuicam_analysis::{Feature, FeatureKind, StockSpec, TurnProfile};
 use intuicam_geom::lathe::Zr;
@@ -973,10 +974,19 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
 /// [`plan_setup`] in the chuck, or between it and the tailstock centre when the work needs
 /// it and [`SetupPlanOptions::tailstock`] allows it.
 fn plan_between(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Result<Plan, PlanError> {
-    let mut free = plan_held(req, setup_opts, None)?;
+    let mut free = plan_held(req, setup_opts, Hold::default())?;
     if !setup_opts.tailstock.wanted() || !free.warnings.iter().any(asks_for_support) {
-        return Ok(free);
+        return Ok(lighter_in_the_chuck(free, req, setup_opts));
     }
+    let hold_in = |centre: CentreUse<'_>, light: Option<LightCuts>| {
+        let hold = Hold {
+            centre: Some(centre),
+            light,
+        };
+        plan_held(req, setup_opts, hold)
+            .map_err(|e| e.to_string())
+            .and_then(|p| crate::centre::hold(p, req, setup_opts.tailstock))
+    };
     let held = crate::centre::fitting_drills(req).and_then(|drills| {
         let mut held = Err(String::new());
         for drill in drills {
@@ -987,11 +997,10 @@ fn plan_between(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Result<
                     drill,
                     slim_roughing,
                 };
-                held = plan_held(req, setup_opts, Some(centre))
-                    .map_err(|e| e.to_string())
-                    .and_then(|p| crate::centre::hold(p, req, setup_opts.tailstock));
-                if held.is_ok() {
-                    return held;
+                held = hold_in(centre, None);
+                if let Ok(p) = held {
+                    // the face is turned before the centre stands in it
+                    return Ok(with_lighter_cuts(p, |c| hold_in(centre, Some(c)).ok()));
                 }
             }
         }
@@ -1003,9 +1012,63 @@ fn plan_between(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Result<
             free.warnings.push(Finding::incomplete(format!(
                 "tailstock centre: {why}; the part is planned in the chuck only"
             )));
-            Ok(free)
+            Ok(lighter_in_the_chuck(free, req, setup_opts))
         }
     }
+}
+
+/// [`with_lighter_cuts`] of `free`, planned in the chuck only, unless its part reaches too far
+/// out of it ([`crate::slender::MAX_LENGTH_RATIO`]).
+fn lighter_in_the_chuck(free: Plan, req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Plan {
+    let out_of_chuck = free.workpiece.stock_front - free.workpiece.chuck_face;
+    if out_of_chuck > crate::slender::MAX_LENGTH_RATIO * 2.0 * req.profile.max_radius {
+        return free;
+    }
+    with_lighter_cuts(free, |light| {
+        let hold = Hold {
+            centre: None,
+            light: Some(light),
+        };
+        plan_held(req, setup_opts, hold).ok()
+    })
+}
+
+/// `first`, or where a cut bends its part too far, the first plan with lighter cuts on the
+/// outside ([`crate::slender`], made by `again`) that does not (#556).
+fn with_lighter_cuts(first: Plan, again: impl Fn(LightCuts) -> Option<Plan>) -> Plan {
+    let bends = |p: &Plan| {
+        p.warnings
+            .iter()
+            .any(|f| f.is_critical() && f.message.starts_with(SLENDER))
+    };
+    let critical = |p: &Plan| p.warnings.iter().filter(|w| w.is_critical()).count();
+    if !bends(&first) {
+        return first;
+    }
+    for cuts in crate::slender::LIGHTER {
+        let Some(mut light) = again(cuts) else {
+            continue;
+        };
+        if !bends(&light) && critical(&light) < critical(&first) {
+            light.warnings.push(Finding::info(format!(
+                "thin part: the outside is turned with lighter cuts, roughing at most {} mm deep \
+                 at {} mm/rev and finishing {} mm at {} mm/rev, so that it does not bend away \
+                 from the tool",
+                cuts.rough.0, cuts.rough.1, cuts.finish.0, cuts.finish.1
+            )));
+            return light;
+        }
+    }
+    first
+}
+
+/// What a plan does for thin work.
+#[derive(Clone, Copy, Default)]
+struct Hold<'a> {
+    /// Holds it in a tailstock centre as well.
+    centre: Option<CentreUse<'a>>,
+    /// Cuts its outside no heavier than this.
+    light: Option<LightCuts>,
 }
 
 /// How a plan makes room for a tailstock centre.
@@ -1024,19 +1087,18 @@ fn asks_for_support(f: &Finding) -> bool {
 }
 
 /// How [`slenderness_findings`]' findings begin.
-const SLENDER: &str = "slender part: ";
+pub(crate) const SLENDER: &str = "slender part: ";
 
 /// What its findings on a [`FitZone`] say.
 const FIT_BENDS: &str = "can bend";
 
-/// [`plan_setup`] with the work in the chuck, and in a tailstock centre when `centre`
-/// says how to make room for one.
+/// [`plan_setup`] with the work held and cut as `hold` says.
 fn plan_held(
     req: &PlanRequest<'_>,
     setup_opts: &SetupPlanOptions,
-    centre: Option<CentreUse<'_>>,
+    hold: Hold<'_>,
 ) -> Result<Plan, PlanError> {
-    let (first, relief) = plan_setup_with_relief(req, setup_opts, 0.0, centre)?;
+    let (first, relief) = plan_setup_with_relief(req, setup_opts, 0.0, hold)?;
     // Back turning stopped by the bar left for the chuck (#199): turn that bar down to
     // the part's back radius over a longer stretch, where the bar in front of the jaws
     // allows, and plan again.
@@ -1049,7 +1111,7 @@ fn plan_held(
     if relief < MIN_RELIEF {
         return Ok(first);
     }
-    let (mut second, _) = plan_setup_with_relief(req, setup_opts, relief, centre)?;
+    let (mut second, _) = plan_setup_with_relief(req, setup_opts, relief, hold)?;
     let critical = |p: &Plan| p.warnings.iter().filter(|w| w.is_critical()).count();
     if second.verification.leftover_area + 1e-6 >= first.verification.leftover_area
         || critical(&second) > critical(&first)
@@ -1090,8 +1152,9 @@ fn plan_setup_with_relief(
     req: &PlanRequest<'_>,
     setup_opts: &SetupPlanOptions,
     relief: f64,
-    centre: Option<CentreUse<'_>>,
+    hold: Hold<'_>,
 ) -> Result<(Plan, Option<f64>), PlanError> {
+    let centre = hold.centre;
     let mut warnings = Vec::new();
     let stock_form = if matches!(setup_opts.stock_form, StockForm::RoundBar) {
         req.stock.form
@@ -1104,14 +1167,18 @@ fn plan_setup_with_relief(
         ));
     }
     let data = |class, tool: &Tool, diameter: f64| {
-        recommend(&CuttingRequest {
+        let c = recommend(&CuttingRequest {
             class,
             material: req.material,
             tool,
             machine: req.machine,
             quality: req.quality,
             diameter,
-        })
+        });
+        match hold.light {
+            Some(light) => light.cap(class, tool, req.material, c),
+            None => c,
+        }
     };
 
     // overrides: what they say about themselves, the cutting data they change
@@ -2555,6 +2622,13 @@ fn plan_setup_with_relief(
         }
     }
 
+    // A bar with the part's finished diameter keeps its own surface there (#556): as on a
+    // part that is reworked, outside turning keeps only what cuts
+    let finished_bar = wp.initial_stock.is_none()
+        && !stock_form.is_interrupted()
+        && (wp.stock_radius - req.profile.max_radius).abs() < MODEL_TOL;
+    let only_changes = setup_opts.rework || finished_bar;
+
     // What outside turning keeps off. Reworking a part, that includes the grooves asked
     // for, up to their lower rim: they are left whole to their blade. A turning tool would
     // cut as much of one as its trailing edge lets it, at full depth in one pass.
@@ -2638,7 +2712,7 @@ fn plan_setup_with_relief(
     };
     let chain = ops::contour_chain(&cs_r, r_start, wp.remnant_start() + 1.0)
         .ok_or_else(|| PlanError::NoContour("roughing".into()))?;
-    if setup_opts.rework {
+    if only_changes {
         let to_turn = faced.difference(&turned_around(allowance));
         roughing = filter_rough_passes(&roughing, 0.0, |p| {
             crate::rework::cuts_any(&kr, p, &to_turn)
@@ -2768,9 +2842,7 @@ fn plan_setup_with_relief(
             rest_data.depth_of_cut,
             rest_data.feed_per_rev,
         );
-        let to_turn = setup_opts
-            .rework
-            .then(|| after_roughing.difference(&turned_around(allowance)));
+        let to_turn = only_changes.then(|| after_roughing.difference(&turned_around(allowance)));
         if let Some(m) = &to_turn {
             rest = filter_rough_passes(&rest, 0.0, |p| crate::rework::cuts_any(&kf, p, m));
         }
@@ -3079,7 +3151,7 @@ fn plan_setup_with_relief(
         .ok_or_else(|| PlanError::NoContour("finishing".into()))?;
     let fhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
     let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
-    let mut finishing = if setup_opts.rework {
+    let mut finishing = if only_changes {
         crate::rework::contour_where_it_cuts(
             &cs_f,
             &chain,
@@ -4692,6 +4764,7 @@ fn plan_setup_with_relief(
         &outer_zones,
         &operations,
     ));
+    warnings.extend(crate::slender::snap_finding(&wp, req.material, &operations));
     let cycle = operations.iter().map(|o| o.time_s).sum::<f64>()
         + crate::stations::tool_change_seconds(&operations, req.tools, req.machine, tool_change.r);
     Ok((
@@ -5091,7 +5164,7 @@ fn drilling_load(
 }
 
 /// Passive force over cutting force, as both worked examples of VDI 3106:2004-04 take it.
-const PASSIVE: f64 = 0.4;
+pub(crate) const PASSIVE: f64 = 0.4;
 
 /// A clamping load with nothing in it.
 const NO_LOAD: ClampingLoad = ClampingLoad {
@@ -5544,7 +5617,7 @@ pub fn slenderness_findings(
 
 /// The part and the bar behind it up to the jaws as a beam, with its outer diameter and
 /// bore (mm) at setup `z`.
-fn part_diameters(wp: &Workpiece, z: f64) -> (f64, f64) {
+pub(crate) fn part_diameters(wp: &Workpiece, z: f64) -> (f64, f64) {
     let d_bar = 2.0 * wp.stock_radius;
     if z < -wp.length {
         return (d_bar, 2.0 * wp.stock_inner_radius);
