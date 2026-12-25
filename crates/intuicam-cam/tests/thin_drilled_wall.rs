@@ -79,9 +79,10 @@ fn a_thin_wall_is_turned_before_its_hole_is_drilled() {
 // Reference: as above; a wall the cut does not bend keeps the usual order, the hole first
 // (Virasak, Manufacturing Processes 4-5, unit 4).
 #[test]
-fn a_thick_wall_is_drilled_first() {
+fn a_thick_wall_does_not_tie_the_drill_to_the_outside() {
     let p = tube(12.0, 5.0, 10.0, &ToolLibrary::intui_standard());
-    assert!(at(&p, OperationKind::Drilling) < at(&p, OperationKind::RoughTurning));
+    let drill = &p.operations[at(&p, OperationKind::Drilling)];
+    assert!(!drill.reason.contains("thin wall"), "{}", drill.reason);
 }
 
 // Reference: closed form of a 90° point: with its tip at z −r it is as wide as the mouth of

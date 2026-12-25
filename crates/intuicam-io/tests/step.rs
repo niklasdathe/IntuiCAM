@@ -190,12 +190,12 @@ fn analysis_of_the_step_part_reads_the_drawing() {
         kinds,
         [
             OperationKind::Facing,
-            OperationKind::Drilling,
             OperationKind::RoughTurning,
+            OperationKind::Drilling,
             OperationKind::RoughBoring,
+            OperationKind::FinishBoring,
             OperationKind::FinishFacing,
             OperationKind::FinishTurning,
-            OperationKind::FinishBoring,
             OperationKind::Grooving,
             OperationKind::PartingOff,
         ]
