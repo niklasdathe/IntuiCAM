@@ -1315,6 +1315,7 @@ impl IntuiCamApp {
                     | OperationKind::RoughTurning
                     | OperationKind::FinishTurning => !t.is_internal() && t.category() == "turning",
                     OperationKind::Grooving => !t.is_internal() && t.category() == "grooving",
+                    OperationKind::FaceGrooving => t.category() == "face grooving",
                     OperationKind::Threading => !t.is_internal() && t.category() == "threading",
                     OperationKind::PartingOff => t.category() == "parting",
                     OperationKind::Drilling => t.category() == "drill",

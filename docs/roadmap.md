@@ -223,7 +223,10 @@ In order; each item names its reference, as in the phase tables above.
    programs (`intuicam-bench order`, `tests/reference/order/`). Every plan takes the
    fewest tool changes its order rules allow (#525), and no turning cut asks more of the
    spindle than it stands: the pass slows down to the spindle's base speed or ramps in
-   (#524, #547). Open: cutting a recess in the front face (#528, it is named since),
+   (#524, #547). A ring-shaped recess in the front face is
+   cut with a face grooving tool, or the plan names the one to get (#528). A neck
+   behind a collar is finished with a neutral tool where that saves the second setup
+   (#558). Open:
    starting thin pins from bar of their finished diameter (#556), and programs by turners
    at the machine.
 7. **Releases**: a native build offered for download (Windows, macOS, Linux) beside

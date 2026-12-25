@@ -28,6 +28,10 @@ pub struct TurnProfile {
     /// [`Self::inner`] of the part turned end for end. Empty when there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub back_inner: Vec<Zr>,
+    /// Ring-shaped recesses open to the front, each from its inner to its outer edge
+    /// (`r` rising). [`Self::outer`] has one radius per `z` and runs over them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub face_recesses: Vec<Vec<Zr>>,
     /// Part length (mm).
     pub length: f64,
     /// Largest radius (mm).
@@ -36,6 +40,25 @@ pub struct TurnProfile {
     pub through_bore: bool,
     /// Notes about geometry turning cannot make in this setup.
     pub warnings: Vec<String>,
+}
+
+/// Cuts `recess` into the front edge of the counter-clockwise `section` it opens in: the
+/// one furthest to the front that spans its radii.
+fn cut_recess(section: &mut Vec<Zr>, recess: &[Zr]) {
+    let (Some(inner), Some(outer)) = (recess.first(), recess.last()) else {
+        return;
+    };
+    let n = section.len();
+    // counter-clockwise with r up and z to the right, a front edge runs outwards
+    let mouth = (0..n)
+        .filter(|&i| {
+            let (a, b) = (section[i], section[(i + 1) % n]);
+            a.r <= inner.r + 1e-6 && b.r >= outer.r - 1e-6
+        })
+        .max_by(|&i, &j| section[i].z.total_cmp(&section[j].z));
+    if let Some(i) = mouth {
+        section.splice(i + 1..i + 1, recess.iter().copied());
+    }
 }
 
 impl TurnProfile {
@@ -87,6 +110,9 @@ impl TurnProfile {
         poly.extend(top);
         dedup(&mut poly);
         poly.reverse();
+        for recess in &self.face_recesses {
+            cut_recess(&mut poly, recess);
+        }
         poly
     }
 
@@ -408,6 +434,7 @@ pub fn extract_profile(mesh: &TriMesh) -> TurnProfile {
     let back_inner = simplify(&back_inner, tol);
     let max_radius = outer.iter().map(|p| p.r).fold(0.0, f64::max);
     TurnProfile {
+        face_recesses: Vec::new(),
         outer,
         inner,
         length,

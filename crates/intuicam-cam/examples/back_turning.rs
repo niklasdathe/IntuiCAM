@@ -15,6 +15,7 @@ use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolLibrary};
 fn shaft(rear: f64) -> TurnProfile {
     let p = Zr::new;
     TurnProfile {
+        face_recesses: Vec::new(),
         outer: vec![
             p(0.0, 10.0),
             p(-15.0, 10.0),

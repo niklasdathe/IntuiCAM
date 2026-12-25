@@ -1113,6 +1113,7 @@ mod tests {
     fn closed_form_stepped_cylinder_bore_groove_and_spike_detection() {
         let p = Zr::new;
         let prof = TurnProfile {
+            face_recesses: Vec::new(),
             outer: vec![
                 p(0.0, 6.0),
                 p(0.0, 9.0),
@@ -1219,6 +1220,7 @@ mod tests {
     fn unmachined_bore_and_unparted_length_report_accurately() {
         let p = Zr::new;
         let prof = TurnProfile {
+            face_recesses: Vec::new(),
             outer: vec![p(0.0, 6.0), p(0.0, 10.0), p(-30.0, 10.0), p(-30.0, 0.0)],
             inner: vec![p(0.0, 6.0), p(-10.0, 6.0), p(-12.0, 0.0)],
             length: 30.0,

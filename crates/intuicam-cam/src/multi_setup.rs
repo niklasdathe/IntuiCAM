@@ -321,6 +321,8 @@ pub fn reverse_turn_profile(profile: &TurnProfile) -> TurnProfile {
         max_radius: profile.max_radius,
         through_bore: profile.through_bore,
         back_inner,
+        // cut in the first setup, from the end that faces the chuck in this one
+        face_recesses: Vec::new(),
         warnings: Vec::new(),
     }
 }
@@ -842,8 +844,25 @@ pub fn plan_multi_setup_finished(
     op2: &crate::PlanOverrides,
     edges: Option<&EdgeFinish>,
 ) -> Result<MultiSetupPlan, PlanError> {
+    let single_opts = SetupPlanOptions {
+        stock_form: opts.stock_form,
+        workholding: opts.workholding,
+        overrides: op1.clone(),
+        partial_parting: opts.partial_parting,
+        tailstock: opts.tailstock,
+        ..SetupPlanOptions::default()
+    };
+    let mut neutral = None;
     let two_setup = match opts.strategy {
-        SetupStrategy::Auto => needs_second_setup(req.profile, req.features).is_some(),
+        SetupStrategy::Auto => {
+            let faces_the_chuck = needs_second_setup(req.profile, req.features).is_some();
+            // a neck a neutral tool finishes whole needs no second setup (#558)
+            if faces_the_chuck && req.profile.back_inner.is_empty() {
+                neutral = crate::neck::finished_neutral(req, &single_opts, |o| plan_setup(req, o))
+                    .filter(crate::neck::whole);
+            }
+            faces_the_chuck && neutral.is_none()
+        }
         SetupStrategy::SingleSetup => false,
         SetupStrategy::TwoSetup => true,
     };
@@ -851,17 +870,10 @@ pub fn plan_multi_setup_finished(
     let mut warnings = Vec::new();
 
     if !two_setup {
-        let op1_plan = plan_setup(
-            req,
-            &SetupPlanOptions {
-                stock_form: opts.stock_form,
-                workholding: opts.workholding,
-                overrides: op1.clone(),
-                partial_parting: opts.partial_parting,
-                tailstock: opts.tailstock,
-                ..SetupPlanOptions::default()
-            },
-        )?;
+        let op1_plan = match neutral {
+            Some(p) => p,
+            None => plan_setup(req, &single_opts)?,
+        };
         let wh = opts
             .workholding
             .unwrap_or_else(|| req.machine.chuck.workholding_or_default());
@@ -1164,6 +1176,7 @@ mod tests {
         // rear Ø24 × 15 (z ∈ [-50, -35]), total length L = 50 mm.
         let p = Zr::new;
         TurnProfile {
+            face_recesses: Vec::new(),
             outer: vec![
                 p(0.0, 10.0),
                 p(-15.0, 10.0),
@@ -1800,6 +1813,7 @@ mod tests {
         // 2. Bushing sleeve on Ø40 × Ø16 ID tube stock skips pilot drilling and bores cleanly.
         let p = Zr::new;
         let sleeve = TurnProfile {
+            face_recesses: Vec::new(),
             outer: vec![p(0.0, 12.0), p(0.0, 18.0), p(-30.0, 18.0), p(-30.0, 0.0)],
             inner: vec![p(0.0, 12.0), p(-30.0, 12.0)],
             length: 30.0,
@@ -1940,6 +1954,7 @@ mod tests {
         }
         let max_radius = steps.iter().map(|s| s.1).fold(0.0, f64::max);
         TurnProfile {
+            face_recesses: Vec::new(),
             outer,
             inner: Vec::new(),
             length: -z,
@@ -2038,6 +2053,7 @@ mod tests {
         outer.extend_from_slice(tail);
         let length = -outer.last().unwrap().z;
         TurnProfile {
+            face_recesses: Vec::new(),
             outer,
             inner: Vec::new(),
             length,
@@ -2209,6 +2225,7 @@ mod tests {
         .map(|&(z, r)| Zr::new(z, r))
         .collect();
         let op2 = TurnProfile {
+            face_recesses: Vec::new(),
             outer,
             inner: Vec::new(),
             length: 86.7738,
@@ -2242,6 +2259,7 @@ mod tests {
     fn op2_drops_finished_bore_and_groove_air_cuts() {
         let p = Zr::new;
         let prof = TurnProfile {
+            face_recesses: Vec::new(),
             outer: vec![
                 p(0.0, 14.0),
                 p(-14.0, 14.0),
@@ -2338,6 +2356,7 @@ mod tests {
     fn op2_still_machines_rear_bore_step_left_by_op1() {
         let p = Zr::new;
         let prof = TurnProfile {
+            face_recesses: Vec::new(),
             outer: vec![
                 p(0.0, 17.0),
                 p(-14.0, 17.0),
@@ -2425,6 +2444,7 @@ mod tests {
     fn op2_keeps_uncut_groove_and_drops_already_cut_groove_with_initial_stock() {
         let p = Zr::new;
         let prof = TurnProfile {
+            face_recesses: Vec::new(),
             outer: vec![
                 p(0.0, 20.0),
                 p(-7.0, 20.0),

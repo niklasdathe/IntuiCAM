@@ -210,6 +210,10 @@ pub struct VerifyReport {
     pub samples: usize,
     /// Machine time of the run (s).
     pub run_time_s: f64,
+    /// Highest load on the spindle motor (% of its rated torque) the simulator estimated in
+    /// a live run with the bar in the chuck; `None` where it estimates none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spindle_load_peak_percent: Option<f64>,
     /// Deviation stations, for maps and renders.
     #[serde(skip)]
     pub stations: Vec<Station>,

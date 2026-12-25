@@ -13,6 +13,7 @@ const LEN: f64 = 40.0;
 fn bar(d: f64, machine: &MachineProfile, tools: &ToolLibrary) -> Plan {
     let r = d / 2.0;
     let prof = TurnProfile {
+        face_recesses: Vec::new(),
         outer: [(0.0, 0.0), (0.0, r), (-LEN, r), (-LEN, 0.0)]
             .map(|(z, r)| Zr::new(z, r))
             .to_vec(),
