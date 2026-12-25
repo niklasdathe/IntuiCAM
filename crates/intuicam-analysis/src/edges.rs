@@ -659,13 +659,17 @@ pub fn finish_edges(p: &TurnProfile, finish: &EdgeFinish) -> FinishedProfile {
     let legs: Vec<f64> = cuts
         .iter()
         .enumerate()
-        .map(|(k, &(i, want, _, _))| {
+        .map(|(k, &(i, want, action, _))| {
             let room = |j: usize, other: Option<&(usize, f64, EdgeAction, f64)>| {
                 let len = chain.pts[i].distance(chain.pts[j]);
                 if other.is_some_and(|o| o.0 == j) {
                     // shared with the cut at the face's other end, in proportion
                     let o = other.expect("checked").1;
                     len * want / (want + o)
+                } else if action == EdgeAction::Broken {
+                    // nobody asked for this cut: half of a short wall stays, so that a
+                    // shallow groove is still one (#557)
+                    len / 2.0
                 } else {
                     len
                 }
@@ -795,6 +799,54 @@ mod tests {
     /// or away from it (+1, the edge of a bore).
     fn pappus_corner(r: f64, c: f64, sign: f64) -> f64 {
         2.0 * PI * (r + sign * c / 3.0) * c * c / 2.0
+    }
+
+    // Reference: circlip grooves of DIN 471 (shafts) and DIN 472 (bores), Ø10 and Ø16, from
+    // makers' tables (the standards' text is unverified), and closed form: the floor stays
+    // where it was and the wall loses the break, at most half of it (issue #557). ISO 13715
+    // `−0.1 / −0.3` still holds for the shallowest one, 0.1 mm off a wall of 0.2.
+    #[test]
+    fn a_circlip_groove_is_still_one_after_its_edges_are_broken() {
+        for (d, floor, side) in [
+            (10.0, 9.6, Side::Outer),
+            (16.0, 15.2, Side::Outer),
+            (10.0, 10.4, Side::Inner),
+            (16.0, 16.8, Side::Inner),
+        ] {
+            let (r, rf) = (d / 2.0, floor / 2.0);
+            let wall = [
+                z(0.0, r),
+                z(-5.0, r),
+                z(-5.0, rf),
+                z(-6.1, rf),
+                z(-6.1, r),
+                z(-20.0, r),
+            ];
+            let mut p = TurnProfile {
+                length: 20.0,
+                ..TurnProfile::default()
+            };
+            if side == Side::Outer {
+                p.outer = [&[z(0.0, 0.0)][..], &wall, &[z(-20.0, 0.0)]].concat();
+                p.max_radius = r;
+            } else {
+                p.outer = vec![z(0.0, r), z(0.0, 15.0), z(-20.0, 15.0), z(-20.0, r)];
+                p.inner = wall.to_vec();
+                p.through_bore = true;
+                p.max_radius = 15.0;
+            }
+            let f = finish_edges(&p, &EdgeFinish::default());
+            let grooves: Vec<_> = crate::recognize_features(&f.profile)
+                .into_iter()
+                .filter(|f| f.kind == crate::FeatureKind::Groove)
+                .collect();
+            assert_eq!(grooves.len(), 1, "Ø{d} to Ø{floor}");
+            let g = &grooves[0];
+            let out = if side == Side::Outer { -1.0 } else { 1.0 };
+            assert!((g.d_front / 2.0 + out * g.depth - rf).abs() < 1e-9, "{g:?}");
+            let left = (rf - r).abs() - DEFAULT_BREAK.min((rf - r).abs() / 2.0);
+            assert!((g.depth - left).abs() < 1e-9, "Ø{d}: {g:?}");
+        }
     }
 
     // Reference: closed form. A c × 45° break of a square edge removes the triangle of
