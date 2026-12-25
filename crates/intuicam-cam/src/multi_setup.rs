@@ -844,8 +844,25 @@ pub fn plan_multi_setup_finished(
     op2: &crate::PlanOverrides,
     edges: Option<&EdgeFinish>,
 ) -> Result<MultiSetupPlan, PlanError> {
+    let single_opts = SetupPlanOptions {
+        stock_form: opts.stock_form,
+        workholding: opts.workholding,
+        overrides: op1.clone(),
+        partial_parting: opts.partial_parting,
+        tailstock: opts.tailstock,
+        ..SetupPlanOptions::default()
+    };
+    let mut neutral = None;
     let two_setup = match opts.strategy {
-        SetupStrategy::Auto => needs_second_setup(req.profile, req.features).is_some(),
+        SetupStrategy::Auto => {
+            let faces_the_chuck = needs_second_setup(req.profile, req.features).is_some();
+            // a neck a neutral tool finishes whole needs no second setup (#558)
+            if faces_the_chuck && req.profile.back_inner.is_empty() {
+                neutral = crate::neck::finished_neutral(req, &single_opts, |o| plan_setup(req, o))
+                    .filter(crate::neck::whole);
+            }
+            faces_the_chuck && neutral.is_none()
+        }
         SetupStrategy::SingleSetup => false,
         SetupStrategy::TwoSetup => true,
     };
@@ -853,17 +870,10 @@ pub fn plan_multi_setup_finished(
     let mut warnings = Vec::new();
 
     if !two_setup {
-        let op1_plan = plan_setup(
-            req,
-            &SetupPlanOptions {
-                stock_form: opts.stock_form,
-                workholding: opts.workholding,
-                overrides: op1.clone(),
-                partial_parting: opts.partial_parting,
-                tailstock: opts.tailstock,
-                ..SetupPlanOptions::default()
-            },
-        )?;
+        let op1_plan = match neutral {
+            Some(p) => p,
+            None => plan_setup(req, &single_opts)?,
+        };
         let wh = opts
             .workholding
             .unwrap_or_else(|| req.machine.chuck.workholding_or_default());

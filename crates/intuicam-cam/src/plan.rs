@@ -471,6 +471,21 @@ fn pick_finish<'a, 'b>(c: &'b [Turning<'a>]) -> Option<&'b Turning<'a>> {
     })
 }
 
+/// The finishing tool the planner takes by itself (its library id), and the external tools
+/// that turn no square shoulder, the most slender insert first.
+pub(crate) fn finishing_tools(lib: &ToolLibrary) -> (Option<&str>, Vec<&str>) {
+    let mut external = turning_tools(lib, false);
+    let first = pick_finish(&external).map(|t| t.tool.id.as_str());
+    external.retain(|t| !squares_shoulders(t));
+    external.sort_by(|a, b| {
+        a.geometry
+            .included_angle_deg
+            .total_cmp(&b.geometry.included_angle_deg)
+    });
+    let rest = external.iter().map(|t| t.tool.id.as_str());
+    (first, rest.filter(|id| Some(*id) != first).collect())
+}
+
 /// Largest share of a tolerance zone the feed marks may take, crest to valley on the
 /// diameter: the finishing feed is lowered on a cylinder where they would take more. The
 /// rest is for size, tool wear and measuring. A planning choice, no standard.
@@ -949,7 +964,8 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 .join("; "),
         ));
     }
-    let mut plan = plan_between(req, setup_opts)?;
+    let first = plan_between(req, setup_opts)?;
+    let mut plan = crate::neck::or_neutral(first, req, setup_opts, |o| plan_between(req, o));
     crate::centre::stand(&mut plan, req, setup_opts.tailstock);
     Ok(plan)
 }
