@@ -1,0 +1,183 @@
+//! Thin work turned in the chuck alone (issue #556): the cuts light enough for it, and
+//! whether a cut would yield it.
+//!
+//! The finishing force bends a thin pin away from the tool
+//! ([`crate::plan::slenderness_findings`]), and a roughing pass at the depth a Ø30 bar takes
+//! snaps it. Both forces fall with depth and feed (Kienzle), so before the part is refused
+//! it is planned again with lighter cuts.
+
+use intuicam_tooling::cutting::{theoretical_ra_um, CuttingData, OperationClass};
+use intuicam_tooling::slenderness::second_moment;
+use intuicam_tooling::{Material, Tool, ToolKind};
+
+use crate::finding::Finding;
+use crate::path::MoveKind;
+use crate::plan::{kienzle_force, part_diameters, Operation, OperationKind, PASSIVE, SLENDER};
+use crate::workpiece::Workpiece;
+
+/// Upper limits of the cuts on the outside of thin work.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LightCuts {
+    /// Depth (mm) and feed (mm/rev) of facing and roughing.
+    pub rough: (f64, f64),
+    /// Depth (mm) and feed (mm/rev) of finishing.
+    pub finish: (f64, f64),
+}
+
+/// The cuts tried one after the other. The lightest stays above the feed where a chip only
+/// rubs ([`crate::load::MIN_FEED`]) and at a depth finishing inserts are still made for.
+/// Planning choices, no standard.
+pub(crate) const LIGHTER: [LightCuts; 3] = [
+    LightCuts {
+        rough: (1.0, 0.12),
+        finish: (0.2, 0.08),
+    },
+    LightCuts {
+        rough: (0.6, 0.08),
+        finish: (0.15, 0.06),
+    },
+    LightCuts {
+        rough: (0.4, 0.06),
+        finish: (0.1, 0.05),
+    },
+];
+
+impl LightCuts {
+    /// `c`, the cutting data of `tool`, no heavier than this on the outside.
+    pub(crate) fn cap(
+        &self,
+        class: OperationClass,
+        tool: &Tool,
+        material: &Material,
+        c: CuttingData,
+    ) -> CuttingData {
+        let ToolKind::Turning {
+            internal: false, ..
+        } = tool.kind
+        else {
+            return c;
+        };
+        let (depth, feed) = match class {
+            OperationClass::Facing | OperationClass::Roughing => self.rough,
+            OperationClass::Finishing => self.finish,
+            _ => return c,
+        };
+        let depth_of_cut = c.depth_of_cut.min(depth);
+        let feed_per_rev = c.feed_per_rev.min(feed);
+        CuttingData {
+            depth_of_cut,
+            feed_per_rev,
+            // Kienzle: P ~ ap · f^(1 − mc)
+            power_kw: c.power_kw * depth_of_cut / c.depth_of_cut.max(1e-9)
+                * (feed_per_rev / c.feed_per_rev.max(1e-9)).powf(1.0 - material.mc),
+            expected_ra_um: tool.geometry().map_or(c.expected_ra_um, |g| {
+                Some(theoretical_ra_um(feed_per_rev, g.nose_radius))
+            }),
+            ..c
+        }
+    }
+}
+
+/// Bending stress (N/mm²) in a round section of outer diameter `d` and bore `bore` (mm)
+/// under the moment `m` (N·mm): `σ = M / W`, `W = 2·I/D`.
+fn bending_stress(m: f64, d: f64, bore: f64) -> f64 {
+    m * d / 2.0 / second_moment(d, bore).max(1e-9)
+}
+
+/// Largest moment a force `F` moving along a beam of length `L` makes where it is clamped,
+/// over `F·L`: 1 for a cantilever, and `√3/9` with the other end held in a centre
+/// (`M = F·a·(L² − a²)/(2·L²)` at `a = L/√3`, Roark 7th ed., Table 8.1 case 1c).
+fn lever(wp: &Workpiece) -> f64 {
+    if wp.centre_hole.is_some() {
+        3.0_f64.sqrt() / 9.0
+    } else {
+        1.0
+    }
+}
+
+/// The finding when a cut on the outside bends the work beyond the strength of the
+/// material: it stays bent or breaks off.
+///
+/// While a roughing pass runs, the work behind the tool has the diameter the pass before
+/// left it, back to where that pass ended, and the full bar from there to the jaws. A
+/// finishing pass finds the finished part and its allowance behind the tool. The cut
+/// presses with Kienzle's force and the passive force VDI 3106 takes beside it. The work is
+/// a beam clamped at the jaws (Euler–Bernoulli, `σ = M/W`).
+pub(crate) fn snap_finding(
+    wp: &Workpiece,
+    material: &Material,
+    operations: &[Operation],
+) -> Option<Finding> {
+    let strength = material.yield_strength?;
+    let force = |ap: f64, op: &Operation| {
+        let mut c = op.cutting;
+        c.depth_of_cut = c.depth_of_cut.min(ap);
+        kienzle_force(material, &c) * 1.0_f64.hypot(PASSIVE)
+    };
+    let bore = |z: f64| part_diameters(wp, z.max(-wp.length)).1;
+    let (bar, hole) = (2.0 * wp.stock_radius, 2.0 * wp.stock_inner_radius);
+    let overhang = wp.stock_front - wp.chuck_face;
+    // force, stress, diameter, operation
+    let mut worst: Option<(f64, f64, f64, OperationKind)> = None;
+    let mut note = |f: f64, stress: f64, d: f64, op: &Operation| {
+        if worst.is_none_or(|w| stress > w.1) {
+            worst = Some((f, stress, d, op.kind));
+        }
+    };
+    let share = lever(wp);
+    for op in operations.iter().filter(|o| !o.internal) {
+        match op.kind {
+            OperationKind::Facing => {
+                let f = force(wp.stock_front, op);
+                note(f, bending_stress(f * overhang, bar, hole), bar, op);
+            }
+            OperationKind::RoughTurning => {
+                // radius left and where the pass ends, outermost first
+                let mut passes: Vec<(f64, f64)> = op
+                    .path
+                    .segments()
+                    .filter(|(a, m)| {
+                        matches!(m.kind, MoveKind::Feed { .. })
+                            && (m.to.r - a.r).abs() < 1e-6
+                            && m.to.z < a.z - 1e-6
+                    })
+                    .map(|(a, m)| (a.r - op.nose_radius, m.to.z))
+                    .filter(|p| p.0 < wp.stock_radius - 1e-6)
+                    .collect();
+                passes.sort_by(|a, b| b.0.total_cmp(&a.0));
+                let (mut r, mut back) = (wp.stock_radius, wp.chuck_face);
+                for (to, end) in passes {
+                    if to < r - 1e-6 {
+                        let f = force(r - to, op);
+                        let (d, b) = (2.0 * r, bore(back).max(hole));
+                        note(f, bending_stress(f * share * -back, d, b), d, op);
+                        note(f, bending_stress(f * share * overhang, bar, hole), bar, op);
+                        (r, back) = (to, end);
+                    } else {
+                        back = back.min(end);
+                    }
+                }
+            }
+            OperationKind::FinishTurning => {
+                let f = force(f64::INFINITY, op);
+                let allowance = 2.0 * op.cutting.depth_of_cut;
+                for i in 1..=200 {
+                    let z = -wp.length * f64::from(i) / 200.0;
+                    let (d, b) = part_diameters(wp, z);
+                    let d = (d + allowance).min(bar);
+                    note(f, bending_stress(f * share * -z, d, b), d, op);
+                }
+                note(f, bending_stress(f * share * overhang, bar, hole), bar, op);
+            }
+            _ => {}
+        }
+    }
+    let (f, stress, d, kind) = worst.filter(|w| w.1 >= strength)?;
+    Some(Finding::critical(format!(
+        "{SLENDER}{} with {f:.0} N bends it to {stress:.0} N/mm² where it is Ø{d:.1}, above the \
+         strength of {}, {strength:.0} N/mm² (M/W, beam clamped at the jaws): it stays bent or \
+         breaks off",
+        kind.label().to_lowercase(),
+        material.id.to_uppercase()
+    )))
+}
