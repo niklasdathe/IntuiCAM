@@ -314,7 +314,11 @@ the program line (`motion.program-line`), machine time and a render of the pose.
   along a chord within `a·Δt²/8` = 0.06 µm of its path (500 mm/s², 1 ms). One finding per
   pair: the first rapid within 1 mm of a part that does not slide (quality), the first
   contact (critical), each with line, machine time interpolated inside the servo period,
-  X/Z and both witness points.
+  X/Z and both witness points. On the Intui lathe the operator moves the tailstock at the
+  program's stops: from there on it stands where the comments tell them to put it
+  (`tailstock_orders`, `Stand`; issue #543), and the way there counts as one straight move.
+  The turret's disc stands with the tool's station at the work and is the solid it sweeps
+  only while it changes tools (`During`).
 - **2D** (`stock_collisions`): the plan's own simulation on the trace, with feeds with the
   spindle stopped swept as rapids (`trace_cuts_by`); each kind of hit (rapid or stopped
   spindle into material, holder, tool or holder in the chuck) is located at its first
