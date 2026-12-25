@@ -98,9 +98,7 @@ pub struct BrepMachine {
 /// envelopes (the VEVOR chuck stands in for them) and the upstream tools in the toolpost
 /// (the program's tools are drawn instead).
 fn left_out(label: &str) -> bool {
-    label.starts_with("chuck_")
-        || label.starts_with("ToolParting")
-        || label.starts_with("TurningTool")
+    label.starts_with("chuck_") || intuicam_io::machine_model::full::is_a_tool(label)
 }
 
 /// Reads the ModuLathe v2 and its chuck from a checkout of `linuxcnc-lathe-sim` at `sim`
@@ -117,44 +115,12 @@ pub fn load_modulathe(sim: &std::path::Path, grip_radius: f64) -> Result<BrepMac
             .map_err(|e| format!("{}: {e}", sim.join("machines.json").display()))?,
     )
     .map_err(|e| e.to_string())?;
-    let step = &index["machines"]["modulathe-v2"]["step"];
-    let path = |k: &str| {
-        step[k]
+    let chuck_path = sim.join(
+        index["machines"]["modulathe-v2"]["step"]["chuck"]
             .as_str()
-            .map(|p| sim.join(p))
-            .ok_or_else(|| format!("machines.json has no modulathe-v2 step.{k}"))
-    };
-    let (manifest_path, parts_dir, chuck_path) =
-        (path("manifest")?, path("parts")?, path("chuck")?);
-    let manifest = std::fs::read_to_string(&manifest_path)
-        .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
-    let stems = full::part_stems(&manifest).map_err(|e| e.to_string())?;
-    let threads = std::thread::available_parallelism()
-        .map_or(4, |n| n.get())
-        .min(16);
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let read = std::sync::Mutex::new(Vec::new());
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| loop {
-                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(stem) = stems.get(i) else { break };
-                let file = parts_dir.join(format!("{stem}.step"));
-                let r = std::fs::read_to_string(&file)
-                    .map_err(|e| format!("{}: {e}", file.display()))
-                    .and_then(|t| full::read_part_text(stem, &t).map_err(|e| e.to_string()))
-                    .map(|b| (stem.clone(), b));
-                read.lock().expect("read lock").push(r);
-            });
-        }
-    });
-    let breps = read
-        .into_inner()
-        .expect("read lock")
-        .into_iter()
-        .collect::<Result<std::collections::HashMap<_, _>, _>>()?;
-    let assembly =
-        full::full_assembly_from(&manifest, breps, grip_radius).map_err(|e| e.to_string())?;
+            .ok_or("machines.json has no modulathe-v2 step.chuck")?,
+    );
+    let assembly = full::from_sim(sim, grip_radius)?;
     let parts = assembly
         .meshes(MACHINE_CHORD)
         .map_err(|e| e.to_string())?

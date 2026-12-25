@@ -12,6 +12,8 @@
 //! reading files is the front end's job.
 
 mod closed_faces;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod cache;
 pub mod machine_model;
 pub mod pmi;
 pub mod step;
@@ -26,7 +28,9 @@ use serde::{Deserialize, Serialize};
 pub use pmi::{
     geometric_specification, tolerance_callouts, GeometricSpecification, ToleranceCallout,
 };
-pub use step::{read_step, read_step_breps, AnalyticFace, Body, StepModel, StepOptions};
+#[cfg(not(target_arch = "wasm32"))]
+pub use cache::load_step_breps;
+pub use step::{mesh_brep, read_step, read_step_breps, AnalyticFace, Body, StepModel, StepOptions};
 pub use stl::{read_stl, write_stl};
 pub use write::{revolved_section_step, WriteError};
 

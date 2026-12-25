@@ -10,16 +10,9 @@
   "cross_slide_x": "moves in X and Z",
   "turret_disc": "as cross_slide_x and turns about the index axis",
   "turret_tools": "as turret_disc, one file per station",
-  "bellows": "stretched, see there"
+  "bellows": "stretched, see there: the files have the length given, the far end at 0"
  },
- "chord_mm": {
-  "machine_room": 0.1,
-  "outside": 0.3,
-  "thinned_by": [
-   0.033,
-   0.1
-  ]
- },
+ "volume": "mm3, sum over the bodies of a part, measured on meshes with a chord of 0.1 mm in the machine room and 0.3 mm outside",
  "travel": {
   "x": [
    -35.0,
@@ -4433,11 +4426,11 @@
        ],
        [
         64.0,
-        -0.0
+        0.0
        ],
        [
         57.5,
-        -0.0
+        0.0
        ],
        [
         57.5,
@@ -4935,11 +4928,11 @@
        ],
        [
         64.0,
-        -0.0
+        0.0
        ],
        [
         57.5,
-        -0.0
+        0.0
        ],
        [
         57.5,
@@ -6755,7 +6748,7 @@
        ],
        [
         76.93,
-        -0.0
+        0.0
        ]
       ]
      ]
@@ -7214,415 +7207,484 @@
    "group": "carriage_z",
    "part": "apron",
    "color": "#d08a3c",
-   "triangles": 116
+   "volume": 101201.0,
+   "solids": 3
   },
   {
    "group": "carriage_z",
    "part": "cable_clamp",
    "color": "#23272a",
-   "triangles": 948
+   "volume": 1884.6,
+   "solids": 1
   },
   {
    "group": "carriage_z",
    "part": "cable_shelf",
    "color": "#55606b",
-   "triangles": 236
+   "volume": 32793.1,
+   "solids": 5
   },
   {
    "group": "carriage_z",
    "part": "saddle",
    "color": "#4f6d8a",
-   "triangles": 14434
+   "volume": 1587292.5,
+   "solids": 1
   },
   {
    "group": "carriage_z",
    "part": "scanner",
    "color": "#2f6db3",
-   "triangles": 3304
+   "volume": 2606448.1,
+   "solids": 12
   },
   {
    "group": "carriage_z",
    "part": "scanner_cables",
    "color": "#e08a1e",
-   "triangles": 20400
+   "volume": 47008.3,
+   "solids": 147
   },
   {
    "group": "carriage_z",
    "part": "x_motor",
    "color": "#222222",
-   "triangles": 2540
+   "volume": 393230.1,
+   "solids": 5
   },
   {
    "group": "carriage_z",
    "part": "x_rail_1",
    "color": "#b8bec5",
-   "triangles": 672
+   "volume": 57057.7,
+   "solids": 1
   },
   {
    "group": "carriage_z",
    "part": "x_rail_2",
    "color": "#b8bec5",
-   "triangles": 672
+   "volume": 57057.7,
+   "solids": 1
   },
   {
    "group": "carriage_z",
    "part": "x_screw",
    "color": "#d0d0d0",
-   "triangles": 8638
+   "volume": 56743.7,
+   "solids": 1
   },
   {
    "group": "carriage_z",
    "part": "x_screw_supports",
    "color": "#7d868e",
-   "triangles": 7242
+   "volume": 71502.2,
+   "solids": 4
   },
   {
    "group": "carriage_z",
    "part": "x_shoulder",
    "color": "#e0c060",
-   "triangles": 12
+   "volume": 9432.0,
+   "solids": 1
   },
   {
    "group": "carriage_z",
    "part": "z_blocks_1",
    "color": "#c96a2b",
-   "triangles": 1464
+   "volume": 127639.7,
+   "solids": 2
   },
   {
    "group": "carriage_z",
    "part": "z_blocks_2",
    "color": "#c96a2b",
-   "triangles": 1464
+   "volume": 127639.8,
+   "solids": 2
   },
   {
    "group": "carriage_z",
    "part": "z_nut",
    "color": "#c7b26a",
-   "triangles": 6774
+   "volume": 79463.3,
+   "solids": 2
   },
   {
    "group": "cross_slide_x",
    "part": "coolant_tube",
    "color": "#c3c9cd",
-   "triangles": 9646
+   "volume": 17010.2,
+   "solids": 25
   },
   {
    "group": "cross_slide_x",
    "part": "turret_cover",
    "color": "#68825b",
-   "triangles": 2204
+   "volume": 53247.1,
+   "solids": 3
   },
   {
    "group": "cross_slide_x",
    "part": "turret_foot",
    "color": "#6f93b8",
-   "triangles": 11470
+   "volume": 221806.0,
+   "solids": 1
   },
   {
    "group": "cross_slide_x",
    "part": "turret_housing",
    "color": "#68825b",
-   "triangles": 13936
+   "volume": 355237.4,
+   "solids": 2
   },
   {
    "group": "cross_slide_x",
    "part": "x_blocks_1",
    "color": "#c96a2b",
-   "triangles": 1528
+   "volume": 75629.2,
+   "solids": 2
   },
   {
    "group": "cross_slide_x",
    "part": "x_blocks_2",
    "color": "#c96a2b",
-   "triangles": 1528
+   "volume": 75629.2,
+   "solids": 2
   },
   {
    "group": "cross_slide_x",
    "part": "x_lip",
    "color": "#d08a3c",
-   "triangles": 24
+   "volume": 22320.0,
+   "solids": 2
   },
   {
    "group": "cross_slide_x",
    "part": "x_nut",
    "color": "#c7b26a",
-   "triangles": 6824
+   "volume": 57117.0,
+   "solids": 2
   },
   {
    "group": "lid",
    "part": "lid",
    "color": "#68825b",
-   "triangles": 6486
+   "volume": 752403.0,
+   "solids": 5
   },
   {
    "group": "lid",
    "part": "window",
    "color": "#8fb9cf",
-   "triangles": 12
+   "volume": 982188.0,
+   "solids": 1
   },
   {
    "group": "spindle",
    "part": "chuck",
    "color": "#8b9299",
-   "triangles": 8824
+   "volume": 398282.0,
+   "solids": 7
   },
   {
    "group": "spindle",
    "part": "chuck_jaw_1",
    "color": "#c4c9cd",
-   "triangles": 20
+   "volume": 5724.3,
+   "solids": 1
   },
   {
    "group": "spindle",
    "part": "chuck_jaw_2",
    "color": "#c4c9cd",
-   "triangles": 20
+   "volume": 5724.3,
+   "solids": 1
   },
   {
    "group": "spindle",
    "part": "chuck_jaw_3",
    "color": "#c4c9cd",
-   "triangles": 20
+   "volume": 5724.3,
+   "solids": 1
   },
   {
    "group": "spindle",
    "part": "spindle_shaft",
    "color": "#c4c9cd",
-   "triangles": 10276
+   "volume": 490058.2,
+   "solids": 1
   },
   {
    "group": "static",
    "part": "bed",
    "color": "#6b7785",
-   "triangles": 17772
+   "volume": 5313303.7,
+   "solids": 18
   },
   {
    "group": "static",
    "part": "cable_chain",
    "color": "#c98b2e",
-   "triangles": 40
+   "volume": 16200.4,
+   "solids": 2
   },
   {
    "group": "static",
    "part": "chip_drawer",
    "color": "#a7afb6",
-   "triangles": 1650
+   "volume": 703819.8,
+   "solids": 2
   },
   {
    "group": "static",
    "part": "chutes",
    "color": "#a7afb6",
-   "triangles": 132
+   "volume": 87849.4,
+   "solids": 7
   },
   {
    "group": "static",
    "part": "covers",
    "color": "#68825b",
-   "triangles": 1312
+   "volume": 790103.5,
+   "solids": 6
   },
   {
    "group": "static",
    "part": "display",
    "color": "#68825b",
-   "triangles": 216
+   "volume": 4217774.5,
+   "solids": 2
   },
   {
    "group": "static",
    "part": "display_arm",
    "color": "#d5d9dc",
-   "triangles": 5466
+   "volume": 473627.5,
+   "solids": 8
   },
   {
    "group": "static",
    "part": "display_glass",
    "color": "#25465a",
-   "triangles": 60
+   "volume": 25358.2,
+   "solids": 1
   },
   {
    "group": "static",
    "part": "drive_cover",
    "color": "#68825b",
-   "triangles": 728
+   "volume": 429612.3,
+   "solids": 1
   },
   {
    "group": "static",
    "part": "hand_wheel",
    "color": "#d5d9dc",
-   "triangles": 1226
+   "volume": 45975.9,
+   "solids": 4
   },
   {
    "group": "static",
    "part": "headstock",
    "color": "#557a55",
-   "triangles": 14240
+   "volume": 1266048.0,
+   "solids": 6
   },
   {
    "group": "static",
    "part": "motor_box",
    "color": "#dcd9cc",
-   "triangles": 760
+   "volume": 1007604.3,
+   "solids": 5
   },
   {
    "group": "static",
    "part": "scanner_pocket",
    "color": "#dcd9cc",
-   "triangles": 28
+   "volume": 25018.2,
+   "solids": 1
   },
   {
    "group": "static",
    "part": "seals_and_feet",
    "color": "#23272a",
-   "triangles": 4778
+   "volume": 388880.8,
+   "solids": 17
   },
   {
    "group": "static",
    "part": "side_walls",
    "color": "#dcd9cc",
-   "triangles": 888
+   "volume": 820113.5,
+   "solids": 2
   },
   {
    "group": "static",
    "part": "spindle_collar",
    "color": "#dcd9cc",
-   "triangles": 536
+   "volume": 46944.7,
+   "solids": 1
   },
   {
    "group": "static",
    "part": "stop_button",
    "color": "#c8202a",
-   "triangles": 194
+   "volume": 16344.5,
+   "solids": 1
   },
   {
    "group": "static",
    "part": "tailstock_rail",
    "color": "#c4c9cd",
-   "triangles": 4294
+   "volume": 250360.2,
+   "solids": 17
   },
   {
    "group": "static",
    "part": "tub_front",
    "color": "#68825b",
-   "triangles": 40
+   "volume": 143493.8,
+   "solids": 1
   },
   {
    "group": "static",
    "part": "tub_handle",
    "color": "#d5d9dc",
-   "triangles": 3186
+   "volume": 49893.8,
+   "solids": 1
   },
   {
    "group": "static",
    "part": "z_covers",
    "color": "#d08a3c",
-   "triangles": 554
+   "volume": 95824.2,
+   "solids": 4
   },
   {
    "group": "static",
    "part": "z_motor",
    "color": "#222222",
-   "triangles": 2484
+   "volume": 398549.1,
+   "solids": 3
   },
   {
    "group": "static",
    "part": "z_rail_1",
    "color": "#b8bec5",
-   "triangles": 1200
+   "volume": 177284.9,
+   "solids": 1
   },
   {
    "group": "static",
    "part": "z_rail_2",
    "color": "#b8bec5",
-   "triangles": 1200
+   "volume": 177284.9,
+   "solids": 1
   },
   {
    "group": "static",
    "part": "z_screw",
    "color": "#d0d0d0",
-   "triangles": 6524
+   "volume": 169950.4,
+   "solids": 1
   },
   {
    "group": "static",
    "part": "z_screw_supports",
    "color": "#7d868e",
-   "triangles": 8676
+   "volume": 131992.8,
+   "solids": 5
   },
   {
    "group": "static",
    "part": "z_shoulder",
    "color": "#e0c060",
-   "triangles": 12
+   "volume": 22176.0,
+   "solids": 1
   },
   {
    "group": "tailstock",
    "part": "live_centre",
    "color": "#e0c060",
-   "triangles": 1594
+   "volume": 7494.0,
+   "solids": 1
   },
   {
    "group": "tailstock",
    "part": "tailstock",
    "color": "#557a55",
-   "triangles": 22036
+   "volume": 636012.5,
+   "solids": 10
   },
   {
    "group": "tailstock",
    "part": "tailstock_levers",
    "color": "#23272a",
-   "triangles": 2460
+   "volume": 29585.2,
+   "solids": 2
   },
   {
    "group": "tailstock",
    "part": "tailstock_quill",
    "color": "#c4c9cd",
-   "triangles": 3652
+   "volume": 50199.6,
+   "solids": 1
   },
   {
    "group": "turret_disc",
    "part": "turret_disc",
    "color": "#b8bec5",
-   "triangles": 21158
+   "volume": 391674.3,
+   "solids": 22
   },
   {
    "group": "turret_tools",
    "part": "station_1",
    "color": "#4a5057",
-   "triangles": 732
+   "volume": 10267.0,
+   "solids": 3
   },
   {
    "group": "turret_tools",
    "part": "station_2",
    "color": "#6f7780",
-   "triangles": 4698
+   "volume": 12815.4,
+   "solids": 4
   },
   {
    "group": "turret_tools",
    "part": "station_3",
    "color": "#4a5057",
-   "triangles": 656
+   "volume": 8801.0,
+   "solids": 3
   },
   {
    "group": "turret_tools",
    "part": "station_4",
    "color": "#6f7780",
-   "triangles": 2350
+   "volume": 11518.9,
+   "solids": 2
   },
   {
    "group": "turret_tools",
    "part": "station_6",
    "color": "#59616a",
-   "triangles": 10228
+   "volume": 36019.9,
+   "solids": 4
   },
   {
    "group": "turret_tools",
    "part": "station_7",
    "color": "#4a5057",
-   "triangles": 756
+   "volume": 9123.2,
+   "solids": 3
   },
   {
    "group": "turret_tools",
    "part": "station_8",
    "color": "#6f7780",
-   "triangles": 3134
+   "volume": 12476.9,
+   "solids": 3
   }
  ],
  "bellows": [
@@ -7630,7 +7692,7 @@
    "part": "bellows_z",
    "axis": "z",
    "color": "#2b2b2b",
-   "triangles": 140,
+   "length": 259.2,
    "far_in": "static",
    "far_at": 489.2,
    "near_in": "carriage_z",
@@ -7640,7 +7702,7 @@
    "part": "bellows_x",
    "axis": "x",
    "color": "#2b2b2b",
-   "triangles": 140,
+   "length": 66.0,
    "far_in": "carriage_z",
    "far_at": 241.0,
    "near_in": "cross_slide_x",
