@@ -13,3 +13,6 @@
 Thumbs.db
 /renders/
 /crates/intuicam-app/dist/
+
+# Python bytecode
+__pycache__/
