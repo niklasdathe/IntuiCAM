@@ -37,6 +37,8 @@
 
 use std::f64::consts::{PI, TAU};
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use geo::{Area, BoundingRect, MultiPolygon};
 use intuicam_analysis::features::Side;
 use intuicam_analysis::FeatureKind;
@@ -516,6 +518,9 @@ pub struct FaceSurface {
     pub ra_um: Option<f64>,
     /// How far the part bends away from the last cut there (mm), at most.
     pub deflection: f64,
+    /// The steps whose cuts are left on it.
+    #[serde(skip)]
+    cutters: Vec<usize>,
     /// The plan itself warns that this face can bend out of its fit.
     #[serde(default)]
     pub bend_reported: bool,
@@ -766,6 +771,8 @@ struct Forces {
     radial: Vec<f64>,
     chip_area: f64,
     removed_area: f64,
+    /// The work as a beam from the jaw face, as it stands after each step asked for.
+    beams: BTreeMap<usize, Beam>,
 }
 
 struct Setup<'a> {
@@ -774,6 +781,10 @@ struct Setup<'a> {
     grip_diameter: f64,
     grip_length: f64,
     overhang: f64,
+    /// The z of the jaw face.
+    chuck_face: f64,
+    /// From the jaw face to the front of the part (mm).
+    beam_length: f64,
 }
 
 impl Setup<'_> {
@@ -888,6 +899,7 @@ fn forces(
     steps: &[ProcessStep],
     tools: &[ProcessTool],
     setup: &Setup<'_>,
+    watched: &BTreeSet<usize>,
 ) -> Forces {
     let edges: Vec<Vec<Element>> = tools.iter().map(elements).collect();
     let mut wp = stock.clone();
@@ -896,7 +908,9 @@ fn forces(
         radial: vec![0.0; steps.len()],
         chip_area: 0.0,
         removed_area: 0.0,
+        beams: BTreeMap::new(),
     };
+    let (e, _) = youngs_modulus(setup.material);
     let mut note = |p: Peak, kind: OperationKind| {
         if p.cut.force <= 0.0 {
             return;
@@ -962,6 +976,12 @@ fn forces(
         }
         out.removed_area += met;
         wp = wp.difference(&swept);
+        if watched.contains(&k) {
+            let beam = Beam::sample(setup.beam_length, e, 400, |x| {
+                diameters_at(&wp, setup.chuck_face + x)
+            });
+            out.beams.insert(k, beam);
+        }
     }
     out
 }
@@ -978,21 +998,18 @@ fn in_box(p: Zr, b: &[f64; 4]) -> bool {
     p.z >= b[0] - 1e-3 && p.z <= b[1] + 1e-3 && p.r >= b[2] - 1e-3 && p.r <= b[3] + 1e-3
 }
 
-/// Outer and bore diameters of the finished part, or the bar behind it, at `z`.
-fn diameters_at(part: &GeneratedPart, bar: f64, z: f64) -> (f64, f64) {
-    if z < -part.length {
-        return (bar, 0.0);
-    }
-    let at = |poly: &[Zr], pick: fn(f64, f64) -> f64, none: f64| {
-        poly.windows(2)
-            .filter(|w| w[0].z.max(w[1].z) >= z && w[0].z.min(w[1].z) <= z)
-            .filter(|w| (w[0].z - w[1].z).abs() > 1e-9)
-            .map(|w| w[0].r + (w[1].r - w[0].r) * (z - w[0].z) / (w[1].z - w[0].z))
-            .reduce(pick)
-            .unwrap_or(none)
-    };
-    let outer = at(&part.outer, f64::min, bar / 2.0);
-    (2.0 * outer, 2.0 * at(&part.inner, f64::max, 0.0))
+/// Outer and bore diameters of the work `wp` at `z`; zero where nothing is left of it.
+fn diameters_at(wp: &MultiPolygon<f64>, z: f64) -> (f64, f64) {
+    let (lo, hi) = wp
+        .iter()
+        .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors()))
+        .flat_map(|r| r.lines())
+        .filter(|l| (l.start.x <= z) != (l.end.x <= z))
+        .map(|l| l.start.y + (l.end.y - l.start.y) * (z - l.start.x) / (l.end.x - l.start.x))
+        .fold((f64::INFINITY, 0.0_f64), |(lo, hi), r| {
+            (lo.min(r), hi.max(r))
+        });
+    (2.0 * hi, 2.0 * lo.min(hi).max(0.0))
 }
 
 /// Runs the program `nc` of `plan` and measures what it does to `part`.
@@ -1035,12 +1052,9 @@ pub fn analyse(
         grip_diameter: bar,
         grip_length: wp.grip_length.max(0.0),
         overhang: (wp.stock_front - wp.chuck_face).max(1.0),
+        chuck_face: wp.chuck_face,
+        beam_length: (-wp.chuck_face).max(0.0),
     };
-    let forces = forces(&wp.stock(), &steps, &tools, &setup);
-    let (e, _) = youngs_modulus(&settings.material);
-    let beam = Beam::sample((-wp.chuck_face).max(0.0), e, 400, |x| {
-        diameters_at(part, bar, wp.chuck_face + x)
-    });
 
     let mut faces = Vec::new();
     let s = &part.section;
@@ -1073,17 +1087,31 @@ pub fn analyse(
             };
             (margin(turn_at(s, i)), len - margin(turn_at(s, j)))
         }) {
-            let mut f = f;
-            // the last cut's own force bends the part away from it
-            let x = (a.z.max(b.z).min(0.0) - wp.chuck_face).clamp(0.0, beam.length);
-            let force = steps
-                .iter()
-                .zip(&forces.radial)
-                .filter(|(s, _)| s.line == f.line)
-                .map(|(_, r)| *r)
-                .fold(0.0, f64::max);
+            faces.push(((a, b), f));
+        }
+    }
+    let watched = faces
+        .iter()
+        .filter(|(_, f)| !f.internal)
+        .flat_map(|(_, f)| f.cutters.iter().copied())
+        .collect();
+    let forces = forces(&wp.stock(), &steps, &tools, &setup, &watched);
+    let faces = faces
+        .into_iter()
+        .map(|((a, b), mut f)| {
             if !f.internal {
-                f.deflection = beam.deflection_at(force, x, Support::ChuckOnly);
+                // every cut's own force bends the work, as thick as it is then, away from it
+                f.deflection = f
+                    .cutters
+                    .iter()
+                    .filter_map(|k| {
+                        let beam = forces.beams.get(k)?;
+                        let front = steps[*k].from.z.max(steps[*k].to.z);
+                        let x = front.min(a.z.max(b.z)).min(0.0) - wp.chuck_face;
+                        let x = x.clamp(0.0, beam.length);
+                        Some(beam.deflection_at(forces.radial[*k], x, Support::ChuckOnly))
+                    })
+                    .fold(0.0, f64::max);
                 // the slenderness guard's finding names the fit and where on it the part bends
                 // (behind the edge break, if any)
                 f.bend_reported = f.tolerance.strip_prefix("ISO 286 ").is_some_and(|fit| {
@@ -1097,9 +1125,9 @@ pub fn analyse(
                     })
                 });
             }
-            faces.push(f);
-        }
-    }
+            f
+        })
+        .collect();
     ProcessReport {
         faces,
         loads: forces.loads,
@@ -1204,10 +1232,11 @@ fn measure(
     #[allow(clippy::cast_precision_loss)]
     let covered = cut.len() as f64 / h.len() as f64;
     // the program line that cut most of the face
-    let mut by_line: std::collections::BTreeMap<usize, (usize, usize)> = Default::default();
+    let mut by_line: BTreeMap<usize, (usize, usize)> = Default::default();
     for (_, k) in h.iter().filter(|x| x.1 != usize::MAX) {
         by_line.entry(steps[*k].line).or_insert((0, *k)).0 += 1;
     }
+    let by_step: BTreeSet<usize> = h.iter().map(|x| x.1).filter(|k| *k != usize::MAX).collect();
     let owner = by_line.values().max_by_key(|v| v.0).map(|v| &steps[v.1]);
     let feed = owner.map_or(0.0, |s| match s.motion {
         Motion::Feed(f) => f,
@@ -1255,6 +1284,7 @@ fn measure(
         tolerance,
         ra_um: judged.then(|| mean_deviation_um(&cut)),
         deflection: 0.0,
+        cutters: by_step.into_iter().collect(),
         bend_reported: false,
         excused,
     })
@@ -1397,7 +1427,7 @@ impl ProcessReport {
                 ),
             ));
         }
-        const BEND: &str = "Euler–Bernoulli cantilever from the jaw face (Roark 7th ed. Table 8.1 case 1a) under the last cut on each cylinder, passive force taken as large as the cutting force there: diameter growth 2δ over the tolerance";
+        const BEND: &str = "Euler–Bernoulli cantilever from the jaw face (Roark 7th ed. Table 8.1 case 1a), as thick as each cut leaves it, under the last cuts on each cylinder, passive force taken as large as the cutting force there: diameter growth 2δ over the tolerance";
         let bend = |f: &FaceSurface| 2.0 * f.deflection / (f.limits.1 - f.limits.0);
         match judged
             .iter()
@@ -1480,9 +1510,11 @@ mod tests {
             grip_diameter: 100.0,
             grip_length: 20.0,
             overhang: 50.0,
+            chuck_face: -50.0,
+            beam_length: 50.0,
         };
         let stock = MultiPolygon(vec![rect(stock.0, stock.1, stock.2, stock.3)]);
-        forces(&stock, &[s], &[tool], &setup)
+        forces(&stock, &[s], &[tool], &setup, &BTreeSet::from([0]))
     }
 
     // Reference: hand calculation with the Sandvik Coromant turning formulas for one

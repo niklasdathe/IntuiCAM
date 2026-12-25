@@ -160,8 +160,8 @@ fn the_centre_cuts_the_bend_as_roark_says() {
         let rest = &msg[msg.find(key).unwrap() + key.len()..];
         rest.split(' ').next().unwrap().parse().unwrap()
     };
-    let ratio = after("instead of ") / after("it bends ");
-    assert!((ratio / 33.97 - 1.0).abs() < 0.03, "{ratio}: {msg}");
+    let (free, held) = (after("instead of "), after("it bends "));
+    assert!((free / 33.97 - held).abs() < 0.0005 + 0.01 * held, "{msg}");
 }
 
 // Reference: definition of a collision (two bodies share area). The same cuts, with the

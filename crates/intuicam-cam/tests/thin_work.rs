@@ -122,22 +122,20 @@ fn a_thin_pin_gets_cuts_it_stands() {
 
 // Reference: closed form as above. The lightest chip the planner takes, 0.1 mm at
 // 0.05 mm/rev, already bends a Ø2 pin of 30 mm by more than its tolerance, ±0.1 mm
-// (ISO 2768-1 m).
+// (ISO 2768-1 m). So it is not turned over its whole length at once, but in sections.
 #[test]
-fn a_pin_too_thin_for_any_cut_is_refused() {
+fn a_pin_too_thin_for_any_cut_over_its_length_is_turned_in_sections() {
     let (d, length) = (2.0, 30.0);
     let (p, material) = pin(d, length, 0.3, StockOptions::default());
     let least =
         force(&material, 0.1, 0.05) * f64::from(30).powi(3) / (3.0 * E * PI * d.powi(4) / 64.0);
     assert!(2.0 * least > 0.1, "{least}");
-    let found = critical(&p);
-    assert!(
-        found
-            .iter()
-            .any(|m| m.contains("bends") && m.contains("away from the tool")),
-        "{found:#?}"
-    );
-    assert!(found.iter().any(|m| m.contains("breaks off")), "{found:#?}");
+    assert!(critical(&p).is_empty(), "{:#?}", critical(&p));
+    assert!(p
+        .operations
+        .iter()
+        .filter(|o| o.kind == OperationKind::FinishTurning)
+        .all(|o| o.section.is_some()));
 }
 
 // Reference: closed form, nothing stands outside the finished diameter when the bar has it
