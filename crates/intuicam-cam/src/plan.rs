@@ -1022,7 +1022,9 @@ fn with_lighter_cuts(
             .any(|f| f.is_critical() && f.message.starts_with(SLENDER))
     };
     let critical = |p: &Plan| p.warnings.iter().filter(|w| w.is_critical()).count();
-    if !bends(&free) {
+    let out_of_chuck = free.workpiece.stock_front - free.workpiece.chuck_face;
+    let too_long = out_of_chuck > crate::slender::MAX_LENGTH_RATIO * 2.0 * req.profile.max_radius;
+    if !bends(&free) || too_long {
         return Ok(free);
     }
     for cuts in crate::slender::LIGHTER {
