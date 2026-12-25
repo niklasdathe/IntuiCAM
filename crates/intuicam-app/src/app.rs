@@ -209,6 +209,9 @@ impl IntuiCamApp {
             intuicam_theme::Density::Desktop,
             egui::FontDefinitions::default(),
         );
+        if let Some(state) = &cc.wgpu_render_state {
+            intuicam_view::gpu::install(&cc.egui_ctx, state);
+        }
         let mut app = Self {
             #[cfg(not(target_arch = "wasm32"))]
             theme,

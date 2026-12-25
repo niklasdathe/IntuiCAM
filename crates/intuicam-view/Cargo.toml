@@ -17,7 +17,17 @@ intuicam-theme.workspace = true
 intuicam-tips.workspace = true
 # default features off: no egui fonts come in through the views (IntuiGUI ships its own)
 egui = { version = "0.38", default-features = false }
+# the 3D view draws on the graphics card, through the wgpu that egui draws with
+egui-wgpu = { version = "0.38", default-features = false, features = ["fragile-send-sync-non-atomic-wasm"] }
+solidcraft-viewport-gpu.workspace = true
+solidcraft-viewport-egui.workspace = true
 geo = { workspace = true, features = ["earcut"] }
 
+# egui-wgpu asks for the browser's window without naming the feature it needs
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { workspace = true, features = ["Window"] }
+
 [dev-dependencies]
+egui_kittest = { version = "0.38", features = ["wgpu"] }
+image = { version = "0.25", default-features = false }
 intuicam-tooling.workspace = true
