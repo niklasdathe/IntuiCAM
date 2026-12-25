@@ -29,8 +29,9 @@ pub mod trace;
 
 pub use check::{check, CheckReport, ToolTableEntry};
 pub use closed_loop::{
-    check_run, machine_collisions, stock_collisions, trace_findings, turret_collisions,
-    MachineBody, MachineScene, Moves, RunCheck, RunCheckOptions, RunFinding, RunFindingKind,
+    check_run, machine_collisions, shifts_along, stock_collisions, trace_findings,
+    turret_collisions, During, MachineBody, MachineScene, Moves, RunCheck, RunCheckOptions,
+    RunFinding, RunFindingKind, Stand,
 };
 pub use limits::{
     arc_bounds, check_limits, check_program_3d_clearance, tool_envelopes, LimitsReport,

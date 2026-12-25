@@ -484,6 +484,19 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **Regenerate** when the corpus or the planner changes a program (the replay test says
   so): run the live test with `INTUICAM_KEEP_C3_TRACES` set.
 
+## `closed_loop/intui_turret_into_tailstock.{ngc,csv.gz}` (verify on the Intui lathe, #543)
+
+- **What:** a program written by hand: a rapid to machine Z 70 at X 20 (diameter) with the
+  tailstock parked, back, a stop at which the operator slides the tailstock to 274 on its
+  scale, and the same rapid again (`(EXPECT)`), in which the back of the turret's disc runs into
+  its head. The 1 kHz trace of its run ends where the simulator switched the machine off.
+  Replayed by `a_crash_into_the_tailstock_where_the_operator_put_it_is_refused` in
+  `crates/intuicam-cli/tests/verify.rs`.
+- **Source:** `intuicam verify c2_shaft.stl --machine intui-lathe --edge-break 0 --tools
+  paulimot-12mm --feed-override 1 --program … --linuxcnc … --lathe-sim …` on
+  `niklasdathe/linuxcnc-lathe-sim` `9247e7c`, 2026-12-25 (gzip level 9).
+- **Licence:** as above.
+
 ## `closed_loop/intui_x_slide_into_tailstock.{ngc,csv.gz}` (verify on the Intui lathe, #474)
 
 - **What:** the program IntuiCAM posts for the C2 shaft on the Intui lathe (tool library

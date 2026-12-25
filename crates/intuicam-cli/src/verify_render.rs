@@ -339,6 +339,8 @@ pub struct PosedBody<'a> {
     pub moves: Moves,
     /// At pose zero, twin frame.
     pub mesh: &'a TriMesh,
+    /// Where it was moved to by hand at that moment, from its place at pose zero.
+    pub shift: DVec3,
 }
 
 /// The twin at sample `k` of `trace`, looking at the contact of finding `f` (module docs).
@@ -423,7 +425,7 @@ pub fn pose_png(
             } else {
                 p
             };
-            p + t
+            p + t + b.shift
         };
         for tri in &b.mesh.triangles {
             let v = tri.map(|i| place(b.mesh.positions[i as usize]));

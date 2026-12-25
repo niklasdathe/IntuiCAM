@@ -7,8 +7,11 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use intuicam_cam::Plan;
 use intuicam_geom::lathe::Zr;
-use intuicam_nc::MachineKinematics;
+use intuicam_geom::DVec3;
+use intuicam_nc::{shifts_along, MachineKinematics};
+use intuicam_post::Program;
 use intuicam_project::verify::{
     twin_work_zero, verify, verify_multi_setup, RunInput, StageId, Verdict, VerifyOptions,
     VerifyReport,
@@ -323,9 +326,16 @@ pub fn run(
 
     let sim = env_dir(a.lathe_sim.as_ref(), "LINUXCNC_LATHE_SIM_DIR");
     let lcnc = env_dir(a.linuxcnc.as_ref(), "LINUXCNC_DIR");
-    let machine_id = job.settings.machine.id.clone();
-    let twin_for = |stock_radius: f64| match &sim {
-        Some(s) => Twin::load(s, &machine_id, stock_radius),
+    let (machine, tools) = (job.settings.machine.clone(), job.settings.tools.clone());
+    let twin_for = |plan: &Plan, program: &Program| match &sim {
+        Some(s) => Twin::load(
+            s,
+            &machine,
+            &tools,
+            plan.workpiece.stock_radius,
+            &program.text,
+            plan.tailstock,
+        ),
         None => Ok(None),
     };
 
@@ -424,9 +434,9 @@ pub fn run(
             };
 
             // the jaws grip another diameter in each setup
-            let twin = twin_for(multi.op1.plan.workpiece.stock_radius)?;
-            let twin2 = match &multi.op2 {
-                Some(s2) => twin_for(s2.plan.workpiece.stock_radius)?,
+            let twin = twin_for(&multi.op1.plan, &prog1)?;
+            let twin2 = match multi.op2.as_ref().zip(prog2.as_ref()) {
+                Some((s2, p2)) => twin_for(&s2.plan, p2)?,
                 None => None,
             };
             let (scene, scene2) = (
@@ -508,7 +518,7 @@ pub fn run(
                 LiveRun::default()
             };
 
-            let twin = twin_for(plan.workpiece.stock_radius)?;
+            let twin = twin_for(&plan, &program)?;
             let scene = twin.as_ref().map(Twin::scene);
             let input = RunInput {
                 program: &program,
@@ -576,17 +586,28 @@ pub fn run(
         };
         let shown = if f.setup == Some(2) { &twin2 } else { &twin };
         if let (Some(m), Some(tr)) = (shown, tr) {
+            let upto = f.run.as_ref().map_or(0, |r| r.sample + 1);
+            // one sample more: a tool change shows between two
+            let upto = &tr.samples[..(upto + 1).min(tr.samples.len())];
+            let at = upto.len().saturating_sub(2);
             let bodies: Vec<PosedBody<'_>> = m
-                .meshes
+                .parts
                 .iter()
-                .filter(|(n, ..)| {
-                    !Twin::hides_the_room(n)
-                        || f.run.as_ref().is_some_and(|r| r.a == *n || r.b == *n)
+                .filter(|p| p.during.along(upto).get(at).copied().unwrap_or(true))
+                .filter(|p| {
+                    !Twin::hides_the_room(&p.name)
+                        || f.run
+                            .as_ref()
+                            .is_some_and(|r| r.a == p.name || r.b == p.name)
                 })
-                .map(|(n, mv, mesh)| PosedBody {
-                    name: n,
-                    moves: *mv,
-                    mesh,
+                .map(|p| PosedBody {
+                    name: &p.name,
+                    moves: p.moves,
+                    mesh: &p.mesh,
+                    shift: shifts_along(&p.stands, upto)
+                        .get(at)
+                        .copied()
+                        .unwrap_or(DVec3::ZERO),
                 })
                 .collect();
             if let Some(png) = pose_png(&bodies, m.view, &kin, tr, f) {
