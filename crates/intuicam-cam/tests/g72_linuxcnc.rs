@@ -73,6 +73,7 @@ fn reference_moves() -> Vec<(bool, Zr)> {
 /// z ∈ [−10, −4], from a Ø64 bar.
 fn disc() -> Workpiece {
     let profile = TurnProfile {
+        face_recesses: Vec::new(),
         outer: [
             (0.0, 0.0),
             (0.0, 12.0),

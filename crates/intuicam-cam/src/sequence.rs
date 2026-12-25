@@ -53,7 +53,7 @@ fn must_precede(a: &Operation, b: &Operation, ties: &Ties) -> bool {
     if ties.thin_wall && a.kind == K::RoughBoring && !inside(b) {
         return matches!(
             b.kind,
-            K::FinishTurning | K::BackTurning | K::Grooving | K::Threading
+            K::FinishTurning | K::BackTurning | K::Grooving | K::FaceGrooving | K::Threading
         );
     }
     if b.kind == K::Drilling && !inside(a) {

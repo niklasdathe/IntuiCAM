@@ -132,6 +132,7 @@ impl JobPart {
             },
         ));
         TurnProfile {
+            face_recesses: Vec::new(),
             max_radius: outer.iter().map(|p| p.r).fold(0.0, f64::max),
             outer,
             inner,
