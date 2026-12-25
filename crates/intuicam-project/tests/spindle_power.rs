@@ -8,6 +8,8 @@ use intuicam_cam::{OperationKind, Plan, Toolpath};
 use intuicam_geom::lathe::Zr;
 use intuicam_project::samples::showcase_shaft_settings;
 use intuicam_project::{FitRequest, Job, Project, Settings};
+use intuicam_tooling::material::builtin_material;
+use intuicam_tooling::ToolLibrary;
 
 fn showcase_shaft() -> Job {
     let path = format!(
@@ -23,6 +25,22 @@ fn showcase_shaft() -> Job {
     });
     job.set_part_with_faces("showcase_shaft.step", model.merged(), model.faces.clone());
     job.set_callouts(model.callouts.clone());
+    job
+}
+
+/// The shaft from Ø36 bar of 42CrMo4 with the plain Paulimot set and Ra 0.8 (issue #572).
+fn showcase_shaft_in_42crmo4() -> Job {
+    let mut job = showcase_shaft();
+    let mut settings = Settings {
+        material: builtin_material("42crmo4").unwrap(),
+        tools: ToolLibrary::builtin_by_id("paulimot-12mm").unwrap(),
+        threads: showcase_shaft_settings().threads,
+        fits: job.settings.fits.clone(),
+        ..Settings::for_new_part()
+    };
+    settings.analysis.stock.diameter = Some(36.0);
+    settings.quality.roughness_ra_um = 0.8;
+    job.settings = settings;
     job
 }
 
@@ -105,7 +123,11 @@ fn overloads(plan: &Plan, settings: &Settings) -> Vec<(OperationKind, Zr, f64, f
 #[test]
 fn no_turning_cut_of_the_showcase_shaft_slows_the_spindle_down() {
     // its STEP file with the drawing's fits, and the project file, whose Ø20 lies elsewhere
-    for (name, mut job) in [("model", showcase_shaft()), ("project", showcase_project())] {
+    for (name, mut job) in [
+        ("model", showcase_shaft()),
+        ("project", showcase_project()),
+        ("42CrMo4", showcase_shaft_in_42crmo4()),
+    ] {
         let settings = job.settings.clone();
         let setups = job.setups().unwrap().clone();
         let back = setups.op2.expect("two setups");
@@ -117,5 +139,29 @@ fn no_turning_cut_of_the_showcase_shaft_slows_the_spindle_down() {
                 setup.setup_number
             );
         }
+    }
+}
+
+// Regression test, no outside reference: no published program exists for this shaft. The
+// plan's own simulation must find no holder and no rapid in the material: a ramp that left
+// material under the roughing holder had the program refused (issue #572).
+#[test]
+fn a_ramp_leaves_the_holder_room() {
+    let mut job = showcase_shaft_in_42crmo4();
+    let setups = job.setups().unwrap().clone();
+    let back = setups.op2.expect("two setups");
+    for setup in [&setups.op1, &back] {
+        let critical: Vec<&str> = setup
+            .plan
+            .warnings
+            .iter()
+            .filter(|w| w.is_critical())
+            .map(|w| w.message.as_str())
+            .collect();
+        assert!(
+            critical.is_empty(),
+            "setup {}: {critical:#?}",
+            setup.setup_number
+        );
     }
 }
