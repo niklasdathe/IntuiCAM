@@ -26,6 +26,9 @@ pub fn tool_step(id: &str) -> Option<&'static str> {
     Some(match id {
         "is-bore" => include_str!("../../../assets/tools/standard/step/is-bore.step"),
         "is-centre" => include_str!("../../../assets/tools/standard/step/is-centre.step"),
+        "is-centre-1.6" => {
+            include_str!("../../../assets/tools/standard/step/is-centre-1.6.step")
+        }
         "is-drill" => include_str!("../../../assets/tools/standard/step/is-drill.step"),
         "is-drill-2.5" => include_str!("../../../assets/tools/standard/step/is-drill-2.5.step"),
         "is-drill-3.3" => include_str!("../../../assets/tools/standard/step/is-drill-3.3.step"),
