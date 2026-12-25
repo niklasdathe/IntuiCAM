@@ -250,7 +250,7 @@ pub fn show(
             toward,
             centre: view.centre,
             scale,
-            light: light(right, up, toward),
+            sky: DVec3::X,
         };
         let whole = [Placed {
             part: &view.part,
@@ -308,8 +308,9 @@ pub struct PartMesh {
 struct Triangles {
     tris: Vec<[DVec3; 3]>,
     normals: Vec<DVec3>,
-    /// The exact surface's normals at the corners, where the triangles stand for a B-rep.
-    corners: Option<Vec<[DVec3; 3]>>,
+    /// The normals at the corners of the surface that the triangles stand for: a B-rep's exact
+    /// ones, else smoothed over all but the creases ([`crate::crease`]).
+    corners: Vec<[DVec3; 3]>,
     /// Edges to be drawn.
     edges: Vec<[DVec3; 2]>,
     /// Centre and radius of a sphere around them.
@@ -326,7 +327,7 @@ impl PartMesh {
     /// Triangles wound counter-clockwise seen from outside, in `color`.
     #[must_use]
     pub fn from_tris(tris: Vec<[DVec3; 3]>, color: Color32) -> Self {
-        let normals = tris
+        let normals: Vec<DVec3> = tris
             .iter()
             .map(|[a, b, c]| (*b - *a).cross(*c - *a).normalize_or_zero())
             .collect();
@@ -336,6 +337,7 @@ impl PartMesh {
             .fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(lo, hi), p| {
                 (lo.min(*p), hi.max(*p))
             });
+        let (corners, edges) = crate::crease::corners_and_edges(&tris, &normals);
         let sphere = if tris.is_empty() {
             (DVec3::ZERO, 0.0)
         } else {
@@ -346,8 +348,8 @@ impl PartMesh {
             shape: Arc::new(Triangles {
                 tris,
                 normals,
-                corners: None,
-                edges: Vec::new(),
+                corners,
+                edges,
                 sphere,
             }),
             tints: Vec::new(),
@@ -365,7 +367,7 @@ impl PartMesh {
         let mut part = Self::from_tris(tris.collect(), color);
         if let Some(s) = Arc::get_mut(&mut part.shape) {
             let corners = mesh.triangles.iter().map(|t| at(&mesh.normals, t));
-            s.corners = Some(corners.collect());
+            s.corners = corners.collect();
             s.edges = mesh
                 .edges
                 .iter()
@@ -395,10 +397,7 @@ impl PartMesh {
 
     /// The normals at the corners of each triangle.
     pub(crate) fn corner_normals(&self, triangle: usize) -> [DVec3; 3] {
-        let s = &self.shape;
-        s.corners
-            .as_ref()
-            .map_or([s.normals[triangle]; 3], |c| c[triangle])
+        self.shape.corners[triangle]
     }
 
     /// The edges to be drawn, as straight pieces.
@@ -570,7 +569,7 @@ pub fn show_scene(
             toward,
             centre,
             scale,
-            light: light(right, up, toward),
+            sky: upright.up,
         };
         painter.add(crate::gpu::shape(ui, resp.id, rect, camera, parts));
         lines(&painter);

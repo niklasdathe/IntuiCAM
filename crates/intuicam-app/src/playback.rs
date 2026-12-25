@@ -43,7 +43,7 @@ impl Request {
             }),
             solid: self
                 .color
-                .map(|c| PartMesh::from_tris(revolve_region(&region, 64), c)),
+                .map(|c| PartMesh::from_tris(revolve_region(&region, 128), c)),
         }
     }
 }

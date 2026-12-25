@@ -18,12 +18,13 @@ mod worker;
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     env_logger::init();
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("IntuiCAM")
             .with_inner_size([1400.0, 860.0]),
         ..Default::default()
     };
+    intuicam_view::gpu::ask_for(&mut options.wgpu_options);
     eframe::run_native(
         "IntuiCAM",
         options,
