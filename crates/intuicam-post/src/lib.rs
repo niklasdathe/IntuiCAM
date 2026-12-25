@@ -867,9 +867,99 @@ fn tailstock_stop(w: &mut Writer<'_>, run_in: bool, slid: Option<(TailstockPlace
     }
 }
 
+/// What a posted program tells the operator to do with the tailstock at a stop.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TailstockOrder {
+    /// Program line of the stop, from 1.
+    pub line: i32,
+    /// Where to stand it, on its scale (mm).
+    pub reading: f64,
+    /// Whether its centre is run into the work; the quill is back otherwise.
+    pub centre_in: bool,
+}
+
+/// The tailstock orders in `program`, in program order: the words this crate posts in the
+/// comments in front of a program stop (ISO 6983-1 M00). A stop without them changes nothing.
+#[must_use]
+pub fn tailstock_orders(program: &str) -> Vec<TailstockOrder> {
+    let mut out = Vec::new();
+    let mut told: Option<(f64, bool)> = None;
+    for (line, text) in (1..).zip(program.lines()) {
+        let (mut code, mut comment, mut inside) = (String::new(), String::new(), false);
+        for c in text.chars() {
+            match c {
+                '(' => inside = true,
+                ')' => inside = false,
+                ';' if !inside => break,
+                _ if inside => comment.push(c.to_ascii_uppercase()),
+                _ if !c.is_whitespace() => code.push(c.to_ascii_uppercase()),
+                _ => {}
+            }
+        }
+        let place = [
+            "TAILSTOCK TO ",
+            "TAILSTOCK BACK TO ",
+            "TAILSTOCK MUST STAND AT ",
+        ]
+        .iter()
+        .find_map(|words| {
+            let (_, rest) = comment.split_once(words)?;
+            let (number, _) = rest.split_once(" ON ITS SCALE")?;
+            number.trim().parse().ok()
+        });
+        if let Some(reading) = place {
+            told = Some((reading, false));
+        }
+        if let Some((_, centre_in)) = &mut told {
+            *centre_in |= comment.contains("CENTRE INTO THE CENTRE HOLE");
+        }
+        let stops = code.split('M').skip(1).any(|rest| {
+            let end = rest
+                .find(|c: char| !c.is_ascii_digit() && c != '.')
+                .unwrap_or(rest.len());
+            rest[..end].parse() == Ok(0.0)
+        });
+        if stops {
+            out.extend(told.take().map(|(reading, centre_in)| TailstockOrder {
+                line,
+                reading,
+                centre_in,
+            }));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Reference: the operator's words as linuxcnc-lathe-sim reads them for its own tailstock
+    // (`hal/tailstock.py` `orders`, the second implementation; `tests/test_tailstock.py`), and
+    // ISO 6983-1 M00 program stop, written M0 or M00.
+    #[test]
+    fn the_tailstock_orders_are_read_back_from_a_program() {
+        let program = "%\n(Tailstock parked at 440. on its scale)\nG0 X20.\n\
+            (TAILSTOCK MUST STAND AT 440. ON ITS SCALE, QUILL BACK)\nM00\nT1 M06\nM05\n\
+            (SLIDE THE TAILSTOCK TO 243.5 ON ITS SCALE AND CLAMP IT)\n\
+            (RUN THE TAILSTOCK CENTRE INTO THE CENTRE HOLE, THEN CYCLE START)\nN90 M0\n\
+            M00 (CHECK THE SIZE)\n\
+            (BACK THE TAILSTOCK CENTRE OFF CLEAR OF THE PART)\n\
+            (SLIDE THE TAILSTOCK BACK TO 440. ON ITS SCALE, THEN CYCLE START)\nM00\nM02\n%\n";
+        let order = |line, reading, centre_in| TailstockOrder {
+            line,
+            reading,
+            centre_in,
+        };
+        assert_eq!(
+            tailstock_orders(program),
+            [
+                order(5, 440.0, false),
+                order(10, 243.5, true),
+                order(14, 440.0, false)
+            ]
+        );
+    }
 
     // Reference: ISO 6983-1 word address format with decimal point; Fanuc's rule that a
     // number without a decimal point is read in least input increments.
