@@ -132,10 +132,11 @@ checksum = "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495"
 [[package]]
 name = "cad-geom"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcore?rev=41c171a3cd8cff8fe011716084b2c2103e546435#41c171a3cd8cff8fe011716084b2c2103e546435"
+source = "git+https://github.com/tangency-labs/solidcore?rev=91bb5536298f63077b19b136eec90a1d610e42ec#91bb5536298f63077b19b136eec90a1d610e42ec"
 dependencies = [
  "cad-mesh",
  "cad-values",
+ "libm",
  "serde",
  "solidcore-numerics",
 ]
@@ -143,7 +144,7 @@ dependencies = [
 [[package]]
 name = "cad-mesh"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcore?rev=41c171a3cd8cff8fe011716084b2c2103e546435#41c171a3cd8cff8fe011716084b2c2103e546435"
+source = "git+https://github.com/tangency-labs/solidcore?rev=91bb5536298f63077b19b136eec90a1d610e42ec#91bb5536298f63077b19b136eec90a1d610e42ec"
 dependencies = [
  "cad-values",
  "serde",
@@ -152,7 +153,7 @@ dependencies = [
 [[package]]
 name = "cad-values"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcore?rev=41c171a3cd8cff8fe011716084b2c2103e546435#41c171a3cd8cff8fe011716084b2c2103e546435"
+source = "git+https://github.com/tangency-labs/solidcore?rev=91bb5536298f63077b19b136eec90a1d610e42ec#91bb5536298f63077b19b136eec90a1d610e42ec"
 dependencies = [
  "serde",
 ]
@@ -1195,7 +1196,7 @@ checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 [[package]]
 name = "solidcore-numerics"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcore?rev=41c171a3cd8cff8fe011716084b2c2103e546435#41c171a3cd8cff8fe011716084b2c2103e546435"
+source = "git+https://github.com/tangency-labs/solidcore?rev=91bb5536298f63077b19b136eec90a1d610e42ec#91bb5536298f63077b19b136eec90a1d610e42ec"
 
 [[package]]
 name = "solidcraft-color"
