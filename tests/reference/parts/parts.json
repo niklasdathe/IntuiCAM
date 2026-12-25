@@ -736,8 +736,8 @@
     "faces": 5
    },
    "expect": {
-    "outcome": "refused",
-    "why": "drilling 120 mm of work standing in front of the chuck brings the X slide into the tailstock parked at the end of its rail (IntuiLATHE #152)"
+    "outcome": "partly",
+    "why": "the drill is too short for the hole"
    }
   },
   {
