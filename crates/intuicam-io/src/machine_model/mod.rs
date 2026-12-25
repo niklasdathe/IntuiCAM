@@ -41,6 +41,42 @@ pub mod full;
 use crate::step::mesh_brep;
 use crate::write::revolve_section;
 
+/// `make` of every item, in their order, on all processors (one after the other in a browser).
+fn in_parallel<T: Sync, R: Send>(items: &[T], make: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    #[cfg(target_arch = "wasm32")]
+    return items.iter().map(make).collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+        let next = AtomicUsize::new(0);
+        let work = || {
+            let mut done = Vec::new();
+            loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(item) = items.get(i) else {
+                    return done;
+                };
+                done.push((i, make(item)));
+            }
+        };
+        let mut all: Vec<(usize, R)> = std::thread::scope(|s| {
+            let hands: Vec<_> = (0..threads.min(items.len()))
+                .map(|_| s.spawn(work))
+                .collect();
+            hands
+                .into_iter()
+                .flat_map(|h| match h.join() {
+                    Ok(done) => done,
+                    Err(panic) => std::panic::resume_unwind(panic),
+                })
+                .collect()
+        });
+        all.sort_unstable_by_key(|r| r.0);
+        all.into_iter().map(|r| r.1).collect()
+    }
+}
+
 /// Why a machine model could not be built, written or meshed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ModelError {
