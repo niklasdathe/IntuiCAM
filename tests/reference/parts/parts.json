@@ -511,11 +511,8 @@
     "faces": 1
    },
    "expect": {
-    "outcome": "failed",
-    "failing": [
-     "power"
-    ],
-    "why": "one pass needs 2 % more than the spindle gives (#547); bar too large to part off with this blade"
+    "outcome": "partly",
+    "why": "bar too large to part off with this blade"
    }
   },
   {

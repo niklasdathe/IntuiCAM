@@ -32,12 +32,12 @@ use crate::bore::{bore_sections, drill_point_height, drill_reach_z};
 use crate::config::ConfigSpace;
 use crate::finding::Finding;
 use crate::grid::GridOps;
-use crate::load::{in_plane_ratio, Load, PeakCut};
+use crate::load::{in_plane_ratio, Load, PeakCut, INERTIA_S};
 use crate::ops::{self, CLEARANCE};
 use crate::overrides::{self, PlanOverrides, RoughingStrategy};
 use crate::path::{MoveKind, Spindle, Toolpath};
 use crate::sequence::{fewest_tool_changes, Ties, THIN_WALL};
-use crate::shape::{blade_outline, cutting_outline, tool_outline, turning_outline};
+use crate::shape::{blade_outline, cutting_outline, real_insert, tool_outline, turning_outline};
 use crate::simulate::{verify_with, Cut, Verification};
 use crate::thread::{self as threading, ThreadCycle, ThreadRequest};
 use crate::workpiece::{mirror_path, Workpiece};
@@ -1658,9 +1658,16 @@ fn plan_setup_with_relief(
         evaluate_clamping(&wh_spec, &load).holding_ratio >= SAFETY_FRICTION
     };
     // `path` kept within the spindle's power and the chuck's grip, and its peak cuts noted
-    // (#485)
-    let guard = |edges: &[Zr], c: &CuttingData, path: &Toolpath, standing: &MultiPolygon<f64>| {
-        let load = Load {
+    // (#485), with the cutting data to run it at: above its base speed a spindle has less
+    // torque the faster it turns, so where not even the lowest feed keeps the spindle from
+    // slowing down, the pass runs no faster than the base speed (#524)
+    let bar = wp.stock();
+    let guard = |edges: &[Zr],
+                 c: &CuttingData,
+                 path: &Toolpath,
+                 log: &std::cell::RefCell<Vec<(Vec<Zr>, Toolpath)>>| {
+        let standing = &crate::simulate::remove(&bar, &log.borrow());
+        let load = |c: &CuttingData| Load {
             edges,
             material: req.material,
             machine: req.machine,
@@ -1668,9 +1675,18 @@ fn plan_setup_with_relief(
             held: &held,
             lips: 1.0,
         };
-        let path = load.limit(path, standing);
-        peak_cuts.set(load.peaks(&path, standing, kienzle_force(req.material, c)));
-        path
+        let mut c = *c;
+        let mut limited = load(&c).limit(path, standing);
+        let base = req
+            .machine
+            .spindle_envelope
+            .map_or(f64::INFINITY, |e| e.base_rpm);
+        if base < c.max_rpm && load(&c).overloaded_s(&limited, standing) > INERTIA_S {
+            c.max_rpm = base;
+            limited = load(&c).limit(path, standing);
+        }
+        peak_cuts.set(load(&c).peaks(&limited, standing, kienzle_force(req.material, &c)));
+        (limited, c)
     };
     // `contour` along `chain`, cut after `before`; walls whose foot it would meet with more
     // edge than the spindle turns are faced first (#536). In the coordinates the pass is
@@ -1728,6 +1744,10 @@ fn plan_setup_with_relief(
     // what each operation cuts so far (blade or insert outline and path), for a later
     // operation to plan against the material actually left (parting, #394)
     let cut_log: std::cell::RefCell<Vec<(Vec<Zr>, Toolpath)>> = std::cell::RefCell::new(Vec::new());
+    // the same with the turning inserts' edges at their real angles: the opened outline
+    // of `cut_log` takes slivers off that stand in the way of the next cut (#547)
+    let chip_log: std::cell::RefCell<Vec<(Vec<Zr>, Toolpath)>> =
+        std::cell::RefCell::new(Vec::new());
     let mut push = |kind: OperationKind,
                     tool: &Tool,
                     internal: bool,
@@ -1752,6 +1772,12 @@ fn plan_setup_with_relief(
             cut_log
                 .borrow_mut()
                 .push((op.outline.clone(), op.path.clone()));
+            let edges = if matches!(tool.kind, ToolKind::Turning { .. }) {
+                real_insert(&op.outline, op.nose_radius)
+            } else {
+                op.outline.clone()
+            };
+            chip_log.borrow_mut().push((edges, op.path.clone()));
             operations.push(op);
         }
     };
@@ -2583,7 +2609,7 @@ fn plan_setup_with_relief(
             &faced,
         ));
     }
-    let roughing = guard(&cutting_outline(gr), &rough_data, &roughing, &faced);
+    let (roughing, rough_data) = guard(&cutting_outline(gr), &rough_data, &roughing, &chip_log);
     let after_roughing = crate::simulate::remove(&faced, &[(kr.clone(), roughing.clone())]);
     push(
         OperationKind::RoughTurning,
@@ -2699,7 +2725,7 @@ fn plan_setup_with_relief(
                 rest.append(&pass);
             }
         }
-        let rest = guard(&cutting_outline(gf), &rest_data, &rest, &after_roughing);
+        let (rest, rest_data) = guard(&cutting_outline(gf), &rest_data, &rest, &chip_log);
         push(
             OperationKind::RoughTurning,
             finish.tool,
@@ -2926,11 +2952,11 @@ fn plan_setup_with_relief(
         };
         if let Some(path) = rough_bore_path.filter(|p| !p.moves.is_empty()) {
             let br_data = data_for(OperationKind::RoughBoring, br_tool, d_bore);
-            let path = guard(
+            let (path, br_data) = guard(
                 &mirror_outline(&cutting_outline(&gbr)),
                 &br_data,
                 &mirror_path(&path),
-                &crate::simulate::remove(&wp.stock(), &cut_log.borrow()),
+                &chip_log,
             );
             push(
                 OperationKind::RoughBoring,
@@ -3004,7 +3030,7 @@ fn plan_setup_with_relief(
         )
     };
     slow_down_on_fits(&mut finishing, gf.nose_radius, false, &outer_marks);
-    let finishing = guard(&cutting_outline(gf), &finish_data, &finishing, &standing);
+    let (finishing, finish_data) = guard(&cutting_outline(gf), &finish_data, &finishing, &chip_log);
     push(
         OperationKind::FinishTurning,
         finish.tool,
@@ -3084,7 +3110,7 @@ fn plan_setup_with_relief(
                 let c = data_for(OperationKind::FinishBoring, tool, d_bore);
                 let mut path = mirror_path(&path);
                 slow_down_on_fits(&mut path, g.nose_radius, true, &inner_marks);
-                let path = guard(&mirror_outline(&cutting_outline(&g)), &c, &path, &standing);
+                let (path, c) = guard(&mirror_outline(&cutting_outline(&g)), &c, &path, &chip_log);
                 push(
                     OperationKind::FinishBoring,
                     tool,
