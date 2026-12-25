@@ -8,7 +8,8 @@
 //! - [`Frame`]: rigid placements (origin + orthonormal axes),
 //! - [`TriMesh`]: indexed triangle meshes used for display and analysis,
 //! - [`lathe`]: the 2D half-plane (`z`, `r`) world in which turning happens,
-//! - [`stl`]: STL import and export.
+//! - [`stl`]: STL import and export,
+//! - [`surface`]: what a 3D view shows of a B-rep.
 //!
 //! All lengths are millimetres and all computation is `f64`. Conversion to `f32`
 //! happens only at the GPU boundary.
@@ -21,6 +22,7 @@ pub mod frame;
 pub mod lathe;
 pub mod mesh;
 pub mod stl;
+pub mod surface;
 
 pub use aabb::Aabb;
 pub use distance::{
@@ -30,6 +32,7 @@ pub use frame::Frame;
 pub use glam::{DMat3, DMat4, DQuat, DVec2, DVec3};
 pub use lathe::{Zr, ZrPolyline};
 pub use mesh::TriMesh;
+pub use surface::SurfaceMesh;
 
 /// Default linear tolerance in millimetres.
 pub const LINEAR_TOL: f64 = 1e-6;

@@ -1,0 +1,17 @@
+[package]
+name = "solidcraft-viewport"
+description = "The viewport renderer the Craft apps share: orbit camera, projection and picking rays, the description of a headless picture and its CPU rasterizer, the surface shading models and section hatches"
+version = "0.71.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "hdr"] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+cad-geom = { git = "https://github.com/tangency-labs/solidcore", rev = "41c171a3cd8cff8fe011716084b2c2103e546435" }
+cad-values = { git = "https://github.com/tangency-labs/solidcore", rev = "41c171a3cd8cff8fe011716084b2c2103e546435" }
+cad-mesh = { git = "https://github.com/tangency-labs/solidcore", rev = "41c171a3cd8cff8fe011716084b2c2103e546435" }
+solidcraft-color = { path = "../color" }

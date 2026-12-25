@@ -1,6 +1,6 @@
-//! A 3D view of the part on the lathe: flat-shaded triangles drawn with egui's painter
-//! (depth-sorted, back faces culled), so it runs unchanged on every eframe backend and
-//! in the browser. Drag to orbit, scroll to zoom, click to pick a face or an edge
+//! A 3D view of the part on the lathe: flat-shaded triangles, back faces culled, drawn on
+//! the graphics card ([`crate::gpu`]). Where a front end has not set that up, egui's painter
+//! draws them sorted by depth, which shows hidden triangles in places (issue #532). Drag to orbit, scroll to zoom, click to pick a face or an edge
 //! ([`Hit`]); faces can be tinted ([`MeshView::set_tints`]) to show what is selected.
 
 use std::sync::Arc;
@@ -8,7 +8,15 @@ use std::sync::Arc;
 use egui::epaint::Mesh;
 use egui::{Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 use intuicam_geom::mesh::TriMesh;
-use intuicam_geom::{DMat4, DVec3};
+use intuicam_geom::{DMat4, DVec3, SurfaceMesh};
+
+use crate::finer::Finer;
+use crate::gpu::Camera;
+
+/// Share of the light that falls everywhere.
+pub(crate) const AMBIENT: f64 = 0.35;
+/// Share of the light that depends on how a surface faces it.
+pub(crate) const DIFFUSE: f64 = 0.65;
 
 /// Camera around the part.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,13 +60,10 @@ pub struct Overlay {
 
 /// Triangles prepared for drawing, and the last drawn picture.
 pub struct MeshView {
-    tris: Vec<[DVec3; 3]>,
-    normals: Vec<DVec3>,
+    part: PartMesh,
     centre: DVec3,
     radius: f64,
-    color: Color32,
-    /// Colour of each triangle where it is not `color`, and what it was made for.
-    tints: Vec<Option<Color32>>,
+    /// What the part's tints were made for.
     tint_key: u64,
     cached: Option<(Orbit, Rect, u64, Arc<Mesh>)>,
 }
@@ -89,19 +94,11 @@ impl MeshView {
     /// Prepares `mesh` (coordinates in mm) for drawing in `color`.
     #[must_use]
     pub fn new(mesh: &TriMesh, color: Color32) -> Self {
-        let tris: Vec<[DVec3; 3]> = mesh.triangle_points().collect();
-        let normals = tris
-            .iter()
-            .map(|[a, b, c]| (*b - *a).cross(*c - *a).normalize_or_zero())
-            .collect();
         let b = mesh.bounds();
         Self {
-            tris,
-            normals,
+            part: PartMesh::new(mesh, color),
             centre: (b.min + b.max) * 0.5,
             radius: ((b.max - b.min).length() * 0.5).max(1.0),
-            color,
-            tints: Vec::new(),
             tint_key: 0,
             cached: None,
         }
@@ -110,22 +107,24 @@ impl MeshView {
     /// Tints the triangles `tint` gives a colour for (from each triangle's centroid and
     /// outward normal); recomputed only when `key` changes.
     pub fn set_tints(&mut self, key: u64, tint: impl Fn(DVec3, DVec3) -> Option<Color32>) {
-        if key == self.tint_key && self.tints.len() == self.tris.len() {
+        let s = &self.part.shape;
+        if key == self.tint_key && self.part.tints.len() == s.tris.len() {
             return;
         }
-        self.tints = self
+        self.part.tints = s
             .tris
             .iter()
-            .zip(&self.normals)
+            .zip(&s.normals)
             .map(|([a, b, c], n)| tint((*a + *b + *c) / 3.0, *n))
             .collect();
+        self.part.identity = Arc::new(());
         self.tint_key = key;
     }
 
     /// The front-most triangle under screen point `pos` (front faces only, as drawn).
     fn pick(&self, pos: Pos2, project: impl Fn(DVec3) -> Pos2, toward: DVec3) -> Option<Hit> {
         let mut best: Option<(f64, Hit)> = None;
-        for (t, n) in self.tris.iter().zip(&self.normals) {
+        for (t, n, _) in self.part.triangles() {
             if n.dot(toward) <= 0.0 {
                 continue;
             }
@@ -167,7 +166,7 @@ fn barycentric(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> Option<(f64, f64, f64)> {
 /// Screen axes for an orbit: right, up and towards the viewer, in model coordinates.
 /// The spindle axis (model z) lies along the screen's horizontal at yaw 0, as on a
 /// lathe seen from the front: chuck on the left, tailstock on the right.
-fn axes(o: &Orbit) -> (DVec3, DVec3, DVec3) {
+pub(crate) fn axes(o: &Orbit) -> (DVec3, DVec3, DVec3) {
     // at rest: right = +z (spindle, towards the tailstock), up = +x, towards the viewer
     // = +y (right × up); yaw turns about up, pitch then tilts about right
     axes_from(o, DVec3::Z, DVec3::X)
@@ -243,41 +242,33 @@ pub fn show(
     let (project, _, scale) = projection(view, orbit, rect);
 
     let key = view.tint_key;
-    let fresh = matches!(&view.cached, Some((o, r, k, _)) if o == orbit && *r == rect && *k == key);
+    let on_card = crate::gpu::installed(ui.ctx());
+    if on_card {
+        let camera = Camera {
+            right,
+            up,
+            toward,
+            centre: view.centre,
+            scale,
+            sky: DVec3::X,
+        };
+        let whole = [Placed {
+            part: &view.part,
+            transform: DMat4::IDENTITY,
+        }];
+        painter.add(crate::gpu::shape(ui, resp.id, rect, camera, &whole));
+    }
+    let fresh = on_card
+        || matches!(&view.cached, Some((o, r, k, _)) if o == orbit && *r == rect && *k == key);
     if !fresh {
-        let light = (toward * 0.6 + up * 0.5 + right * 0.3).normalize();
-        let mut order: Vec<(f64, usize)> = view
-            .normals
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| n.dot(toward) > 0.0)
-            .map(|(i, _)| {
-                let [a, b, c] = view.tris[i];
-                ((a + b + c).dot(toward), i)
-            })
-            .collect();
-        order.sort_by(|x, y| x.0.total_cmp(&y.0));
-        let mut mesh = Mesh::default();
-        mesh.reserve_vertices(order.len() * 3);
-        mesh.reserve_triangles(order.len());
-        for (_, i) in order {
-            let base_colour = view.tints.get(i).copied().flatten().unwrap_or(view.color);
-            let [r0, g0, b0, _] = base_colour.to_array();
-            let shade = 0.35 + 0.65 * view.normals[i].dot(light).max(0.0);
-            let col = Color32::from_rgb(
-                (f64::from(r0) * shade) as u8,
-                (f64::from(g0) * shade) as u8,
-                (f64::from(b0) * shade) as u8,
-            );
-            let base = mesh.vertices.len() as u32;
-            for p in view.tris[i] {
-                mesh.colored_vertex(project(p), col);
-            }
-            mesh.add_triangle(base, base + 1, base + 2);
-        }
+        let whole = [Placed {
+            part: &view.part,
+            transform: DMat4::IDENTITY,
+        }];
+        let mesh = scene_mesh(&whole, toward, up, right, &project);
         view.cached = Some((*orbit, rect, key, Arc::new(mesh)));
     }
-    if let Some((_, _, _, mesh)) = &view.cached {
+    if let Some((_, _, _, mesh)) = view.cached.as_ref().filter(|_| !on_card) {
         painter.add(Shape::Mesh(mesh.clone()));
     }
     for o in overlays {
@@ -302,12 +293,28 @@ pub fn show(
 /// and a colour. Placed in the scene by a transform each frame ([`Placed`]).
 #[derive(Debug, Clone)]
 pub struct PartMesh {
-    // Shared by clones. Geometry is immutable. A retained token prevents address reuse.
+    // Shared by clones, renewed with the tints. A retained token prevents address reuse.
     identity: Arc<()>,
-    tris: Vec<[DVec3; 3]>,
-    normals: Vec<DVec3>,
+    shape: Arc<Triangles>,
+    /// Colour of each triangle where it is not `color`; empty without tints.
+    tints: Vec<Option<Color32>>,
+    finer: Option<Arc<Finer>>,
     /// Base colour (shaded by the light).
     pub color: Color32,
+}
+
+/// The triangles of a part, which never change.
+#[derive(Debug)]
+struct Triangles {
+    tris: Vec<[DVec3; 3]>,
+    normals: Vec<DVec3>,
+    /// The normals at the corners of the surface that the triangles stand for: a B-rep's exact
+    /// ones, else smoothed over all but the creases ([`crate::crease`]).
+    corners: Vec<[DVec3; 3]>,
+    /// Edges to be drawn.
+    edges: Vec<[DVec3; 2]>,
+    /// Centre and radius of a sphere around them.
+    sphere: (DVec3, f64),
 }
 
 impl PartMesh {
@@ -320,56 +327,121 @@ impl PartMesh {
     /// Triangles wound counter-clockwise seen from outside, in `color`.
     #[must_use]
     pub fn from_tris(tris: Vec<[DVec3; 3]>, color: Color32) -> Self {
-        let normals = tris
+        let normals: Vec<DVec3> = tris
             .iter()
             .map(|[a, b, c]| (*b - *a).cross(*c - *a).normalize_or_zero())
             .collect();
+        let (min, max) = tris
+            .iter()
+            .flatten()
+            .fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(lo, hi), p| {
+                (lo.min(*p), hi.max(*p))
+            });
+        let (corners, edges) = crate::crease::corners_and_edges(&tris, &normals);
+        let sphere = if tris.is_empty() {
+            (DVec3::ZERO, 0.0)
+        } else {
+            (min.midpoint(max), min.distance(max) * 0.5)
+        };
         Self {
             identity: Arc::new(()),
-            tris,
-            normals,
+            shape: Arc::new(Triangles {
+                tris,
+                normals,
+                corners,
+                edges,
+                sphere,
+            }),
+            tints: Vec::new(),
+            finer: None,
             color,
         }
     }
 
-    /// The same surface with every triangle halved across its longest edge until no edge is
-    /// longer than `max_edge` mm or it is smaller than `min_area` mm². The view sorts whole triangles by the depth of their middle,
-    /// so a long one can show through a small part in front of it.
+    /// A B-rep in `color`: lit by its exact normals, so that curved faces look curved, and
+    /// drawn with its edges.
     #[must_use]
-    pub fn split(self, max_edge: f64, min_area: f64) -> Self {
-        let mut open = self.tris;
-        let mut done = Vec::with_capacity(open.len());
-        while let Some([a, b, c]) = open.pop() {
-            let l = [a.distance(b), b.distance(c), c.distance(a)];
-            if l.iter().all(|v| *v <= max_edge) || (b - a).cross(c - a).length() < 2.0 * min_area {
-                done.push([a, b, c]);
-                continue;
-            }
-            // turned so that a–b is the longest edge
-            let [a, b, c] = if l[0] >= l[1] && l[0] >= l[2] {
-                [a, b, c]
-            } else if l[1] >= l[2] {
-                [b, c, a]
-            } else {
-                [c, a, b]
-            };
-            let m = a.midpoint(b);
-            open.push([a, m, c]);
-            open.push([m, b, c]);
+    pub fn from_surface(mesh: &SurfaceMesh, color: Color32) -> Self {
+        let at = |v: &[DVec3], t: &[u32; 3]| t.map(|i| v[i as usize]);
+        let tris = mesh.triangles.iter().map(|t| at(&mesh.positions, t));
+        let mut part = Self::from_tris(tris.collect(), color);
+        if let Some(s) = Arc::get_mut(&mut part.shape) {
+            let corners = mesh.triangles.iter().map(|t| at(&mesh.normals, t));
+            s.corners = corners.collect();
+            s.edges = mesh
+                .edges
+                .iter()
+                .flat_map(|e| e.windows(2).map(|w| [w[0], w[1]]))
+                .collect();
         }
-        Self::from_tris(done, self.color)
+        part
+    }
+
+    /// Lets the view ask for the part made to a finer chord (mm) when it is seen larger;
+    /// it was made to `chord` so far. `mesh_at` runs on a thread of its own, and gives `None`
+    /// where it cannot; the part then stays as it is. Not used in the browser.
+    #[must_use]
+    pub fn refined_by(
+        mut self,
+        chord: f64,
+        mesh_at: impl Fn(f64) -> Option<SurfaceMesh> + Send + Sync + 'static,
+    ) -> Self {
+        self.finer = Some(Arc::new(Finer::new(chord, Box::new(mesh_at))));
+        self
+    }
+
+    /// How it is made finer, if it can be.
+    pub(crate) fn finer(&self) -> Option<&Arc<Finer>> {
+        self.finer.as_ref()
+    }
+
+    /// The normals at the corners of each triangle.
+    pub(crate) fn corner_normals(&self, triangle: usize) -> [DVec3; 3] {
+        self.shape.corners[triangle]
+    }
+
+    /// The edges to be drawn, as straight pieces.
+    pub(crate) fn edges(&self) -> &[[DVec3; 2]] {
+        &self.shape.edges
+    }
+
+    /// Each triangle with its normal and its own colour, if it has one.
+    pub(crate) fn triangles(&self) -> impl Iterator<Item = (&[DVec3; 3], &DVec3, Option<Color32>)> {
+        let s = &self.shape;
+        s.tris
+            .iter()
+            .zip(&s.normals)
+            .enumerate()
+            .map(|(i, (t, n))| (t, n, self.tints.get(i).copied().flatten()))
+    }
+
+    /// The part with every triangle in a colour of its own.
+    #[cfg(test)]
+    pub(crate) fn tint_all(&mut self, color: Color32) {
+        self.tints = vec![Some(color); self.len()];
+        self.identity = Arc::new(());
+    }
+
+    /// Equal for parts that look alike but for [`PartMesh::color`].
+    pub(crate) fn identity(&self) -> &Arc<()> {
+        &self.identity
+    }
+
+    /// Centre and radius of a sphere around the part.
+    pub(crate) fn sphere(&self) -> (DVec3, f64) {
+        self.shape.sphere
     }
 
     /// Number of triangles.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.tris.len()
+        self.shape.tris.len()
     }
 
     /// `true` without triangles.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.tris.is_empty()
+        self.shape.tris.is_empty()
     }
 }
 
@@ -439,7 +511,7 @@ impl SceneFrame {
     }
 }
 
-/// Draws `parts` (depth-sorted together, back faces culled, flat-shaded) seen from
+/// Draws `parts` (hidden together, back faces culled, flat-shaded) seen from
 /// `orbit` about `centre`, `radius` mm filling the view at zoom 1, the scene standing as
 /// `upright` says at rest; drag to orbit, scroll to zoom, double-click to reset.
 #[allow(clippy::too_many_arguments)]
@@ -484,6 +556,25 @@ pub fn show_scene(
             c.y - (d.dot(up) * scale) as f32,
         )
     };
+    let lines = |painter: &egui::Painter| {
+        for o in overlays {
+            let pts: Vec<Pos2> = o.points.iter().map(|p| project(*p)).collect();
+            painter.add(Shape::line(pts, Stroke::new(o.width, o.color)));
+        }
+    };
+    if crate::gpu::installed(ui.ctx()) {
+        let camera = Camera {
+            right,
+            up,
+            toward,
+            centre,
+            scale,
+            sky: upright.up,
+        };
+        painter.add(crate::gpu::shape(ui, resp.id, rect, camera, parts));
+        lines(&painter);
+        return;
+    }
     // Cache one frame per viewport. Keep overlays independent of the solid geometry.
     let key = resp.id.with("solid frame");
     let camera = (*orbit, upright, centre, radius, rect);
@@ -504,10 +595,12 @@ pub fn show_scene(
         frame
     };
     painter.add(Shape::Mesh(frame.mesh.clone()));
-    for o in overlays {
-        let pts: Vec<Pos2> = o.points.iter().map(|p| project(*p)).collect();
-        painter.add(Shape::line(pts, Stroke::new(o.width, o.color)));
-    }
+    lines(&painter);
+}
+
+/// Direction to the light: over the viewer's right shoulder.
+pub(crate) fn light(right: DVec3, up: DVec3, toward: DVec3) -> DVec3 {
+    (toward * 0.6 + up * 0.5 + right * 0.3).normalize()
 }
 
 fn scene_mesh(
@@ -517,7 +610,7 @@ fn scene_mesh(
     right: DVec3,
     project: impl Fn(DVec3) -> Pos2,
 ) -> Mesh {
-    let light = (toward * 0.6 + up * 0.5 + right * 0.3).normalize();
+    let light = light(right, up, toward);
     // Append vertices in traversal order. Only sort depth and the first vertex index,
     // keeping the original tie order even for coplanar faces.
     let mut order = Vec::new();
@@ -527,8 +620,7 @@ fn scene_mesh(
     order.reserve(estimate);
     for placed in parts {
         let m = placed.transform;
-        let [r, g, b, _] = placed.part.color.to_array();
-        for (t, n) in placed.part.tris.iter().zip(&placed.part.normals) {
+        for (t, n, tint) in placed.part.triangles() {
             let n = m.transform_vector3(*n);
             if n.dot(toward) <= 0.0 {
                 continue;
@@ -536,9 +628,10 @@ fn scene_mesh(
             let w = t.map(|p| m.transform_point3(p));
             let base = mesh.vertices.len() as u32;
             order.push(((w[0] + w[1] + w[2]).dot(toward), base));
-            let shade = 0.35 + 0.65 * n.normalize_or_zero().dot(light).max(0.0);
-            let tint = |v| (f64::from(v) * shade) as u8;
-            let col = Color32::from_rgb(tint(r), tint(g), tint(b));
+            let shade = AMBIENT + DIFFUSE * n.normalize_or_zero().dot(light).max(0.0);
+            let [r, g, b, _] = tint.unwrap_or(placed.part.color).to_array();
+            let lit = |v| (f64::from(v) * shade) as u8;
+            let col = Color32::from_rgb(lit(r), lit(g), lit(b));
             for p in w {
                 mesh.colored_vertex(project(p), col);
             }
@@ -889,20 +982,5 @@ mod scene_tests {
             "20k visible faces, mesh build only: median {:?}, p95 {:?}",
             samples[49], samples[94]
         );
-    }
-
-    /// Reference: closed form; halving a triangle keeps its plane and its area, here the
-    /// half-square of 300 mm sides (45,000 mm²).
-    #[test]
-    fn splitting_keeps_the_surface_and_leaves_no_long_edge() {
-        let t = [DVec3::ZERO, DVec3::X * 300.0, DVec3::Y * 300.0];
-        let p = PartMesh::from_tris(vec![t], Color32::GRAY).split(20.0, 0.0);
-        let mut area = 0.0;
-        for ([a, b, c], n) in p.tris.iter().zip(&p.normals) {
-            assert!(a.distance(*b).max(b.distance(*c)).max(c.distance(*a)) <= 20.0);
-            assert!((*n - DVec3::Z).length() < 1e-12);
-            area += 0.5 * (*b - *a).cross(*c - *a).length();
-        }
-        assert!((area - 45_000.0).abs() < 1e-6, "{area}");
     }
 }
