@@ -648,6 +648,18 @@ fn build_job(a: &PlanArgs) -> Result<Job, String> {
         job.set_part_with_faces(stem, model.merged(), model.faces.clone());
         job.set_callouts(model.callouts.clone());
         job.set_gdt(model.gdt.clone());
+        // the material the file names; --material can replace it
+        let stated = intuicam_tooling::material_from_file(&model.materials, &job.settings.material);
+        if let (Some(m), None) = (stated, &a.material) {
+            if m.check {
+                eprintln!("warning: material: {}", m.note);
+            } else {
+                println!("material  {}", m.note);
+            }
+            if let Some(material) = m.material {
+                job.settings.material = material;
+            }
+        }
         job
     };
     let program_name = job.part_name().to_ascii_uppercase();
