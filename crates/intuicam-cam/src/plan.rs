@@ -837,6 +837,11 @@ fn bore_is_plain_with_mouth_chamfer(profile: &TurnProfile, r_bore: f64) -> bool 
 /// an axis fitted to one, puts a 5 mm radius anywhere within a few µm of 5.
 const MODEL_TOL: f64 = 1e-3;
 
+/// How far a face groove's diameter may lie outside the range a face grooving tool is made
+/// for (mm): a Ø30 groove read from a mesh measures 29.998, and the clearance its support has
+/// in the groove is far larger. A planning choice, no source.
+const SUPPORT_TOL: f64 = 0.01;
+
 pub(crate) fn constant_speed(c: &CuttingData) -> Spindle {
     Spindle::ConstantSurfaceSpeed {
         vc: c.cutting_speed,
@@ -3683,7 +3688,7 @@ fn plan_setup_with_relief(
             } => {
                 w <= width + tol
                     && max_depth >= depth - MODEL_TOL
-                    && (min_diameter - MODEL_TOL..=max_diameter + MODEL_TOL).contains(&d)
+                    && (min_diameter - SUPPORT_TOL..=max_diameter + SUPPORT_TOL).contains(&d)
             }
             _ => false,
         };
