@@ -3129,6 +3129,7 @@ fn plan_setup_with_relief(
                 corner_radius,
                 max_depth,
                 internal,
+                ..
             } => Some((t, width, corner_radius, max_depth, internal)),
             ToolKind::Parting {
                 width, max_depth, ..
@@ -3213,8 +3214,18 @@ fn plan_setup_with_relief(
         // head that widens only away from its corner (the measured QA1212R-03) then
         // goes down beside a shoulder at the groove's back wall.
         let reaches = |tool: &Tool, w: f64, rc: f64, max_depth: f64| {
+            if inside {
+                return max_depth >= reach_needed - 1e-9
+                    && crate::bore::groove_bar_fits(
+                        tool,
+                        rc,
+                        &profile.inner,
+                        &ops::groove_positions(f.z_back, f.z_front, w.min(width), rc),
+                        f.d_front.max(f.d_back) / 2.0 + f.depth,
+                    );
+            }
             let parts = tool.holder_parts();
-            if inside || parts.is_empty() {
+            if parts.is_empty() {
                 return max_depth >= reach_needed - 1e-9;
             }
             if max_depth < f.depth - 1e-9 {

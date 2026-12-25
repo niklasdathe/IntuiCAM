@@ -34,6 +34,8 @@ fn fixture_library(r_stock: f64) -> ToolLibrary {
             corner_radius: 0.2,
             max_depth: 1.5,
             internal: true,
+            min_bore_diameter: 0.0,
+            body: None,
         },
     });
     // Test fixture: parting blade reaching from the stock radius to the Ø16 bore wall

@@ -11,6 +11,11 @@ Calculated, nothing is measured. Two cuts are not in `reach.py` and were added h
 `turret/README.md` names both as collisions. Since that commit the drill chuck is 28 mm wide (34 before) and
 the chuck 74.5 mm deep with its jaws; the three outside threads 5 mm from the jaws are new.
 
+The rows of the job "parts of set 0.3.0" are the parts that set 0.3.0 adds (IntuiLATHE commit 3ff039c,
+2026-12-24): each at the deepest cut `swap_cut` of `reach.py` gives it, on a bar 15 and 35 mm out of the
+jaws, with the gap of every tool beside it worked out separately in the same way. Cuts that end behind the
+jaw face are left out.
+
 Fields: `x` radius and `z` (from the jaw face) of the cutting corner in mm; `tool` and
 `neighbour` are tool numbers; `longer` is how much further out than the library the cutting bar is
 set; `outer_jaws`: jaws of radius 62 instead of 50; `work`: cylinders `[z0, z1, r, bore r]`;

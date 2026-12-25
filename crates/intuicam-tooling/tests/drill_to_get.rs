@@ -2,6 +2,15 @@
 
 use intuicam_tooling::{ToolKind, ToolLibrary};
 
+/// The set without its spotting drill and its extra small drills.
+fn few_drills() -> ToolLibrary {
+    let mut set = ToolLibrary::intui_standard();
+    let extra = |n: u32| n == 10 || (41..=45).contains(&n);
+    set.tools.retain(|t| !extra(t.number));
+    set.stations.retain(|s| !extra(s.tool));
+    set
+}
+
 fn near(tolerance: f64, hole: f64) -> impl Fn(f64) -> bool {
     move |d| (d - hole).abs() <= tolerance + 1e-9
 }
@@ -11,7 +20,7 @@ fn near(tolerance: f64, hole: f64) -> impl Fn(f64) -> bool {
 // the set's own drill of the nearest size, 4 mm beyond the flutes.
 #[test]
 fn it_is_the_nearest_size_with_the_flutes_of_the_makers_table() {
-    let set = ToolLibrary::intui_standard();
+    let set = few_drills();
     for (hole, tolerance, size, flutes) in [
         (2.3, 0.1, 2.3, 13.0),
         (2.05, 0.1, 2.0, 12.0),
