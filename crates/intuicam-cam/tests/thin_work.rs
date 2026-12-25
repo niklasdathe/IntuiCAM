@@ -76,6 +76,7 @@ fn levels(op: &Operation) -> Vec<f64> {
             matches!(m.kind, MoveKind::Feed { .. })
                 && (a.r - m.to.r).abs() < 1e-6
                 && m.to.z < a.z - 1.0
+                && m.to.z < -1.0 // not the way in to the front face
         })
         .map(|(a, _)| a.r - op.nose_radius)
         .collect();
@@ -84,10 +85,9 @@ fn levels(op: &Operation) -> Vec<f64> {
     out
 }
 
-// Reference: closed form. Cantilever δ = F·L³/(3·E·I), I = π·d⁴/64, and bending stress
-// σ = 32·F·L/(π·d³) (Roark 7th ed., Table 8.1), F by Kienzle, VDI-Z 94 (1952). The pin is
-// taken as thin over its whole length out of the chuck, which bends it more than the bar
-// behind it would.
+// Reference: closed form. Stepped cantilever δ = F/(3·E)·(l³/I₁ + (L³ − l³)/I₂),
+// I = π·d⁴/64, and bending stress σ = 32·F·L/(π·d³) (Roark 7th ed., Table 8.1), F by
+// Kienzle, VDI-Z 94 (1952).
 #[test]
 fn a_thin_pin_gets_cuts_it_stands() {
     let (d, length) = (4.0, 16.0);
@@ -97,8 +97,11 @@ fn a_thin_pin_gets_cuts_it_stands() {
     let turning = |kind| p.operations.iter().find(|o| o.kind == kind).unwrap();
 
     let c = turning(OperationKind::FinishTurning).cutting;
-    let bend = force(&material, c.depth_of_cut, c.feed_per_rev) * out_of_chuck.powi(3)
-        / (3.0 * E * PI * d.powi(4) / 64.0);
+    let i = |d: f64| PI * d.powi(4) / 64.0;
+    // the bar is turned down as far as the parting groove, and thick behind it
+    let (thin, bar) = (-p.workpiece.remnant_start(), 2.0 * p.workpiece.stock_radius);
+    let bend = force(&material, c.depth_of_cut, c.feed_per_rev) / (3.0 * E)
+        * (thin.powi(3) / i(d) + (out_of_chuck.powi(3) - thin.powi(3)) / i(bar));
     // ISO 2768-1 m, 3 to 6 mm: ±0.1 mm on the diameter
     assert!(2.0 * bend < 0.1, "bends {bend} mm");
 

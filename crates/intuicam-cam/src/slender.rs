@@ -24,6 +24,13 @@ pub(crate) struct LightCuts {
     pub finish: (f64, f64),
 }
 
+/// Length out of the chuck over the finished diameter up to which lighter cuts are tried.
+/// Beyond it the work also sings (chatters), which the static bending does not show, so it is
+/// left to a tailstock centre or a steady rest. A planning choice: the shop rule, 3
+/// ([`intuicam_tooling::slenderness::MAX_UNSUPPORTED_SLENDERNESS`]), is for ordinary cuts and
+/// stays a finding; no source was found for light ones.
+pub(crate) const MAX_LENGTH_RATIO: f64 = 8.0;
+
 /// The cuts tried one after the other. The lightest stays above the feed where a chip only
 /// rubs ([`crate::load::MIN_FEED`]) and at a depth finishing inserts are still made for.
 /// Planning choices, no standard.
@@ -144,6 +151,7 @@ pub(crate) fn snap_finding(
                         matches!(m.kind, MoveKind::Feed { .. })
                             && (m.to.r - a.r).abs() < 1e-6
                             && m.to.z < a.z - 1e-6
+                            && m.to.z < -op.nose_radius // not the way in to the face
                     })
                     .map(|(a, m)| (a.r - op.nose_radius, m.to.z))
                     .filter(|p| p.0 < wp.stock_radius - 1e-6)
