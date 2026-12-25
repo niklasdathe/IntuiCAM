@@ -18,10 +18,12 @@ pub fn start() {
             .expect("a canvas");
         // the page asks for it before this module is there (index.html, preload)
         let sample = solved_sample(crate::app::FIRST_SAMPLE).await;
+        let mut options = eframe::WebOptions::default();
+        intuicam_view::gpu::ask_for(&mut options.wgpu_options);
         let result = eframe::WebRunner::new()
             .start(
                 canvas,
-                eframe::WebOptions::default(),
+                options,
                 Box::new(|cc| Ok(Box::new(crate::app::IntuiCamApp::new(cc, sample)))),
             )
             .await;

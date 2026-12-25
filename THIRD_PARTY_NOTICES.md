@@ -30,6 +30,13 @@ No GPL or LGPL code is part of IntuiCAM.
 Short quotations and values transcribed from standards and handbooks are cited where
 they are used (`docs/references.md`, `docs/standards.md`, `tests/reference/SOURCE.md`).
 
+## SolidCraft's viewport
+
+`third_party/solidcraft` holds four packages of SolidCraft (tangency-labs/solidcraft) that draw
+the 3D views: copyright (c) 2026 SolidCraft contributors, MIT OR Apache-2.0, both licence texts
+beside them; parts adapted from google/model-viewer, Apache-2.0. Its README names the commit and
+the changes. SolidCraft's name and logo are not part of it.
+
 ## Rust dependencies
 
 IntuiCAM depends on the crates listed in `Cargo.lock`, among them the solidcore crates
