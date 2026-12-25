@@ -251,6 +251,13 @@ pub struct FullAssembly {
     pub pose: MachinePose,
 }
 
+/// Whether `label` is a tool of the upstream assembly on the toolpost: left out where the
+/// program's tools stand for them.
+#[must_use]
+pub fn is_a_tool(label: &str) -> bool {
+    label.starts_with("ToolParting") || label.starts_with("TurningTool")
+}
+
 /// Column-vector 3 × 4 rows to the kernel's row-vector matrix.
 fn to_kernel(m: &[[f64; 4]; 4]) -> Matrix4 {
     let mut a = [[0.0; 4]; 4];
@@ -322,16 +329,65 @@ pub fn part_stems(manifest: &str) -> Result<Vec<String>, ModelError> {
         .collect())
 }
 
+/// Reads the B-reps of the parts `stems` from `<dir>/<stem>.step`, several at a time.
+///
+/// # Errors
+///
+/// When a file is missing or cannot be read.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_parts(
+    dir: &std::path::Path,
+    stems: &[String],
+) -> Result<HashMap<String, Brep>, String> {
+    super::in_parallel(stems, |stem| {
+        let p = dir.join(format!("{stem}.step"));
+        let solids = crate::load_step_breps(&p)?;
+        let brep = one_solid(stem, solids).map_err(|e| e.to_string())?;
+        Ok((stem.clone(), brep))
+    })
+    .into_iter()
+    .collect()
+}
+
+/// The assembly from a checkout of `linuxcnc-lathe-sim` at `sim` (`machines.json` →
+/// `modulathe-v2` → `step`), with the native chuck whose jaws grip `grip_radius`.
+///
+/// # Errors
+///
+/// When the checkout has no STEP model or a file cannot be read.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn from_sim(sim: &std::path::Path, grip_radius: f64) -> Result<FullAssembly, String> {
+    let text = |p: &std::path::Path| {
+        std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))
+    };
+    let index: serde_json::Value = serde_json::from_str(&text(&sim.join("machines.json"))?)
+        .map_err(|e| format!("machines.json: {e}"))?;
+    let path = |k: &str| {
+        index["machines"]["modulathe-v2"]["step"][k]
+            .as_str()
+            .map(|p| sim.join(p))
+            .ok_or_else(|| format!("machines.json has no modulathe-v2 step.{k}"))
+    };
+    let manifest = text(&path("manifest")?)?;
+    let stems = part_stems(&manifest).map_err(|e| e.to_string())?;
+    let parts = read_parts(&path("parts")?, &stems)?;
+    full_assembly_from(&manifest, parts, grip_radius).map_err(|e| e.to_string())
+}
+
 /// The B-rep of the one solid in a part file's text.
 ///
 /// # Errors
 ///
 /// [`ModelError::Kernel`] when the file cannot be read or holds not exactly one solid.
 pub fn read_part_text(stem: &str, text: &str) -> Result<Brep, ModelError> {
-    let mut solids = read_step_breps(text).map_err(|e| ModelError::Kernel {
+    let solids = read_step_breps(text).map_err(|e| ModelError::Kernel {
         name: stem.into(),
         reason: e.to_string(),
     })?;
+    one_solid(stem, solids)
+}
+
+fn one_solid(stem: &str, mut solids: Vec<(String, Brep)>) -> Result<Brep, ModelError> {
     if solids.len() != 1 {
         return Err(ModelError::Kernel {
             name: stem.into(),
@@ -418,6 +474,13 @@ impl FullAssembly {
     /// spindle group by `pose.spindle_angle_rad`. Absolute, not cumulative.
     pub fn place_at(&mut self, pose: MachinePose) {
         self.pose = pose;
+    }
+
+    /// With the tool-tip reference at `X` 0, `Z` 0, as LinuxCNC's Vismach takes it.
+    #[must_use]
+    pub fn at_pose_zero(mut self) -> Self {
+        self.place_at(MachinePose::default());
+        self
     }
 
     /// The matrix (part frame to machine frame, row-vector convention) of instance `i` at

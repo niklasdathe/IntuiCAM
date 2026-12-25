@@ -3,12 +3,13 @@
 //! kernel makes the pcurves a file leaves out, and `solidcore-tess` meshes each record.
 
 use intuicam_geom::mesh::TriMesh;
-use intuicam_geom::DVec3;
+use intuicam_geom::{DMat4, DVec3, SurfaceMesh};
 use serde::{Deserialize, Serialize};
 use solidcore_ops::eval_curve::ExactCurve;
 use solidcore_ops::pcurve::{exact_pcurves, pcurves_within, EdgeUse, TrimFace, Trims};
 use solidcore_ops::probe::SurfaceEvaluator;
-use solidcore_record::brep::{Brep, Curve2, Frame, Loop, Surface};
+pub use solidcore_record::brep::Brep;
+use solidcore_record::brep::{Curve2, Frame, Loop, Surface};
 use solidcore_step::p21;
 use solidcore_step::topology::read_solids_with;
 use solidcore_tess::MeshTolerance;
@@ -860,6 +861,28 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
 /// [`ImportError::Parse`] when the text is not an ISO 10303-21 exchange structure,
 /// [`ImportError::NoBody`] when no solid could be read.
 pub fn read_step_breps(text: &str) -> Result<Vec<(String, Brep)>, ImportError> {
+    let solids = read_step_solids(text)?;
+    Ok(solids.into_iter().map(|s| (s.name, s.brep)).collect())
+}
+
+/// A solid of a STEP file, in its own item's frame, mm, and where the file has it.
+#[derive(Debug, Clone)]
+pub struct StepSolid {
+    /// Its name in the file.
+    pub name: String,
+    /// The exact solid.
+    pub brep: Brep,
+    /// Where the product structure places it, once per occurrence; as it is when the file
+    /// has no assembly.
+    pub at: Vec<DMat4>,
+}
+
+/// [`read_step_breps`] with the places of the solids in the file's assembly.
+///
+/// # Errors
+///
+/// As [`read_step_breps`], or when the product structure cannot be followed.
+pub fn read_step_solids(text: &str) -> Result<Vec<StepSolid>, ImportError> {
     let mut ex = p21::parse(text).map_err(|e| ImportError::Parse(e.to_string()))?;
     crate::closed_faces::close_tori(&mut ex);
     let read = read_solids_with(&ex, &KernelTrims);
@@ -872,7 +895,23 @@ pub fn read_step_breps(text: &str) -> Result<Vec<(String, Brep)>, ImportError> {
                 .join("; "),
         ));
     }
-    Ok(read.solids.into_iter().map(|s| (s.name, s.brep)).collect())
+    let mut lost = Vec::new();
+    let placements = placements(&ex, &mut lost);
+    if !lost.is_empty() {
+        return Err(ImportError::Parse(lost.join("; ")));
+    }
+    let solids = read.solids.into_iter();
+    Ok(solids
+        .map(|s| StepSolid {
+            // glam's columns are the images of the axes, i.e. the rows here
+            at: placements.get(&s.item).map_or_else(
+                || vec![DMat4::IDENTITY],
+                |p| p.iter().map(DMat4::from_cols_array_2d).collect(),
+            ),
+            name: s.name,
+            brep: s.brep,
+        })
+        .collect())
 }
 
 /// The welded triangle mesh of a B-rep record, its chords at most `chord` mm off the
@@ -903,6 +942,45 @@ pub fn mesh_brep(brep: &Brep, chord: f64) -> Result<TriMesh, String> {
         .collect();
     m.triangles = welded.triangles;
     Ok(m)
+}
+
+/// What a 3D view shows of the B-reps of one part: points on their exact surfaces with the
+/// exact normals, the triangles between them at most `chord` mm off, and the edges to be
+/// drawn (`solidcore-tess`). For distances use [`mesh_brep`], whose faces share vertices.
+///
+/// # Errors
+///
+/// The mesher's reason when a B-rep cannot be shown whole.
+pub fn surface_of(breps: &[Brep], chord: f64) -> Result<SurfaceMesh, String> {
+    let mut out = SurfaceMesh::default();
+    for brep in breps {
+        let (plan, stats) =
+            solidcore_tess::plan(brep, &MeshTolerance::display(chord), body_size(brep))
+                .map_err(|e| e.to_string())?;
+        let (mesh, mut refused) = plan.evaluate();
+        refused.extend(stats.unmeshed);
+        if let Some(r) = refused.first() {
+            return Err(format!("face {}: {}", r.face, r.reason));
+        }
+        let first = u32::try_from(out.positions.len()).map_err(|e| e.to_string())?;
+        out.positions
+            .extend(mesh.positions.iter().map(|p| DVec3::new(p.x, p.y, p.z)));
+        out.normals
+            .extend(mesh.normals.iter().map(|n| DVec3::new(n.x, n.y, n.z)));
+        out.triangles
+            .extend(mesh.triangles.iter().map(|t| t.map(|i| first + i)));
+        out.edges.extend(
+            (0..mesh.edges.len())
+                .filter(|&i| mesh.shaded_edge_visible(i))
+                .map(|i| {
+                    mesh.edges[i]
+                        .iter()
+                        .map(|p| DVec3::new(p.x, p.y, p.z))
+                        .collect()
+                }),
+        );
+    }
+    Ok(out)
 }
 
 /// Largest distance (file units) between a STEP vertex and the B-rep's for the faces to

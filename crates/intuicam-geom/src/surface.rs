@@ -3,7 +3,7 @@
 //! size of the picture, and made again finer for a larger one.
 
 use crate::mesh::TriMesh;
-use crate::DVec3;
+use crate::{DMat4, DVec3};
 
 /// A B-rep made drawable to a chord tolerance.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -28,5 +28,18 @@ impl SurfaceMesh {
         m.positions.clone_from(&self.positions);
         m.triangles.clone_from(&self.triangles);
         m
+    }
+
+    /// The same part moved by `by`, a turn and a shift without mirroring or stretching.
+    #[must_use]
+    pub fn moved(mut self, by: &DMat4) -> Self {
+        let points = self.edges.iter_mut().flatten();
+        for p in self.positions.iter_mut().chain(points) {
+            *p = by.transform_point3(*p);
+        }
+        for n in &mut self.normals {
+            *n = by.transform_vector3(*n);
+        }
+        self
     }
 }
