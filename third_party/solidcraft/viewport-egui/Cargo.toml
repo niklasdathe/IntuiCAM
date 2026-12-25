@@ -1,0 +1,15 @@
+[package]
+name = "solidcraft-viewport-egui"
+description = "The shared viewport renderer in an egui window: its GPU pipelines drawn in egui-wgpu paint callbacks over a background the host paints"
+version = "0.71.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+
+[dependencies]
+egui = { version = "0.38", default-features = false }
+egui-wgpu = { version = "0.38", default-features = false }
+log = { version = "0.4" }
+solidcraft-viewport-gpu = { path = "../viewport-gpu" }
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl"] }
