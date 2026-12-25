@@ -3,7 +3,7 @@
 //! kernel makes the pcurves a file leaves out, and `solidcore-tess` meshes each record.
 
 use intuicam_geom::mesh::TriMesh;
-use intuicam_geom::{DVec3, SurfaceMesh};
+use intuicam_geom::{DMat4, DVec3, SurfaceMesh};
 use serde::{Deserialize, Serialize};
 use solidcore_ops::eval_curve::ExactCurve;
 use solidcore_ops::pcurve::{exact_pcurves, pcurves_within, EdgeUse, TrimFace, Trims};
@@ -861,6 +861,28 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
 /// [`ImportError::Parse`] when the text is not an ISO 10303-21 exchange structure,
 /// [`ImportError::NoBody`] when no solid could be read.
 pub fn read_step_breps(text: &str) -> Result<Vec<(String, Brep)>, ImportError> {
+    let solids = read_step_solids(text)?;
+    Ok(solids.into_iter().map(|s| (s.name, s.brep)).collect())
+}
+
+/// A solid of a STEP file, in its own item's frame, mm, and where the file has it.
+#[derive(Debug, Clone)]
+pub struct StepSolid {
+    /// Its name in the file.
+    pub name: String,
+    /// The exact solid.
+    pub brep: Brep,
+    /// Where the product structure places it, once per occurrence; as it is when the file
+    /// has no assembly.
+    pub at: Vec<DMat4>,
+}
+
+/// [`read_step_breps`] with the places of the solids in the file's assembly.
+///
+/// # Errors
+///
+/// As [`read_step_breps`], or when the product structure cannot be followed.
+pub fn read_step_solids(text: &str) -> Result<Vec<StepSolid>, ImportError> {
     let mut ex = p21::parse(text).map_err(|e| ImportError::Parse(e.to_string()))?;
     crate::closed_faces::close_tori(&mut ex);
     let read = read_solids_with(&ex, &KernelTrims);
@@ -873,7 +895,23 @@ pub fn read_step_breps(text: &str) -> Result<Vec<(String, Brep)>, ImportError> {
                 .join("; "),
         ));
     }
-    Ok(read.solids.into_iter().map(|s| (s.name, s.brep)).collect())
+    let mut lost = Vec::new();
+    let placements = placements(&ex, &mut lost);
+    if !lost.is_empty() {
+        return Err(ImportError::Parse(lost.join("; ")));
+    }
+    let solids = read.solids.into_iter();
+    Ok(solids
+        .map(|s| StepSolid {
+            // glam's columns are the images of the axes, i.e. the rows here
+            at: placements.get(&s.item).map_or_else(
+                || vec![DMat4::IDENTITY],
+                |p| p.iter().map(DMat4::from_cols_array_2d).collect(),
+            ),
+            name: s.name,
+            brep: s.brep,
+        })
+        .collect())
 }
 
 /// The welded triangle mesh of a B-rep record, its chords at most `chord` mm off the

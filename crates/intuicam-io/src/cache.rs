@@ -12,35 +12,48 @@ use std::path::{Path, PathBuf};
 use solidcore_record::brep::{envelope, Brep};
 use solidcore_record::native::{decode, encode, Runtime, Saved};
 
-use crate::step::read_step_breps;
+use intuicam_geom::DMat4;
+
+use crate::step::{read_step_solids, StepSolid};
 
 /// The commit of solidcore this workspace is built with (`Cargo.toml`), and a count for
 /// changes of our own reader. Files of another version are not used.
-const VERSION: &str = "41c171a3cd8cff8fe011716084b2c2103e546435-1";
+const VERSION: &str = "41c171a3cd8cff8fe011716084b2c2103e546435-2";
 
-/// Every solid of the STEP file at `path`, as [`read_step_breps`] gives them, from the cache
+/// Every solid of the STEP file at `path`, as [`read_step_solids`] gives them, from the cache
 /// when it has them. A cache that cannot be read or written only costs time.
 ///
 /// # Errors
 ///
 /// When the file cannot be read, or not every solid in it.
-pub fn load_step_breps(path: &Path) -> Result<Vec<(String, Brep)>, String> {
+pub fn load_step_solids(path: &Path) -> Result<Vec<StepSolid>, String> {
     load_with(path, folder().as_deref())
 }
 
-/// [`load_step_breps`] with the cache in `folder`, or without one.
+/// [`load_step_solids`] without the places in the file's assembly, for parts that the caller
+/// places.
 ///
 /// # Errors
 ///
-/// As [`load_step_breps`].
-pub fn load_with(path: &Path, folder: Option<&Path>) -> Result<Vec<(String, Brep)>, String> {
+/// As [`load_step_solids`].
+pub fn load_step_breps(path: &Path) -> Result<Vec<(String, Brep)>, String> {
+    let solids = load_step_solids(path)?;
+    Ok(solids.into_iter().map(|s| (s.name, s.brep)).collect())
+}
+
+/// [`load_step_solids`] with the cache in `folder`, or without one.
+///
+/// # Errors
+///
+/// As [`load_step_solids`].
+pub fn load_with(path: &Path, folder: Option<&Path>) -> Result<Vec<StepSolid>, String> {
     let at = |e: String| format!("{}: {e}", path.display());
     let text = std::fs::read_to_string(path).map_err(|e| at(e.to_string()))?;
     let kept = folder.map(|f| f.join(VERSION).join(format!("{}.scbreps", key(&text))));
     if let Some(solids) = kept.as_ref().and_then(|f| unpack(&std::fs::read(f).ok()?)) {
         return Ok(solids);
     }
-    let solids = read_step_breps(&text).map_err(|e| at(e.to_string()))?;
+    let solids = read_step_solids(&text).map_err(|e| at(e.to_string()))?;
     // the reader leaves out a solid it cannot read as long as another is left
     let stated: usize = ["MANIFOLD_SOLID_BREP(", "BREP_WITH_VOIDS("]
         .iter()
@@ -87,10 +100,11 @@ fn key(text: &str) -> String {
     format!("{:x}-{:016x}{:016x}", text.len(), hash(0), hash(1))
 }
 
-/// Per solid: length and bytes of its name, length and bytes of its body file.
-fn pack(solids: &[(String, Brep)]) -> Option<Vec<u8>> {
+/// Per solid its name, its places (16 numbers each, column by column) and its body file, each
+/// after its length in bytes.
+fn pack(solids: &[StepSolid]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
-    for (name, brep) in solids {
+    for StepSolid { name, brep, at } in solids {
         let body = encode(&Saved {
             solid: brep.clone(),
             metadata: envelope::Metadata {
@@ -108,7 +122,9 @@ fn pack(solids: &[(String, Brep)]) -> Option<Vec<u8>> {
             },
         })
         .ok()?;
-        for part in [name.as_bytes(), &body] {
+        let at = at.iter().flat_map(DMat4::to_cols_array);
+        let at: Vec<u8> = at.flat_map(f64::to_le_bytes).collect();
+        for part in [name.as_bytes(), &at, &body] {
             out.extend((part.len() as u64).to_le_bytes());
             out.extend(part);
         }
@@ -116,7 +132,7 @@ fn pack(solids: &[(String, Brep)]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn unpack(mut bytes: &[u8]) -> Option<Vec<(String, Brep)>> {
+fn unpack(mut bytes: &[u8]) -> Option<Vec<StepSolid>> {
     let mut part = || -> Option<Option<&[u8]>> {
         if bytes.is_empty() {
             return Some(None);
@@ -129,7 +145,19 @@ fn unpack(mut bytes: &[u8]) -> Option<Vec<(String, Brep)>> {
     let mut out = Vec::new();
     while let Some(name) = part()? {
         let name = std::str::from_utf8(name).ok()?.to_owned();
-        out.push((name, decode(part()??).ok()?.solid));
+        let mut numbers = part()??
+            .chunks(8)
+            .map(|b| Some(f64::from_le_bytes(b.try_into().ok()?)));
+        let mut at = Vec::new();
+        while let Some(first) = numbers.next() {
+            let mut place = [first?; 16];
+            for n in &mut place[1..] {
+                *n = numbers.next()??;
+            }
+            at.push(DMat4::from_cols_array(&place));
+        }
+        let brep = decode(part()??).ok()?.solid;
+        out.push(StepSolid { name, brep, at });
     }
     (!out.is_empty()).then_some(out)
 }
@@ -162,8 +190,15 @@ mod tests {
         let text = crate::revolved_section_step(&section, "bar", "").unwrap();
         let file = dir.join("bar.step");
         std::fs::write(&file, &text).unwrap();
-        let same = |a: &[(String, Brep)], b: &[(String, Brep)]| {
-            serde_json::to_string(a).unwrap() == serde_json::to_string(b).unwrap()
+        let same = |a: &[StepSolid], b: &[StepSolid]| {
+            let all = |s: &[StepSolid]| -> Vec<_> {
+                let one = |s: &StepSolid| {
+                    let brep = serde_json::to_string(&s.brep).unwrap();
+                    (s.name.clone(), s.at.clone(), brep)
+                };
+                s.iter().map(one).collect()
+            };
+            all(a) == all(b)
         };
         let plain = load_with(&file, None).unwrap();
         let first = load_with(&file, Some(&dir)).unwrap();
@@ -173,7 +208,7 @@ mod tests {
             &plain
         ));
         assert!(same(&first, &plain) && same(&load_with(&file, Some(&dir)).unwrap(), &plain));
-        let volume = crate::mesh_brep(&plain[0].1, 1e-3).unwrap().volume();
+        let volume = crate::mesh_brep(&plain[0].brep, 1e-3).unwrap().volume();
         assert!(
             (volume - 250.0 * std::f64::consts::PI).abs() < 0.5,
             "{volume}"

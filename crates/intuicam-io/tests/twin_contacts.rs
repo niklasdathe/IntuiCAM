@@ -273,7 +273,7 @@ fn only_designed_contacts_touch_across_the_travel() {
         );
     }
 
-    // flush pairs (zero gap upstream, a fraction of a micrometre in the f32 STLs) stay
+    // flush pairs (zero gap upstream, a fraction of a micrometre between the triangles) stay
     // below 1 µm somewhere on the grid, else the list is stale
     if std::env::var("TWIN_POSES").is_err() {
         for c in decl["flush"].as_array().unwrap() {
