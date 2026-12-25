@@ -134,6 +134,18 @@ pub fn blade_outline(width: f64, rc: f64, height: f64) -> Vec<Zr> {
     pts
 }
 
+/// Outline of a face grooving blade about the centre of its corner nearest the chuck and the
+/// axis: [`blade_outline`] with `z` and `r` exchanged, its body towards +z.
+#[must_use]
+pub fn face_blade_outline(width: f64, rc: f64, height: f64) -> Vec<Zr> {
+    // the exchange turns the outline round: back to counter-clockwise
+    blade_outline(width, rc, height)
+        .into_iter()
+        .rev()
+        .map(|p| Zr::new(p.r, p.z))
+        .collect()
+}
+
 /// Section of a twist drill about its tip: the point cone and the body, both sides of
 /// the axis.
 #[must_use]
@@ -186,6 +198,12 @@ pub fn tool_outline(tool: &Tool) -> Option<Vec<Zr>> {
             max_depth,
             ..
         } => blade_outline(*width, *corner_radius, max_depth + 5.0),
+        ToolKind::FaceGrooving {
+            width,
+            corner_radius,
+            max_depth,
+            ..
+        } => face_blade_outline(*width, *corner_radius, max_depth + 5.0),
         ToolKind::Parting {
             width, max_depth, ..
         } => blade_outline(*width, 0.1, max_depth + 5.0),
