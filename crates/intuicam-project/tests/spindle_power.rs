@@ -7,7 +7,7 @@ use intuicam_cam::simulate::remove;
 use intuicam_cam::{OperationKind, Plan, Toolpath};
 use intuicam_geom::lathe::Zr;
 use intuicam_project::samples::showcase_shaft_settings;
-use intuicam_project::{FitRequest, Job, Settings};
+use intuicam_project::{FitRequest, Job, Project, Settings};
 
 fn showcase_shaft() -> Job {
     let path = format!(
@@ -24,6 +24,15 @@ fn showcase_shaft() -> Job {
     job.set_part_with_faces("showcase_shaft.step", model.merged(), model.faces.clone());
     job.set_callouts(model.callouts.clone());
     job
+}
+
+fn showcase_project() -> Job {
+    let path = format!(
+        "{}/../../assets/models/showcase_shaft.intuicam",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let project = Project::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
+    Job::from_project(project)
 }
 
 /// Power over the spindle's net power that an overload must stay below, and how long (s) a
@@ -95,12 +104,18 @@ fn overloads(plan: &Plan, settings: &Settings) -> Vec<(OperationKind, Zr, f64, f
 // rated one, quoted, **unverified** against the text).
 #[test]
 fn no_turning_cut_of_the_showcase_shaft_slows_the_spindle_down() {
-    let mut job = showcase_shaft();
-    let settings = job.settings.clone();
-    let setups = job.setups().unwrap().clone();
-    let back = setups.op2.expect("two setups");
-    for setup in [&setups.op1, &back] {
-        let over = overloads(&setup.plan, &settings);
-        assert!(over.is_empty(), "setup {}: {over:#?}", setup.setup_number);
+    // its STEP file with the drawing's fits, and the project file, whose Ø20 lies elsewhere
+    for (name, mut job) in [("model", showcase_shaft()), ("project", showcase_project())] {
+        let settings = job.settings.clone();
+        let setups = job.setups().unwrap().clone();
+        let back = setups.op2.expect("two setups");
+        for setup in [&setups.op1, &back] {
+            let over = overloads(&setup.plan, &settings);
+            assert!(
+                over.is_empty(),
+                "{name}, setup {}: {over:#?}",
+                setup.setup_number
+            );
+        }
     }
 }
