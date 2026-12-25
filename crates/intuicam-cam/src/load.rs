@@ -428,11 +428,18 @@ impl Load<'_> {
     /// insert's trailing edge, and where that edge ends it would go straight in, with the
     /// whole edge in the cut (#524). The ramp goes on at the edge's own angle, less the
     /// clearance of the planner's outline, down to the floor. It only leaves material: at
-    /// every z it is at least as far out as the path it replaces.
+    /// every z it is at least as far out as the path it replaces. `flatter` (degrees) lowers
+    /// the ramp further, to make room for a holder that trails close behind the edge (#572).
     #[must_use]
-    pub fn ramped(&self, path: &Toolpath, limited: &Toolpath, wp: &MultiPolygon<f64>) -> Toolpath {
+    pub fn ramped(
+        &self,
+        path: &Toolpath,
+        limited: &Toolpath,
+        wp: &MultiPolygon<f64>,
+        flatter: f64,
+    ) -> Toolpath {
         let mut out = path.clone();
-        let Some(slope) = self.trailing_slope() else {
+        let Some(slope) = self.trailing_slope(flatter) else {
             return out;
         };
         for (p, _) in self
@@ -456,12 +463,12 @@ impl Load<'_> {
     }
 
     /// Rise per length (r over z) of the trailing edge, less the clearance the planner
-    /// opens it by; `None` for a tool without one.
-    fn trailing_slope(&self) -> Option<f64> {
+    /// opens it by and `flatter` (degrees); `None` for a tool without one.
+    fn trailing_slope(&self, flatter: f64) -> Option<f64> {
         let n = self.edges.len();
         let back = (0..n).max_by(|&i, &j| self.edges[i].z.total_cmp(&self.edges[j].z))?;
         let edge = self.edges[back] - self.edges[(back + n - 1) % n];
-        let deg = edge.r.atan2(edge.z).to_degrees() - EDGE_CLEARANCE_DEG;
+        let deg = edge.r.atan2(edge.z).to_degrees() - EDGE_CLEARANCE_DEG - flatter;
         (deg > 1.0 && deg < 80.0).then(|| deg.to_radians().tan())
     }
 
@@ -644,13 +651,13 @@ mod tests {
             path
         };
         let path = contour(-40.0);
-        let got = load.ramped(&path, &path, &bar);
+        let got = load.ramped(&path, &path, &bar, 0.0);
         let foot = Zr::new(z - 6.0 / 30.0_f64.to_radians().tan(), r - 6.0);
         assert_eq!(got.moves.len(), 4);
         assert!(got.moves[1].to.distance(foot) < 1e-9, "{got:?}");
         assert_eq!(got.moves[2..], path.moves[2..]);
         let short = contour(foot.z + 1.0);
-        assert_eq!(load.ramped(&short, &short, &bar), short);
+        assert_eq!(load.ramped(&short, &short, &bar, 0.0), short);
     }
 
     // Reference: closed form as above, and the time of a feed, t = L/(f·n). The spindle
