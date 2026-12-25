@@ -6,7 +6,7 @@
 #   LINUXCNC_DIR=<LinuxCNC built in place> LINUXCNC_LATHE_SIM_DIR=<checkout at the commit
 #   pinned in .github/workflows/ci.yml> scripts/record_runs.sh
 #
-# The runs go one after the other, about 10 minutes: only one LinuxCNC runs at a time. The
+# The runs go one after the other, about 13 minutes: only one LinuxCNC runs at a time. The
 # Open CASCADE volumes need `pip install cadquery-ocp==8.0.1.1` and are left out without it;
 # OCC_PYTHON names a Python that has it when `python3` does not.
 set -euo pipefail
@@ -40,7 +40,7 @@ cp "$out/sleeve/tool.tbl" "$loop/showcase_sleeve_thread.tbl"
 gzip -9 -n -c "$out/sleeve/trace.csv" >"$loop/showcase_sleeve_thread.csv.gz"
 
 cargo run --locked -p intuicam-project --example playback_programs -- "$out/play"
-for part in collar_shaft threaded_sleeve; do
+for part in collar_shaft threaded_sleeve recessed_disc; do
   read -r z _ <"$out/play/$part.g54"
   python3 "$LINUXCNC_LATHE_SIM_DIR/runner/run_sim.py" \
     --ini "$LINUXCNC_LATHE_SIM_DIR/configs/modulathe_v2/modulathe_v2_headless.ini" \

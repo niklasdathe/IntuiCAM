@@ -578,6 +578,10 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   of `niklasdathe/linuxcnc-lathe-sim` at 29f0b16 on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-24, recorded again after
   tall shoulders were faced first, issue #536 (then `gzip -9 -n`). Runs of 145.2 s and 72.5 s.
+- **`recessed_disc`** (issue #571): the same for a disc with a ring recess in its face, cut
+  with a 3 mm face grooving tool as T10. Its tool table comes from the program, so the
+  simulator needs no tool of its own for it. Recorded 2026-12-25 with linuxcnc-lathe-sim at
+  9af7ade on the same LinuxCNC; a run of 78.6 s.
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the planner or post changes the programs: the test reads the

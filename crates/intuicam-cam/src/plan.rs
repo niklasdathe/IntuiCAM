@@ -3688,8 +3688,7 @@ fn plan_setup_with_relief(
             } => {
                 w <= width + tol
                     && max_depth >= depth - MODEL_TOL
-                    && (min_diameter - 2.0 * MODEL_TOL..=max_diameter + 2.0 * MODEL_TOL)
-                        .contains(&d)
+                    && (min_diameter - SUPPORT_TOL..=max_diameter + SUPPORT_TOL).contains(&d)
             }
             _ => false,
         };

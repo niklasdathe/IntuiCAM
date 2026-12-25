@@ -2950,7 +2950,7 @@ fn furthest_from_path(
 #[test]
 fn recorded_playback_runs_stay_on_the_programmed_path() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/playback");
-    for stem in ["collar_shaft", "threaded_sleeve"] {
+    for stem in ["collar_shaft", "threaded_sleeve", "recessed_disc"] {
         let program = std::fs::read_to_string(root.join(format!("{stem}.ngc"))).unwrap();
         let prog = read(&program, Dialect::LinuxCnc).unwrap();
         let g54 = std::fs::read_to_string(root.join(format!("{stem}.g54"))).unwrap();
@@ -2994,7 +2994,7 @@ fn recorded_playback_line_times_match_linuxcnc() {
     dynamics.spindle_accel_rpm_s = ramp;
     machine.dynamics = Some(dynamics);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/playback");
-    for stem in ["collar_shaft", "threaded_sleeve"] {
+    for stem in ["collar_shaft", "threaded_sleeve", "recessed_disc"] {
         let program = std::fs::read_to_string(root.join(format!("{stem}.ngc"))).unwrap();
         let trace = intuicam_nc::MachineTrace::parse(&gunzip(&root.join(format!("{stem}.csv.gz"))))
             .unwrap();
