@@ -10,7 +10,7 @@ use intuicam_geom::{DMat4, DVec3, Frame};
 use intuicam_io::machine_model::exported::{ExportedGroup as G, ExportedMachine};
 use intuicam_project::{Job, Settings};
 use intuicam_tooling::assembly::MachinePose;
-use intuicam_tooling::{CentreHole, MachineProfile, TailstockUse, ToolKind, ToolLibrary};
+use intuicam_tooling::{MachineProfile, TailstockUse, ToolLibrary};
 
 fn shaft(d: f64, length: f64, tailstock: TailstockUse) -> Job {
     let r = d / 2.0;
@@ -282,19 +282,23 @@ fn a_given_place_is_kept_or_refused() {
 /// 18.5 − 17.5 = 1 mm all round with the tip at a radius of 2.5 mm.
 #[test]
 fn thin_shafts_are_held_down_to_6_mm() {
-    // the set's one centre drill makes a Ø6.7 hole; the smallest of ISO 6411 for these faces
-    let small = CentreHole::sizes()[1];
-    assert_eq!(small.pilot_diameter, 1.6);
-    for (d, supported) in [(5.0, false), (6.0, true), (8.0, true), (12.0, true)] {
+    // the set's centre drills: A1.6 for the thin faces, A3.15 as soon as its Ø6.7 hole fits
+    for (d, supported, tool) in [
+        (5.0, false, None),
+        (6.0, true, Some("is-centre-1.6")),
+        (8.0, true, Some("is-centre-1.6")),
+        (12.0, true, Some("is-centre")),
+    ] {
         let mut j = shaft(d, 60.0, TailstockUse::Auto);
-        for t in &mut j.settings.tools.tools {
-            if let ToolKind::CentreDrill { hole, .. } = &mut t.kind {
-                *hole = small;
-            }
-        }
         let plan = j.plan().unwrap();
         let said = |w: &str| plan.warnings.iter().any(|f| f.message.contains(w));
         assert_eq!(plan.tailstock.unwrap().supports, supported, "Ø{d}");
+        let drill = plan
+            .operations
+            .iter()
+            .find(|o| o.kind == K::CentreDrilling)
+            .map(|o| o.tool_id.as_str());
+        assert_eq!(drill, tool, "Ø{d}");
         assert_eq!(said("it leaves no room for rough turning"), !supported);
         assert!(!said("the turret disc would run into it"));
     }

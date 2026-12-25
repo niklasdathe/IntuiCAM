@@ -1145,6 +1145,7 @@ mod tests {
         let order = [3, 7, 1, 5, 2, 6, 4, 8].map(Some);
         assert_eq!(first, order);
         let swaps = |p| -> Vec<_> { lib.at_station(p).skip(1).map(|t| t.number).collect() };
+        assert_eq!(swaps(4), [51]);
         assert_eq!(swaps(6), [11, 12, 13, 14, 15, 16, 10, 41, 42, 43, 44, 45]);
         assert_eq!(swaps(7), [31, 32]);
         assert_eq!(swaps(8), [21, 22, 23, 24, 25]);
