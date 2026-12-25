@@ -48,6 +48,22 @@ pub enum ToolKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         body: Option<HolderBody>,
     },
+    /// Grooving tool with a flat-bottomed insert that plunges into the end face, along
+    /// the axis. Its support is curved to run in the groove it cuts.
+    FaceGrooving {
+        /// Insert width (mm).
+        width: f64,
+        /// Corner radius (mm).
+        corner_radius: f64,
+        /// Deepest groove (mm, along the axis).
+        max_depth: f64,
+        /// Smallest outside diameter (mm) of a groove it starts (`DAXN`, ISO 13399): in a
+        /// smaller one the support rubs on the outer wall.
+        min_diameter: f64,
+        /// Largest outside diameter (mm) of a groove it starts (`DAXX`, ISO 13399): in a
+        /// larger one the support rubs on the inner wall.
+        max_diameter: f64,
+    },
     /// Parting-off blade.
     Parting {
         /// Blade width (mm).
@@ -225,6 +241,19 @@ impl Tool {
                 width: *width,
                 internal: *internal,
             },
+            ToolKind::FaceGrooving {
+                width,
+                corner_radius,
+                max_depth,
+                ..
+            } => CuttingGeometry {
+                nose_radius: *corner_radius,
+                entering_angle_deg: 90.0,
+                included_angle_deg: 0.0,
+                edge_length: *max_depth,
+                width: *width,
+                internal: false,
+            },
             ToolKind::Parting {
                 width, max_depth, ..
             } => CuttingGeometry {
@@ -397,7 +426,9 @@ impl Tool {
             | ToolKind::Grooving { body, .. }
             | ToolKind::Parting { body, .. }
             | ToolKind::Threading { body, .. } => body.as_ref(),
-            ToolKind::Drill { .. } | ToolKind::CentreDrill { .. } => None,
+            ToolKind::FaceGrooving { .. }
+            | ToolKind::Drill { .. }
+            | ToolKind::CentreDrill { .. } => None,
         }
     }
 
@@ -479,9 +510,10 @@ impl Tool {
             ToolKind::Turning { internal, .. }
             | ToolKind::Grooving { internal, .. }
             | ToolKind::Threading { internal, .. } => *internal,
-            ToolKind::Parting { .. } | ToolKind::Drill { .. } | ToolKind::CentreDrill { .. } => {
-                false
-            }
+            ToolKind::FaceGrooving { .. }
+            | ToolKind::Parting { .. }
+            | ToolKind::Drill { .. }
+            | ToolKind::CentreDrill { .. } => false,
         }
     }
 
@@ -500,6 +532,7 @@ impl Tool {
             } => "turning",
             ToolKind::Turning { internal: true, .. } => "boring",
             ToolKind::Grooving { .. } => "grooving",
+            ToolKind::FaceGrooving { .. } => "face grooving",
             ToolKind::Parting { .. } => "parting",
             ToolKind::Threading { .. } => "threading",
             ToolKind::Drill { .. } => "drill",

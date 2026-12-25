@@ -335,9 +335,12 @@ fn speed_of(m: &Motion, machine: &MachineProfile) -> Spindle {
 fn edges_of(op: &Operation) -> Vec<Zr> {
     use OperationKind as K;
     match op.kind {
-        K::Drilling | K::CentreDrilling | K::Grooving | K::PartingOff | K::Threading => {
-            op.outline.clone()
-        }
+        K::Drilling
+        | K::CentreDrilling
+        | K::Grooving
+        | K::FaceGrooving
+        | K::PartingOff
+        | K::Threading => op.outline.clone(),
         _ => real_insert(&op.outline, op.nose_radius),
     }
 }

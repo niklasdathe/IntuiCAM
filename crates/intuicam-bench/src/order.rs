@@ -71,7 +71,7 @@ impl Work {
             OperationKind::FinishBoring | OperationKind::RestBoring => Self::FinishInside,
             OperationKind::BackTurning => Self::BackTurn,
             OperationKind::Grooving if internal => Self::GrooveInside,
-            OperationKind::Grooving => Self::GrooveOutside,
+            OperationKind::Grooving | OperationKind::FaceGrooving => Self::GrooveOutside,
             OperationKind::Threading if internal => Self::ThreadInside,
             OperationKind::Threading => Self::ThreadOutside,
             OperationKind::PartingOff => Self::PartOff,

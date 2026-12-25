@@ -38,6 +38,7 @@ fn workpiece(outer: &[(f64, f64)], inner: &[(f64, f64)], length: f64) -> Workpie
     let outer = zr(outer);
     let max_radius = outer.iter().map(|p| p.r).fold(0.0, f64::max);
     let profile = TurnProfile {
+        face_recesses: Vec::new(),
         outer,
         inner: zr(inner),
         length,

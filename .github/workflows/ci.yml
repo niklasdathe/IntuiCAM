@@ -53,7 +53,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           git init lathe-sim && cd lathe-sim
-          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 6198034ec0d07fc941b229ddce3feb23202aebca
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 9247e7c53fd930a350ba5d01e6f1aa24cf301175
           git checkout FETCH_HEAD
       - name: Recorded LinuxCNC runs against the ModuLathe's model (closed loop C2, C3)
         if: runner.os == 'Linux'
@@ -226,7 +226,7 @@ jobs:
           # the virtual LinuxCNC machines and the run_sim.py / read_ini.py harness live in
           # their own repo; bump this commit to pick up sim changes
           git init lathe-sim && cd lathe-sim
-          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 6198034ec0d07fc941b229ddce3feb23202aebca
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 9247e7c53fd930a350ba5d01e6f1aa24cf301175
           git checkout FETCH_HEAD
       - name: Posted programs and machine limits match LinuxCNC
         if: matrix.group == 'posted programs'
@@ -245,6 +245,10 @@ jobs:
         if: matrix.group == 'posted programs'
         run: |
           test -s posted.trace.csv
+          # what reads the sim's STEP parts for Vismach; only corner points are asked of it here,
+          # so it is built without optimising (2.5 minutes)
+          (cd lathe-sim/vismach/step_surfaces && CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked)
+          export STEP_SURFACES="$PWD/lathe-sim/vismach/step_surfaces/target/debug/step-surfaces"
           xvfb-run -a /usr/bin/python3 lathe-sim/runner/vismach_poses.py --vismach "$PWD/lcnc/lib/python/vismach.py" \
             --linuxcnc-commit "$LINUXCNC_COMMIT" --trace posted.trace.csv --rows 40 --out live-poses.json
           INTUICAM_VISMACH_POSES="$PWD/live-poses.json" cargo test --workspace --test vismach_twin --locked
