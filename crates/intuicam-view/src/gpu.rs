@@ -531,6 +531,16 @@ mod tests {
     use crate::view3d::{revolve_region, show_scene, Orbit, Upright};
     use egui_kittest::{wgpu as kittest, Harness};
 
+    /// Held by each test that draws, from before it makes a card until it has dropped it. The
+    /// Vulkan loader of Ubuntu 26.04 crashes when one thread lists the cards while another
+    /// uses its own (issue #559); the apps make one card, once.
+    fn alone() -> std::sync::MutexGuard<'static, ()> {
+        static CARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        // a test that failed leaves nothing behind that another reads
+        CARD.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// The graphics card, or the software one of Mesa. `None` where there is neither, unless
     /// `INTUICAM_NEEDS_GPU` says that there must be one (CI on Linux). `plain`: without what
     /// [`ask_for`] asks for, as in a browser.
@@ -673,6 +683,7 @@ mod tests {
     }
 
     fn nearest_surfaces(plain: bool) {
+        let _alone = alone();
         let Some(state) = card(plain) else {
             eprintln!("no graphics card: skipped");
             return;
@@ -808,6 +819,7 @@ mod tests {
     // The bar's end is an edge, drawn as a dark line.
     #[test]
     fn a_curved_face_is_lit_as_the_surface_it_stands_for() {
+        let _alone = alone();
         if card(false).is_none() {
             eprintln!("no graphics card: skipped");
             return;
