@@ -79,6 +79,10 @@
    "pocket": 6
   },
   {
+   "tool": 51,
+   "pocket": 4
+  },
+  {
    "tool": 21,
    "pocket": 8
   },
@@ -128,7 +132,7 @@
      "f": 16,
      "l1": 64,
      "l2": 17,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.1: read",
      "plan": [
       [
        -0.09,
@@ -178,7 +182,7 @@
      "f": 14.25,
      "l1": 64,
      "l2": 36,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read: f 14.25 and reach 14 (Haas; other sellers say 14.5, 15 and 16 for the same code, the smallest is used), head 36 (64 of 100 mm can be clamped); insert_l, insert_h, corner_r, blade_t, head_up, head_down assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.1: read: f 14.25 and reach 14 (Haas; other sellers say 14.5, 15 and 16 for the same code, the smallest is used), head 36 (64 of 100 mm can be clamped); insert_l, insert_h, corner_r, blade_t, head_up, head_down assumed",
      "plan": [
       [
        0.5,
@@ -241,7 +245,7 @@
      "f": 16,
      "l1": 64,
      "l2": 22,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read: shank, f, head and length; pitch range as read for the 16ER A60 insert; edge_x, edge_y, insert_s assumed (usual 16ER AG60 values)",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.1: read: shank, f, head and length; pitch range as read for the 16ER A60 insert; edge_x, edge_y, insert_s assumed (usual 16ER AG60 values)",
      "plan": [
       [
        2.894,
@@ -379,7 +383,7 @@
      "f": 5,
      "l1": 37,
      "l2": 16,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read: D8, smallest bore 10 (Sandvik and Garant), f 5 (S08K-SCLCR 06 of the same size), head 16, flat 7; stick-out 4 x D chosen; tilt (radial rake) and head stub assumed so that the insert clears a 10 mm bore",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.1: read: D8, smallest bore 10 (Sandvik and Garant), f 5 (S08K-SCLCR 06 of the same size), head 16, flat 7; stick-out 4 x D chosen; tilt (radial rake) and head stub assumed so that the insert clears a 10 mm bore",
      "plan": [
       [
        0.5,
@@ -433,7 +437,7 @@
      "f": 3.6,
      "l1": 32.4,
      "l2": 20.4,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.1: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
      "plan": [
       [
        -1.65,
@@ -771,6 +775,43 @@
    }
   },
   {
+   "id": "is-centre-1.6",
+   "name": "Centre drill DIN 333 A1.6 x 4",
+   "number": 51,
+   "kind": {
+    "type": "centre_drill",
+    "hole": {
+     "pilot_diameter": 1.6,
+     "diameter": 3.35,
+     "depth": 2.9
+    },
+    "shank_diameter": 4.0,
+    "stickout": 13.0,
+    "holder": {
+     "kind": {
+      "type": "custom",
+      "segments": [
+       {
+        "z0": 0.0,
+        "z1": 1.0,
+        "r0": 6.0,
+        "r1": 6.0
+       },
+       {
+        "z0": 1.0,
+        "z1": 6.0,
+        "r0": 13.0,
+        "r1": 13.0
+       }
+      ]
+     },
+     "stickout": 13.0,
+     "mount": "turret_axial",
+     "source": "read except slit; tail cut from 50 to 30 (https://www.protool-ltd.co.uk/products/om20202)"
+    }
+   }
+  },
+  {
    "id": "is-thread-m3",
    "name": "MIR 2 L8 A60 inside threads M3 and M4",
    "number": 21,
@@ -787,7 +828,7 @@
      "f": 1.0,
      "l1": 15.5,
      "l2": 7.5,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.1: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
      "plan": [
       [
        -0.55,
@@ -841,7 +882,7 @@
      "f": 1.8,
      "l1": 22.1,
      "l2": 14.1,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.1: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
      "plan": [
       [
        -0.95,
@@ -895,7 +936,7 @@
      "f": 2.6,
      "l1": 28.7,
      "l2": 20.7,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.1: read: D, f, reach, length, smallest bore, pitch; tooth height, edge_y (tip behind the front end), edge_z, neck, relief and stick-out assumed",
      "plan": [
       [
        -1.35,
@@ -949,7 +990,7 @@
      "f": 9.2,
      "l1": 37.3,
      "l2": 30.3,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read: shank 16, reach 32, length 150, smallest bore 16; pitch range as for the 16ER insert; d_neck from the code; f, tilt, relief, insert position and stick-out assumed: ask the maker",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.1: read: shank 16, reach 32, length 150, smallest bore 16; pitch range as for the 16ER insert; d_neck from the code; f, tilt, relief, insert position and stick-out assumed: ask the maker",
      "plan": [
       [
        -1.75,
@@ -1003,7 +1044,7 @@
      "f": 16,
      "l1": 64,
      "l2": 22,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: holder as T4; read: insert code and pitch; edge_x, edge_y, insert_s assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.1: holder as T4; read: insert code and pitch; edge_x, edge_y, insert_s assumed",
      "plan": [
       [
        1.336,
@@ -1081,7 +1122,7 @@
      "f": 16,
      "l1": 64,
      "l2": 22,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: holder as T4; read: insert code and pitch; edge_x, edge_y, insert_s assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.1: holder as T4; read: insert code and pitch; edge_x, edge_y, insert_s assumed",
      "plan": [
       [
        1.336,
@@ -1159,7 +1200,7 @@
      "f": 3.8,
      "l1": 34.0,
      "l2": 22.0,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read: D, F, B, L, reach, smallest bore, and H 1.7, taken as the depth of the groove; corner_r as on the maker's face grooving bars; edge_z, neck, relief and stick-out assumed",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.1: read: D, F, B, L, reach, smallest bore, and H 1.7, taken as the depth of the groove; corner_r as on the maker's face grooving bars; edge_z, neck, relief and stick-out assumed",
      "plan": [
       [
        -0.05,
@@ -1212,7 +1253,7 @@
      "f": 6,
      "l1": 64,
      "l2": 11,
-     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.0: read; head length taken as gauge length A",
+     "source": "IntuiLATHE mechanics/params/tools.yaml 0.3.1: read; head length taken as gauge length A",
      "plan": [
       [
        -0.108,
