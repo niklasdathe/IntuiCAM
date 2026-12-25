@@ -30,7 +30,9 @@
 //! displacement accumulated since its last distance reaches that distance; inside an
 //! interval where it could, the interval is advanced in steps of the current distance
 //! until the parts are apart at its end or come within [`RunCheckOptions::contact_mm`].
-//! No contact between samples is missed.
+//! No contact between samples is missed. A part that the operator moves at a program stop
+//! (the tailstock, [`Stand`]) slides straight to its new place in one interval, so what
+//! stands in its way there is found too.
 //!
 //! Frames: the machine twin's ([`crate::trace::MachineKinematics`]), ISO 841 / DIN 66217
 //! axes, jaw face at `z = 0`, meshes placed at pose zero. Contact points are reported in
@@ -61,7 +63,7 @@ use crate::trace::{trace_cuts_by, MachineKinematics, MachineTrace, TraceSample};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Moves {
-    /// Stands still (bed, headstock, covers, the tailstock as set up).
+    /// Stands still (bed, headstock, covers), or is moved by hand only ([`Stand`]).
     Fixed,
     /// Turns with the spindle (spindle, chuck, jaws): checked as its revolved envelope.
     Spindle,
@@ -164,12 +166,77 @@ pub fn spindle_envelope(mesh: &TriMesh, step: f64) -> Vec<Zr> {
     poly
 }
 
+/// A place the operator moves a part to by hand at a program stop: from there on it stands
+/// off its place at pose zero by `shift`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Stand {
+    /// The stop's program line (`0`: from the start).
+    pub line: i32,
+    /// From the place at pose zero, mm.
+    pub shift: DVec3,
+}
+
+/// Where a part with these `stands` (in program order) is at each sample: it moves in the
+/// first interval in which the program runs on behind the stop, when the slides stand.
+#[must_use]
+pub fn shifts_along(stands: &[Stand], samples: &[TraceSample]) -> Vec<DVec3> {
+    let mut next = stands.iter().peekable();
+    let mut at = DVec3::ZERO;
+    samples
+        .iter()
+        .map(|s| {
+            while let Some(p) = next.next_if(|p| s.line > p.line) {
+                at = p.shift;
+            }
+            at
+        })
+        .collect()
+}
+
+/// When a body is there: a turret's disc has another shape in the machine for each tool, and
+/// sweeps a whole turn while it changes them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum During {
+    /// All the time.
+    #[default]
+    Always,
+    /// While one of these tools is in use.
+    Tools(Vec<i32>),
+    /// While the tool changes, and while any tool but these is in use.
+    Changes(Vec<i32>),
+}
+
+impl During {
+    /// Whether the body is there, at each sample.
+    #[must_use]
+    pub fn along(&self, samples: &[TraceSample]) -> Vec<bool> {
+        let changes = |k: usize| {
+            samples[k].motion_type == 4
+                || (k > 0 && samples[k - 1].tool != samples[k].tool)
+                || samples
+                    .get(k + 1)
+                    .is_some_and(|n| n.tool != samples[k].tool)
+        };
+        (0..samples.len())
+            .map(|k| match self {
+                During::Always => true,
+                During::Tools(own) => own.contains(&samples[k].tool),
+                During::Changes(others) => changes(k) || !others.contains(&samples[k].tool),
+            })
+            .collect()
+    }
+}
+
 /// One part of the machine, meshed in the twin's frame at pose zero.
 pub struct MachineBody {
     /// `group/label`, as in the designed-contact list.
     pub name: String,
     /// How it moves.
     pub moves: Moves,
+    /// Where it is moved to by hand during the run, in program order.
+    pub stands: Vec<Stand>,
+    /// When it is there.
+    pub during: During,
     mesh: PreparedMesh,
     bounds: Aabb,
 }
@@ -194,9 +261,25 @@ impl MachineBody {
         Self {
             name: name.into(),
             moves,
+            stands: Vec::new(),
+            during: During::Always,
             mesh: prepared,
             bounds,
         }
+    }
+
+    /// The body moved by hand to `stands` at the program's stops.
+    #[must_use]
+    pub fn with_stands(mut self, stands: Vec<Stand>) -> Self {
+        self.stands = stands;
+        self
+    }
+
+    /// The body there only `during` a part of the run.
+    #[must_use]
+    pub fn only(mut self, during: During) -> Self {
+        self.during = during;
+        self
     }
 
     /// Bounds of the (enveloped) mesh at pose zero.
@@ -420,7 +503,12 @@ pub fn machine_collisions(
 ) -> (Vec<RunFinding>, MachineCheckStats) {
     let samples = &trace.samples;
     let mut stats = MachineCheckStats {
-        pairs: scene.pairs.len(),
+        pairs: scene
+            .pairs
+            .iter()
+            .map(|&(a, b)| (&scene.bodies[a].name, &scene.bodies[b].name))
+            .collect::<BTreeSet<_>>()
+            .len(),
         designed: scene.designed,
         samples: samples.len(),
         ..MachineCheckStats::default()
@@ -440,17 +528,27 @@ pub fn machine_collisions(
     let rapid = |s: &TraceSample| matches!(s.motion_type, 1 | 4);
     for &(ia, ib) in &scene.pairs {
         let (a, b) = (&scene.bodies[ia], &scene.bodies[ib]);
-        let rel = |(x, z): (f64, f64)| a.moves.offset(x, z) - b.moves.offset(x, z);
+        let by_hand =
+            [a, b].map(|p| (!p.stands.is_empty()).then(|| shifts_along(&p.stands, samples)));
+        // where the two stand at sample `k`
+        let both = |k: usize| {
+            let hand = |i: usize| by_hand[i].as_ref().map_or(DVec3::ZERO, |s| s[k]);
+            let (x, z) = pos[k];
+            (
+                a.moves.offset(x, z) + hand(0),
+                b.moves.offset(x, z) + hand(1),
+            )
+        };
+        let rel = |(p, q): (DVec3, DVec3)| p - q;
         let at = |k: usize, tau: f64| {
             if tau <= 0.0 {
-                pos[k]
+                both(k)
             } else {
-                let (p, q) = (pos[k], pos[k + 1]);
-                (p.0 + tau * (q.0 - p.0), p.1 + tau * (q.1 - p.1))
+                let (p, q) = (both(k), both(k + 1));
+                (p.0.lerp(q.0, tau), p.1.lerp(q.1, tau))
             }
         };
-        let distance = |xz: (f64, f64), want: f64, stats: &mut MachineCheckStats| {
-            let (ta, tb) = (a.moves.offset(xz.0, xz.1), b.moves.offset(xz.0, xz.1));
+        let distance = |(ta, tb): (DVec3, DVec3), want: f64, stats: &mut MachineCheckStats| {
             let moved = |bb: Aabb, t: DVec3| Aabb {
                 min: bb.min + t,
                 max: bb.max + t,
@@ -541,28 +639,41 @@ pub fn machine_collisions(
             }
         };
 
+        let there = {
+            let (p, q) = (a.during.along(samples), b.during.along(samples));
+            move |k: usize| p[k] && q[k]
+        };
+
         // the anchor: a lower bound of the distance at sample `k0`, and the displacement
         // accumulated since
-        let first = distance(pos[0], opts.rapid_margin_mm + 10.0, &mut stats);
-        let mut d0 = first.value;
-        let t0 = thr(0, quality_done);
-        if first.value <= t0 + ADVANCE_EPS_MM {
-            let exact = if first.exact {
-                first
-            } else {
-                distance(pos[0], f64::NEG_INFINITY, &mut stats)
-            };
-            let critical = exact.value <= opts.contact_mm + ADVANCE_EPS_MM;
-            report(0, 0.0, &exact, critical, &mut out);
-            if critical {
-                continue;
-            }
-            quality_done = true;
-        }
+        let mut d0 = 0.0;
         let mut moved = 0.0;
         let mut done = false;
-        for k in 1..samples.len() {
-            let step = rel(pos[k]) - rel(pos[k - 1]);
+        for k in 0..samples.len() {
+            if !there(k) {
+                continue;
+            }
+            if k == 0 || !there(k - 1) {
+                // the first sample, or a body that comes in here
+                let first = distance(both(k), opts.rapid_margin_mm + 10.0, &mut stats);
+                d0 = first.value;
+                moved = 0.0;
+                if first.value <= thr(k, quality_done) + ADVANCE_EPS_MM {
+                    let exact = if first.exact {
+                        first
+                    } else {
+                        distance(both(k), f64::NEG_INFINITY, &mut stats)
+                    };
+                    let critical = exact.value <= opts.contact_mm + ADVANCE_EPS_MM;
+                    report(k, 0.0, &exact, critical, &mut out);
+                    if critical {
+                        break;
+                    }
+                    quality_done = true;
+                }
+                continue;
+            }
+            let step = rel(both(k)) - rel(both(k - 1));
             let step = step.length();
             if step == 0.0 {
                 continue;
@@ -574,7 +685,7 @@ pub fn machine_collisions(
                 continue;
             }
             // measure again at the interval's start
-            let mut cur = distance(pos[k - 1], step + t + 1.0, &mut stats);
+            let mut cur = distance(both(k - 1), step + t + 1.0, &mut stats);
             if cur.value - t > step {
                 d0 = cur.value;
                 moved = step;
@@ -608,12 +719,15 @@ pub fn machine_collisions(
             if done {
                 break;
             }
-            let end = distance(pos[k], step + 1.0, &mut stats);
+            let end = distance(both(k), step + 1.0, &mut stats);
             d0 = end.value;
             moved = 0.0;
         }
     }
     out.sort_by(|p, q| p.t_s.total_cmp(&q.t_s));
+    // a part with several shapes (During) is still one part: its first contact counts
+    let mut seen = BTreeSet::new();
+    out.retain(|f| seen.insert((f.a.clone(), f.b.clone(), f.severity == Severity::Critical)));
     (out, stats)
 }
 
@@ -1030,6 +1144,104 @@ mod tests {
         assert_eq!(c.sample, 1900);
         // the walk measured rarely: far fewer exact queries than samples
         assert!(stats.mesh_queries < 200, "{stats:?}");
+    }
+
+    // Reference: closed form. The cube's face stands at z = 5 + Z and the block's at z = 100.
+    // The operator slides the block 40 mm nearer at the stop in line 5: before it the cube
+    // passes Z = 70 freely, behind it they meet at Z = 60 - 5 = 55. Slid 70 mm nearer, the
+    // block itself runs into the cube standing at Z = 40 at the stop, face at 45, in the
+    // line behind it.
+    #[test]
+    fn a_part_moved_by_hand_stands_at_its_new_place_from_the_stop_on() {
+        let run = |shift: f64| {
+            let moving = MachineBody::new(
+                "cross_slide_x/cube",
+                Moves::CrossSlideX,
+                &box_mesh(DVec3::new(-5.0, -5.0, -5.0), DVec3::new(5.0, 5.0, 5.0)),
+            );
+            let block = MachineBody::new(
+                "tailstock/block",
+                Moves::Fixed,
+                &box_mesh(DVec3::new(-5.0, -5.0, 100.0), DVec3::new(5.0, 5.0, 110.0)),
+            )
+            .with_stands(vec![Stand {
+                line: 5,
+                shift: DVec3::new(0.0, 0.0, shift),
+            }]);
+            let scene = MachineScene::new(vec![moving, block], &[]);
+            // to Z 70 in line 3, back to Z 40 in line 4, to Z 70 again in line 6
+            let there = (0..=700).map(|k| (0.1 * k as f64, 3));
+            let back = (1..=300).map(|k| (70.0 - 0.1 * k as f64, 4));
+            let again = (1..=300).map(|k| (40.0 + 0.1 * k as f64, 6));
+            let samples = (0..).zip(there.chain(back).chain(again));
+            let trace = MachineTrace {
+                samples: samples
+                    .map(|(k, (z, line))| {
+                        let mut s = sample(k, 0.0, z, 2);
+                        s.line = line;
+                        s
+                    })
+                    .collect(),
+            };
+            let kin = MachineKinematics { jaw_face_z_mm: 0.0 };
+            machine_collisions(&scene, &kin, &trace, &RunCheckOptions::default()).0
+        };
+        assert!(run(0.0).is_empty());
+        let f = run(-40.0);
+        assert_eq!((f.len(), f[0].line), (1, 6), "{f:#?}");
+        assert!((f[0].z_mm - 55.0).abs() < 2e-3, "{f:#?}");
+        let f = run(-70.0);
+        assert_eq!((f.len(), f[0].sample), (1, 1001), "{f:#?}");
+        assert!((f[0].z_mm - 40.0).abs() < 0.1 + 1e-9, "{f:#?}");
+    }
+
+    // Reference: closed form. A 2 x 20 mm bar on the slide lies along Z with tool 1 (its end
+    // at z = 10 + Z) and along X with tool 2 (its face at z = 1 + Z); while the tools change
+    // it sweeps a disc of 10 mm radius. Against a wall at z = 50 tool 1 meets it at Z = 40
+    // and tool 2 passes there. A change at Z = 45 sweeps into the wall, one at Z = 30 not.
+    #[test]
+    fn a_turret_part_has_the_shape_of_the_tool_in_use() {
+        let run = |change_at: f64, first: i32, then: i32| {
+            let bar = |x: f64, z: f64| box_mesh(DVec3::new(-x, -1.0, -z), DVec3::new(x, 1.0, z));
+            let part = |x: f64, z: f64, during: During| {
+                MachineBody::new("turret_disc/bar", Moves::CrossSlideX, &bar(x, z)).only(during)
+            };
+            let wall = box_mesh(DVec3::new(-50.0, -5.0, 50.0), DVec3::new(50.0, 5.0, 60.0));
+            let scene = MachineScene::new(
+                vec![
+                    part(1.0, 10.0, During::Tools(vec![1])),
+                    part(10.0, 1.0, During::Tools(vec![2])),
+                    part(10.0, 10.0, During::Changes(vec![1, 2])),
+                    MachineBody::new("static/wall", Moves::Fixed, &wall),
+                ],
+                &[],
+            );
+            // to the change in feed, the turret at rest, on to Z 48
+            let go = (0..=450).map(|k| (0.1 * k as f64, first));
+            let go = go.take_while(|&(z, _)| z <= change_at + 1e-9);
+            let rest = [(change_at, first), (change_at, then), (change_at, then)];
+            let on = (1..=480).map(|k| (0.1 * k as f64, then));
+            let on = on.skip_while(|&(z, _)| z <= change_at + 1e-9);
+            let trace = MachineTrace {
+                samples: (0..)
+                    .zip(go.chain(rest).chain(on))
+                    .map(|(k, (z, tool))| {
+                        let mut s = sample(k, 0.0, z, 2);
+                        s.tool = tool;
+                        s
+                    })
+                    .collect(),
+            };
+            let kin = MachineKinematics { jaw_face_z_mm: 0.0 };
+            let (f, stats) = machine_collisions(&scene, &kin, &trace, &RunCheckOptions::default());
+            assert_eq!(stats.pairs, 1, "one part, whatever its shape");
+            f.iter().map(|f| f.z_mm).collect::<Vec<_>>()
+        };
+        assert_eq!(run(30.0, 1, 2), [] as [f64; 0]);
+        let z = run(30.0, 2, 1);
+        assert!(z.len() == 1 && (z[0] - 40.0).abs() < 2e-3, "{z:?}");
+        let z = run(45.0, 2, 1);
+        assert!(z.len() == 1 && (z[0] - 45.0).abs() < 1e-9, "{z:?}");
     }
 
     // Reference: closed form. A 0.5 mm wall crossed in one 2 mm servo step (a rapid far
