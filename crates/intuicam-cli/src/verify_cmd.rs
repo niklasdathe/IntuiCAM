@@ -138,6 +138,7 @@ fn load_args(
         .iter()
         .filter_map(|t| match t.kind {
             intuicam_tooling::ToolKind::Grooving { width, .. }
+            | intuicam_tooling::ToolKind::FaceGrooving { width, .. }
             | intuicam_tooling::ToolKind::Parting { width, .. } => {
                 Some(format!("{}:{width:?}", t.number))
             }
