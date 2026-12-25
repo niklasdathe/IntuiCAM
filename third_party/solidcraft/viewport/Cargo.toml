@@ -11,7 +11,7 @@ publish = false
 image = { version = "0.25", default-features = false, features = ["png", "hdr"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
-cad-geom = { git = "https://github.com/tangency-labs/solidcore", rev = "41c171a3cd8cff8fe011716084b2c2103e546435" }
-cad-values = { git = "https://github.com/tangency-labs/solidcore", rev = "41c171a3cd8cff8fe011716084b2c2103e546435" }
-cad-mesh = { git = "https://github.com/tangency-labs/solidcore", rev = "41c171a3cd8cff8fe011716084b2c2103e546435" }
+cad-geom = { git = "https://github.com/tangency-labs/solidcore", rev = "91bb5536298f63077b19b136eec90a1d610e42ec" }
+cad-values = { git = "https://github.com/tangency-labs/solidcore", rev = "91bb5536298f63077b19b136eec90a1d610e42ec" }
+cad-mesh = { git = "https://github.com/tangency-labs/solidcore", rev = "91bb5536298f63077b19b136eec90a1d610e42ec" }
 solidcraft-color = { path = "../color" }

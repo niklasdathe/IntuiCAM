@@ -534,6 +534,8 @@ impl MachineModel {
         ];
         let mut list = vec![ExportProduct {
             name: self.profile_id.clone(),
+            part_number: String::new(),
+            revision: String::new(),
             bodies: vec![],
             children: self
                 .components
@@ -545,12 +547,15 @@ impl MachineModel {
         for (c, r) in self.components.iter().zip(&records) {
             list.push(ExportProduct {
                 name: c.name.clone(),
+                part_number: String::new(),
+                revision: String::new(),
                 bodies: vec![ExportBody {
                     name: c.name.clone(),
                     record: r,
                     color: None,
                     faces: vec![],
                     layer: String::new(),
+                    material: None,
                 }],
                 children: vec![],
             });

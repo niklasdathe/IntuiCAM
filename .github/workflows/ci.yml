@@ -94,8 +94,8 @@ jobs:
     name: SolidCraft tool models
     runs-on: ubuntu-latest
     env:
-      SOLIDCRAFT: "0.62.0"
-      SOLIDCRAFT_SHA256: 95b8edbcf85d2e3674d302a0110df48987f32159c89395dffd6dd4b6f1bdb464
+      SOLIDCRAFT: "0.72.0"
+      SOLIDCRAFT_SHA256: aa2f790bba631ac9d3760b31ae58901d9f8fe043df7d9323fe83077f76f3ec47
     steps:
       - uses: actions/checkout@v7
       - name: Rust, at the version of rust-toolchain.toml

@@ -43,10 +43,10 @@ intuicam-report = { path = "crates/intuicam-report" }
 
 # Geometry kernel and exchange: the shared solidcore crates (STEP, tessellation, modelling ops).
 # Not on crates.io yet, so pinned to one commit of the solidcore repository.
-solidcore-step = { git = "https://github.com/tangency-labs/solidcore", rev = "41c171a3cd8cff8fe011716084b2c2103e546435" }
-solidcore-tess = { git = "https://github.com/tangency-labs/solidcore", rev = "41c171a3cd8cff8fe011716084b2c2103e546435" }
-solidcore-ops = { git = "https://github.com/tangency-labs/solidcore", rev = "41c171a3cd8cff8fe011716084b2c2103e546435" }
-solidcore-record = { git = "https://github.com/tangency-labs/solidcore", rev = "41c171a3cd8cff8fe011716084b2c2103e546435" }
+solidcore-step = { git = "https://github.com/tangency-labs/solidcore", rev = "91bb5536298f63077b19b136eec90a1d610e42ec" }
+solidcore-tess = { git = "https://github.com/tangency-labs/solidcore", rev = "91bb5536298f63077b19b136eec90a1d610e42ec" }
+solidcore-ops = { git = "https://github.com/tangency-labs/solidcore", rev = "91bb5536298f63077b19b136eec90a1d610e42ec" }
+solidcore-record = { git = "https://github.com/tangency-labs/solidcore", rev = "91bb5536298f63077b19b136eec90a1d610e42ec" }
 
 # SolidCraft's viewport, taken over unchanged (third_party/solidcraft/README.md)
 solidcraft-viewport-gpu = { path = "third_party/solidcraft/viewport-gpu" }
