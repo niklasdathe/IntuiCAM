@@ -221,9 +221,11 @@ In order; each item names its reference, as in the phase tables above.
    recorded with its reason. P6 order of work **done**: eight rules
    and the fewest tool changes on every plan (`order-*`), Kendall's τ against published
    programs (`intuicam-bench order`, `tests/reference/order/`). Every plan takes the
-   fewest tool changes its order rules allow (#525). Open: cutting a recess in the front
-   face (#528, it is named since), #547, and programs by
-   turners at the machine.
+   fewest tool changes its order rules allow (#525), and no turning cut asks more of the
+   spindle than it stands: the pass slows down to the spindle's base speed or ramps in
+   (#524, #547). Open: cutting a recess in the front face (#528, it is named since),
+   starting thin pins from bar of their finished diameter (#556), and programs by turners
+   at the machine.
 7. **Releases**: a native build offered for download (Windows, macOS, Linux) beside
    the web build; CI green on every push (`fmt`, `clippy -D warnings`, tests, wasm
    build).
