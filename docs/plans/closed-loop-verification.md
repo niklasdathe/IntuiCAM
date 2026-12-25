@@ -190,7 +190,7 @@ come with C3.
   Vismach's `f32` angle is off by 13 µm at the key's corner, so the spindle markers get one
   unit in the last place of the `f32` angle at their radius on top of the 10 µm. Side-by-side renders:
   three.js twin against Vismach at three poses.
-- **Contact gate.** The sim's STLs placed by the twin at every 5 mm point of the ini's soft
+- **Contact gate.** The sim's parts (STEP since 2026-12-25) placed by the twin at every 5 mm point of the ini's soft
   limits (and the spindle in 15° steps): mesh distance (`intuicam-geom::prepared_distance`,
   one BVH per part reused across poses) between parts of groups that move against each
   other. 19 designed contacts are declared with their reason
@@ -621,8 +621,9 @@ Taken on the recommendations below when C0 started (2026-12-11), unless Niklas c
 1. **CI tier.** Recommended: recorded traces on every push, live LinuxCNC on main and
    pull requests (as the existing LinuxCNC job). Alternative: live on every push, which
    adds the program's machine time to every CI run.
-2. **Mesh source in tests.** Recommended: the sim repo's Vismach STLs through the pinned
-   fetch CI already does, so IntuiCAM stays free of meshes. The B-rep distance oracle
+2. **Model source in tests.** Decided 2026-12-24: the sim repo's STEP parts through the pinned
+   fetch CI already does, so IntuiCAM stays free of models. Distances are taken between
+   triangles made from them, at most 0.05 mm off (until then: STL files). The B-rep distance oracle
    (Open CASCADE) needs the part files and stays an offline check.
 3. **Where the collision check lives.** Recommended: in IntuiCAM (Rust, reusable in the
    app and in wasm), with LinuxCNC only supplying the trajectory. A LinuxCNC-side check

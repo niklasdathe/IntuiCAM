@@ -424,7 +424,7 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **What:** where LinuxCNC's Vismach puts the Intui lathe's tool tip and three box corners of
   one part per moving group (slides, spindle, turret disc and tool, tailstock), at 20 poses
   with assorted spindle and turret angles and the disc lifted or not. The manifest is the one
-  written with the machine's meshes. The reference of
+  written with the machine's STEP model, IntuiLATHE 9a0c137, 2026-12-25. The reference of
   `crates/intuicam-io/tests/exported_machine.rs`.
 - **Source:** `runner/vismach_poses.py --machine intui-lathe` of
   `niklasdathe/linuxcnc-lathe-sim` (sim PR 50), running LinuxCNC's own
