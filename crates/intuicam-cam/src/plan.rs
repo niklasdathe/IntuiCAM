@@ -993,8 +993,11 @@ fn plan_between(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Result<
             .and_then(|p| crate::centre::hold(p, req, setup_opts.tailstock))
     };
     let held = crate::centre::fitting_drills(req).and_then(|drills| {
-        let mut held = Err(String::new());
+        // what stops the largest hole is said: a place of the tailstock it names is one that
+        // the next plan, which tries that hole first, can use
+        let mut why = None;
         for drill in drills {
+            let mut held = Err(String::new());
             // the roughing tool may be too broad beside the centre where the slimmer
             // finishing tool is not
             for slim_roughing in [false, true] {
@@ -1008,8 +1011,9 @@ fn plan_between(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Result<
                     return Ok(with_lighter_cuts(p, |c| hold_in(centre, Some(c)).ok()));
                 }
             }
+            why = why.or(held.err());
         }
-        held
+        Err(why.unwrap_or_default())
     });
     match held {
         Ok(p) => Ok(p),

@@ -170,6 +170,11 @@ fn every_tool_of_the_set_makes_a_part_in_simulation() {
             vec![1, 5],
         ),
         (
+            "thin shaft between chuck and centre",
+            job(&part(&[(-50.0, 3.0), (-60.0, 6.0)], 0.0), None, true),
+            vec![1, 51],
+        ),
+        (
             "M2.5 outside",
             job(
                 &part(&[(-5.0, 1.25), (-10.0, 3.0), (-36.0, 8.0)], 0.0),
@@ -301,7 +306,7 @@ fn a_thread_bar_never_touches_the_wall_behind_it() {
 }
 
 /// Reference: the plan's outlines come from ISO 1832 / ISO 5608 codes and IntuiLATHE's
-/// data, the models from SolidCraft with the same data. Each of the 27 models, stood on the
+/// data, the models from SolidCraft with the same data. Each of the 28 models, stood on the
 /// machine, covers its insert outline at the cutting corner. The holder plan is an envelope:
 /// it stands up to 3.3 mm out of the blade's chamfered head and 1.4 mm out of the rounded
 /// ER20 nut; a wrong stand is off by tens of millimetres.
