@@ -200,28 +200,6 @@ pub struct TurretGeometry {
     pub slot_floor_z: f64,
     /// The disc's front face, which the collar of a sleeve or chuck in a bore meets.
     pub face_z: f64,
-    /// The disc and the slide that carries it, when known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub body: Option<TurretBody>,
-}
-
-/// The bodies behind the tools of a turret, as far as they can meet a tailstock. Lengths in
-/// mm; `z` as in [`TurretGeometry`].
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct TurretBody {
-    /// Radius of the disc about the index axis.
-    pub disc_radius: f64,
-    /// Back face of the disc.
-    pub disc_back_z: f64,
-    /// How far the lugs behind the tools reach from the index axis towards the spindle axis;
-    /// the disc's radius without lugs. Taken at every station, also at one without a lug.
-    pub lug_reach: f64,
-    /// Back face of the lugs.
-    pub lug_back_z: f64,
-    /// Front and back of the cross slide and the turret's housing on it.
-    pub slide_z: [f64; 2],
-    /// How far the cross slide reaches past the index axis, across the spindle axis.
-    pub slide_reach: f64,
 }
 
 /// A part that rides on the `X` slide and can come near the work: its outlines seen along
@@ -648,17 +626,6 @@ impl MachineProfile {
         bore_radius: 58.0,
         slot_floor_z: 16.0,
         face_z: 8.0,
-        // the solids of linuxcnc-lathe-sim's `vismach/models/intui_lathe` (`turret_disc`
-        // and `cross_slide_x`, the lip over the X rails); the lugs as in IntuiLATHE
-        // `mechanics/params/turret.yaml` (`slot.lug_r`, `lug_z`)
-        body: Some(TurretBody {
-            disc_radius: 73.0,
-            disc_back_z: 38.0,
-            lug_reach: 80.0,
-            lug_back_z: 32.0,
-            slide_z: [40.0, 160.0],
-            slide_reach: 65.0,
-        }),
     };
 
     /// Rated power (kW) of the Intui lathe's spindle motor, StepperOnline
