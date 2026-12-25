@@ -60,8 +60,8 @@ pub use machine::{
     SpindleEnvelope, ToolChanger, ToolIndexing, Travel, TurretEnvelope, TurretGeometry,
 };
 pub use material::{
-    builtin_material, builtin_materials, material_group, IsoGroup, Material, MaterialGroup,
-    MATERIAL_GROUPS,
+    builtin_material, builtin_materials, material_designated, material_from_file, material_group,
+    IsoGroup, Material, MaterialFromFile, MaterialGroup, StatedMaterial, MATERIAL_GROUPS,
 };
 pub use station::{
     DerivedStations, HandChange, StationAssignment, StationIssue, StationKind, StationLayout,

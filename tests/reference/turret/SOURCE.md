@@ -15,6 +15,7 @@ The rows of the job "parts of set 0.3.0" are the parts that set 0.3.0 adds (Intu
 2026-12-24): each at the deepest cut `swap_cut` of `reach.py` gives it, on a bar 15 and 35 mm out of the
 jaws, with the gap of every tool beside it worked out separately in the same way. Cuts that end behind the
 jaw face are left out.
+The rows of "parts of set 0.3.1" are the small centre drill, computed the same way on 2026-12-25 (IntuiLATHE issue 189).
 
 Fields: `x` radius and `z` (from the jaw face) of the cutting corner in mm; `tool` and
 `neighbour` are tool numbers; `longer` is how much further out than the library the cutting bar is

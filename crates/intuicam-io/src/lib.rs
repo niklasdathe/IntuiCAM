@@ -23,6 +23,7 @@ pub mod tool_model;
 pub mod write;
 
 use intuicam_geom::mesh::TriMesh;
+use intuicam_tooling::StatedMaterial;
 use serde::{Deserialize, Serialize};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -94,6 +95,8 @@ pub struct Model {
     pub callouts: Vec<ToleranceCallout>,
     /// The geometrical tolerances and datums the file gives (as `callouts`).
     pub gdt: GeometricSpecification,
+    /// The materials the file states for its parts, each once (none for STL).
+    pub materials: Vec<StatedMaterial>,
     /// Exact analytic faces of all bodies ([`step::exact_faces`]: numbered across the
     /// file, each with its body), in the file's world frame; empty for STL. Freeform faces
     /// other than surfaces of revolution of a line or B-spline are left out.
@@ -135,6 +138,7 @@ pub fn read_model(name: &str, bytes: &[u8]) -> Result<Model, ImportError> {
                 warnings,
                 callouts: m.callouts,
                 gdt: m.gdt,
+                materials: m.materials,
                 faces,
             })
         }
@@ -143,6 +147,7 @@ pub fn read_model(name: &str, bytes: &[u8]) -> Result<Model, ImportError> {
             warnings: vec![],
             callouts: vec![],
             gdt: GeometricSpecification::default(),
+            materials: vec![],
             faces: vec![],
         }),
     }

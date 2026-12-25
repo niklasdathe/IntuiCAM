@@ -428,9 +428,255 @@ pub fn builtin_material(id: &str) -> Option<Material> {
     builtin_materials().into_iter().find(|m| m.id == id)
 }
 
+/// Designations that name exactly one built-in material: the name and number of its
+/// standard (EN 10027-1 and -2 for steel, EN 573-1 and -2 for aluminium, EN 1412 for brass,
+/// EN 1560 for cast iron) and the older German numbers of DIN 17007. Grades of other systems
+/// (AISI, JIS) are left out: they are near, not equal.
+const DESIGNATIONS: &[(&str, &[&str])] = &[
+    ("s235", &["S235JR", "S235", "1.0038"]),
+    ("c45", &["C45", "1.0503"]),
+    ("42crmo4", &["42CrMo4", "1.7225"]),
+    ("11smnpb30", &["11SMnPb30", "1.0718"]),
+    ("x5crni18-10", &["X5CrNi18-10", "1.4301"]),
+    ("en-gjl-250", &["EN-GJL-250", "GJL-250"]),
+    ("en-aw-6082", &["EN AW-6082", "6082", "AlSi1MgMn", "3.2315"]),
+    ("cuzn39pb3", &["CuZn39Pb3", "CW614N", "2.0401"]),
+    ("pom", &["POM-C"]),
+    ("ti6al4v", &["Ti6Al4V", "TiAl6V4", "3.7165"]),
+];
+
+/// The built-in material whose standard designation stands in `name` (`"C45"`,
+/// `"1.0503 (C45+N)"`, `"EN AW-6082 T6"`), whatever the case and the separators. `None` when
+/// no designation is there, when two of different materials are, or when a hardness (HRC) is
+/// given, as the cutting values are not those of hardened steel. Never a guess: `"Steel"`
+/// names no material.
+#[must_use]
+pub fn material_designated(name: &str) -> Option<Material> {
+    let words = words(name);
+    if words.iter().any(|w| w.ends_with("HRC")) {
+        return None;
+    }
+    // a designation is a run of whole words, so C45 is not found in C45E
+    let has = |designation: &str| {
+        let wanted = self::words(designation).concat();
+        (0..words.len()).any(|i| {
+            let mut run = String::new();
+            words[i..].iter().any(|w| {
+                run.push_str(w);
+                run == wanted
+            })
+        })
+    };
+    let mut found = DESIGNATIONS
+        .iter()
+        .filter(|(_, all)| all.iter().any(|d| has(d)));
+    let (id, _) = found.next()?;
+    if found.next().is_some() {
+        return None;
+    }
+    builtin_material(id)
+}
+
+/// The letters and digits of `name` in capitals, split at everything else but a point
+/// between digits (as in `1.0503`).
+fn words(name: &str) -> Vec<String> {
+    let chars: Vec<char> = name.to_uppercase().chars().collect();
+    let digit = |i: Option<usize>| {
+        i.and_then(|i| chars.get(i))
+            .is_some_and(char::is_ascii_digit)
+    };
+    let mut words = vec![String::new()];
+    for (i, c) in chars.iter().enumerate() {
+        let point = *c == '.' && digit(i.checked_sub(1)) && digit(Some(i + 1));
+        if c.is_alphanumeric() || point {
+            words.last_mut().expect("one word at least").push(*c);
+        } else {
+            words.push(String::new());
+        }
+    }
+    words.retain(|w| !w.is_empty());
+    words
+}
+
+/// A material a part file states: what it is called there, and its density.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StatedMaterial {
+    /// Its names in the file: the identifier and the description, those given.
+    pub names: Vec<String>,
+    /// Density in g/cm³.
+    pub density: Option<f64>,
+}
+
+impl StatedMaterial {
+    /// The names as shown to the user (`"C45, Carbon steel"`).
+    #[must_use]
+    pub fn label(&self) -> String {
+        self.names.join(", ")
+    }
+}
+
+/// What a part file's statements about its material come to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaterialFromFile {
+    /// The built-in material the file names, to plan with.
+    pub material: Option<Material>,
+    /// What to tell the user.
+    pub note: String,
+    /// Whether the user should look at the material: the file does not settle it, or its
+    /// density does not fit.
+    pub check: bool,
+}
+
+/// Densities further apart than this (as a fraction) are taken as different materials. Our own
+/// choice: wide enough for a rounded steel or aluminium value, narrow enough to tell metals
+/// apart.
+const DENSITY_MISFIT: f64 = 0.05;
+
+/// The material a part file states, against the one `chosen` now. `None` when the file says
+/// nothing that matters: no material, or only a density that fits the chosen one.
+#[must_use]
+pub fn material_from_file(
+    stated: &[StatedMaterial],
+    chosen: &Material,
+) -> Option<MaterialFromFile> {
+    let (first, more) = stated.split_first()?;
+    let ask = |note: String| {
+        Some(MaterialFromFile {
+            material: None,
+            note,
+            check: true,
+        })
+    };
+    if !more.is_empty() {
+        let all: Vec<String> = stated.iter().map(StatedMaterial::label).collect();
+        return ask(format!(
+            "the file names several materials ({}): choose the one to be cut",
+            all.join("; ")
+        ));
+    }
+    let named: Vec<Material> = first
+        .names
+        .iter()
+        .filter_map(|n| material_designated(n))
+        .collect();
+    let material = named
+        .first()
+        .filter(|m| named.iter().all(|o| o.id == m.id))
+        .cloned();
+    let judged = material.as_ref().unwrap_or(chosen);
+    let misfit = first
+        .density
+        .filter(|d| (d / judged.density - 1.0).abs() > DENSITY_MISFIT)
+        .map(|d| {
+            format!(
+                "its {d:.2} g/cm³ does not fit the chosen material ({:.2} g/cm³)",
+                judged.density
+            )
+        });
+    let label = first.label();
+    match (material, misfit) {
+        (Some(m), None) => Some(MaterialFromFile {
+            material: Some(m),
+            note: format!("from the file: {label}"),
+            check: false,
+        }),
+        (Some(m), Some(misfit)) => Some(MaterialFromFile {
+            material: Some(m),
+            note: format!("from the file: {label}, but {misfit}"),
+            check: true,
+        }),
+        (None, misfit) if !label.is_empty() => ask(format!(
+            "the file says \"{label}\", not which grade: choose the material{}",
+            misfit.map_or(String::new(), |m| format!(" ({m})"))
+        )),
+        (None, Some(misfit)) => ask(format!("the file gives a density: {misfit}")),
+        (None, None) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Reference: EN 10027-1/-2 (S235JR = 1.0038, C45 = 1.0503, 42CrMo4 = 1.7225, X5CrNi18-10 =
+    // 1.4301), EN 573-3 (EN AW-6082 = AlSi1MgMn), EN 1412 (CW614N = CuZn39Pb3): the names and
+    // numbers of one material, as published steel and copper keys pair them.
+    #[test]
+    fn a_standard_designation_names_its_material() {
+        for (name, id) in [
+            ("S235JR", "s235"),
+            ("1.0038", "s235"),
+            ("C45", "c45"),
+            ("1.0503 (C45+N)", "c45"),
+            ("42 CrMo 4", "42crmo4"),
+            ("1.7225", "42crmo4"),
+            ("x5crni18-10", "x5crni18-10"),
+            ("Edelstahl 1.4301", "x5crni18-10"),
+            ("EN AW-6082 T6", "en-aw-6082"),
+            ("AlSi1MgMn", "en-aw-6082"),
+            ("CW614N", "cuzn39pb3"),
+            ("EN-GJL-250", "en-gjl-250"),
+            ("Ti-6Al-4V", "ti6al4v"),
+            ("POM-C", "pom"),
+        ] {
+            let found = material_designated(name).map(|m| m.id);
+            assert_eq!(found.as_deref(), Some(id), "{name}");
+        }
+    }
+
+    // Reference: the same standards: C45E (1.1191), 42CrMoS4 (1.7227), X2CrNi18-9 (1.4307)
+    // and EN AW-6061 are other materials; a family name or a hardened steel is none of them.
+    #[test]
+    fn what_names_no_material_here_is_not_guessed() {
+        for name in [
+            "Steel",
+            "Aluminium",
+            "C45E",
+            "42CrMoS4",
+            "1.4307",
+            "11.0503",
+            "EN AW-6061",
+            "POM-H",
+            "42CrMo4 55 HRC",
+            "42CrMo4 55HRC",
+            "C45 / S235JR",
+            "",
+        ] {
+            assert_eq!(material_designated(name), None, "{name}");
+        }
+    }
+
+    // No outside reference for the wording and the 5 % limit (regression); the densities are
+    // those of EN 1993-1-1 §3.2.6 (steel 7850 kg/m³) and EN 1999-1-1 §3.2.5 (aluminium 2700).
+    #[test]
+    fn the_file_chooses_the_material_or_asks() {
+        let c45 = builtin_material("c45").unwrap();
+        let stated = |names: &[&str], density| StatedMaterial {
+            names: names.iter().map(ToString::to_string).collect(),
+            density,
+        };
+        let of = |s: &[StatedMaterial]| {
+            material_from_file(s, &c45).map(|f| (f.material.map(|m| m.id), f.check, f.note))
+        };
+        assert_eq!(of(&[]), None);
+        assert_eq!(of(&[stated(&[], Some(7.85))]), None);
+        let (m, check, _) = of(&[stated(&["6082", "Aluminium"], Some(2.7))]).unwrap();
+        assert_eq!((m.as_deref(), check), (Some("en-aw-6082"), false));
+        // the grade counts, the density is pointed out
+        let (m, check, note) = of(&[stated(&["C45"], Some(2.7))]).unwrap();
+        assert_eq!((m.as_deref(), check), (Some("c45"), true));
+        assert!(note.contains("2.70 g/cm³"), "{note}");
+        // unknown, only a wrong density, two materials, two grades for one: ask
+        for s in [
+            vec![stated(&["Steel"], Some(7.85))],
+            vec![stated(&[], Some(2.7))],
+            vec![stated(&["C45"], None), stated(&["S235JR"], None)],
+            vec![stated(&["C45", "S235JR"], None)],
+        ] {
+            let (m, check, note) = of(&s).unwrap();
+            assert_eq!((m, check), (None, true), "{note}");
+        }
+    }
 
     // Reference: Kienzle's law kc = kc1.1 · h^(−mc) (Kienzle 1952; Sandvik formula
     // sheet): kc equals kc1.1 at h = 1 mm and grows for thinner chips.

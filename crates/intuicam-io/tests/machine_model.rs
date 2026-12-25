@@ -15,10 +15,10 @@ use std::f64::consts::PI;
 use intuicam_geom::mesh::TriMesh;
 use intuicam_geom::{DMat4, DVec3};
 use intuicam_io::machine_model::{
-    from_assembly, modulathe_chuck_body_section, modulathe_spindle_section, modulathe_v2,
-    MachineModel,
+    from_assembly, modulathe_chuck_body_section, modulathe_chuck_shown, modulathe_spindle_section,
+    modulathe_v2, MachineModel,
 };
-use intuicam_io::{read_step, read_stl, write_stl, StepOptions};
+use intuicam_io::{mesh_brep, read_step, read_stl, write_stl, StepOptions};
 use intuicam_tooling::assembly::{AssemblyComponentKind, MachinePose};
 use intuicam_tooling::MachineProfile;
 
@@ -227,6 +227,43 @@ fn chuck_agrees_with_open_cascade_on_the_vevor_chuck() {
             (lo[k] - (jmin[k] - o)).abs() < 1e-3 && (hi[k] - (jmax[k] - o)).abs() < 1e-3,
             "jaw box axis {k}: {lo:?} {hi:?} vs {jmin:?} {jmax:?}"
         );
+    }
+}
+
+/// The chuck drawn in the playback is the checked one with a few details cut out of it.
+/// Reference: closed forms of what is cut. Pappus for the two 1 mm edges (triangle 0.5 mm² at
+/// r 62.5 - 1/3), the 4 x 3 mm grooves over the jaw's 56 mm; the key sockets are an 8 mm
+/// square 11.5 mm deep below a Ø18 recess whose floor stands at r 61 (integrated).
+#[test]
+fn the_drawn_chuck_is_the_checked_one_with_details_cut_out() {
+    let m = modulathe_v2(15.0).expect("model");
+    let shown = modulathe_chuck_shown(15.0).expect("chuck");
+    let volume = |name: &str| {
+        let (_, brep) = shown.iter().find(|(n, _)| n == name).expect(name);
+        mesh_brep(brep, 0.005).expect("mesh").volume()
+    };
+    assert_eq!(shown.len(), 4);
+    let tau = std::f64::consts::TAU;
+    // the edges run on across the jaw slots (16 mm wide) only at the front
+    let ring = 0.5 * (62.5 - 1.0 / 3.0);
+    let slots = 3.0 * 2.0 * (8.0_f64 / 62.0).asin();
+    let edges = ring * (tau + tau - slots);
+    // recess: the cylinder of r 62.5 above the plane r 61, inside the circle of r 9
+    let n = 20_000;
+    let recess: f64 = (0..n)
+        .map(|i| {
+            let y = -9.0 + 18.0 * (f64::from(i) + 0.5) / f64::from(n);
+            let over = (62.5_f64.powi(2) - y * y).sqrt() - 61.0;
+            over * 2.0 * (81.0 - y * y).sqrt() * 18.0 / f64::from(n)
+        })
+        .sum();
+    let sockets = 3.0 * (recess + 8.0 * 8.0 * 11.5);
+    let gone = vol(&m, "chuck_body") - volume("chuck_body");
+    close(gone, edges + sockets, 5e-3, "cut out of the body");
+    for k in 1..=3 {
+        let jaw = format!("chuck_jaw_{k}");
+        let gone = vol(&m, &jaw) - volume(&jaw);
+        close(gone, 2.0 * 4.0 * 3.0 * 56.0, 1e-3, "cut out of the jaw");
     }
 }
 

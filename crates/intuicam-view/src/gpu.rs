@@ -120,7 +120,8 @@ pub(crate) fn shape(
     let in_view = |p: &Placed<'_>| {
         let (centre, radius) = p.part.sphere();
         let d = p.transform.transform_point3(centre) - camera.centre;
-        d.reject_from_normalized(camera.toward).length() < half + radius
+        let off = d.reject_from_normalized(camera.toward).length();
+        (off < half + radius).then_some(off)
     };
     let shown = crate::finer::shown(ui.ctx(), 0.25 / pixels, parts, in_view);
     let frame = Frame {
