@@ -3,7 +3,7 @@
 //! kernel makes the pcurves a file leaves out, and `solidcore-tess` meshes each record.
 
 use intuicam_geom::mesh::TriMesh;
-use intuicam_geom::DVec3;
+use intuicam_geom::{DVec3, SurfaceMesh};
 use serde::{Deserialize, Serialize};
 use solidcore_ops::eval_curve::ExactCurve;
 use solidcore_ops::pcurve::{exact_pcurves, pcurves_within, EdgeUse, TrimFace, Trims};
@@ -903,6 +903,45 @@ pub fn mesh_brep(brep: &Brep, chord: f64) -> Result<TriMesh, String> {
         .collect();
     m.triangles = welded.triangles;
     Ok(m)
+}
+
+/// What a 3D view shows of the B-reps of one part: points on their exact surfaces with the
+/// exact normals, the triangles between them at most `chord` mm off, and the edges to be
+/// drawn (`solidcore-tess`). For distances use [`mesh_brep`], whose faces share vertices.
+///
+/// # Errors
+///
+/// The mesher's reason when a B-rep cannot be shown whole.
+pub fn surface_of(breps: &[Brep], chord: f64) -> Result<SurfaceMesh, String> {
+    let mut out = SurfaceMesh::default();
+    for brep in breps {
+        let (plan, stats) =
+            solidcore_tess::plan(brep, &MeshTolerance::display(chord), body_size(brep))
+                .map_err(|e| e.to_string())?;
+        let (mesh, mut refused) = plan.evaluate();
+        refused.extend(stats.unmeshed);
+        if let Some(r) = refused.first() {
+            return Err(format!("face {}: {}", r.face, r.reason));
+        }
+        let first = u32::try_from(out.positions.len()).map_err(|e| e.to_string())?;
+        out.positions
+            .extend(mesh.positions.iter().map(|p| DVec3::new(p.x, p.y, p.z)));
+        out.normals
+            .extend(mesh.normals.iter().map(|n| DVec3::new(n.x, n.y, n.z)));
+        out.triangles
+            .extend(mesh.triangles.iter().map(|t| t.map(|i| first + i)));
+        out.edges.extend(
+            (0..mesh.edges.len())
+                .filter(|&i| mesh.shaded_edge_visible(i))
+                .map(|i| {
+                    mesh.edges[i]
+                        .iter()
+                        .map(|p| DVec3::new(p.x, p.y, p.z))
+                        .collect()
+                }),
+        );
+    }
+    Ok(out)
 }
 
 /// Largest distance (file units) between a STEP vertex and the B-rep's for the faces to

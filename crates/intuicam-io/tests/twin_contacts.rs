@@ -11,16 +11,15 @@
 //! that overlap because of a geometry fault with an open issue are listed there under
 //! `known_faults`, printed on every run and checked to still occur.
 //!
-//! Meshes: the sim repo's Vismach STLs (`LINUXCNC_LATHE_SIM_DIR`, as the LinuxCNC CI job
-//! fetches it; decision 2 of the plan's §8), placed by `MachineKinematics` and
+//! Parts: the sim repo's STEP model (`LINUXCNC_LATHE_SIM_DIR`, as the LinuxCNC CI job
+//! fetches it), which its Vismach scene draws too, placed by `MachineKinematics` and
 //! `group_motion` at every 5 mm grid point. Skips without the sim.
 
 use std::collections::BTreeMap;
 
 use intuicam_geom::distance::{aabb_aabb_distance_sq, prepared_distance, PreparedMesh};
 use intuicam_geom::{Aabb, DMat4, DVec3};
-use intuicam_io::machine_model::full::{group_motion, Group};
-use intuicam_io::stl::read_stl;
+use intuicam_io::machine_model::full::{self, group_motion, Group};
 use intuicam_nc::MachineKinematics;
 use intuicam_tooling::assembly::MachinePose;
 
@@ -40,27 +39,23 @@ struct Part {
 }
 
 fn load(sim: &std::path::Path) -> Vec<Part> {
-    let mut parts = Vec::new();
-    for g in GROUPS {
-        let dir = sim.join("vismach/models/modulathe_v2").join(g.name());
-        let mut files: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
-            .map(|e| e.unwrap().path())
-            .filter(|p| p.extension().is_some_and(|x| x == "stl"))
-            .collect();
-        files.sort();
-        for f in files {
-            let mesh = PreparedMesh::new(&read_stl(&std::fs::read(&f).unwrap()).unwrap());
-            let bounds = mesh.bounds();
-            parts.push(Part {
-                label: f.file_stem().unwrap().to_string_lossy().into_owned(),
-                group: g,
+    full::from_sim(sim, 15.0)
+        .expect("the ModuLathe's STEP model")
+        .at_pose_zero()
+        .meshes(0.05)
+        .expect("meshes")
+        .into_iter()
+        .filter(|(label, _, _)| !full::is_a_tool(label))
+        .map(|(label, group, mesh)| {
+            let mesh = PreparedMesh::new(&mesh);
+            Part {
+                label,
+                group,
+                bounds: mesh.bounds(),
                 mesh,
-                bounds,
-            });
-        }
-    }
-    parts
+            }
+        })
+        .collect()
 }
 
 fn to_dmat(m: &[[f64; 4]; 4]) -> DMat4 {
