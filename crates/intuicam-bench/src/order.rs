@@ -146,10 +146,16 @@ pub fn steps_of_plan(plan: &Plan) -> Vec<OrderStep> {
             } else {
                 (0.0, 0.0)
             };
+            // thin work turned in sections: each is finished before the next is roughed, so
+            // the rules hold section by section, and neighbours do not meet
+            let z = match o.section {
+                Some([front, back]) => Some((back + 1e-3, front - 1e-3)),
+                None => z.map(|(lo, hi)| (lo + blade.0, hi + blade.1)),
+            };
             OrderStep {
                 work: Work::of(o.kind, o.internal),
                 tool: format!("T{}", o.tool_number),
-                z: z.map(|(lo, hi)| (lo + blade.0, hi + blade.1)),
+                z,
             }
         })
         .collect()

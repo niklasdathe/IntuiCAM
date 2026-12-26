@@ -46,9 +46,9 @@
     "round": 1.0,
     "faces": 4
    },
+   "bar": 13.0,
    "expect": {
-    "outcome": "refused",
-    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+    "outcome": "made"
    }
   },
   {
@@ -65,8 +65,7 @@
     "faces": 7
    },
    "expect": {
-    "outcome": "refused",
-    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+    "outcome": "made"
    }
   },
   {
@@ -83,8 +82,8 @@
     "faces": 6
    },
    "expect": {
-    "outcome": "refused",
-    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+    "outcome": "partly",
+    "why": "the rounded rear end keeps a neck until it is cut off"
    }
   },
   {
@@ -197,8 +196,8 @@
     "faces": 12
    },
    "expect": {
-    "outcome": "refused",
-    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+    "outcome": "partly",
+    "why": "two grooves are narrower than any blade; the rear end keeps a neck until it is cut off"
    }
   },
   {
@@ -232,11 +231,11 @@
     "faces": 6
    },
    "expect": {
-    "outcome": "refused",
+    "outcome": "partly",
     "extra": [
      "Ø1.0 mm drill"
     ],
-    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+    "why": "the rounded rear end keeps a neck until it is cut off"
    }
   },
   {
@@ -306,7 +305,7 @@
    },
    "expect": {
     "outcome": "refused",
-    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest; no safe grip for the setups"
+    "why": "one setup leaves a relief behind a shoulder, and the second finds no safe grip on the thin pin"
    }
   },
   {
@@ -358,11 +357,11 @@
     "faces": 9
    },
    "expect": {
-    "outcome": "refused",
+    "outcome": "partly",
     "extra": [
      "Ø1.6 mm drill"
     ],
-    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+    "why": "the rear end keeps a neck until it is cut off; the drill leaves its point cone in the bore"
    }
   },
   {
@@ -553,8 +552,8 @@
     "faces": 9
    },
    "expect": {
-    "outcome": "refused",
-    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+    "outcome": "partly",
+    "why": "a relief behind a shoulder needs a left-hand tool"
    }
   },
   {
@@ -639,8 +638,8 @@
     "faces": 5
    },
    "expect": {
-    "outcome": "refused",
-    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+    "outcome": "partly",
+    "why": "the rounded rear end keeps a neck until it is cut off"
    }
   },
   {
@@ -674,8 +673,8 @@
     "faces": 4
    },
    "expect": {
-    "outcome": "refused",
-    "why": "too slender for the finishing force in C45 without a tailstock centre or steady rest"
+    "outcome": "partly",
+    "why": "the rounded rear end keeps a neck until it is cut off"
    }
   },
   {
