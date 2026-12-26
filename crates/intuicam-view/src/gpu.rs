@@ -64,7 +64,11 @@ pub fn install(ctx: &egui::Context, state: &RenderState) {
     };
     let scene = GpuTarget {
         depth: Some(depth),
-        samples: if multisampled { SAMPLES } else { 1 },
+        samples: samples(
+            multisampled,
+            state.adapter.get_info().backend,
+            cfg!(target_arch = "wasm32"),
+        ),
         ..window
     };
     // GPU errors are logged there; no display plans are evaluated on the card
@@ -73,6 +77,18 @@ pub fn install(ctx: &egui::Context, state: &RenderState) {
     renderer.callback_resources.insert(Views::default());
     drop(renderer);
     ctx.data_mut(|d| d.insert_temp(installed_id(), true));
+}
+
+/// Samples per pixel of the pictures. The viewport reads their depth as a texture, and WebGL 2
+/// has no multisampled textures: a browser without WebGPU, which any page without HTTPS is,
+/// stopped at the first picture.
+fn samples(supported: bool, backend: wgpu::Backend, browser: bool) -> u32 {
+    let webgl = browser && backend == wgpu::Backend::Gl;
+    if supported && !webgl {
+        SAMPLES
+    } else {
+        1
+    }
 }
 
 fn installed_id() -> Id {
@@ -530,6 +546,19 @@ mod tests {
     use super::*;
     use crate::view3d::{revolve_region, show_scene, Orbit, Upright};
     use egui_kittest::{wgpu as kittest, Harness};
+
+    // Reference: Khronos WebGL 2.0 specification, section 3.7.6 "Texture objects": it takes over
+    // OpenGL ES 3.0, whose textures have one sample; `texStorage2DMultisample` came with OpenGL
+    // ES 3.1. WebGPU specification, "Texture formats": 4 samples are always there.
+    #[test]
+    fn webgl_draws_with_one_sample() {
+        use wgpu::Backend;
+        assert_eq!(samples(true, Backend::Gl, true), 1);
+        assert_eq!(samples(true, Backend::BrowserWebGpu, true), SAMPLES);
+        assert_eq!(samples(true, Backend::Gl, false), SAMPLES);
+        assert_eq!(samples(true, Backend::Vulkan, false), SAMPLES);
+        assert_eq!(samples(false, Backend::Vulkan, false), 1);
+    }
 
     /// Held by each test that draws, from before it makes a card until it has dropped it. The
     /// Vulkan loader of Ubuntu 26.04 crashes when one thread lists the cards while another
