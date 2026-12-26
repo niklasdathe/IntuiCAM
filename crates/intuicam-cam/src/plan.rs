@@ -258,6 +258,10 @@ pub struct Plan {
     /// ([`MachineProfile::tailstock`]).
     #[serde(default)]
     pub tailstock: Option<TailstockPlace>,
+    /// Set when the program begins with pulling the bar out against the machine's stop
+    /// ([`Plan::pull_bar_to_stop`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bar_stop: Option<crate::BarStopUse>,
     /// Things the user should look at, each with its weight: a critical one (a gouge, a
     /// rapid through material) keeps the program from being released as verified.
     pub warnings: Vec<Finding>,
@@ -4948,6 +4952,7 @@ fn plan_setup_with_relief(
             cycle_time_s: cycle,
             shared_stations,
             left_by_setup_before: Vec::new(),
+            bar_stop: None,
             tailstock: None,
             warnings,
             thread_zones,

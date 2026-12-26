@@ -312,6 +312,11 @@ struct PlanArgs {
         default_value = "off"
     )]
     tailstock: TailstockUse,
+    /// Begin the program with the turret bringing the bar stop to where the bar's front has
+    /// to be, and wait with M00 until the bar is pulled out against it and clamped. For a
+    /// machine that has a stop (the Intui lathe).
+    #[arg(long)]
+    bar_stop: bool,
 }
 
 /// `z<Z>:d<DIAMETER>:<SIZE>` (mm): a chamfer of `SIZE` × 45° on the edge at `Z`, `Ø D`.
@@ -775,6 +780,7 @@ fn build_job(a: &PlanArgs) -> Result<Job, String> {
     s.partial_parting = !a.no_partial_parting;
     s.part_off_separately |= a.part_off_separately;
     s.tailstock = a.tailstock;
+    s.bar_stop |= a.bar_stop;
     if let Some(t) = a.arc_tolerance {
         if !(t >= 0.0 && t.is_finite()) {
             return Err(format!("--arc-tolerance: {t} is not a length of 0 or more"));
