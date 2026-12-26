@@ -388,20 +388,17 @@ pub fn trace_cuts_by(
     let mut centre_drilled = false;
     let mut flush = |current: &mut Option<(i32, Toolpath)>, out: &mut TraceCuts| {
         if let Some((n, path)) = current.take() {
-            let op = plan
-                .operations
-                .iter()
-                .find(|o| i64::from(o.tool_number) == i64::from(n));
-            if let Some(op) = op {
+            let n = u32::try_from(n).unwrap_or(0);
+            if let Some(shape) = plan.tool_shape(n) {
                 // a stretch of rapids only is kept too: it removes nothing, but what it
                 // runs into is a collision
                 if !path.moves.is_empty() {
-                    let centre = plan.centre_for_tool(op.tool_number, centre_drilled);
-                    centre_drilled |= plan.drills_centre(op.tool_number);
-                    out.tools.push(op.tool_number);
+                    let centre = plan.centre_for_tool(n, centre_drilled);
+                    centre_drilled |= plan.drills_centre(n);
+                    out.tools.push(n);
                     out.cuts.push(Cut {
-                        outline: op.outline.clone(),
-                        holder: op.holder.clone(),
+                        outline: shape.outline,
+                        holder: shape.holder,
                         path,
                         centre,
                     });
@@ -414,11 +411,7 @@ pub fn trace_cuts_by(
             .ok()
             .filter(|&n| n > 0)
             .and_then(|n| tools.iter().find(|t| t.number == n))
-            .filter(|_| {
-                plan.operations
-                    .iter()
-                    .any(|o| i64::from(o.tool_number) == i64::from(tool))
-            });
+            .filter(|t| plan.tool_shape(t.number).is_some());
         let Some(to_ref) = entry.and_then(reference) else {
             out.unknown_tool_samples += pts.len();
             if pts.windows(2).any(|w| w[0].distance(w[1]) > 1e-9) {
