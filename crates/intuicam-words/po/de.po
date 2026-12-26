@@ -22,6 +22,35 @@ msgstr "Hinter einer Schulter bleibt Werkstoff stehen: {}; rechte Werkzeuge erre
 msgid "left-hand tool (feed towards the tailstock, ISO 5608 hand L) for {} mm² of material right-hand tools could not reach behind a shoulder; {} passes of ≤ {} mm, then a contour pass"
 msgstr "linkes Werkzeug (Vorschub zum Reitstock, ISO 5608 Ausführung L) für {} mm² Werkstoff hinter einer Schulter, die rechte Werkzeuge nicht erreichen; {} Schnitte von ≤ {} mm, dann ein Konturschnitt"
 
+# crates/intuicam-cam/src/bar_stop.rs
+
+msgid "; station {} then changes to T{n} by hand"
+msgstr "; Station {} wechselt danach von Hand auf T{n}"
+
+msgid "; the stop is then taken out, it would come too near to the chuck"
+msgstr "; der Anschlag wird danach herausgenommen, er käme dem Futter zu nah"
+
+msgid "bar stop: the program begins with pulling the bar out to the stop (T{} in station {}), {} mm out of the jaws{what}"
+msgstr "Stangenanschlag: das Programm beginnt damit, die Stange bis zum Anschlag herauszuziehen (T{} in Station {}), {} mm aus den Backen{what}"
+
+msgid "bar stop: not used, {why}; set the bar by measuring"
+msgstr "Stangenanschlag: nicht benutzt, {why}; die Stange nach Maß einstellen"
+
+msgid "{} has none"
+msgstr "{} hat keinen"
+
+msgid "no place is known where the turret turns clear of the bar"
+msgstr "es ist keine Stelle bekannt, an der der Revolver frei von der Stange schwenkt"
+
+msgid "the tool set has another T{}"
+msgstr "der Werkzeugsatz hat ein anderes T{}"
+
+msgid "the slide does not go far enough back for a bar {stick_out} mm out of the jaws (at most {})"
+msgstr "der Schlitten fährt nicht weit genug zurück für eine Stange, die {stick_out} mm aus den Backen ragt (höchstens {})"
+
+msgid "{what} would run into the tailstock, which stands at {reading} on its scale"
+msgstr "{what} würde in den Reitstock fahren, der auf {reading} seiner Skala steht"
+
 # crates/intuicam-cam/src/centre.rs
 
 msgid "a bore opens in the front face, where the centre hole would go"
