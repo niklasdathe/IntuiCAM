@@ -2991,3 +2991,31 @@ msgstr "Rundlauf {}"
 
 msgid "total run-out {}"
 msgstr "Gesamtlauf {}"
+
+# the bar stop on the turret
+msgid "bar stop: the program begins with pulling the bar out to the stop (T{} in station {}), {} mm out of the jaws{what}"
+msgstr "Stangenanschlag: Das Programm beginnt damit, die Stange bis zum Anschlag zu ziehen (T{} in Station {}), {} mm aus den Backen{what}"
+
+msgid "; station {} then changes to T{n} by hand"
+msgstr "; Station {} wird danach von Hand auf T{n} gewechselt"
+
+msgid "; the stop is then taken out, it would come too near to the chuck"
+msgstr "; der Anschlag wird danach herausgenommen, er käme dem Futter zu nahe"
+
+msgid "bar stop: not used, {why}; set the bar by measuring"
+msgstr "Stangenanschlag: nicht benutzt, {why}; die Stange nach Maß einstellen"
+
+msgid "{} has none"
+msgstr "{} hat keinen"
+
+msgid "no place is known where the turret turns clear of the bar"
+msgstr "es ist kein Ort bekannt, an dem der Revolver frei von der Stange dreht"
+
+msgid "the tool set has another T{}"
+msgstr "der Werkzeugsatz hat ein anderes T{}"
+
+msgid "the slide does not go far enough back for a bar {stick_out} mm out of the jaws (at most {})"
+msgstr "der Schlitten fährt nicht weit genug zurück für eine Stange, die {stick_out} mm aus den Backen steht (höchstens {})"
+
+msgid "{what} would run into the tailstock, which stands at {reading} on its scale"
+msgstr "{what} würde in den Reitstock fahren, der auf {reading} seiner Skala steht"
