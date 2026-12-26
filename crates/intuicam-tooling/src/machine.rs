@@ -711,17 +711,20 @@ impl MachineProfile {
                 AxisLimits::new(-97.5, 160.5),
             )),
             // Paulimot 4031, Ø100 three-jaw chuck: clamps 2-90 mm, 3500 rpm, body 55 mm deep,
-            // 74.5 mm with the jaws (seller's page and drawing, IntuiLATHE
-            // `params/components.yaml`). Grip length and jaw clearance as on the ModuLathe:
-            // **unverified**.
+            // 74.5 mm with the jaws (seller's page, depths from K11-100 tables, IntuiLATHE
+            // `params/spindle.yaml`), through bore Ø22 (seller's page, read 2026-12-26).
+            // Jaws: a block as high as the jaws and as long as the lathe's CAD draws them
+            // (27.5 mm, **assumed**), without their step, so tools keep clear of either
+            // step until the real jaws are measured. Grip length and jaw clearance as on the
+            // ModuLathe: **unverified**.
             chuck: Chuck {
                 min_grip_diameter: 2.0,
                 max_grip_diameter: 90.0,
                 grip_length: 12.0,
                 jaw_clearance: 3.0,
                 body: poly(&[(-74.5, 0.0), (-19.5, 0.0), (-19.5, 50.0), (-74.5, 50.0)]),
-                bore_radius: None,
-                jaw: Vec::new(),
+                bore_radius: Some(11.0),
+                jaw: poly(&[(-19.5, 0.0), (0.0, 0.0), (0.0, 27.5), (-19.5, 27.5)]),
                 workholding: None,
             },
             chuck_max_rpm: Some(3500.0),

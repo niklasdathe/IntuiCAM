@@ -37,6 +37,7 @@ use solidcore_step::write::product::{products, ExportBody, ExportProduct, Header
 
 pub mod exported;
 pub mod full;
+pub mod paulimot;
 
 use crate::step::{mesh_brep, Brep};
 use crate::write::revolve_section;
