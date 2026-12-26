@@ -253,7 +253,7 @@ In order; each item names its reference, as in the phase tables above.
    threads with backlog 5 (C6), the real machine with phase 5 (C7). About 15 sessions to
    C5. Overlaps backlog 5 (C6) and backlog 8 (the loop is a main performance case).
 
-10. **Technical drawings to ISO / DIN** (proposed): export a drawing of the turned part
+10. **Technical drawings to ISO / DIN** (D0 sheet and D1 view built, `intuicam-drawing`): export a drawing of the turned part
    that fully conforms to ISO and DIN (DIN EN ISO adoptions), with dimensions, radii of
    roundovers, chamfers, threads, tolerances, datums, geometric tolerances, surface
    texture and edge conditions, derived from the exact B-rep section and its AP242 PMI
