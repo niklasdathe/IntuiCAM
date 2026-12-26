@@ -1,0 +1,19 @@
+[package]
+name = "intuicam-drawing"
+description = "Technical drawing of a turned part from its exact section: ISO 5457 sheet, ISO 7200 title block, ISO 128 view, as SVG."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+intuicam-geom.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+intuicam-io.workspace = true
+intuicam-bench = { path = "../intuicam-bench" }
+intuicam-tooling.workspace = true
+serde_json.workspace = true
