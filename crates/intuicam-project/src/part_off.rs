@@ -91,6 +91,9 @@ pub fn split(plan: &Plan, machine: &MachineProfile, tools: &ToolLibrary) -> Opti
     let (turn, cut) = plan.operations.split_at(at);
     let mut first = half(turn, findings(&|f| !of_cut(f)));
     first.partial_parting = None;
+    if let Some(b) = &first.bar_stop {
+        first.cycle_time_s += b.seconds(machine);
+    }
     first.left_by_setup_before = plan.check_at_start();
     let left: MultiPolygon<f64>;
     (first.verification, left) = first.simulate_material(&first.cuts());
@@ -98,6 +101,8 @@ pub fn split(plan: &Plan, machine: &MachineProfile, tools: &ToolLibrary) -> Opti
     first.warnings.push(Finding::info(STAYS));
 
     let mut second = half(cut, findings(&|f| of_cut(f) || f.is_critical()));
+    // the part still stands where the first program had it
+    second.bar_stop = None;
     second.workpiece.initial_stock = Some(multipolygon_to_rings(&left));
     // the first program leaves the other tool of a shared station in it
     second

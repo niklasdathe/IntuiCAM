@@ -427,13 +427,13 @@ impl MaterialRun {
     pub fn from_plan(plan: &Plan, table: &[ToolTableEntry]) -> Self {
         let mut tools = Vec::new();
         for e in table {
-            let Some(op) = plan.operations.iter().find(|o| o.tool_number == e.number) else {
+            let Some(shape) = plan.tool_shape(e.number) else {
                 continue;
             };
             let offset = reference(e).map_or(Zr::new(0.0, 0.0), |f| f(Zr::new(0.0, 0.0)));
             tools.push(ToolShape {
                 number: e.number,
-                outline: op.outline.clone(),
+                outline: shape.outline,
                 offset,
             });
         }
@@ -763,7 +763,7 @@ impl Timeline {
                 continue;
             };
             let Some(tool) = it.tool else { continue };
-            let Some(op) = plan.operations.iter().find(|o| o.tool_number == tool) else {
+            let Some(shape) = plan.tool_shape(tool) else {
                 continue;
             };
             let off = table
@@ -780,8 +780,8 @@ impl Timeline {
                 cuts.push((
                     tool,
                     Cut {
-                        outline: op.outline.clone(),
-                        holder: op.holder.clone(),
+                        outline: shape.outline,
+                        holder: shape.holder,
                         path: Toolpath::new(from),
                         centre: plan.centre_for_tool(tool, centre_drilled),
                     },

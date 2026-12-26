@@ -7,6 +7,7 @@
 //! toolpath can gouge the part, whatever the tool's shape.
 
 pub mod back;
+mod bar_stop;
 pub mod bore;
 mod centre;
 pub mod config;
@@ -37,6 +38,7 @@ pub mod stepnc;
 pub mod thread;
 pub mod workpiece;
 
+pub use bar_stop::{BarStopUse, PlannedShape};
 pub use bore::{
     bar_section_conflict, bar_wall_conflict, bore_sections, drill_point_height, drill_reach_z,
     BarConflict, BoreSection,
