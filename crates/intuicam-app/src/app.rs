@@ -805,6 +805,15 @@ impl IntuiCamApp {
             "When no parting blade reaches the centre, plunge as deep as the longest one \
              reaches and leave a web; the plan names it as incomplete",
         );
+        ui.checkbox(
+            &mut s.part_off_separately,
+            "Part off in a program of its own",
+        )
+        .on_hover_text(
+            "The export writes two programs, so that the part can be scanned on its bar \
+             before it is cut off. For parts made in one setup. The G-code tab shows the \
+             whole job.",
+        );
     }
 
     /// Threads to cut: those chosen, and the ISO 261 threads that fit the part's
@@ -1548,10 +1557,12 @@ impl IntuiCamApp {
         match target.write(&files) {
             Ok(()) => {
                 let names: Vec<&str> = files.iter().map(|(f, _)| f.as_str()).collect();
-                let what = if files.len() > 2 {
-                    "one program per setup and the job for the machine screen"
-                } else {
-                    "the program and the job for the machine screen"
+                let what = match files.len() {
+                    0..=2 => "the program and the job for the machine screen",
+                    _ if self.job.has_second_setup() => {
+                        "one program per setup and the job for the machine screen"
+                    }
+                    _ => "turning, parting off and the job for the machine screen",
                 };
                 self.message = Some((format!("Exported {what}: {}", names.join(", ")), false));
             }
