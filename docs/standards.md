@@ -29,6 +29,7 @@ Which standard governs which part of IntuiCAM. ✔ = followed in code, ○ = pla
 | Centre holes | ISO 6411 / DIN 332 | form A: `intuicam-tooling::centre`, centre drilling for a tailstock centre (`intuicam-cam::centre`) | ✔ designation and form A applied; ○ sizes from IS 2473:1975, unverified against ISO 6411; ○ forms B, R |
 | G-code | ISO 6983-1 / DIN 66025 | `intuicam-post` | ○ |
 | CAD exchange | ISO 10303-21 (Part 21), AP203/AP214/AP242 | `intuicam-io` via solidcore-step | ○; ✔ AP242 semantic PMI: ISO 286 classes on diameters (`limits_and_fits`, CAx-IF PMI practice 5.2.5) |
+| 3D mouse: axes and their directions | USB HID Usage Tables 1.1, §4.2 | `intuicam-app::spacemouse`, `intuicam-view::view3d::Cap` | ✔ |
 | Technical drawings: principles, lines, views and sections | ISO 128-1:2020, ISO 128-2:2022, ISO 128-3:2022 | `intuicam-drawing` | ✔ lines (128-2 clauses 4 to 6 checked); ✔ view and half section, ○ 128-3 **unverified** |
 | Dimensioning and tolerance indication on drawings | ISO 129-1:2018, ISO 14405-1, ISO 8015 | drawing export | ○ |
 | Geometrical tolerancing, datums | ISO 1101:2017, ISO 5459:2024, ISO 7083 | AP242 PMI (`intuicam-io::pmi`), `intuicam-project::gdt`, `intuicam-report` | ✔ read from PMI (compared with NIST's drawings); ○ evaluation and frames **unverified** against the texts, drawing export |
