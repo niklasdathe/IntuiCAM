@@ -11,7 +11,9 @@
 //!   regions are compared in the measure that matters for the part, not only in area.
 
 use geo::{Area, BooleanOps, Centroid};
-use intuicam_cam::samples::{collar_shaft_mesh, recessed_disc_mesh, threaded_sleeve_mesh};
+use intuicam_cam::samples::{
+    collar_shaft_mesh, recessed_disc_mesh, thin_pin_mesh, threaded_sleeve_mesh,
+};
 use intuicam_geom::mesh::TriMesh;
 use intuicam_nc::{
     estimate_cycle_time, operation_starts, read, Dialect, MaterialRun, Timeline, ToolTableEntry,
@@ -160,6 +162,35 @@ fn recorded_face_groove_plays_back_to_the_readback_material() {
     for (is, drawn) in [(low, 10.0), (high, 12.0), (floor, -2.0)] {
         assert!((is - drawn).abs() < 0.004, "{is} for {drawn}");
     }
+}
+
+// Issue #578: a thin pin turned in sections, as above.
+// Reference: LinuxCNC's positions as above. While it turns the pin down to its Ø3, nothing
+// has gone deep into the bar more than two finished diameters (the longest section) and 1.5 mm
+// (the rest and the run-out of the last one) further back: thick bar always stands near.
+#[test]
+fn recorded_thin_pin_is_finished_beside_the_full_bar() {
+    let trace = recorded_run("thin_pin", thin_pin_mesh(), Settings::default());
+    let turned: Vec<_> = trace
+        .samples
+        .iter()
+        .filter(|q| q.tool != 7 && q.motion_type == 2) // not the parting blade
+        .map(|q| (q.x_mm, (q.z_mm + 2.0).min(0.0))) // its G54; in front of the face is air
+        .collect();
+    let mut deepest = f64::MAX;
+    let (mut finished, mut done) = (0, 0.0);
+    for (x, z) in turned {
+        if x < 4.5 {
+            deepest = deepest.min(z);
+        }
+        // each section runs in over what the one before it has finished, which cuts nothing
+        if x < 1.52 && z < done {
+            finished += 1;
+            done = z;
+            assert!(z - deepest < 2.0 * 3.0 + 1.5, "at z {z}, cut to {deepest}");
+        }
+    }
+    assert!(finished > 1000, "{finished}");
 }
 
 /// Plays the recorded run `name` of `mesh` and returns its trace.

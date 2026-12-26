@@ -718,13 +718,23 @@ pub fn apply(
 ) -> Option<f64> {
     let fin_at = operations
         .iter()
-        .position(|o| o.kind == OperationKind::FinishTurning)?;
+        .rposition(|o| o.kind == OperationKind::FinishTurning)?;
     let mut comps = significant_residual(ctx, standing);
     if let Some(z) = ctx.next_setup_from {
         let (later, now): (Vec<Residual>, Vec<Residual>) =
             comps.into_iter().partition(|r| r.z_front <= z + 1e-9);
         warnings.extend(later.iter().map(handed_over_finding));
         comps = now;
+    }
+    // a neck that carries the part until it is cut off is no work for a tool
+    if operations[fin_at].section.is_some() {
+        if let Some((n, finding)) = crate::sections::neck_finding(ctx.wp) {
+            if ctx.next_setup_from.is_none_or(|z| n.z > z + 1e-9) {
+                warnings.push(finding);
+            }
+            // (the nose stops its own radius in front of it)
+            comps.retain(|r| r.z_front > n.z + ctx.finish_nose + 0.1);
+        }
     }
     if comps.is_empty() {
         return None;
@@ -812,6 +822,7 @@ pub fn apply(
         roughing: None,
         centre: Vec::new(),
         peak_cuts,
+        section: None,
     };
     operations.insert(fin_at + 1, op);
     (*verification, *standing) = simulate(ctx, operations);

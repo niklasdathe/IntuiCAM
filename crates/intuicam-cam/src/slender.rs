@@ -136,7 +136,12 @@ pub(crate) fn snap_finding(
         }
     };
     let share = lever(wp);
+    let neck = crate::sections::rear_neck(wp);
+    let in_sections = operations.iter().any(|o| o.section.is_some());
     for op in operations.iter().filter(|o| !o.internal) {
+        // how far in front of the jaws the turning tool cuts at most
+        let front = op.section.map_or(0.0, |s| s[0]);
+        let overhang = op.section.map_or(overhang, |s| s[0] - wp.chuck_face);
         match op.kind {
             OperationKind::Facing => {
                 let f = force(wp.stock_front, op);
@@ -162,7 +167,7 @@ pub(crate) fn snap_finding(
                     if to < r - 1e-6 {
                         let f = force(r - to, op);
                         let (d, b) = (2.0 * r, bore(back).max(hole));
-                        note(f, bending_stress(f * share * -back, d, b), d, op);
+                        note(f, bending_stress(f * share * (front - back), d, b), d, op);
                         note(f, bending_stress(f * share * overhang, bar, hole), bar, op);
                         (r, back) = (to, end);
                     } else {
@@ -174,12 +179,43 @@ pub(crate) fn snap_finding(
                 let f = force(f64::INFINITY, op);
                 let allowance = 2.0 * op.cutting.depth_of_cut;
                 for i in 1..=200 {
-                    let z = -wp.length * f64::from(i) / 200.0;
-                    let (d, b) = part_diameters(wp, z);
+                    // sections also run on behind the part, to where it is cut off
+                    let end = op.section.map_or(-wp.length, |s| s[1].min(-wp.length));
+                    let z = end * f64::from(i) / 200.0;
+                    if op.section.is_some_and(|s| !(s[1]..s[0]).contains(&z)) {
+                        continue;
+                    }
+                    let (d, b) = match op.section {
+                        Some(s) => crate::sections::diameters_in(wp, neck, s[1], z),
+                        None => part_diameters(wp, z),
+                    };
                     let d = (d + allowance).min(bar);
-                    note(f, bending_stress(f * share * -z, d, b), d, op);
+                    note(f, bending_stress(f * share * (front - z), d, b), d, op);
                 }
                 note(f, bending_stress(f * share * overhang, bar, hole), bar, op);
+            }
+            // cut last, when all of the thin work stands free
+            OperationKind::Grooving | OperationKind::Threading | OperationKind::BackTurning
+                if in_sections =>
+            {
+                let f = force(f64::INFINITY, op);
+                let thin = |z: f64| crate::sections::diameters_in(wp, neck, f64::NEG_INFINITY, z).0;
+                let at = |cut: f64| {
+                    (1..=200)
+                        .map(|i| -wp.length * f64::from(i) / 200.0)
+                        .filter(|z| *z < cut)
+                        .map(|z| (bending_stress(f * (cut - z), thin(z), bore(z)), z))
+                        .fold((0.0, 0.0), |a: (f64, f64), b| if b.0 > a.0 { b } else { a })
+                };
+                let cut = op
+                    .path
+                    .segments()
+                    .filter(|(_, m)| m.kind.cuts() && m.to.r < wp.stock_radius)
+                    .map(|(_, m)| m.to.z)
+                    .fold(f64::NEG_INFINITY, f64::max)
+                    .min(0.0);
+                let (stress, z) = at(cut);
+                note(f, stress, thin(z), op);
             }
             _ => {}
         }
