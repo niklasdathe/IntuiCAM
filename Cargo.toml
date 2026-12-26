@@ -12,6 +12,7 @@ default-members = [
     "crates/intuicam-project",
     "crates/intuicam-job",
     "crates/intuicam-report",
+    "crates/intuicam-words",
     "crates/intuicam-drawing",
     "crates/intuicam-plugin",
 ]
@@ -41,6 +42,7 @@ intuicam-job = { path = "crates/intuicam-job" }
 intuicam-tips = { path = "crates/intuicam-tips" }
 intuicam-kernel-web = { path = "crates/intuicam-kernel-web" }
 intuicam-report = { path = "crates/intuicam-report" }
+intuicam-words = { path = "crates/intuicam-words" }
 
 # Geometry kernel and exchange: the shared solidcore crates (STEP, tessellation, modelling ops).
 # Not on crates.io yet, so pinned to one commit of the solidcore repository.
