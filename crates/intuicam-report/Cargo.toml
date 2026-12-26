@@ -12,6 +12,7 @@ repository.workspace = true
 intuicam-geom.workspace = true
 intuicam-analysis.workspace = true
 intuicam-project.workspace = true
+intuicam-words.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 flate2 = "1"

@@ -3,6 +3,7 @@
 use intuicam_analysis::features::Side;
 use intuicam_project::gdt::DatumPlace;
 use intuicam_project::Decision;
+use intuicam_words::Language;
 
 use crate::frame;
 use crate::pdf::{self, Anchor, Colour, Fonts, Page};
@@ -178,14 +179,6 @@ fn dimension(p: &mut Page<'_>, x: f64, y: f64, label: &str) {
     }
 }
 
-fn given(s: &str) -> &str {
-    if s.trim().is_empty() {
-        "not given"
-    } else {
-        s
-    }
-}
-
 /// A measured value or limit with the places its unit is read to.
 fn number(i: &Item, v: f64) -> String {
     shown(&match i.kind {
@@ -198,11 +191,26 @@ fn number(i: &Item, v: f64) -> String {
 struct Book<'a> {
     fonts: &'a Fonts,
     r: &'a Report,
+    language: Language,
     pages: Vec<Page<'a>>,
     y: f64,
 }
 
 impl<'a> Book<'a> {
+    /// One of IntuiCAM's texts in the report's language.
+    fn say(&self, text: &str) -> String {
+        self.language.say(text).into_owned()
+    }
+
+    /// What somebody filled in, or that nobody did.
+    fn given(&self, value: &str) -> String {
+        if value.trim().is_empty() {
+            self.say("not given")
+        } else {
+            value.into()
+        }
+    }
+
     fn page(&mut self) -> &mut Page<'a> {
         self.pages.last_mut().expect("begun")
     }
@@ -211,6 +219,7 @@ impl<'a> Book<'a> {
     fn begin(&mut self) {
         let mut p = Page::new(self.fonts, SHEET.0, SHEET.1);
         self.y = TOP;
+        let banner = self.say("SIMULATED DATA. No part was measured for this report.");
         if self.r.simulated == Some(true) {
             p.rect(LEFT, TOP, WIDTH, 7.0, colour(Decision::NonConform));
             p.text(
@@ -220,7 +229,7 @@ impl<'a> Book<'a> {
                 true,
                 Anchor::Middle,
                 WHITE,
-                "SIMULATED DATA. No part was measured for this report.",
+                &banner,
             );
             self.y += 7.0;
         }
@@ -238,14 +247,19 @@ impl<'a> Book<'a> {
             self.begin();
         }
         self.y += 9.0;
-        let y = self.y;
+        let (y, text) = (self.y, self.say(text));
         self.page()
-            .text(LEFT + 4.0, y, 3.5, true, Anchor::Start, BLACK, text);
+            .text(LEFT + 4.0, y, 3.5, true, Anchor::Start, BLACK, &text);
         self.y += 2.5;
     }
 
-    /// A paragraph, broken across pages where needed.
+    /// A paragraph of the report's own.
     fn paragraph(&mut self, text: &str, bullet: bool) {
+        self.as_written(&self.say(text), bullet);
+    }
+
+    /// A paragraph as somebody wrote it, broken across pages where needed.
+    fn as_written(&mut self, text: &str, bullet: bool) {
         let indent = if bullet { 4.0 } else { 0.0 };
         let lines = self.fonts.wrap(false, SMALL, text, WIDTH - 8.0 - indent);
         for (i, line) in lines.iter().enumerate() {
@@ -282,11 +296,10 @@ impl<'a> Book<'a> {
             let mut x = LEFT + 4.0;
             for (name, value) in row {
                 let missing = value.trim().is_empty();
-                let shown = self
-                    .fonts
-                    .fit(!missing, NORMAL * 0.8, given(value), w - 3.0);
+                let (name, value) = (self.say(name), self.given(value));
+                let shown = self.fonts.fit(!missing, NORMAL * 0.8, &value, w - 3.0);
                 let p = self.page();
-                p.text(x, y - 3.4, 1.5, false, Anchor::Start, GREY, name);
+                p.text(x, y - 3.4, 1.5, false, Anchor::Start, GREY, &name);
                 let c = if missing { GREY } else { BLACK };
                 p.text(x, y, NORMAL * 0.8, !missing, Anchor::Start, c, &shown);
                 x += w;
@@ -299,19 +312,11 @@ impl<'a> Book<'a> {
         let r = self.r;
         let h = &r.header;
         self.y += 10.0;
-        let y = self.y;
-        self.page().text(
-            LEFT + 4.0,
-            y,
-            LARGE,
-            true,
-            Anchor::Start,
-            BLACK,
-            "Measurement report",
-        );
-        let no = self
-            .fonts
-            .fit(false, NORMAL, &format!("No. {}", given(&h.number)), 95.0);
+        let (y, title) = (self.y, self.say("Measurement report"));
+        self.page()
+            .text(LEFT + 4.0, y, LARGE, true, Anchor::Start, BLACK, &title);
+        let no = format!("{} {}", self.say("No."), self.given(&h.number));
+        let no = self.fonts.fit(false, NORMAL, &no, 95.0);
         self.page().text(
             LEFT + WIDTH - 4.0,
             y,
@@ -343,12 +348,14 @@ impl<'a> Book<'a> {
         .into_iter()
         .filter(|d| r.count(*d) > 0)
         .map(|d| match (d, r.count(d)) {
-            (Decision::Conform, n) if n != 1 => format!("{n} conform"),
-            (Decision::NonConform, n) if n != 1 => format!("{n} do not conform"),
-            (_, n) => format!("{n} {}", word(d)),
+            (Decision::Conform, n) if n != 1 => self.say(&format!("{n} conform")),
+            (Decision::NonConform, n) if n != 1 => self.say(&format!("{n} do not conform")),
+            (_, n) => format!("{n} {}", self.say(word(d))),
         })
         .collect::<Vec<_>>()
         .join(", ");
+        let headline = self.say(headline);
+        let counts = self.say(&format!("{total} characteristics: {counts}. Decided by ISO 14253-1:2017, expanded uncertainty k = 2."));
         let p = self.page();
         p.rect(LEFT + 4.0, y, WIDTH - 8.0, 13.0, PALE);
         p.rect(LEFT + 4.0, y, 1.5, 13.0, c);
@@ -360,7 +367,7 @@ impl<'a> Book<'a> {
             true,
             Anchor::Start,
             c,
-            headline,
+            &headline,
         );
         p.text(
             LEFT + 14.5,
@@ -369,7 +376,7 @@ impl<'a> Book<'a> {
             false,
             Anchor::Start,
             BLACK,
-            &format!("{total} characteristics: {counts}. Decided by ISO 14253-1:2017, expanded uncertainty k = 2."),
+            &counts,
         );
         self.y += 14.0;
         let temperature = h
@@ -377,9 +384,9 @@ impl<'a> Book<'a> {
             .map_or(String::new(), |t| format!("{} °C", shown(&trimmed(t, 1))));
         let fields = [
             ("Part", r.part.clone()),
-            ("Drawing, revision", join(&h.drawing, &h.revision)),
+            ("Drawing, revision", self.item()),
             ("Serial or batch number", h.serial.clone()),
-            ("Material", r.material.clone()),
+            ("Material", self.say(&r.material)),
             ("Customer", h.customer.clone()),
             ("Order", h.order.clone()),
             ("Measured on", h.measured_on.clone()),
@@ -393,6 +400,16 @@ impl<'a> Book<'a> {
         let y = self.y;
         self.page()
             .line(&[(LEFT, y), (LEFT + WIDTH, y)], NARROW, BLACK, &[]);
+    }
+
+    /// The drawing the part was measured against, with its revision.
+    fn item(&self) -> String {
+        let h = &self.r.header;
+        match (h.drawing.trim(), h.revision.trim()) {
+            (a, "") => a.to_string(),
+            ("", b) => format!("{} {b}", self.say("revision")),
+            (a, b) => format!("{a}, {b}"),
+        }
     }
 
     /// The part with its numbered sizes, in the rest of the page.
@@ -419,9 +436,10 @@ impl<'a> Book<'a> {
         const STEP: f64 = 3.0;
         let fonts = self.fonts;
         let usable = WIDTH - 8.0;
+        let language = self.language;
         let result = |i: &Item| {
             i.value.as_ref().map_or_else(
-                || word(i.decision).to_string(),
+                || language.say(word(i.decision)).into_owned(),
                 |v| {
                     let most = i.kind == Kind::Geometry && v.range.is_some();
                     format!("{}{}", if most { "≤ " } else { "" }, number(i, v.mean))
@@ -544,7 +562,7 @@ impl<'a> Book<'a> {
             SMALL,
             Anchor::Start,
             BLACK,
-            &format!("Scale {scale}"),
+            &language.say(&format!("Scale {scale}")),
         );
         p.letter(
             LEFT + WIDTH - 4.0,
@@ -552,7 +570,7 @@ impl<'a> Book<'a> {
             SMALL,
             Anchor::End,
             GREY,
-            "Dimensions in mm. Numbers in circles: see the list of results.",
+            &language.say("Dimensions in mm. Numbers in circles: see the list of results."),
         );
 
         // The view from outside, or the part in section when there is a bore to show, so
@@ -747,7 +765,14 @@ impl<'a> Book<'a> {
                 "{} more lengths are in the list of results.",
                 lengths.len() - listed.len()
             );
-            p.letter(LEFT + 4.0, bottom - 2.0, SMALL, Anchor::Start, GREY, &more);
+            p.letter(
+                LEFT + 4.0,
+                bottom - 2.0,
+                SMALL,
+                Anchor::Start,
+                GREY,
+                &language.say(&more),
+            );
         }
     }
 
@@ -761,6 +786,7 @@ impl<'a> Book<'a> {
             (125.0, "Largest"),
             (137.0, "U"),
         ];
+        let language = self.language;
         let header = |b: &mut Self| {
             b.y += 3.0;
             let y = b.y;
@@ -773,7 +799,7 @@ impl<'a> Book<'a> {
                 true,
                 Anchor::Start,
                 BLACK,
-                "No.",
+                &language.say("No."),
             );
             p.text(
                 LEFT + 12.0,
@@ -782,10 +808,18 @@ impl<'a> Book<'a> {
                 true,
                 Anchor::Start,
                 BLACK,
-                "Specification",
+                &language.say("Specification"),
             );
             for (x, t) in COLS {
-                p.text(LEFT + x, y + 4.0, SMALL, true, Anchor::End, BLACK, t);
+                p.text(
+                    LEFT + x,
+                    y + 4.0,
+                    SMALL,
+                    true,
+                    Anchor::End,
+                    BLACK,
+                    &language.say(t),
+                );
             }
             p.text(
                 LEFT + 140.0,
@@ -794,7 +828,7 @@ impl<'a> Book<'a> {
                 true,
                 Anchor::Start,
                 BLACK,
-                "Decision",
+                &language.say("Decision"),
             );
             b.y += 6.0;
         };
@@ -809,7 +843,7 @@ impl<'a> Book<'a> {
             let notes = self.fonts.wrap(
                 false,
                 1.6,
-                &format!("{}; {}", i.source, shown(&i.method)),
+                &format!("{}; {}", self.say(&i.source), shown(&self.say(&i.method))),
                 WIDTH - 16.0,
             );
             #[allow(clippy::cast_precision_loss)]
@@ -826,7 +860,7 @@ impl<'a> Book<'a> {
                 (Kind::Groove, Side::Inner) => format!("bore groove {}", i.label),
                 _ => i.label.clone(),
             };
-            let name = shown(&name);
+            let name = shown(&self.say(&name));
             let name = self.fonts.fit(true, SMALL, &name, 29.5);
             let p = self.page();
             balloon(p, LEFT + 6.4, y - 0.7, i.no);
@@ -870,7 +904,7 @@ impl<'a> Book<'a> {
                 true,
                 Anchor::Start,
                 c,
-                word(i.decision),
+                &language.say(word(i.decision)),
             );
             let mut ny = y;
             for n in &notes {
@@ -890,7 +924,7 @@ impl<'a> Book<'a> {
         let left_out = r
             .left_out()
             .iter()
-            .map(|(n, why)| format!("{n} {why}"))
+            .map(|(n, why)| format!("{n} {}", self.say(why)))
             .collect::<Vec<_>>()
             .join(", ");
         let mut scan = format!(
@@ -966,7 +1000,7 @@ impl<'a> Book<'a> {
         );
         if !r.header.remarks.trim().is_empty() {
             self.heading("Remarks");
-            self.paragraph(&r.header.remarks, false);
+            self.as_written(&r.header.remarks, false);
         }
 
         if self.room() < 21.0 {
@@ -974,17 +1008,30 @@ impl<'a> Book<'a> {
         }
         self.y += 12.0;
         let y = self.y;
+        let language = self.language;
         let p = self.page();
         for (x, who) in [
             (LEFT + 4.0, "Date, signature: creator"),
             (LEFT + 96.0, "Date, signature: approval"),
         ] {
             p.line(&[(x, y), (x + 78.0, y)], NARROW, BLACK, &[]);
-            p.text(x, y + 3.4, SMALL, false, Anchor::Start, GREY, who);
+            p.text(
+                x,
+                y + 3.4,
+                SMALL,
+                false,
+                Anchor::Start,
+                GREY,
+                &language.say(who),
+            );
         }
         self.y += 7.5;
         let y = self.y;
-        let end = format!("End of report {}", given(&r.header.number));
+        let end = format!(
+            "{} {}",
+            self.say("End of report"),
+            self.given(&r.header.number)
+        );
         self.page().text(
             LEFT + 0.5 * WIDTH,
             y,
@@ -1001,7 +1048,9 @@ impl<'a> Book<'a> {
     fn title_blocks(&mut self) {
         let h = &self.r.header;
         let n = self.pages.len();
-        let item = join(&h.drawing, &h.revision);
+        let item = self.item();
+        let language = self.language;
+        let kind = self.say("Measurement report");
         for (i, p) in self.pages.iter_mut().enumerate() {
             let y = BOTTOM - TITLE;
             let sheet = format!("{} / {n}", i + 1);
@@ -1014,13 +1063,13 @@ impl<'a> Book<'a> {
                 ],
                 &[
                     (0.0, 75.0, "Title", &self.r.part),
-                    (75.0, 45.0, "Document type", "Measurement report"),
+                    (75.0, 45.0, "Document type", &kind),
                     (120.0, 60.0, "Supplementary title: drawing, revision", &item),
                 ],
                 &[
                     (0.0, 75.0, "Identification number", &h.number),
                     (75.0, 45.0, "Date of issue", &h.issued),
-                    (120.0, 18.0, "Language", "en"),
+                    (120.0, 18.0, "Language", language.code()),
                     (138.0, 18.0, "Paper size", "A4"),
                     (156.0, 24.0, "Sheet", &sheet),
                 ],
@@ -1031,11 +1080,19 @@ impl<'a> Book<'a> {
                 let y = y + row as f64 * TITLE / 3.0;
                 for (x, w, name, value) in *cells {
                     p.frame(LEFT + x, y, *w, TITLE / 3.0, NARROW, BLACK);
-                    p.letter(LEFT + x + 1.5, y + 3.0, SMALL, Anchor::Start, GREY, name);
+                    p.letter(
+                        LEFT + x + 1.5,
+                        y + 3.0,
+                        SMALL,
+                        Anchor::Start,
+                        GREY,
+                        &language.say(name),
+                    );
                     let missing = value.trim().is_empty();
                     let c = if missing { GREY } else { BLACK };
                     // a long value in the next smaller height, before it is cut
-                    let value = given(value);
+                    let not_given = language.say("not given");
+                    let value = if missing { &*not_given } else { value };
                     let long = self.fonts.letter_width(NORMAL, value) > w - 3.0;
                     let high = if long { SMALL } else { NORMAL };
                     let shown = self.fonts.letter_fit(high, value, w - 3.0);
@@ -1063,14 +1120,6 @@ fn datum_words(d: &DatumPlace) -> String {
             shown(&trimmed(-back, 3)),
         ),
         (None, _) => format!("{} is not a cylinder of the part", d.letter),
-    }
-}
-
-fn join(a: &str, b: &str) -> String {
-    match (a.trim(), b.trim()) {
-        (a, "") => a.to_string(),
-        ("", b) => format!("revision {b}"),
-        (a, b) => format!("{a}, {b}"),
     }
 }
 
@@ -1232,11 +1281,12 @@ fn hatch(polygon: &[(f64, f64)], pitch: f64) -> Vec<[(f64, f64); 2]> {
     out
 }
 
-pub fn pdf(r: &Report) -> Vec<u8> {
+pub fn pdf(r: &Report, language: Language) -> Vec<u8> {
     let fonts = Fonts::new();
     let mut b = Book {
         fonts: &fonts,
         r,
+        language,
         pages: Vec::new(),
         y: 0.0,
     };
@@ -1247,8 +1297,13 @@ pub fn pdf(r: &Report) -> Vec<u8> {
     b.table();
     b.method();
     b.title_blocks();
-    let title = format!("Measurement report {} {}", r.header.number, r.part);
-    pdf::write(&fonts, &b.pages, title.trim())
+    let title = format!(
+        "{} {} {}",
+        b.say("Measurement report"),
+        r.header.number,
+        r.part
+    );
+    pdf::write(&fonts, &b.pages, title.trim(), language.code())
 }
 
 #[cfg(test)]
