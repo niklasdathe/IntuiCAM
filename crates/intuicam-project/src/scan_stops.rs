@@ -267,6 +267,9 @@ fn needed(
         }
         Ok(c)
     };
+    if let Some(why) = crate::gdt::doubtful_unit(t) {
+        return Err(why);
+    }
     let mut out = outside(&t.face_indices, "it")?;
     if matches!(t.characteristic, G::CircularRunout | G::TotalRunout) {
         let [only] = t.datums.as_slice() else {
