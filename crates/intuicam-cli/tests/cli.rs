@@ -666,16 +666,12 @@ fn the_app_export_writes_what_the_cli_writes() {
     let stl = out_dir().join("double_ended.stl");
     std::fs::write(&stl, intuicam_io::stl::write_stl("double_ended", &mesh)).unwrap();
     let mut two = 0;
-    for (part, step) in [
-        (
-            "collar_shaft",
-            root().join("assets/models/collar_shaft.step"),
-        ),
-        (
-            "threaded_sleeve",
-            root().join("assets/models/threaded_sleeve.step"),
-        ),
-        ("double_ended", stl),
+    let model = |name: &str| root().join("assets/models").join(name);
+    for (part, step, separately) in [
+        ("collar_shaft", model("collar_shaft.step"), false),
+        ("collar_shaft", model("collar_shaft.step"), true),
+        ("threaded_sleeve", model("threaded_sleeve.step"), false),
+        ("double_ended", stl, false),
     ] {
         let bytes = std::fs::read(&step).unwrap();
         let file = step.file_name().unwrap().to_str().unwrap();
@@ -687,6 +683,7 @@ fn the_app_export_writes_what_the_cli_writes() {
         job.set_part_with_faces(part, model.merged(), model.faces.clone());
         job.settings.dialect = Some(Dialect::LinuxCnc);
         job.settings.post.program_name = part.to_uppercase();
+        job.settings.part_off_separately = separately;
         let multi = if job.has_second_setup() {
             "auto"
         } else {
@@ -700,6 +697,7 @@ fn the_app_export_writes_what_the_cli_writes() {
         let out = Command::new(env!("CARGO_BIN_EXE_intuicam"))
             .args(["plan", step.to_str().unwrap(), "--tools", "generic-25mm"])
             .args(["--dialect", "linuxcnc", "--multi-setup", multi])
+            .args(separately.then_some("--part-off-separately"))
             .arg("--output")
             .arg(dir.join("m.ngc"))
             .arg("--job")
@@ -725,6 +723,9 @@ fn the_app_export_writes_what_the_cli_writes() {
                 text,
                 "{part}: {file}"
             );
+        }
+        if separately {
+            assert_eq!(files.len(), 3, "{part}: two programs and the job");
         }
         if multi == "auto" {
             assert_eq!(files.len(), 3, "{part}: two programs and the job");

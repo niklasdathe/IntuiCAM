@@ -19,6 +19,7 @@
 pub mod gdt;
 pub mod handoff;
 pub mod hollow;
+pub mod part_off;
 pub mod rework;
 pub mod samples;
 pub mod scan;
@@ -99,6 +100,11 @@ pub struct Settings {
     /// off by hand (the plan carries an incomplete finding). On by default; old project
     /// files without the field load with it on.
     pub partial_parting: bool,
+    /// Write the parting cut of a part made in one setup as a program of its own, so that
+    /// the part can be scanned while its bar still holds it ([`part_off`]). Off by default
+    /// and in old project files. [`Job::plan`] and [`Job::program`] stay the whole job;
+    /// [`Job::step_programs`], [`Job::manifest`] and [`Job::machine_files`] follow it.
+    pub part_off_separately: bool,
     /// Whether the job plans one setup (using back turning behind shoulders) or two
     /// setups (`G54` + flipped `G55`). [`SetupStrategy::Auto`] (the default) uses two
     /// setups when a rear shoulder blocks right-hand turning; old project files without
@@ -143,6 +149,7 @@ impl Default for Settings {
             op2_overrides: PlanOverrides::default(),
             release_unverified: false,
             partial_parting: true,
+            part_off_separately: false,
             setup_strategy: SetupStrategy::Auto,
             tailstock: TailstockUse::Off,
         }
