@@ -7,6 +7,9 @@ msgstr ""
 
 # crates/intuicam-cam/src/back.rs
 
+msgid "a little material stays where the turning tools do not reach: {}; take it off by hand or in a second setup"
+msgstr "Wo die Drehwerkzeuge nicht hinkommen, bleibt ein wenig Werkstoff stehen: {}; er ist von Hand oder in einer zweiten Aufspannung zu entfernen"
+
 msgid "{} mm² of material stands at z {}…{}, Ø{}…Ø{}, up to {} mm deep"
 msgstr "{} mm² Werkstoff stehen bei z {}…{}, Ø{}…Ø{}, bis zu {} mm tief"
 
