@@ -1,0 +1,2990 @@
+# German for the sentences IntuiCAM writes. The English is the text in the source with its
+# placeholders bare: {:.2} is {}, {x:.3} is {x}. Number them where the German order differs.
+msgid ""
+msgstr ""
+"Language: de\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+# crates/intuicam-cam/src/back.rs
+
+msgid "{} mm² of material stands at z {}…{}, Ø{}…Ø{}, up to {} mm deep"
+msgstr "{} mm² Werkstoff stehen bei z {}…{}, Ø{}…Ø{}, bis zu {} mm tief"
+
+msgid "material behind a shoulder left for setup 2, which turns this end from the other side: {}"
+msgstr "Werkstoff hinter einer Schulter bleibt für Aufspannung 2, die dieses Ende von der anderen Seite dreht: {}"
+
+msgid "back turning leaves material behind a shoulder: {}; the left-hand tool's holder meets the bar behind the part or its insert does not reach it. A second setup would turn it from the other end"
+msgstr "Das Rückwärtsdrehen lässt Werkstoff hinter einer Schulter stehen: {}; der Halter des linken Werkzeugs trifft die Stange hinter dem Teil, oder seine Schneide reicht nicht hin. Eine zweite Aufspannung würde ihn vom anderen Ende abdrehen"
+
+msgid "material stays behind a shoulder: {}; right-hand tools cannot reach it. A left-hand tool (back turning) or a second setup would reach it"
+msgstr "Hinter einer Schulter bleibt Werkstoff stehen: {}; rechte Werkzeuge erreichen ihn nicht. Ein linkes Werkzeug (Rückwärtsdrehen) oder eine zweite Aufspannung würde ihn erreichen"
+
+msgid "left-hand tool (feed towards the tailstock, ISO 5608 hand L) for {} mm² of material right-hand tools could not reach behind a shoulder; {} passes of ≤ {} mm, then a contour pass"
+msgstr "linkes Werkzeug (Vorschub zum Reitstock, ISO 5608 Ausführung L) für {} mm² Werkstoff hinter einer Schulter, die rechte Werkzeuge nicht erreichen; {} Schnitte von ≤ {} mm, dann ein Konturschnitt"
+
+# crates/intuicam-cam/src/centre.rs
+
+msgid "a bore opens in the front face, where the centre hole would go"
+msgstr "an der Stirnfläche öffnet sich eine Bohrung, wo das Zentrierloch hin müsste"
+
+msgid "the tool library has no centre drill"
+msgstr "in der Werkzeugbibliothek ist kein Zentrierbohrer"
+
+msgid "the Ø{} front face is too small for the centre hole {}"
+msgstr "die Stirnfläche mit Ø{} ist zu klein für das Zentrierloch {}"
+
+msgid "tool block"
+msgstr "Werkzeughalter"
+
+msgid "cross slide"
+msgstr "Querschlitten"
+
+msgid "no centre hole"
+msgstr "kein Zentrierloch"
+
+msgid "it slides only to {} on its scale, so the work stands too near to the jaws ({} mm) for its centre to reach"
+msgstr "er fährt nur bis {} auf seiner Skala, das Werkstück steht also zu nah an den Backen ({} mm), als dass seine Spitze es erreicht"
+
+msgid "the tailstock slides from {near} to {far} on its scale: it cannot stand at {reading}"
+msgstr "Der Reitstock fährt von {near} bis {far} auf seiner Skala: auf {reading} kann er nicht stehen"
+
+msgid "the bar reaches into the tailstock at {reading} on its scale: slide it back to {}"
+msgstr "Die Stange ragt bei {reading} auf der Skala in den Reitstock: auf {} zurückschieben"
+
+msgid "slide it back to {}"
+msgstr "auf {} zurückschieben"
+
+msgid "let the work stand less far out of the chuck, or take a shorter tool"
+msgstr "das Werkstück weniger weit aus dem Futter stehen lassen oder ein kürzeres Werkzeug nehmen"
+
+msgid "{} (T{}): {what} runs into the tailstock, which stands at {reading} on its scale; {advice}"
+msgstr "{} (T{}): {what} fährt in den Reitstock, der auf {reading} seiner Skala steht; {advice}"
+
+msgid "the centre hole is left out by override"
+msgstr "das Zentrierloch wurde von Hand abgewählt"
+
+msgid "the {g}"
+msgstr "{g}"
+
+msgid "it leaves no room for {} with {}"
+msgstr "es lässt keinen Platz für {} mit {}"
+
+msgid "{group} would run into it at {} with {}"
+msgstr "{group} würde bei {} mit {} dagegenfahren"
+
+msgid "the centre hole {} for the tailstock centre stays in the front face; the model does not have it, so check that the drawing allows it"
+msgstr "Das Zentrierloch {} für die Reitstockspitze bleibt in der Stirnfläche; im Modell steht es nicht, also prüfen, ob die Zeichnung es erlaubt"
+
+msgid "{} is cut with the tailstock centre backed off, which would be in its way: the slender part is not held there"
+msgstr "{} läuft mit zurückgezogener Reitstockspitze, weil sie im Weg wäre: das schlanke Teil ist dabei nicht gestützt"
+
+msgid " and "
+msgstr " und "
+
+msgid "the tailstock is worked by hand: the program stops to run its centre in and to back it off; tools, holders and the simplified model of the slides are checked against the centre, the tailstock's own body is not"
+msgstr "Der Reitstock wird von Hand bedient: das Programm hält an, um die Spitze anzulegen und zurückzuziehen; Werkzeuge, Halter und das vereinfachte Modell der Schlitten sind gegen die Spitze geprüft, der Körper des Reitstocks nicht"
+
+msgid "the tailstock is worked by hand: it starts parked at {} on its scale, and the program stops to bring it to {} (quill {} mm out) and to push it back; tools, turret and slide are checked against it at both places"
+msgstr "Der Reitstock wird von Hand bedient: er steht zu Beginn auf {} seiner Skala, und das Programm hält an, um ihn auf {} zu stellen (Pinole {} mm ausgefahren) und wieder zurückzuschieben; Werkzeuge, Revolver und Schlitten sind an beiden Stellen gegen ihn geprüft"
+
+# crates/intuicam-cam/src/dimension.rs
+
+msgid "drawing limits"
+msgstr "Grenzen der Zeichnung"
+
+msgid "general tolerance"
+msgstr "Allgemeintoleranz"
+
+msgid "outer diameter"
+msgstr "Außendurchmesser"
+
+msgid "bore diameter"
+msgstr "Bohrungsdurchmesser"
+
+msgid "groove diameter"
+msgstr "Einstichdurchmesser"
+
+msgid "overall length"
+msgstr "Gesamtlänge"
+
+msgid "shoulder position"
+msgstr "Schulterlage"
+
+msgid "{} is out of tolerance ({}): measured [{min}, {max}] mm vs [{}, {}] mm (±U={})"
+msgstr "{} ist außerhalb der Toleranz ({}): gemessen [{min}, {max}] mm gegen [{}, {}] mm (±U={})"
+
+msgid "{} cannot be proved within {} (indeterminate): measured [{min}, {max}] mm vs [{}, {}] mm (±U={}){note}"
+msgstr "{} ist innerhalb von {} nicht nachweisbar (unentschieden): gemessen [{min}, {max}] mm gegen [{}, {}] mm (±U={}){note}"
+
+msgid "{} could not be measured against {}"
+msgstr "{} konnte nicht gegen {} gemessen werden"
+
+msgid "drilled only: Ø{} {} drill is expected to cut Ø[{}, {}] mm (IT{} band, unverified) which is not inside the zone; bore or ream it, or measure the hole"
+msgstr "nur gebohrt: der Bohrer Ø{} {} schneidet voraussichtlich Ø[{}, {}] mm (Bereich IT{}, ungeprüft), was nicht in der Zone liegt; ausdrehen oder reiben, oder das Loch messen"
+
+msgid "bore Ø"
+msgstr "Bohrung Ø"
+
+msgid "groove Ø"
+msgstr "Einstich Ø"
+
+msgid "internal groove Ø"
+msgstr "Inneneinstich Ø"
+
+msgid "shoulder at {nominal} mm"
+msgstr "Schulter bei {nominal} mm"
+
+msgid "overall length {} mm"
+msgstr "Gesamtlänge {} mm"
+
+# crates/intuicam-cam/src/multi_setup.rs
+
+msgid "the bore Ø{} that opens at the back faces the chuck and requires a second setup"
+msgstr "die Bohrung Ø{}, die sich hinten öffnet, zeigt zum Futter und braucht eine zweite Aufspannung"
+
+msgid "{ungrooved_undercut} mm² of rear OD section (ending at Ø{} behind Ø{}) faces the chuck and requires a second setup"
+msgstr "{ungrooved_undercut} mm² des hinteren Außenprofils (bis Ø{} hinter Ø{}) zeigen zum Futter und brauchen eine zweite Aufspannung"
+
+msgid "setup 2 finishes {broken} edge(s) of the former back face{}"
+msgstr "Aufspannung 2 bricht {broken} Kante(n) der früheren Rückseite{}"
+
+msgid " and its bore"
+msgstr " und ihre Bohrung"
+
+msgid " ({blocked_len} mm of it wider than the chuck's Ø{} through bore)"
+msgstr " ({blocked_len} mm davon weiter als der Futterdurchlass Ø{})"
+
+msgid "the end behind it (z {}…{z_seat}) is {tail_len} mm long{bore}, and the chuck body {body_depth} mm behind the jaws' face leaves no room for it"
+msgstr "das Ende dahinter (z {}…{z_seat}) ist {tail_len} mm lang{bore}, und der Futterkörper {body_depth} mm hinter der Backenfläche lässt keinen Platz dafür"
+
+msgid "the end behind it (z {}…{}) reaches Ø{}, too close to Ø{dia} for a jaw step to seat the shoulder at z {z_seat}"
+msgstr "das Ende dahinter (z {}…{}) erreicht Ø{}, zu nah an Ø{dia}, als dass eine Backenstufe die Schulter bei z {z_seat} anlegen könnte"
+
+msgid "the end behind it (z {}…{z_seat}, up to Ø{}) runs {overlap} mm² into the jaws or the chuck body"
+msgstr "das Ende dahinter (z {}…{z_seat}, bis Ø{}) ragt {overlap} mm² in die Backen oder den Futterkörper"
+
+msgid "the part has no cylinder of Ø{dia} for the soft jaws to grip"
+msgstr "das Teil hat keinen Zylinder mit Ø{dia}, den die weichen Backen greifen könnten"
+
+msgid "workholding: no cylinder of setup 2 can be gripped in bored soft jaws: on Ø{grip_dia} for {op2_grip_len} mm from z {z_seat}, {why}"
+msgstr "Spannung: in Aufspannung 2 lässt sich kein Zylinder in ausgedrehten weichen Backen spannen: auf Ø{grip_dia} über {op2_grip_len} mm ab z {z_seat}, {why}"
+
+msgid "Single setup (G54) — full part turned & parted off"
+msgstr "Eine Aufspannung (G54), das ganze Teil wird gedreht und abgestochen"
+
+msgid "Op1 parted blank flipped 180° onto Ø{} bored soft jaws ({} mm grip, backstop at z={})"
+msgstr "Das in Aufspannung 1 abgestochene Teil, um 180° gewendet, in weichen Backen auf Ø{} ({} mm gespannt, Anschlag bei z={})"
+
+msgid "setup 1 leaves T{} in station {}: change it for T{} before setup 2"
+msgstr "Aufspannung 1 lässt T{} in Station {}: vor Aufspannung 2 gegen T{} tauschen"
+
+msgid "Setup 1 (G54): turn front & part off leaving {allow} mm back-face allowance"
+msgstr "Aufspannung 1 (G54): Vorderseite drehen und abstechen, {allow} mm Aufmaß an der Rückseite"
+
+msgid "Setup 2 (G55): flip onto Ø{} soft jaws, face {allow} mm & finish rear features"
+msgstr "Aufspannung 2 (G55): wenden auf weiche Backen Ø{}, {allow} mm planen und hintere Formen fertigdrehen"
+
+# crates/intuicam-cam/src/neighbours.rs
+
+msgid "T{} {} in station {p}"
+msgstr "T{} {} in Station {p}"
+
+msgid "the turret disc"
+msgstr "die Revolverscheibe"
+
+msgid "the turret housing"
+msgstr "das Revolvergehäuse"
+
+msgid "the turret foot"
+msgstr "die Konsole des Revolvers"
+
+msgid "the sheet over the X slide"
+msgstr "das Blech über dem X-Schlitten"
+
+msgid "the coolant tube"
+msgstr "das Kühlmittelrohr"
+
+msgid "the chuck jaws"
+msgstr "die Futterbacken"
+
+msgid "the work"
+msgstr "das Werkstück"
+
+msgid "{head} hits the work; use a thinner bar, or cut less far from its end"
+msgstr "{head} trifft das Werkstück; eine dünnere Stange nehmen oder weniger weit weg von ihrem Ende schneiden"
+
+msgid "{head} passes the work at {g} mm"
+msgstr "{head} fährt mit {g} mm Abstand am Werkstück vorbei"
+
+msgid "the tailstock centre"
+msgstr "die Reitstockspitze"
+
+msgid "{} (T{}): T{} {} in station {p}"
+msgstr "{} (T{}): T{} {} in Station {p}"
+
+msgid "{head} hits {what}; take it out of the turret, or let the part stand further out of the chuck"
+msgstr "{head} trifft {what}; aus dem Revolver nehmen oder das Teil weiter aus dem Futter stehen lassen"
+
+msgid "{head} passes {what} at {g} mm"
+msgstr "{head}: {g} mm Abstand, und zwar gegen {what}"
+
+# crates/intuicam-cam/src/overrides.rs
+
+msgid "Longitudinal (G71)"
+msgstr "Längs (G71)"
+
+msgid "Transverse / facing (G72)"
+msgstr "Plan (G72)"
+
+msgid "cutting speed"
+msgstr "Schnittgeschwindigkeit"
+
+msgid "depth of cut"
+msgstr "Schnitttiefe"
+
+msgid "{label}: {name} override {} is not a positive number; the planner's value is kept"
+msgstr "{label}: {name} von Hand {} ist keine positive Zahl; es bleibt beim Wert der Planung"
+
+msgid "{label}: {name} override {} {unit} is outside the usable {lo}…{hi} {unit}; the planner's value is kept"
+msgstr "{label}: {name} von Hand {} {unit} liegt außerhalb des brauchbaren Bereichs {lo}…{hi} {unit}; es bleibt beim Wert der Planung"
+
+msgid "{label}: depth-of-cut override ignored (facing, roughing and rough boring only)"
+msgstr "{label}: die eigene Schnitttiefe gilt hier nicht (nur beim Planen, Schruppen und Ausdrehen)"
+
+msgid "{label}: feed and depth overrides ignored (the feed is the pitch, the passes follow the thread depth)"
+msgstr "{label}: eigener Vorschub und eigene Tiefe gelten hier nicht (der Vorschub ist die Steigung, die Schnitte folgen der Gewindetiefe)"
+
+msgid "{label}: feed {} mm/rev gives Ra {ra} µm, above the {ra_target_um} µm asked for (Ra = f²/(32 rε))"
+msgstr "{label}: Vorschub {} mm/U ergibt Ra {ra} µm, mehr als die verlangten {ra_target_um} µm (Ra = f²/(32 rε))"
+
+msgid "{label}: feed {} mm/rev is above {MAX_FEED_PER_NOSE_RADIUS} × the nose radius {rn} mm (ISO 3685:1993, 7.2)"
+msgstr "{label}: Vorschub {} mm/U ist mehr als {MAX_FEED_PER_NOSE_RADIUS} × Eckenradius {rn} mm (ISO 3685:1993, 7.2)"
+
+msgid "{label}: vc {} m/min on Ø{diameter} needs {rpm} rpm, above the {max_rpm} rpm the spindle and chuck allow; the speed is limited to that"
+msgstr "{label}: vc {} m/min auf Ø{diameter} braucht {rpm} U/min, mehr als die {max_rpm} U/min, die Spindel und Futter erlauben; die Drehzahl wird darauf begrenzt"
+
+msgid "{label}: this cut on Ø{diameter} needs {} kW at {rpm} rpm, the spindle gives {available} kW there without overloading its motor"
+msgstr "{label}: dieser Schnitt auf Ø{diameter} braucht {} kW bei {rpm} U/min, die Spindel gibt dort {available} kW, ohne ihren Motor zu überlasten"
+
+# crates/intuicam-cam/src/slender.rs
+
+msgid "{SLENDER}{} with {f} N bends it to {stress} N/mm² where it is Ø{d}, above the strength of {}, {strength} N/mm² (M/W, beam clamped at the jaws): it stays bent or breaks off"
+msgstr "{SLENDER}{} mit {f} N biegt es dort, wo es Ø{d} hat, mit {stress} N/mm², mehr als die Festigkeit von {}, {strength} N/mm² (M/W, Balken an den Backen eingespannt): es bleibt krumm oder bricht ab"
+
+# crates/intuicam-cam/src/sections.rs
+
+msgid "thin part: its rear end keeps Ø{} from z {} to {}, so that it carries the part until it is cut off; what stays there is to be taken off by hand or in a second setup"
+msgstr "Dünnes Teil: sein hinteres Ende behält Ø{} von z {} bis {}, damit es das Teil bis zum Abstechen trägt; was dort stehen bleibt, ist von Hand oder in einer zweiten Aufspannung zu entfernen"
+
+msgid "{SLENDER}turned in {} sections from the front, each finished while the bar behind it is still Ø{}; under the {force} N finishing force it bends {bend} mm at most, at z {front}"
+msgstr "{SLENDER}von vorn in {} Abschnitten gedreht, jeder fertig, solange die Stange dahinter noch Ø{} hat; unter der Schlichtkraft von {force} N biegt es sich höchstens {bend} mm, bei z {front}"
+
+msgid "{what}: Ø{d} grows by {} mm, more than its ±{tol} mm tolerance; take a thicker bar"
+msgstr "{what}: Ø{d} wird um {} mm größer, mehr als die Toleranz ±{tol} mm; eine dickere Stange nehmen"
+
+msgid "{what}. A fine mark can stay where two sections meet"
+msgstr "{what}. Wo zwei Abschnitte zusammentreffen, kann eine feine Marke bleiben"
+
+msgid "{}: under the finishing force the part can bend {bend} mm away from the tool, so the diameter grows by up to {} mm of its {} mm zone; take a thicker bar, or a spring pass and measure"
+msgstr "{}: unter der Schlichtkraft kann sich das Teil {bend} mm vom Werkzeug wegbiegen, der Durchmesser wird also um bis zu {} mm seines {} mm breiten Toleranzfelds größer; eine dickere Stange nehmen, oder einen Leerschnitt machen und messen"
+
+msgid "{SLENDER}the bar stands {overhang} mm out of the chuck, {ratio} times its Ø{}; beyond {MAX_UNSUPPORTED_SLENDERNESS} times it needs a tailstock centre or a steady rest (US Army TC 9-524, p. 7-30), which this plan does not set up"
+msgstr "{SLENDER}die Stange steht {overhang} mm aus dem Futter, das {ratio}-Fache ihres Ø{}; über dem {MAX_UNSUPPORTED_SLENDERNESS}-Fachen braucht sie eine Reitstockspitze oder einen Setzstock (US Army TC 9-524, S. 7-30), und diese Planung sieht keinen vor"
+
+# crates/intuicam-cam/src/neck.rs
+
+msgid "behind a shoulder"
+msgstr "hinter einer Schulter"
+
+msgid "; neutral, to follow both walls of the neck"
+msgstr "; neutral, um beiden Wänden des Halses zu folgen"
+
+# crates/intuicam-analysis/src/profile.rs
+
+msgid "a bore opens at the back (chuck side): it needs a second setup"
+msgstr "hinten (Futterseite) öffnet sich eine Bohrung: sie braucht eine zweite Aufspannung"
+
+# crates/intuicam-io/src/stl.rs
+
+msgid "STL: neither binary nor ASCII"
+msgstr "STL: weder binär noch ASCII"
+
+msgid "IntuiCAM {name}"
+msgstr "IntuiCAM {name}"
+
+msgid "STL line {}: bad vertex"
+msgstr "STL-Zeile {}: fehlerhafter Eckpunkt"
+
+msgid "STL line {}: a facet with {} vertices"
+msgstr "STL-Zeile {}: ein Dreieck mit {} Eckpunkten"
+
+msgid "STL: no 'solid' keyword"
+msgstr "STL: das Schlüsselwort 'solid' fehlt"
+
+# crates/intuicam-cam/src/stations.rs
+
+msgid "tool T{t} fits in no free compatible station of the {} stations"
+msgstr "Werkzeug T{t} passt in keine freie Station der {} Stationen"
+
+msgid "mount tool T{} in station {} in place of T{}"
+msgstr "Werkzeug T{} in Station {} einsetzen, an Stelle von T{}"
+
+msgid "tools T{} and T{} share station {}: the program stops before operation {} to change T{0} for T{1} by hand"
+msgstr "Die Werkzeuge T{} und T{} teilen sich Station {}: das Programm hält vor Arbeitsgang {} an, um T{0} von Hand gegen T{1} zu tauschen"
+
+# crates/intuicam-cam/src/plan.rs
+
+msgid "Finish facing"
+msgstr "Fertigplanen"
+
+msgid "Centre drilling"
+msgstr "Zentrieren"
+
+msgid "Rough turning"
+msgstr "Schruppen"
+
+msgid "Rough boring"
+msgstr "Schruppen innen"
+
+msgid "Finish turning"
+msgstr "Schlichten"
+
+msgid "Finish boring"
+msgstr "Schlichten innen"
+
+msgid "Rest boring"
+msgstr "Restausdrehen"
+
+msgid "Back turning"
+msgstr "Rückwärtsdrehen"
+
+msgid "Face grooving"
+msgstr "Axialstechen"
+
+msgid "Parting off"
+msgstr "Abstechen"
+
+msgid "no suitable tool for {0}"
+msgstr "kein passendes Werkzeug für: {0}"
+
+msgid "could not trace the {0} contour"
+msgstr "die Kontur ließ sich nicht verfolgen: {0}"
+
+msgid "{}: tool {id} is not in the library; the planner's choice is kept"
+msgstr "{}: Werkzeug {id} ist nicht in der Bibliothek; es bleibt bei der Wahl der Planung"
+
+msgid "{}: tool {id} cannot be used, it is not {what}; the planner's choice is kept"
+msgstr "{}: Werkzeug {id} geht nicht, gebraucht wird {what}; es bleibt bei der Wahl der Planung"
+
+msgid "the roughness target Ra is {ra} µm: it must be a positive roughness in µm"
+msgstr "die verlangte Rauheit Ra ist {ra} µm: sie muss eine positive Zahl in µm sein"
+
+msgid "tailstock centre: {why}; the part is planned in the chuck only"
+msgstr "Reitstockspitze: {why}; das Teil ist nur im Futter geplant"
+
+msgid "thin part: from a bar of Ø{} or more it can be turned in short sections, each finished while the bar behind it is still thick"
+msgstr "Dünnes Teil: aus einer Stange ab Ø{} kann es in kurzen Abschnitten gedreht werden, jeder fertig, solange die Stange dahinter noch dick ist"
+
+msgid "turning in sections"
+msgstr "Drehen in Abschnitten"
+
+msgid "section {}/{count} to z {back}"
+msgstr "Abschnitt {}/{count} bis z {back}"
+
+msgid "{part}: thin work, finished before the bar behind it is turned; passes of ≤ {} mm"
+msgstr "{part}: dünnes Teil, fertig gedreht, bevor die Stange dahinter gedreht wird; Schnitte von ≤ {} mm"
+
+msgid "thin part: the outside is turned with lighter cuts, roughing at most {} mm deep at {} mm/rev and finishing {} mm at {} mm/rev, so that it does not bend away from the tool"
+msgstr "Dünnes Teil: außen wird mit leichteren Schnitten gedreht, Schruppen höchstens {} mm tief mit {} mm/U und Schlichten {} mm mit {} mm/U, damit es sich nicht vom Werkzeug wegbiegt"
+
+msgid "slender part: "
+msgstr "schlankes Teil: "
+
+msgid "can bend"
+msgstr "kann sich biegen"
+
+msgid "{}; the bar behind the parting groove is turned down to Ø{} over {} mm more, so the holder clears the bar left for the chuck"
+msgstr "{}; die Stange hinter dem Abstich wird auf Ø{} abgedreht, {} mm länger, damit der Halter an der Stange für das Futter vorbeikommt"
+
+msgid "hexagonal bar starts with interrupted OD cuts until the corners are turned round"
+msgstr "Sechskantstange beginnt außen mit unterbrochenen Schnitten, bis die Ecken rund gedreht sind"
+
+msgid "a threading tool"
+msgstr "ein Gewindewerkzeug"
+
+msgid "a grooving or parting blade"
+msgstr "eine Stech- oder Abstechklinge"
+
+msgid "a parting tool"
+msgstr "ein Abstechwerkzeug"
+
+msgid "Parting off: tool {} reaches {depth} mm, the bar needs {wall_to_part} mm; the planner's choice is kept"
+msgstr "Abstechen: Werkzeug {} reicht {depth} mm, die Stange braucht {wall_to_part} mm; es bleibt bei der Wahl der Planung"
+
+msgid "{}: asked twice for the same cylinder; cut once"
+msgstr "{}: zweimal für denselben Zylinder verlangt; wird einmal geschnitten"
+
+msgid "{} replaces {old} on the Ø{} cylinder: a cylinder carries one thread"
+msgstr "{} ersetzt {old} auf dem Zylinder Ø{}: ein Zylinder trägt ein Gewinde"
+
+msgid "the Ø{} bore that opens at the back (z {}…{}) is not machined: it faces the chuck; plan two setups to make it from the other end"
+msgstr "die Bohrung Ø{}, die sich hinten öffnet (z {}…{}), wird nicht bearbeitet: sie zeigt zum Futter; zwei Aufspannungen planen, um sie vom anderen Ende zu machen"
+
+msgid "{fit}: no Ø{} cylinder {}(the model's nominal diameter must be within {} mm)"
+msgstr "{fit}: kein Zylinder Ø{} {}(das Nennmaß im Modell muss auf {} mm stimmen)"
+
+msgid "inside "
+msgstr "innen "
+
+msgid "outside "
+msgstr "außen "
+
+msgid "{fit}: the cylinder at z {} carries a thread, which sets its diameter"
+msgstr "{fit}: der Zylinder bei z {} trägt ein Gewinde, das seinen Durchmesser bestimmt"
+
+msgid "{fit}: IT{g} is finer than finish turning holds (about IT{}, unverified); plan a fine finishing or grinding step"
+msgstr "{fit}: IT{g} ist feiner, als Schlichten hält (etwa IT{}, ungeprüft); Feinschlichten oder Schleifen einplanen"
+
+msgid "{fit}: a {} mm zone is {} at Ø{}, finer than finish turning holds (about IT{}, unverified); plan a fine finishing or grinding step"
+msgstr "{fit}: eine Zone von {} mm ist {} bei Ø{}, feiner als Schlichten hält (etwa IT{}, ungeprüft); Feinschlichten oder Schleifen einplanen"
+
+msgid "below IT1"
+msgstr "unter IT1"
+
+msgid "{fit} ({lo}/{hi}, {source}) to Ø{d}"
+msgstr "{fit} ({lo}/{hi}, {source}) auf Ø{d}"
+
+msgid "an external right-hand or neutral turning tool"
+msgstr "ein rechtes oder neutrales Außendrehwerkzeug"
+
+msgid "rough turning"
+msgstr "Schruppen"
+
+msgid "finish turning"
+msgstr "Schlichten"
+
+msgid "finish allowance {a} mm is outside 0 to the roughing depth of cut {} mm; the planner's {allowance} mm is kept"
+msgstr "Schlichtaufmaß {a} mm liegt nicht zwischen 0 und der Schrupptiefe {} mm; es bleibt bei {allowance} mm der Planung"
+
+msgid "{} mm face allowance in passes of ≤ {} mm with the roughing tool{}"
+msgstr "{} mm Planaufmaß in Schnitten von ≤ {} mm mit dem Schruppwerkzeug{}"
+
+msgid ", {face_allowance} mm left for finishing"
+msgstr ", {face_allowance} mm bleiben zum Schlichten"
+
+msgid "{face_allowance} mm off the front face; feed {} mm/rev for Ra {} µm"
+msgstr "{face_allowance} mm von der Stirnfläche; Vorschub {} mm/U für Ra {} µm"
+
+msgid "centre hole {} for the tailstock centre"
+msgstr "Zentrierloch {} für die Reitstockspitze"
+
+msgid "{}: feed lowered from {} to {f} mm/rev so that the jaws hold its thrust"
+msgstr "{}: Vorschub von {} auf {f} mm/U gesenkt, damit die Backen den Bohrdruck halten"
+
+msgid "{}: drill holder limits hole depth to {} mm (full depth needs {} mm)"
+msgstr "{}: der Bohrerhalter begrenzt die Lochtiefe auf {} mm (die volle Tiefe braucht {} mm)"
+
+msgid "{}: drill holder clears 0.00 mm (full depth needs {} mm)"
+msgstr "{}: der Bohrerhalter hat 0.00 mm Platz (die volle Tiefe braucht {} mm)"
+
+msgid "a drill"
+msgstr "ein Bohrer"
+
+msgid "an internal turning tool"
+msgstr "ein Innendrehwerkzeug"
+
+msgid "tube inner diameter Ø{} is larger than the finished Ø{} bore"
+msgstr "der Innendurchmesser Ø{} des Rohrs ist größer als die fertige Bohrung Ø{}"
+
+msgid "larger diameter first, to assure centering of the drill point and avoid chipping of cutting edges (Sandvik Coromant, Tips for step and chamfer drilling, retrieved 2026-12-11)"
+msgstr "der größere Durchmesser zuerst, damit die Bohrerspitze zentriert ist und die Schneiden nicht ausbrechen (Sandvik Coromant, Tips for step and chamfer drilling, abgerufen 2026-12-11)"
+
+msgid "{}: the smaller drill's point angle {}° exceeds the larger drill's {}°, so the smaller drill goes first (Sandvik Coromant, Tips for step and chamfer drilling: larger first only when the small drill's point angle is equal or smaller)"
+msgstr "{}: der Spitzenwinkel {}° des kleineren Bohrers ist größer als {}° des größeren, also kommt der kleinere zuerst (Sandvik Coromant, Tips for step and chamfer drilling: der größere nur zuerst, wenn der Spitzenwinkel des kleinen gleich oder kleiner ist)"
+
+msgid "Ø{d} drill makes the Ø{} front section directly and stops at the shoulder{order}"
+msgstr "Bohrer Ø{d} macht den vorderen Abschnitt Ø{} direkt und hält an der Schulter{order}"
+
+msgid "largest drill leaving ≥ 0.5 mm a side for boring the front section, stopping at the shoulder{order}"
+msgstr "größter Bohrer, der ≥ 0.5 mm je Seite zum Ausdrehen des vorderen Abschnitts lässt, bis zur Schulter{order}"
+
+msgid "Ø{d} drill makes the Ø{} hole directly, after the Ø{a} drill: {ORDER}"
+msgstr "Bohrer Ø{d} macht das Loch Ø{} direkt, nach dem Bohrer Ø{a}: {ORDER}"
+
+msgid "Ø{d} drill makes the Ø{} hole directly"
+msgstr "Bohrer Ø{d} macht das Loch Ø{} direkt"
+
+msgid "largest drill leaving ≥ 0.5 mm a side for boring the Ø{} bore"
+msgstr "größter Bohrer, der ≥ 0.5 mm je Seite zum Ausdrehen der Bohrung Ø{} lässt"
+
+msgid "Drilling: tool {id} is not used, no bore section can take it (its diameter matches none, or it leaves less than 0.5 mm a side, or no boring bar fits its hole); the planner's drill is kept"
+msgstr "Bohren: Werkzeug {id} wird nicht benutzt, kein Abschnitt der Bohrung kann es brauchen (sein Durchmesser passt zu keinem, oder es lässt weniger als 0.5 mm je Seite, oder keine Bohrstange passt in sein Loch); es bleibt beim Bohrer der Planung"
+
+msgid " (holds Ø{lo}–Ø{hi} mm)"
+msgstr " (hält Ø{lo}–Ø{hi} mm)"
+
+msgid "{}: drill Ø{d} mm does not fit its holder{range}"
+msgstr "{}: Bohrer Ø{d} mm passt nicht in seinen Halter{range}"
+
+msgid "Drilling: the Ø{d} drill ({}) is left out, the bore narrows in front of the section it is for, so its full diameter does not enter the part"
+msgstr "Bohren: der Bohrer Ø{d} ({}) entfällt, die Bohrung wird vor seinem Abschnitt enger, sein voller Durchmesser geht also nicht ins Teil"
+
+msgid "breaks the edge of the drilled hole to Ø{d}"
+msgstr "bricht die Kante des gebohrten Lochs auf Ø{d}"
+
+msgid "no drill in the library opens the Ø{} bore; it is not machined{}"
+msgstr "kein Bohrer der Bibliothek öffnet die Bohrung Ø{}; sie wird nicht bearbeitet{}"
+
+msgid ". A {t} would open it"
+msgstr ". Möglich mit: {t}"
+
+msgid "strongest edge (εr {}°); {}passes of ≤ {} mm, {} mm left for finishing"
+msgstr "stärkste Schneide (εr {}°); {}Schnitte von ≤ {} mm, {} mm bleiben zum Schlichten"
+
+msgid "transverse "
+msgstr "plan, "
+
+msgid "rest roughing: up to {left} mm the roughing holder cannot reach, passes of ≤ {} mm"
+msgstr "Restschruppen: bis zu {left} mm, die der Schrupphalter nicht erreicht, Schnitte von ≤ {} mm"
+
+msgid "{}: the bar's envelope reaches r {} at z {} (tip at z {}), beyond the wall r {} of the Ø{} section (z {} … {}); not used for boring"
+msgstr "{}: der Umriss der Bohrstange reicht bis r {} bei z {} (Spitze bei z {}), über die Wand r {} des Abschnitts Ø{} (z {} … {}) hinaus; wird nicht zum Ausdrehen benutzt"
+
+msgid "its minimum bore Ø{} exceeds the Ø{} hole"
+msgstr "ihre kleinste Bohrung Ø{} ist größer als das Loch Ø{}"
+
+msgid "its envelope does not clear the bore sections"
+msgstr "ihr Umriss kommt nicht durch die Abschnitte der Bohrung"
+
+msgid "{}: tool {id} cannot be used, {why}; the planner's bar is kept"
+msgstr "{}: Werkzeug {id} geht nicht, {why}; es bleibt bei der Bohrstange der Planung"
+
+msgid "boring bar for ≥ Ø{}; passes of ≤ {} mm from the Ø{} drilled hole"
+msgstr "Bohrstange für ≥ Ø{}; Schnitte von ≤ {} mm ab dem gebohrten Loch Ø{}"
+
+msgid "best access (εr {}°); feed {} mm/rev for Ra {} µm with rε {} (Ra = f²/(32 rε))"
+msgstr "bester Zugang (εr {}°); Vorschub {} mm/U für Ra {} µm mit rε {} (Ra = f²/(32 rε))"
+
+msgid "bore contour; feed {} mm/rev for Ra {} µm"
+msgstr "Bohrungskontur; Vorschub {} mm/U für Ra {} µm"
+
+msgid "could not trace the bore contour"
+msgstr "die Kontur der Bohrung ließ sich nicht verfolgen"
+
+msgid "{}: the bore is not finish-bored, so its tolerance is not held"
+msgstr "{}: die Bohrung wird nicht fertig ausgedreht, ihre Toleranz wird also nicht gehalten"
+
+msgid "the {width} mm groove at z {} is left uncut: it lies behind z {}, under the jaws of this setup ({left} mm² stays in it)"
+msgstr "der {width} mm breite Einstich bei z {} bleibt ungeschnitten: er liegt hinter z {}, unter den Backen dieser Aufspannung ({left} mm² bleiben darin)"
+
+msgid "the {width} mm groove at z {} is left uncut: its floor lies {reach_needed} mm below the higher rim, and the longest blade that fits reaches {reach} mm before its holder widens"
+msgstr "der {width} mm breite Einstich bei z {} bleibt ungeschnitten: sein Grund liegt {reach_needed} mm unter dem höheren Rand, und die längste passende Klinge reicht {reach} mm, bevor ihr Halter breiter wird"
+
+msgid "no {}grooving blade fits the {width} mm groove at z {}"
+msgstr "keine {}Stechklinge passt in den {width} mm breiten Einstich bei z {}"
+
+msgid "internal "
+msgstr "innere "
+
+msgid "the internal grooving blade does not reach the groove at z {}"
+msgstr "die innere Stechklinge erreicht den Einstich bei z {} nicht"
+
+msgid "{width} × {} mm groove at z {}: {} plunge(s)"
+msgstr "{width} × {} mm Einstich bei z {}: {}-mal einstechen"
+
+msgid "widest blade not wider than the groove; {}"
+msgstr "breiteste Klinge, die nicht breiter als der Einstich ist; {}"
+
+msgid "the ring-shaped recess in the front face, Ø{} to Ø{d} and {depth} mm deep"
+msgstr "die ringförmige Vertiefung in der Stirnfläche, Ø{} bis Ø{d} und {depth} mm tief"
+
+msgid ". A {t} would cut it"
+msgstr ". Möglich mit: {t}"
+
+msgid "{named}, is left uncut: no face grooving tool fits it{hint}"
+msgstr "{named}, bleibt ungeschnitten: kein Axialstechwerkzeug passt hinein{hint}"
+
+msgid "{named}, is left uncut: {} does not reach into it"
+msgstr "{named}, bleibt ungeschnitten: {} reicht nicht hinein"
+
+msgid "Ø{} to Ø{d}, {depth} mm deep: {} plunge(s) along the axis, the outer wall first"
+msgstr "Ø{} bis Ø{d}, {depth} mm tief: {}-mal in Achsrichtung einstechen, die Außenwand zuerst"
+
+msgid "{th}: no internal 60° threading tool for pitch {} that enters Ø{} {} mm deep"
+msgstr "{th}: kein inneres 60°-Gewindewerkzeug für Steigung {}, das {2} mm tief in Ø{1} hineinpasst"
+
+msgid "{th}: no 60° threading tool for pitch {}"
+msgstr "{th}: kein 60°-Gewindewerkzeug für Steigung {}"
+
+msgid "{th}: not cut: its bore is not machined"
+msgstr "{th}: nicht geschnitten: seine Bohrung wird nicht bearbeitet"
+
+msgid "{th}: the cylinder is too short to thread"
+msgstr "{th}: der Zylinder ist zu kurz für ein Gewinde"
+
+msgid "{th}: the part is {} in front of the thread, so the tool cannot run in"
+msgstr "{th}: vor dem Gewinde ist das Teil {}, das Werkzeug kann also nicht anlaufen"
+
+msgid "{th}: the insert does not fit the thread's length"
+msgstr "{th}: die Schneide passt nicht in die Länge des Gewindes"
+
+msgid "the insert would touch the part behind the thread, so the run-out ends at z {z_end}"
+msgstr "die Schneide würde das Teil hinter dem Gewinde berühren, daher endet der Auslauf bei z {z_end}"
+
+msgid "{th} in the Ø{} bore, bored to Ø{crest_d} (D1 + EI, ISO 965-1): {} passes of constant chip area to {} mm (5/8 H, ISO 68-1), {}° flank infeed, {} spring pass"
+msgstr "{th} in der Bohrung Ø{}, ausgedreht auf Ø{crest_d} (D1 + EI, ISO 965-1): {} Schnitte mit gleichem Spanquerschnitt bis {} mm (5/8 H, ISO 68-1), {}° Flankenzustellung, {} Leerschnitt"
+
+msgid "{th} on the Ø{} cylinder, crest turned to Ø{crest_d} (d + es, ISO 965-1): {} passes of constant chip area to {} mm (h3, DIN 13-1), {}° flank infeed, {} spring pass"
+msgstr "{th} auf dem Zylinder Ø{}, Außendurchmesser gedreht auf Ø{crest_d} (d + es, ISO 965-1): {} Schnitte mit gleichem Spanquerschnitt bis {} mm (h3, DIN 13-1), {}° Flankenzustellung, {} Leerschnitt"
+
+msgid "{th}: {n}, short of its undercut, which is left uncut"
+msgstr "{th}: {n}, vor seinem Freistich, der ungeschnitten bleibt"
+
+msgid "a ring from Ø{} to Ø{web_d} mm"
+msgstr "ein Ring von Ø{} bis Ø{web_d} mm"
+
+msgid "a web of Ø{web_d} mm"
+msgstr "ein Zapfen von Ø{web_d} mm"
+
+msgid "PARTIAL PARTING: tool {} reaches {depth} mm, the bar needs {needed} mm; {what} remains at z {z_txt} ({w} mm cut width). Cut it off by hand (saw) after the program."
+msgstr "NICHT GANZ ABGESTOCHEN: Werkzeug {} reicht {depth} mm, die Stange braucht {needed} mm; {what} bleibt bei z {z_txt} ({w} mm Schnittbreite). Nach dem Programm von Hand absägen."
+
+msgid "longest-reaching blade ({w} mm), plunges to Ø{} only; web left for cutting off by hand"
+msgstr "Klinge mit der größten Reichweite ({w} mm), sticht nur bis Ø{}; der Zapfen bleibt zum Absägen von Hand"
+
+msgid "narrowest blade reaching the wall of the drilled Ø{} bore ({w} mm); half feed over the last 2 mm"
+msgstr "schmalste Klinge, die die Wand der gebohrten Bohrung Ø{} erreicht ({w} mm); halber Vorschub auf den letzten 2 mm"
+
+msgid "narrowest blade reaching the centre ({w} mm); half feed over the last 2 mm"
+msgstr "schmalste Klinge, die die Mitte erreicht ({w} mm); halber Vorschub auf den letzten 2 mm"
+
+msgid "no parting tool reaches the {} mm wall around the drilled bore; the part is not cut off"
+msgstr "kein Abstechwerkzeug reicht durch die {} mm dicke Wand um die gebohrte Bohrung; das Teil wird nicht abgestochen"
+
+msgid "no parting tool reaches the centre; the part is not cut off"
+msgstr "kein Abstechwerkzeug reicht bis zur Mitte; das Teil wird nicht abgestochen"
+
+msgid "; after the outside, whose cut would bend the thin wall"
+msgstr "; nach der Außenseite, deren Schnitt die dünne Wand biegen würde"
+
+msgid "{} left out by override"
+msgstr "{} von Hand abgewählt"
+
+msgid " (edited)"
+msgstr " (geändert)"
+
+msgid "{}: Ra {ra} µm asked, Ra {got} µm is the best the rε {} tool reaches at its slowest finishing feed, f {} mm/rev (Ra = f²/(32 rε))"
+msgstr "{}: Ra {ra} µm verlangt, Ra {got} µm ist das Beste, was das Werkzeug mit rε {} bei seinem kleinsten Schlichtvorschub f {} mm/U erreicht (Ra = f²/(32 rε))"
+
+msgid "rest boring: the corners the finishing bar's nose radius {main_nose} left (r²(1 − π/4) each at a square shoulder), cut with rε {}"
+msgstr "Restausdrehen: die Ecken, die der Eckenradius {main_nose} der Schlichtstange stehen ließ (je r²(1 − π/4) an einer rechtwinkligen Schulter), geschnitten mit rε {}"
+
+msgid "simulation: {} left out by override; {} mm² of material stays on the part, up to {} mm thick"
+msgstr "Simulation: {} von Hand abgewählt; {} mm² Werkstoff bleiben am Teil, bis zu {} mm dick"
+
+msgid "drilling left out by override"
+msgstr "Bohren von Hand abgewählt"
+
+msgid "boring left out by override"
+msgstr "Ausdrehen von Hand abgewählt"
+
+msgid "the Ø{d} drill does not reach it: holder, shoulder or axial reach"
+msgstr "der Bohrer Ø{d} erreicht sie nicht: Halter, Schulter oder axiale Reichweite"
+
+msgid "no boring bar fits Ø{open_d}: smallest minimum bore Ø{m}"
+msgstr "keine Bohrstange passt in Ø{open_d}: kleinste Bohrung Ø{m}"
+
+msgid "no internal boring bar in the library"
+msgstr "keine Bohrstange in der Bibliothek"
+
+msgid "axial reach: the bar stops at z {z}, where the drilled Ø{open_d} hole ends at full diameter"
+msgstr "axiale Reichweite: die Stange endet bei z {z}, wo das gebohrte Loch Ø{open_d} mit vollem Durchmesser endet"
+
+msgid "axial reach or tool access"
+msgstr "axiale Reichweite oder Zugang des Werkzeugs"
+
+msgid "no matching drill: none of Ø{d} ± {tol}, and no bar can open it"
+msgstr "kein passender Bohrer: keiner mit Ø{d} ± {tol}, und keine Bohrstange kann sie öffnen"
+
+msgid "bore Ø{d} z {}…{}: {area} mm² left (not machined: {reason})"
+msgstr "Bohrung Ø{d} z {}…{}: {area} mm² bleiben stehen (nicht bearbeitet: {reason})"
+
+msgid "the drills leave {} × {} mm of material in the bore at z {}…{}, Ø{}…Ø{} (a drill's point cone or an unbroken edge): no boring bar follows them"
+msgstr "die Bohrer lassen {} × {} mm Werkstoff in der Bohrung bei z {}…{}, Ø{}…Ø{} (Spitzenkegel eines Bohrers oder eine nicht gebrochene Kante): keine Bohrstange folgt ihnen"
+
+msgid "workholding: centrifugal force at {peak_rpm} rpm drops clamping to {} N (below EN 1550 minimum 1/3·F₀ = {} N; max safe speed {} rpm)"
+msgstr "Spannung: die Fliehkraft bei {peak_rpm} U/min senkt die Spannkraft auf {} N (unter dem Mindestwert von EN 1550, 1/3·F₀ = {} N; höchste sichere Drehzahl {} U/min)"
+
+msgid "drilling with {} N·m and {} N of thrust"
+msgstr "Bohren mit {} N·m und {} N Bohrdruck"
+
+msgid "a {} N cut on Ø{}, {} mm in front of the jaws,"
+msgstr "ein Schnitt mit {} N auf Ø{}, {} mm vor den Backen,"
+
+msgid "workholding: the part slips or tips in the jaws: {} needs {} N of clamping force without any safety factor (VDI 3106), and {} N are left at {} rpm"
+msgstr "Spannung: das Teil rutscht oder kippt in den Backen: {} braucht {} N Spannkraft ganz ohne Sicherheitsfaktor (VDI 3106), und bei {3} U/min bleiben {2} N"
+
+msgid "workholding: VDI 3106 asks for {} N of clamping force with its safety factors, the chuck gives {} N ({})"
+msgstr "Spannung: VDI 3106 verlangt mit seinen Sicherheitsfaktoren {} N Spannkraft, das Futter gibt {} N ({})"
+
+msgid "workholding: jaw grip length {} mm is below recommended {} mm for Ø{} stock"
+msgstr "Spannung: die Einspannlänge {} mm ist kürzer als die empfohlenen {} mm für eine Stange Ø{}"
+
+msgid "wall {t} mm thick at z {z} (Ø{} outside) is too thin: the {} cut (F_c {w} N, ap {ap} mm) bends it to {sigma} N/mm², above the strength of {}, {strength} N/mm²; this cut needs a wall of at least {t_min} mm (plate on shell model, unverified)"
+msgstr "die Wand ist bei z {z} (außen Ø{}) mit {t} mm zu dünn: der Schnitt „{}“ (F_c {w} N, ap {ap} mm) biegt sie mit {sigma} N/mm², mehr als die Festigkeit von {}, {strength} N/mm²; dieser Schnitt braucht eine Wand von mindestens {t_min} mm (Platten- und Schalenmodell, ungeprüft)"
+
+msgid "the {t_tube} mm wall of the Ø{} tube yields in the jaws: {f_set} N bend it to {s_set} N/mm², above the strength of {}, {strength} N/mm² (Roark Table 9.2 case 5); VDI 3106 asks for {f_vdi} N to hold the cut, the chuck gives {} N"
+msgstr "die {t_tube} mm dicke Wand des Rohrs Ø{} gibt in den Backen nach: {f_set} N biegen sie mit {s_set} N/mm², mehr als die Festigkeit von {}, {strength} N/mm² (Roark Tabelle 9.2 Fall 5); VDI 3106 verlangt {f_vdi} N, um den Schnitt zu halten, das Futter gibt {} N"
+
+msgid "the chuck's {} N would yield the {t_tube} mm wall of the Ø{} tube ({s_full} N/mm² against {strength} N/mm², Roark Table 9.2 case 5): clamp with no more than about {} N (VDI 3106 asks for {f_vdi} N)"
+msgstr "die {} N des Futters würden die {t_tube} mm dicke Wand des Rohrs Ø{} verformen ({s_full} N/mm² gegen {strength} N/mm², Roark Tabelle 9.2 Fall 5): mit höchstens etwa {} N spannen (VDI 3106 verlangt {f_vdi} N)"
+
+msgid "the {} mm wall of the Ø{} grip over the Ø{} bore yields in the soft jaws above about {most} N ({}, {strength} N/mm²; Roark Table 9.2 case 5 over jaws {SOFT_JAW_WIDTH} mm wide, an assumed width)"
+msgstr "die {} mm dicke Wand der Spannstelle Ø{} über der Bohrung Ø{} gibt in den weichen Backen ab etwa {most} N nach ({}, {strength} N/mm²; Roark Tabelle 9.2 Fall 5 über {SOFT_JAW_WIDTH} mm breite Backen, eine angenommene Breite)"
+
+msgid "{what}: clamp with no more than that; the part starts to move below {least} N, and VDI 3106 asks for {asked} N"
+msgstr "{what}: nicht fester spannen; unter {least} N beginnt das Teil sich zu bewegen, und VDI 3106 verlangt {asked} N"
+
+msgid "{what}, but the part moves below {least} N"
+msgstr "{what}, aber unter {least} N bewegt sich das Teil"
+
+msgid "{message}: no clamping force holds this cut; take lighter cuts or grip where the part is solid"
+msgstr "{message}: keine Spannkraft hält diesen Schnitt; leichter schneiden oder dort spannen, wo das Teil voll ist"
+
+msgid "{message}; the floor of the bore lies within the grip and stiffens the wall, which is left out here"
+msgstr "{message}; der Boden der Bohrung liegt in der Spannstelle und versteift die Wand, was hier nicht mitgerechnet ist"
+
+msgid "heavy finishing cut at z {z}: much of the edge is in the material at once, with {} N, and the part bends so that Ø{d} comes out {} mm {} there, more than {limit}; finish it with a lower feed or less allowance"
+msgstr "schwerer Schlichtschnitt bei z {z}: ein großer Teil der Schneide ist auf einmal im Werkstoff, mit {} N, und das Teil biegt sich, sodass Ø{d} dort {} mm {} wird, mehr als {limit}; mit weniger Vorschub oder Aufmaß schlichten"
+
+msgid "its ±{tol} mm tolerance"
+msgstr "die Toleranz ±{tol} mm"
+
+msgid "half the {} mm zone of {}"
+msgstr "die Hälfte der {} mm breiten Zone von {}"
+
+msgid "or support the part"
+msgstr "oder das Teil stützen"
+
+msgid "or finish with a lighter cut"
+msgstr "oder leichter schlichten"
+
+msgid "{}: under the {force} N finishing force the part {FIT_BENDS} {bend} mm away from the tool at z {z}, so the diameter grows by up to {} mm of its {} mm zone; take a spring pass and measure, {advice}"
+msgstr "{}: unter der Schlichtkraft von {force} N kann sich das Teil bei z {z} um {bend} mm vom Werkzeug wegbiegen, der Durchmesser wächst also um bis zu {} mm seiner {} mm breiten Zone; einen Leerschnitt machen und messen, {advice}"
+
+msgid "{SLENDER}held in the chuck and a tailstock centre ({}); under the {force} N finishing force it bends {held} mm at most, {at} mm out of the chuck, instead of {free} mm"
+msgstr "{SLENDER}im Futter und an einer Reitstockspitze gehalten ({}); unter der Schlichtkraft von {force} N biegt es sich höchstens {held} mm, {at} mm vor dem Futter, statt {free} mm"
+
+msgid "{what}: diameters grow by {} mm, more than the ±{tol} mm tolerance of Ø{d_min}; it needs a steady rest or a lighter finishing cut"
+msgstr "{what}: Durchmesser wachsen um {} mm, mehr als die Toleranz ±{tol} mm von Ø{d_min}; es braucht einen Setzstock oder einen leichteren Schlichtschnitt"
+
+msgid "a tailstock centre would cut it to {held} mm: support the part and plan it again"
+msgstr "eine Reitstockspitze würde das auf {held} mm senken: das Teil stützen und neu planen"
+
+msgid "even a tailstock centre leaves {held} mm: it needs a steady rest or a lighter finishing cut"
+msgstr "auch mit Reitstockspitze bleiben {held} mm: es braucht einen Setzstock oder einen leichteren Schlichtschnitt"
+
+msgid "{SLENDER}under the {force} N finishing force it bends {free} mm away from the tool {} mm out of the chuck (E {e} N/mm², {e_source}), so diameters grow by {} mm, more than the ±{tol} mm tolerance of Ø{d_min}; {fix}"
+msgstr "{SLENDER}unter der Schlichtkraft von {force} N biegt es sich {} mm vor dem Futter um {free} mm vom Werkzeug weg (E {e} N/mm², {e_source}), Durchmesser wachsen also um {} mm, mehr als die Toleranz ±{tol} mm von Ø{d_min}; {fix}"
+
+msgid "{SLENDER}the bar stands {overhang} mm out of the chuck, {ratio} times its Ø{d_bar}; beyond {MAX_UNSUPPORTED_SLENDERNESS} times it needs a tailstock centre or a steady rest (US Army TC 9-524, p. 7-30), which this plan does not set up"
+msgstr "{SLENDER}die Stange steht {overhang} mm aus dem Futter, das {ratio}-Fache ihres Ø{d_bar}; über dem {MAX_UNSUPPORTED_SLENDERNESS}-Fachen braucht sie eine Reitstockspitze oder einen Setzstock (US Army TC 9-524, S. 7-30), und diese Planung sieht keinen vor"
+
+msgid "the Ø{d} bar is larger than the {}'s largest turning diameter, Ø{}"
+msgstr "die Stange Ø{d} ist größer als der größte Drehdurchmesser Ø{1} ({0})"
+
+msgid "the Ø{grip} bar is larger than the chuck grips, Ø{}"
+msgstr "die Stange Ø{grip} ist größer, als das Futter spannt, Ø{}"
+
+msgid "SW {across_flats} hexagon"
+msgstr "Sechskantstange SW {across_flats}"
+
+msgid "Ø{} bar"
+msgstr "Stange Ø{}"
+
+msgid "the {name}'s flats lie inside the part's largest diameter Ø{part_d}: the flats stay on the part"
+msgstr "die Flächen der Stange ({name}) liegen innerhalb des größten Durchmessers Ø{part_d} des Teils: sie bleiben am Teil"
+
+msgid "the {name} is smaller than the part's largest diameter Ø{part_d}"
+msgstr "die Stange ({name}) ist kleiner als der größte Durchmesser Ø{part_d} des Teils"
+
+msgid "the {name} is as large as the part's largest diameter Ø{part_d}: that diameter keeps the bar's own surface, it is not turned"
+msgstr "die Stange ({name}) ist so groß wie der größte Durchmesser Ø{part_d} des Teils: dieser Durchmesser behält die Oberfläche der Stange, er wird nicht gedreht"
+
+msgid "the Ø{d} bar is larger than the chuck grips, Ø{}"
+msgstr "die Stange Ø{d} ist größer, als das Futter spannt, Ø{}"
+
+msgid "the {} mm part is longer than the {}'s longest turning length, {} mm"
+msgstr "das {0} mm lange Teil ist länger als die größte Drehlänge {2} mm ({1})"
+
+msgid "the plan uses {used} tools, the {} holds {held}: reload tools during the program"
+msgstr "die Planung braucht {used} Werkzeuge, {held} haben Platz ({}): während des Programms Werkzeuge nachladen"
+
+msgid "{} stops the program {changes} times for the operator to change tools"
+msgstr "{}: hält das Programm {changes}-mal an, damit der Bediener das Werkzeug wechselt"
+
+msgid "{} ({}): the tool crosses the spindle axis, to X{}"
+msgstr "{} ({}): das Werkzeug fährt über die Drehachse hinaus, bis X{}"
+
+msgid "no gouge"
+msgstr "kein Einschnitt"
+
+msgid "gouge {} mm², up to {} mm deep"
+msgstr "Einschnitt {} mm², bis zu {} mm tief"
+
+msgid "{source}: {} mm² cut from the part, up to {} mm deep"
+msgstr "{source}: {} mm² aus dem Teil geschnitten, bis zu {} mm tief"
+
+msgid "{source}: a rapid move runs through {} mm² of material, up to {} mm deep"
+msgstr "{source}: ein Eilgang läuft durch {} mm² Werkstoff, bis zu {} mm tief"
+
+msgid "{source}: a tool holder runs through {} mm² of material, up to {} mm deep"
+msgstr "{source}: ein Werkzeughalter läuft durch {} mm² Werkstoff, bis zu {} mm tief"
+
+msgid "{source}: a tool or its holder runs {} mm into the chuck ({} mm²)"
+msgstr "{source}: ein Werkzeug oder sein Halter fährt {} mm ins Futter ({} mm²)"
+
+# crates/intuicam-cam/src/thread.rs
+
+msgid "{t}: the part has no Ø{} bore (minor diameter) to thread"
+msgstr "{t}: das Teil hat keine Bohrung Ø{} (Kerndurchmesser) für das Gewinde"
+
+msgid "{t}: the part has no Ø{} cylinder to thread"
+msgstr "{t}: das Teil hat keinen Zylinder Ø{} für das Gewinde"
+
+msgid "no thread undercut: the full thread ends {} mm before the end of its cylinder (DIN 76-1 run-out)"
+msgstr "kein Gewindefreistich: das volle Gewinde endet {} mm vor dem Ende seines Zylinders (Auslauf nach DIN 76-1)"
+
+# crates/intuicam-cam/src/fit.rs
+
+msgid "{name}: a {size}, not a diameter"
+msgstr "{name}: {size}, kein Durchmesser"
+
+msgid "{name}: no ISO 286 limits for this class and size here"
+msgstr "{name}: für diese Klasse und Größe sind hier keine Grenzen nach ISO 286 hinterlegt"
+
+msgid "Ø{}: no tolerance"
+msgstr "Ø{}: keine Toleranz"
+
+msgid "{name}: a {}, not a diameter"
+msgstr "{name}: {}, kein Durchmesser"
+
+msgid "{name}: not a tolerance zone"
+msgstr "{name}: keine Toleranzzone"
+
+msgid "{fit}: the face it is attached to (#{}) is no cylinder of the part or not found; matched by diameter"
+msgstr "{fit}: die Fläche, an der sie hängt (#{}), ist kein Zylinder des Teils oder wurde nicht gefunden; über den Durchmesser zugeordnet"
+
+# crates/intuicam-nc/src/check.rs
+
+msgid "the posted program does not read back: {e}"
+msgstr "das ausgegebene Programm lässt sich nicht zurücklesen: {e}"
+
+msgid " (line"
+msgstr " (Zeile"
+
+msgid "tool {n} is not in the tool table (line {line})"
+msgstr "Werkzeug {n} steht nicht in der Werkzeugtabelle (Zeile {line})"
+
+msgid "{what} (line {})"
+msgstr "{what} (Zeile {})"
+
+msgid "a move before any tool is in place"
+msgstr "eine Bewegung, bevor ein Werkzeug eingewechselt ist"
+
+msgid "tool {n} is not in the tool table"
+msgstr "Werkzeug {n} steht nicht in der Werkzeugtabelle"
+
+msgid "tool {n} moves, but the plan has no operation for it"
+msgstr "Werkzeug {n} bewegt sich, aber die Planung hat keinen Arbeitsgang dafür"
+
+msgid "a feed per minute where the plan feeds per revolution"
+msgstr "ein Vorschub je Minute, wo die Planung je Umdrehung vorschiebt"
+
+msgid "a feed of {feed} mm/rev, above the {} mm/rev the plan gives tool {n}"
+msgstr "ein Vorschub von {feed} mm/U, mehr als die {} mm/U, die Werkzeug {n} laut Planung hat"
+
+msgid "tool {n} has orientation {}, which this check does not read"
+msgstr "Werkzeug {n} hat die Schneidenlage {}, die diese Prüfung nicht liest"
+
+msgid "tool {n} crosses the spindle axis"
+msgstr "Werkzeug {n} fährt über die Drehachse hinaus"
+
+msgid "posted program: {} mm² cut from the part, up to {} mm deep, within the post's {deviation} mm tolerance"
+msgstr "ausgegebenes Programm: {} mm² aus dem Teil geschnitten, bis zu {} mm tief, innerhalb der Ausgabetoleranz von {deviation} mm"
+
+msgid "posted program: a tool holder grazes {} mm² of material, up to {} mm deep, within the post's {deviation} mm tolerance"
+msgstr "ausgegebenes Programm: ein Werkzeughalter streift {} mm² Werkstoff, bis zu {} mm tief, innerhalb der Ausgabetoleranz von {deviation} mm"
+
+msgid "posted program: a rapid grazes {} mm² of material, up to {} mm deep, within the post's {deviation} mm tolerance"
+msgstr "ausgegebenes Programm: ein Eilgang streift {} mm² Werkstoff, bis zu {} mm tief, innerhalb der Ausgabetoleranz von {deviation} mm"
+
+msgid "posted program"
+msgstr "ausgegebenes Programm"
+
+msgid "the posted program leaves {area} mm² that the plan removes, up to {thick} mm thick"
+msgstr "das ausgegebene Programm lässt {area} mm² stehen, die die Planung abträgt, bis zu {thick} mm dick"
+
+msgid "posted program: {area} mm² left that the plan removes, up to {thick} mm thick, within the post's {deviation} mm tolerance"
+msgstr "ausgegebenes Programm: {area} mm² bleiben stehen, die die Planung abträgt, bis zu {thick} mm dick, innerhalb der Ausgabetoleranz von {deviation} mm"
+
+msgid "tool {n} moves {d} mm along {axis}; the slide strokes {stroke} mm"
+msgstr "Werkzeug {n} fährt {d} mm in {axis}; der Schlitten hat {stroke} mm Weg"
+
+msgid "a cutting move with the spindle stopped"
+msgstr "eine Schnittbewegung bei stehender Spindel"
+
+msgid "the spindle turns counter-clockwise (M4); the plan's tools cut with M3"
+msgstr "die Spindel dreht gegen den Uhrzeigersinn (M4); die Werkzeuge der Planung schneiden mit M3"
+
+msgid "{s} rpm, above the machine's {} rpm"
+msgstr "{s} U/min, mehr als die {} U/min der Maschine"
+
+msgid "constant surface speed without a speed limit: the spindle runs away near the axis"
+msgstr "konstante Schnittgeschwindigkeit ohne Drehzahlgrenze: nahe der Achse dreht die Spindel hoch"
+
+msgid "a speed limit of {d} rpm, above the machine's {} rpm"
+msgstr "eine Drehzahlgrenze von {d} U/min, mehr als die {} U/min der Maschine"
+
+msgid "the spindle runs without a speed"
+msgstr "die Spindel läuft ohne Drehzahl"
+
+msgid "tool {n} cuts a thread of lead {lead} mm, which the plan does not ({leads})"
+msgstr "Werkzeug {n} schneidet ein Gewinde mit Steigung {lead} mm, das die Planung nicht hat ({leads})"
+
+# crates/intuicam-nc/src/limits.rs
+
+msgid "tool {} spans {} mm along X; the slide strokes {} mm"
+msgstr "Werkzeug {} braucht {} mm Weg in X; der Schlitten hat {} mm Weg"
+
+msgid "tool {} spans {} mm along Z; the slide strokes {} mm"
+msgstr "Werkzeug {} braucht {} mm Weg in Z; der Schlitten hat {} mm Weg"
+
+msgid "no G54 X work-zero keeps all tools within the X soft limits [{}, {}] mm"
+msgstr "kein X-Nullpunkt G54 hält alle Werkzeuge in den X-Softwaregrenzen [{}, {}] mm"
+
+msgid "no G54 Z work-zero keeps all tools within the Z soft limits [{}, {}] mm"
+msgstr "kein Z-Nullpunkt G54 hält alle Werkzeuge in den Z-Softwaregrenzen [{}, {}] mm"
+
+msgid "tool-change position X={} mm lies outside X soft limits [{}, {}] mm"
+msgstr "der Werkzeugwechselpunkt X={} mm liegt außerhalb der X-Softwaregrenzen [{}, {}] mm"
+
+msgid "tool-change position Z={} mm lies outside Z soft limits [{}, {}] mm"
+msgstr "der Werkzeugwechselpunkt Z={} mm liegt außerhalb der Z-Softwaregrenzen [{}, {}] mm"
+
+msgid "tool {tool} reaches machine X={x_lo} mm, below soft limit {} mm (line {})"
+msgstr "Werkzeug {tool} erreicht Maschinen-X={x_lo} mm, unter der Softwaregrenze {} mm (Zeile {})"
+
+msgid "tool {tool} reaches machine X={x_hi} mm, above soft limit {} mm (line {})"
+msgstr "Werkzeug {tool} erreicht Maschinen-X={x_hi} mm, über der Softwaregrenze {} mm (Zeile {})"
+
+msgid "tool {tool} reaches machine Z={z_lo} mm, below soft limit {} mm (line {})"
+msgstr "Werkzeug {tool} erreicht Maschinen-Z={z_lo} mm, unter der Softwaregrenze {} mm (Zeile {})"
+
+msgid "tool {tool} reaches machine Z={z_hi} mm, above soft limit {} mm (line {})"
+msgstr "Werkzeug {tool} erreicht Maschinen-Z={z_hi} mm, über der Softwaregrenze {} mm (Zeile {})"
+
+msgid "the chuck's maximum speed"
+msgstr "die Höchstdrehzahl des Futters"
+
+msgid "the machine's maximum speed"
+msgstr "die Höchstdrehzahl der Maschine"
+
+msgid "{s} rpm exceeds {source}, {eff} rpm (line {})"
+msgstr "{s} U/min sind mehr als {source}, {eff} U/min (Zeile {})"
+
+msgid "turret index collision"
+msgstr "Zusammenstoß beim Revolverschwenken"
+
+msgid "{} comes within {} mm of {} (min {} mm) at turret {}°"
+msgstr "{0}: nur {1} mm Abstand (mindestens {3} mm), und zwar gegen {2}, Revolver bei {4}°"
+
+msgid "unsafe turret index T{prev} -> T{tool} at machine X={tc_mach_x}, Z={tc_mach_z} mm: {detail} (line {})"
+msgstr "gefährliches Revolverschwenken T{prev} -> T{tool} bei Maschinen-X={tc_mach_x}, Z={tc_mach_z} mm: {detail} (Zeile {})"
+
+msgid "3D collision"
+msgstr "3D-Zusammenstoß"
+
+msgid "{} comes within {} mm of {} (min {} mm)"
+msgstr "{0}: nur {1} mm Abstand (mindestens {3} mm), und zwar gegen {2}"
+
+msgid "3D clearance violation with T{tool} at machine X={mach_x}, Z={mach_z} mm: {detail} (line {})"
+msgstr "3D-Abstand unterschritten mit T{tool} bei Maschinen-X={mach_x}, Z={mach_z} mm: {detail} (Zeile {})"
+
+# crates/intuicam-nc/src/closed_loop.rs
+
+msgid "run on the machine: {} (line {}, t = {} s)"
+msgstr "Lauf auf der Maschine: {} (Zeile {}, t = {} s)"
+
+msgid "{} touches {} at X {x} Z {z}"
+msgstr "{} berührt {} bei X {x} Z {z}"
+
+msgid "a rapid passes {} within {} mm of {} (margin {} mm) at X {x} Z {z}"
+msgstr "ein Eilgang von {0} kommt bis auf {1} mm heran (Abstand soll {3} mm sein), und zwar gegen {2}, bei X {x} Z {z}"
+
+msgid "a rapid runs into the material"
+msgstr "ein Eilgang fährt in den Werkstoff"
+
+msgid "a feed runs into the material with the spindle stopped"
+msgstr "ein Vorschub fährt bei stehender Spindel in den Werkstoff"
+
+msgid "the tool holder runs into the material"
+msgstr "der Werkzeughalter fährt in den Werkstoff"
+
+msgid "the tool or its holder runs into the chuck"
+msgstr "das Werkzeug oder sein Halter fährt ins Futter"
+
+msgid "{what}, {depth} mm deep, at X {} Z {}"
+msgstr "{what}, {depth} mm tief, bei X {} Z {}"
+
+msgid "turret with T{}"
+msgstr "Revolver mit T{}"
+
+msgid "workpiece, chuck or centre"
+msgstr "Werkstück, Futter oder Spitze"
+
+msgid "{message}, at X {} Z {}"
+msgstr "{message}, bei X {} Z {}"
+
+msgid "{axis} {v} is beyond the soft limits {}…{}"
+msgstr "{axis} {v} liegt außerhalb der Softwaregrenzen {}…{}"
+
+msgid "{axis} limit"
+msgstr "Grenze {axis}"
+
+msgid "the spindle reverses from {p} to {q} rpm during a feed"
+msgstr "die Spindel kehrt während eines Vorschubs von {p} auf {q} U/min um"
+
+# crates/intuicam-nc/src/spindle.rs
+
+msgid "the cut needs {} kW at {} rpm, {} times the {} kW the spindle gives there, over {} s: {}"
+msgstr "der Schnitt braucht {} kW bei {} U/min, das {}-Fache der {} kW, die die Spindel dort gibt, über {} s: {}"
+
+msgid "it stalls; take less depth or feed"
+msgstr "sie bleibt stehen; weniger Tiefe oder Vorschub nehmen"
+
+msgid "it slows down; take less depth, feed or cutting speed"
+msgstr "sie wird langsamer; weniger Tiefe, Vorschub oder Schnittgeschwindigkeit nehmen"
+
+msgid "too long for the motor; take less depth or feed"
+msgstr "zu lange für den Motor; weniger Tiefe oder Vorschub nehmen"
+
+# crates/intuicam-nc/src/playback.rs
+
+msgid "cuts into the part"
+msgstr "schneidet ins Teil"
+
+msgid "rapid move through material"
+msgstr "Eilgang durch Werkstoff"
+
+msgid "tool holder through material"
+msgstr "Werkzeughalter durch Werkstoff"
+
+msgid "tool or holder into the chuck"
+msgstr "Werkzeug oder Halter ins Futter"
+
+# crates/intuicam-nc/src/hand.rs
+
+msgid "the program runs longer than {MAX_BLOCKS} lines"
+msgstr "das Programm läuft länger als {MAX_BLOCKS} Zeilen"
+
+msgid "a % that does not begin the program"
+msgstr "ein %, das nicht am Programmanfang steht"
+
+msgid "no program end (M02 or M30)"
+msgstr "kein Programmende (M02 oder M30)"
+
+msgid "the line is longer than {MAX_LINE} characters"
+msgstr "die Zeile ist länger als {MAX_LINE} Zeichen"
+
+msgid "the program stops itself here (ABORT)"
+msgstr "das Programm bricht hier selbst ab (ABORT)"
+
+msgid "an N word must be a whole number"
+msgstr "ein N-Wort muss eine ganze Zahl sein"
+
+msgid "block delete (/) is not read"
+msgstr "ausblendbare Sätze (/) werden nicht gelesen"
+
+msgid "a '<' without its '>'"
+msgstr "ein '<' ohne sein '>'"
+
+msgid "an O word is read only with a number or a <name>"
+msgstr "ein O-Wort wird nur mit einer Zahl oder einem <Namen> gelesen"
+
+msgid "O{label} {word} is not read"
+msgstr "O{label} {word} wird nicht gelesen"
+
+msgid "'{rest}' after an O word"
+msgstr "'{rest}' hinter einem O-Wort"
+
+msgid "O{label} {word} takes one value in [ ]"
+msgstr "O{label} {word} braucht einen Wert in [ ]"
+
+msgid "#{n} is read before the program sets it"
+msgstr "#{n} wird gelesen, bevor das Programm einen Wert setzt"
+
+msgid "#<{n}> is read before the program sets it"
+msgstr "#<{n}> wird gelesen, bevor das Programm einen Wert setzt"
+
+msgid "a parameter without a word or a '='"
+msgstr "ein Parameter ohne Wort und ohne '='"
+
+msgid "setting #{n} is not read"
+msgstr "Setzen von #{n} wird nicht gelesen"
+
+msgid "'{c}' does not start with a letter"
+msgstr "'{c}' beginnt nicht mit einem Buchstaben"
+
+msgid "'{}' where a '[' belongs"
+msgstr "'{}', wo ein '[' hingehört"
+
+msgid "one value in [ ] belongs here"
+msgstr "hier gehört ein Wert in [ ] hin"
+
+msgid "there is no parameter #{v}"
+msgstr "es gibt keinen Parameter #{v}"
+
+msgid "a '[' without its ']'"
+msgstr "ein '[' ohne sein ']'"
+
+msgid "a value that is not a number"
+msgstr "ein Wert, der keine Zahl ist"
+
+msgid "a word without a valid number"
+msgstr "ein Wort ohne gültige Zahl"
+
+msgid "EXISTS takes a named parameter"
+msgstr "EXISTS braucht einen benannten Parameter"
+
+msgid "'{name}' where a number belongs"
+msgstr "'{name}', wo eine Zahl hingehört"
+
+msgid "ATAN takes [ ]/[ ]"
+msgstr "ATAN braucht [ ]/[ ]"
+
+msgid "the function {name} is not read"
+msgstr "die Funktion {name} wird nicht gelesen"
+
+msgid "a division by zero"
+msgstr "eine Division durch null"
+
+msgid "O{label} has no end"
+msgstr "O{label} hat kein Ende"
+
+msgid "O{label} is used twice"
+msgstr "O{label} wird zweimal verwendet"
+
+msgid "O{label} is defined twice"
+msgstr "O{label} ist zweimal definiert"
+
+msgid "an O word is missing"
+msgstr "ein O-Wort fehlt"
+
+msgid "a repeat takes a whole number"
+msgstr "repeat braucht eine ganze Zahl"
+
+msgid "O{label} has no beginning"
+msgstr "O{label} hat keinen Anfang"
+
+msgid "O{} is called, but the program does not define it before this line"
+msgstr "O{} wird aufgerufen, aber das Programm definiert es nicht vor dieser Zeile"
+
+msgid "more than {MAX_CALLS} calls inside each other"
+msgstr "mehr als {MAX_CALLS} ineinander verschachtelte Aufrufe"
+
+msgid "a call with more than 30 values"
+msgstr "ein Aufruf mit mehr als 30 Werten"
+
+msgid "O{} returns without a call"
+msgstr "O{} kehrt ohne Aufruf zurück"
+
+# crates/intuicam-nc/src/read.rs
+
+msgid "arc distance mode"
+msgstr "Maßangabe für Bogenmittelpunkte"
+
+msgid "two G53 in one block"
+msgstr "zwei G53 in einem Satz"
+
+msgid "two codes for the axis words of one block"
+msgstr "zwei Befehle für die Achswörter eines Satzes"
+
+msgid "I, K or R without a move"
+msgstr "I, K oder R ohne Bewegung"
+
+msgid "G28.1 and G30.1 take no axis words"
+msgstr "G28.1 und G30.1 stehen ohne Achswörter"
+
+msgid "G43 H must be a whole number"
+msgstr "G43 H muss eine ganze Zahl sein"
+
+msgid "a length before the program set its units (G21)"
+msgstr "eine Länge, bevor das Programm die Einheiten festlegt (G21)"
+
+msgid "a length before the program set diameter or radius mode (G7/G8)"
+msgstr "eine Länge, bevor das Programm Durchmesser- oder Radiusangabe festlegt (G7/G8)"
+
+msgid "G92 without X or Z"
+msgstr "G92 ohne X oder Z"
+
+msgid "G92.{how} takes no axis words"
+msgstr "G92.{how} steht ohne Achswörter"
+
+msgid "G53 is read only with G0 or G1"
+msgstr "G53 wird nur mit G0 oder G1 gelesen"
+
+msgid "G53 without X or Z"
+msgstr "G53 ohne X oder Z"
+
+msgid "G53 in incremental distance mode (G91)"
+msgstr "G53 bei Kettenmaß (G91)"
+
+msgid "an arc with R that ends where it starts"
+msgstr "ein Bogen mit R, der dort endet, wo er beginnt"
+
+msgid "R {} mm is too small to reach the end"
+msgstr "R {} mm ist zu klein, um das Ende zu erreichen"
+
+msgid "a relative move (G91) from an unknown position"
+msgstr "eine Bewegung im Kettenmaß (G91) von unbekannter Stelle aus"
+
+msgid "an arc outside the ZX plane (G18)"
+msgstr "ein Bogen außerhalb der ZX-Ebene (G18)"
+
+msgid "an arc with R and I or K"
+msgstr "ein Bogen mit R und I oder K"
+
+msgid "G90.1 needs both I and K"
+msgstr "G90.1 braucht I und K"
+
+msgid "G33.1 without K"
+msgstr "G33.1 ohne K"
+
+msgid "F with G33.1 (the lead is K)"
+msgstr "F bei G33.1 (die Steigung ist K)"
+
+msgid "line {line}: {message}"
+msgstr "Zeile {line}: {message}"
+
+msgid "words after the program end"
+msgstr "Wörter nach dem Programmende"
+
+msgid "no program end ({})"
+msgstr "kein Programmende ({})"
+
+msgid "M30 or M02"
+msgstr "M30 oder M02"
+
+msgid "M02 or M30"
+msgstr "M02 oder M30"
+
+msgid "a comment inside a comment"
+msgstr "ein Kommentar in einem Kommentar"
+
+msgid "a ')' without its '('"
+msgstr "eine ')' ohne ihre '('"
+
+msgid "';' comments are not read in Fanuc programs"
+msgstr "';'-Kommentare werden in Fanuc-Programmen nicht gelesen"
+
+msgid "a comment is not closed"
+msgstr "ein Kommentar ist nicht geschlossen"
+
+msgid "'{tok}' does not start with a letter"
+msgstr "'{tok}' beginnt nicht mit einem Buchstaben"
+
+msgid "'{tok}' has no valid number"
+msgstr "'{tok}' hat keine gültige Zahl"
+
+msgid "{letter}{text} is not read"
+msgstr "{letter}{text} wird nicht gelesen"
+
+msgid "two {what} codes in one block"
+msgstr "zwei Codes für {what} in einem Satz"
+
+msgid "an N word must come first and be a whole number"
+msgstr "ein N-Wort muss vorn stehen und eine ganze Zahl sein"
+
+msgid "O words are read only as a Fanuc program number"
+msgstr "O-Wörter werden nur als Fanuc-Programmnummer gelesen"
+
+msgid "distance mode"
+msgstr "Maßangabe"
+
+msgid "feed mode"
+msgstr "Vorschubart"
+
+msgid "spindle mode"
+msgstr "Spindelbetrieb"
+
+msgid "cutter compensation"
+msgstr "Schneidenkorrektur"
+
+msgid "diameter mode"
+msgstr "Durchmesserangabe"
+
+msgid "tool length"
+msgstr "Werkzeuglänge"
+
+msgid "work coordinate system"
+msgstr "Werkstück-Koordinatensystem"
+
+msgid "path control mode"
+msgstr "Bahnsteuerung"
+
+msgid "two G50 in one block"
+msgstr "zwei G50 in einem Satz"
+
+msgid "G{g} is not read"
+msgstr "G{g} wird nicht gelesen"
+
+msgid "two M6 in one block"
+msgstr "zwei M6 in einem Satz"
+
+msgid "M{m} is not read"
+msgstr "M{m} wird nicht gelesen"
+
+msgid "the letter {letter} is not read"
+msgstr "der Buchstabe {letter} wird nicht gelesen"
+
+msgid "the letter {letter} twice in one block"
+msgstr "der Buchstabe {letter} zweimal in einem Satz"
+
+msgid "G4 with other words than P"
+msgstr "G4 mit anderen Wörtern als P"
+
+msgid "G4 without P"
+msgstr "G4 ohne P"
+
+msgid "a negative G4 P"
+msgstr "ein negatives P bei G4"
+
+msgid "G04 P is in whole milliseconds"
+msgstr "P bei G04 zählt in ganzen Millisekunden"
+
+msgid "{letter} without the code it belongs to"
+msgstr "{letter} ohne den Code, zu dem es gehört"
+
+msgid "a negative F"
+msgstr "ein negatives F"
+
+msgid "G50 with X or Z (setting coordinates) is not read"
+msgstr "G50 mit X oder Z (Koordinaten setzen) wird nicht gelesen"
+
+msgid "G50 without S"
+msgstr "G50 ohne S"
+
+msgid "G50 S must be positive"
+msgstr "S bei G50 muss positiv sein"
+
+msgid "G50 S with a spindle code in the same block"
+msgstr "G50 S mit einem Spindelcode im selben Satz"
+
+msgid "G96 without S"
+msgstr "G96 ohne S"
+
+msgid "G96 D must be positive"
+msgstr "D bei G96 muss positiv sein"
+
+msgid "a negative S"
+msgstr "ein negatives S"
+
+msgid "T must be a whole number"
+msgstr "T muss eine ganze Zahl sein"
+
+msgid "T{t}: tool {tool} with offset {offset} (IntuiCAM writes offset = tool)"
+msgstr "T{t}: Werkzeug {tool} mit Korrektur {offset} (IntuiCAM schreibt Korrektur = Werkzeug)"
+
+msgid "M6 without a tool selected"
+msgstr "M6 ohne gewähltes Werkzeug"
+
+msgid "spindle started without a speed"
+msgstr "Spindel ohne Drehzahl gestartet"
+
+msgid "G64 P must not be negative"
+msgstr "P bei G64 darf nicht negativ sein"
+
+msgid "G53 is read only as a rapid (G0) of X alone"
+msgstr "G53 wird nur als Eilgang (G0) allein in X gelesen"
+
+msgid "G53 before the program set its plane, units and distance mode"
+msgstr "G53, bevor das Programm Ebene, Einheiten und Maßangabe festlegt"
+
+msgid "G53 before the program set its diameter and feed modes"
+msgstr "G53, bevor das Programm Durchmesserangabe und Vorschubart festlegt"
+
+msgid "axis words without a motion code"
+msgstr "Achswörter ohne Bewegungscode"
+
+msgid "axis words after G80"
+msgstr "Achswörter nach G80"
+
+msgid "motion before the program set its plane (G18) and units (G21)"
+msgstr "eine Bewegung, bevor das Programm Ebene (G18) und Einheiten (G21) festlegt"
+
+msgid "motion before the program set absolute distance (G90)"
+msgstr "eine Bewegung, bevor das Programm absolute Maße (G90) festlegt"
+
+msgid "motion before the program set diameter or radius mode (G7/G8)"
+msgstr "eine Bewegung, bevor das Programm Durchmesser- oder Radiusangabe (G7/G8) festlegt"
+
+msgid "motion before the program set its feed mode"
+msgstr "eine Bewegung, bevor das Programm seine Vorschubart festlegt"
+
+msgid "the first move after a tool change must give both X and Z"
+msgstr "die erste Bewegung nach einem Werkzeugwechsel muss X und Z enthalten"
+
+msgid "a motion code without X or Z"
+msgstr "ein Bewegungscode ohne X oder Z"
+
+msgid "a cutting move from an unknown position"
+msgstr "eine Schnittbewegung aus unbekannter Position"
+
+msgid "a feed per revolution with no spindle speed (S)"
+msgstr "ein Vorschub je Umdrehung ohne Drehzahl (S)"
+
+msgid "a thread with the spindle stopped"
+msgstr "ein Gewinde bei stehender Spindel"
+
+msgid "G1 with no feed (F)"
+msgstr "G1 ohne Vorschub (F)"
+
+msgid "an arc with no feed (F)"
+msgstr "ein Bogen ohne Vorschub (F)"
+
+msgid "an arc without I or K"
+msgstr "ein Bogen ohne I oder K"
+
+msgid "an arc of zero radius"
+msgstr "ein Bogen mit Radius null"
+
+msgid "an arc whose end is {} mm off its circle"
+msgstr "ein Bogen, dessen Ende {} mm neben seinem Kreis liegt"
+
+msgid "F with G33 (the lead is K)"
+msgstr "F bei G33 (die Steigung ist K)"
+
+msgid "G33 without K"
+msgstr "G33 ohne K"
+
+msgid "a thread with no lead"
+msgstr "ein Gewinde ohne Steigung"
+
+msgid "G76 takes Z, not X (it starts where the tool stands)"
+msgstr "G76 nimmt Z, nicht X (es beginnt, wo das Werkzeug steht)"
+
+msgid "G76 without {c}"
+msgstr "G76 ohne {c}"
+
+msgid "G76 {c} (tapered ends) is not read"
+msgstr "G76 {c} (kegelige Enden) wird nicht gelesen"
+
+msgid "G76 H must be a whole number"
+msgstr "H bei G76 muss eine ganze Zahl sein"
+
+msgid "G76 needs P, J, K > 0 and R ≥ 1"
+msgstr "G76 braucht P, J, K > 0 und R ≥ 1"
+
+msgid "G76 Q must be in [0, 90)"
+msgstr "Q bei G76 muss in [0, 90) liegen"
+
+# crates/intuicam-analysis/src/lib.rs
+
+msgid "the part has no geometry"
+msgstr "das Teil hat keine Geometrie"
+
+msgid "no turning axis found: the part does not look rotationally symmetric (best score {0} %)"
+msgstr "keine Drehachse gefunden: das Teil sieht nicht rotationssymmetrisch aus (beste Übereinstimmung {0} %)"
+
+msgid "the part's geometry is broken: {0} of its points are not finite numbers (NaN or infinite)"
+msgstr "die Geometrie des Teils ist beschädigt: {0} ihrer Punkte sind keine endlichen Zahlen (NaN oder unendlich)"
+
+msgid "the part's surface is not closed ({0} mesh edges border only one triangle) and its axis passes through a gap, so inside and outside cannot be told apart: export the part as a closed solid"
+msgstr "die Oberfläche des Teils ist nicht geschlossen ({0} Netzkanten grenzen nur an ein Dreieck), und seine Achse geht durch eine Lücke, innen und außen sind also nicht zu unterscheiden: das Teil als geschlossenen Körper exportieren"
+
+msgid "the part is {0} mm across, larger than any lathe: check the model's units"
+msgstr "das Teil ist {0} mm groß, größer als jede Drehmaschine: die Einheiten des Modells prüfen"
+
+msgid "the model has {count} separate bodies along the axis, up to {gap} mm apart: plan them one at a time"
+msgstr "das Modell hat entlang der Achse {count} getrennte Körper, bis zu {gap} mm auseinander: einzeln planen"
+
+msgid "a fin {width} mm thick and {} mm high at z {} cannot be turned (it breaks off at the first cut): it is left out of the turning plan"
+msgstr "eine Rippe, {width} mm dick und {} mm hoch bei z {}, lässt sich nicht drehen (sie bricht beim ersten Schnitt ab): sie ist nicht in der Drehplanung"
+
+msgid "the ends are alike in size; the end that is smaller first, such as one with a chamfer, faces the tailstock, where this setup's tools reach it"
+msgstr "die Enden sind ähnlich groß; das Ende, das kleiner beginnt, etwa eines mit Fase, zeigt zum Reitstock, wo die Werkzeuge dieser Aufspannung es erreichen"
+
+msgid "the diameters grow towards the chuck this way round, so every shoulder faces the tailstock, where a tool cutting towards the chuck reaches it"
+msgstr "so herum wachsen die Durchmesser zum Futter hin, jede Schulter zeigt also zum Reitstock, wo ein Werkzeug sie erreicht, das zum Futter hin schneidet"
+
+msgid "flipped by the user"
+msgstr "von Hand gewendet"
+
+msgid "a ring-shaped recess open to the back, Ø{} to Ø{} and {} mm deep, is not in the turning plan: it takes a face grooving tool in a second setup"
+msgstr "eine nach hinten offene ringförmige Vertiefung, Ø{} bis Ø{} und {} mm tief, ist nicht in der Drehplanung: sie braucht ein Axialstechwerkzeug in einer zweiten Aufspannung"
+
+msgid "surface between z {} and z {} lies up to {} mm inside the turned outline, where a lathe cannot reach it: a flat, cross hole, keyway, eccentric form or closed cavity. It is left out of the turning plan ({} % of the surface fits no axis)"
+msgstr "die Oberfläche zwischen z {} und z {} liegt bis zu {} mm innerhalb des gedrehten Umrisses, wo eine Drehmaschine nicht hinkommt: eine Fläche, Querbohrung, Passfedernut, exzentrische Form oder geschlossener Hohlraum. Sie ist nicht in der Drehplanung ({} % der Oberfläche passen zu keiner Achse)"
+
+msgid "{} % of the surface is not rotationally symmetric (flats, cross holes, keyways): those details need milling and are left out of the turning plan"
+msgstr "{} % der Oberfläche sind nicht rotationssymmetrisch (Flächen, Querbohrungen, Passfedernuten): diese Formen müssen gefräst werden und sind nicht in der Drehplanung"
+
+msgid "the surface is not closed: {open} mesh edges border only one triangle (a gap or a missing face), so the profile may be incomplete; export the part as a solid"
+msgstr "die Oberfläche ist nicht geschlossen: {open} Netzkanten grenzen nur an ein Dreieck (eine Lücke oder eine fehlende Fläche), das Profil kann also unvollständig sein; das Teil als Körper exportieren"
+
+msgid "the part is only {size} mm across: if the model was drawn in metres or inches, scale it to millimetres before planning"
+msgstr "das Teil ist nur {size} mm groß: wenn das Modell in Metern oder Zoll gezeichnet ist, vor dem Planen in Millimeter umrechnen"
+
+msgid "the part is {slenderness} times as long as its diameter: beyond about {MAX_UNSUPPORTED_SLENDERNESS} times it bends away from the tool unless the tailstock (or a steady rest) supports it"
+msgstr "das Teil ist {slenderness}-mal so lang wie sein Durchmesser: über etwa {MAX_UNSUPPORTED_SLENDERNESS}-mal biegt es sich vom Werkzeug weg, wenn es nicht der Reitstock (oder ein Setzstock) stützt"
+
+msgid "the Ø{} bar is outside the chuck's gripping range Ø{}–Ø{}"
+msgstr "die Stange Ø{} liegt außerhalb des Spannbereichs Ø{}–Ø{} des Futters"
+
+# crates/intuicam-analysis/src/edges.rs
+
+msgid "edge break"
+msgstr "Kantenbruch"
+
+msgid "chamfer {} at z {}, Ø{}: the bore is not machined, so the edge is not made"
+msgstr "Fase {} bei z {}, Ø{}: die Bohrung wird nicht bearbeitet, die Kante also nicht gemacht"
+
+msgid "roundover {} at z {}, Ø{}: the bore is not machined, so the edge is not made"
+msgstr "Rundung {} bei z {}, Ø{}: die Bohrung wird nicht bearbeitet, die Kante also nicht gemacht"
+
+msgid "{} at z {}, Ø{}: the edge is in the bore that opens at the back; finish it in a second setup"
+msgstr "{} bei z {}, Ø{}: die Kante ist in der Bohrung, die sich hinten öffnet; in einer zweiten Aufspannung fertigmachen"
+
+msgid "{} at z {}, Ø{}: the part has no such edge"
+msgstr "{} bei z {}, Ø{}: das Teil hat keine solche Kante"
+
+msgid "{} at z {}, Ø{}: an inside corner cannot be {}"
+msgstr "{} bei z {}, Ø{}: eine Innenecke geht nicht: {}"
+
+msgid "rounded over"
+msgstr "gerundet"
+
+msgid "{} at z {}, Ø{}: the edge is on the back face, which parting off makes; finish it in a second setup"
+msgstr "{} bei z {}, Ø{}: die Kante liegt an der Rückseite, die beim Abstechen entsteht; in einer zweiten Aufspannung fertigmachen"
+
+msgid "{} at z {}, Ø{}: the edge already has a chamfer, which is kept"
+msgstr "{} bei z {}, Ø{}: die Kante hat schon eine Fase, die bleibt"
+
+msgid "{parted_sharp} sharp edge(s) of the back face are left as parted off: break them in a second setup or by hand (ISO 13715 {})"
+msgstr "{parted_sharp} scharfe Kante(n) der Rückseite bleiben wie abgestochen: in einer zweiten Aufspannung oder von Hand brechen (ISO 13715 {})"
+
+msgid "{} mm"
+msgstr "{} mm"
+
+msgid "{} at z {}, Ø{} reduced from {from} to {to}: the face beside it is shorter"
+msgstr "{} bei z {}, Ø{} von {from} auf {to} verkleinert: die Fläche daneben ist kürzer"
+
+# crates/intuicam-analysis/src/exact.rs
+
+msgid "face {i}"
+msgstr "Fläche {i}"
+
+msgid "the exact section was not used (the mesh profile stands): {detail}{}"
+msgstr "der exakte Schnitt wurde nicht benutzt (es gilt das Netzprofil): {detail}{}"
+
+msgid "; not surfaces of revolution about the axis: {}"
+msgstr "; keine Drehflächen um die Achse: {}"
+
+msgid "no face gave a section piece"
+msgstr "keine Fläche ergab ein Stück des Schnitts"
+
+msgid "the section pieces do not close into one turned section"
+msgstr "die Stücke schließen sich nicht zu einem gedrehten Schnitt"
+
+msgid "it differs from the mesh profile by {} mm (limit {MESH_AGREEMENT} mm)"
+msgstr "er weicht um {} mm vom Netzprofil ab (Grenze {MESH_AGREEMENT} mm)"
+
+# crates/intuicam-analysis/src/features.rs
+
+msgid "bore "
+msgstr "Bohrung "
+
+msgid "front face"
+msgstr "Stirnfläche"
+
+msgid "back face (part-off)"
+msgstr "Rückseite (Abstich)"
+
+msgid "{side}Ø{}, {} long"
+msgstr "{side}Ø{}, {} lang"
+
+msgid "{side}shoulder Ø{} → Ø{}"
+msgstr "{side}Schulter Ø{} → Ø{}"
+
+msgid "{side}taper Ø{} → Ø{}, {} long"
+msgstr "{side}Kegel Ø{} → Ø{}, {} lang"
+
+msgid "{side}chamfer {} × {}"
+msgstr "{side}Fase {} × {}"
+
+msgid "{side}radius R{}"
+msgstr "{side}Radius R{}"
+
+msgid "{side}groove {} wide, {} deep, Ø{} bottom"
+msgstr "{side}Einstich {} breit, {} tief, Grund Ø{}"
+
+msgid "hole bottom at z = {}"
+msgstr "Lochgrund bei z = {}"
+
+msgid "{side}contour Ø{} → Ø{}, {} long"
+msgstr "{side}Kontur Ø{} → Ø{}, {} lang"
+
+# crates/intuicam-analysis/src/setup.rs
+
+msgid "the bore opens at this end, so it faces the tailstock"
+msgstr "an diesem Ende öffnet sich die Bohrung, es zeigt also zum Reitstock"
+
+msgid "the smaller end is held towards the chuck, keeping the parting cut short"
+msgstr "das kleinere Ende sitzt im Futter, so bleibt der Abstich kurz"
+
+msgid "both ends are alike either way round"
+msgstr "beide Enden sind so oder so herum gleich"
+
+# crates/intuicam-analysis/src/stock.rs
+
+msgid "the stock's {name} is {v}: it must be a length above 0 and at most {max} mm"
+msgstr "die Stange: {name} ist {v}: es muss eine Länge über 0 und höchstens {max} mm sein"
+
+msgid "the stock's {name} is {v}: it must be a length of 0 or more, at most {max} mm"
+msgstr "die Stange: {name} ist {v}: es muss eine Länge ab 0 und höchstens {max} mm sein"
+
+msgid "inner diameter"
+msgstr "Innendurchmesser"
+
+msgid "width across flats"
+msgstr "Schlüsselweite"
+
+msgid "radial allowance"
+msgstr "radiales Aufmaß"
+
+msgid "face allowance"
+msgstr "Planaufmaß"
+
+msgid "parting width"
+msgstr "Abstichbreite"
+
+msgid "parting clearance"
+msgstr "Abstand beim Abstechen"
+
+msgid "bar diameter in the list of bars"
+msgstr "Stangendurchmesser in der Liste der Stangen"
+
+msgid "Ø{finished} bar, which already has the part's largest diameter"
+msgstr "Stange Ø{finished}, die schon den größten Durchmesser des Teils hat"
+
+msgid "Ø{finished} × Ø{inner_diameter} ID tube, which already has the part's largest diameter"
+msgstr "Rohr Ø{finished} × innen Ø{inner_diameter}, das schon den größten Durchmesser des Teils hat"
+
+msgid "SW{across_flats} hex bar (circumscribed Ø{circ}, inscribed Ø{across_flats})"
+msgstr "Sechskantstange SW{across_flats} (über Eck Ø{circ}, über Fläche Ø{across_flats})"
+
+msgid "; inscribed flat Ø{across_flats} is smaller than needed Ø{need}"
+msgstr "; über Fläche Ø{across_flats} ist kleiner als die nötigen Ø{need}"
+
+msgid "Ø{od} × Ø{inner_diameter} ID tube stock"
+msgstr "Rohr Ø{od} × innen Ø{inner_diameter}"
+
+msgid "; tube inner diameter must be smaller than outer diameter"
+msgstr "; der Innendurchmesser des Rohrs muss kleiner als der Außendurchmesser sein"
+
+msgid "Ø{d} bar as chosen"
+msgstr "gewählte Stange Ø{d}"
+
+msgid "Ø{d} is the smallest standard bar covering the part's Ø{} plus {} mm per side"
+msgstr "Ø{d} ist die kleinste Normstange für die Ø{} des Teils plus {} mm je Seite"
+
+msgid "no standard bar is large enough: Ø{d} needed"
+msgstr "keine Normstange ist groß genug: nötig ist Ø{d}"
+
+msgid "; outside the chuck's gripping range Ø{}–Ø{}"
+msgstr "; außerhalb des Spannbereichs Ø{}–Ø{} des Futters"
+
+msgid "; the chosen length is shorter than the part needs"
+msgstr "; die gewählte Länge ist kürzer, als das Teil braucht"
+
+# crates/intuicam-project/src/hollow.rs
+
+msgid " through"
+msgstr " durchgehend"
+
+msgid " from z {} to the back"
+msgstr " von z {} bis zur Rückseite"
+
+msgid " from z {} to z {b}"
+msgstr " von z {} bis z {b}"
+
+msgid "solid as stated"
+msgstr "voll, wie angegeben"
+
+msgid "bore {} as stated"
+msgstr "Bohrung {}, wie angegeben"
+
+msgid "a hollow part needs its bore's diameter"
+msgstr "ein hohles Teil braucht den Durchmesser seiner Bohrung"
+
+msgid "{b} is not a bore of this part"
+msgstr "{b} ist keine Bohrung dieses Teils"
+
+msgid "the bore {b} is wider than the part is outside"
+msgstr "die Bohrung {b} ist weiter, als das Teil außen ist"
+
+msgid "the bore opens neither at the front nor at the back"
+msgstr "die Bohrung öffnet sich weder vorn noch hinten"
+
+msgid "the part is taken as solid, as stated: the scanner cannot see a bore"
+msgstr "das Teil gilt als voll, wie angegeben: eine Bohrung sieht der Scanner nicht"
+
+msgid "{} mm of wall are left over the bore {} at z {}, if the bore runs true: the scanner cannot see it, so measure it"
+msgstr "{} mm Wand bleiben über der Bohrung {} bei z {}, wenn die Bohrung rund läuft: der Scanner sieht sie nicht, also messen"
+
+msgid "the {} mm wall left over the bore {} at z {} is too thin: the {} cut (F_c {f} N) bends it to {sigma} N/mm², above the strength of {}, {strength} N/mm²; this cut needs a wall of at least {least} mm (plate on shell model, unverified)"
+msgstr "die {} mm Wand, die über der Bohrung {} bei z {} bleiben, sind zu dünn: der Schnitt „{}“ (F_c {f} N) biegt sie mit {sigma} N/mm², mehr als die Festigkeit von {}, {strength} N/mm²; dieser Schnitt braucht eine Wand von mindestens {least} mm (Platten- und Schalenmodell, ungeprüft)"
+
+msgid "no strength is known for {}, so the wall left is not checked"
+msgstr "für {} ist keine Festigkeit bekannt, die übrige Wand ist also nicht geprüft"
+
+# crates/intuicam-project/src/part_off.rs
+
+msgid "Blank: the turned part, still on its bar"
+msgstr "Rohling: das gedrehte Teil, noch an seiner Stange"
+
+msgid "the part stays on its bar: a program of its own parts it off"
+msgstr "das Teil bleibt an seiner Stange: ein eigenes Programm sticht es ab"
+
+# crates/intuicam-project/src/rework.rs
+
+msgid "no edits"
+msgstr "keine Änderungen"
+
+msgid "the scanned part has no feature {0}"
+msgstr "das gescannte Teil hat keine Fläche {0}"
+
+msgid "{0} cannot be given another diameter: only diameters and grooves can"
+msgstr "{0} kann keinen anderen Durchmesser bekommen: das geht nur bei Durchmessern und Einstichen"
+
+msgid "{0} was not measured, only estimated, so it cannot be edited"
+msgstr "{0} wurde nicht gemessen, nur geschätzt, und lässt sich daher nicht ändern"
+
+msgid "{what} cannot become Ø{asked}: turning only removes material, and a surface true to the spindle needs Ø{largest} or less (it measures Ø{measured} and runs out by {runout_um} µm)"
+msgstr "{what} kann nicht Ø{asked} werden: Drehen trägt nur ab, und eine zur Spindel rundlaufende Fläche braucht Ø{largest} oder weniger (gemessen Ø{measured}, Rundlauf {runout_um} µm)"
+
+msgid "{0} is not a usable size"
+msgstr "{0} ist kein brauchbares Maß"
+
+msgid "{0} has no {1} edge: the part goes on or rises beyond it"
+msgstr "{0} hat keine Kante {1}: das Teil geht dahinter weiter oder wird größer"
+
+msgid "a chamfer or radius of {asked} mm does not fit on the {end} edge of {what}: {largest} mm is the largest there"
+msgstr "eine Fase oder Rundung von {asked} mm passt nicht auf die Kante {end} von {what}: {largest} mm ist dort das Größte"
+
+msgid "the {1} edge of {0} already has a chamfer or radius this large"
+msgstr "die Kante {1} von {0} hat schon eine so große Fase oder Rundung"
+
+msgid "no turning tool of the set reaches the chamfer or radius at z {0}: its insert or holder would touch the part"
+msgstr "kein Drehwerkzeug des Satzes erreicht die Fase oder Rundung bei z {0}: Schneide oder Halter würden das Teil berühren"
+
+msgid "the shoulder in front of {0} cannot be moved: {1}"
+msgstr "die Schulter vor {0} lässt sich nicht verschieben: {1}"
+
+msgid "no fillet can be left behind {0}: {1}"
+msgstr "hinter {0} kann keine Rundung bleiben: {1}"
+
+msgid "the thread cannot be cut on {0}: {1}"
+msgstr "das Gewinde auf {0} lässt sich nicht schneiden: {1}"
+
+msgid "the front face cannot be cut: {0}"
+msgstr "die Stirnfläche lässt sich nicht planen: {0}"
+
+msgid "the inside of the part: {0}"
+msgstr "das Innere des Teils: {0}"
+
+msgid "the edit at z {z_front}…{z_back} down to Ø{diameter} cuts into the bore {bore}"
+msgstr "die Änderung bei z {z_front}…{z_back} auf Ø{diameter} schneidet in die Bohrung {bore}"
+
+msgid "the part is not round at z {z_front}…{z_back} (Ø{d_min} to Ø{d_max} over one turn): a flat, a hexagon or a keyway is not changed by turning"
+msgstr "das Teil ist bei z {z_front}…{z_back} nicht rund (Ø{d_min} bis Ø{d_max} über eine Umdrehung): eine Fläche, ein Sechskant oder eine Passfedernut ändert sich durch Drehen nicht"
+
+msgid "the groove at z {0}…{1} does not lie on one measured diameter"
+msgstr "der Einstich bei z {0}…{1} liegt nicht auf einem einzigen gemessenen Durchmesser"
+
+msgid "the edit at z {z_front}…{z_back} reaches into the chuck: tools have to stay in front of z {limit}"
+msgstr "die Änderung bei z {z_front}…{z_back} reicht ins Futter: Werkzeuge müssen vor z {limit} bleiben"
+
+msgid "the scan says nothing about z {0}…{1}, so nothing is cut there"
+msgstr "der Scan sagt nichts über z {0}…{1}, dort wird also nichts geschnitten"
+
+msgid "the clamping is not usable: {0}"
+msgstr "die Spannung ist nicht brauchbar: {0}"
+
+msgid "no tool of the set can cut this: {0}"
+msgstr "kein Werkzeug des Satzes kann das schneiden: {0}"
+
+msgid "the jaws' face at z {chuck_face_z} is not behind the front face"
+msgstr "die Backenfläche bei z {chuck_face_z} liegt nicht hinter der Stirnfläche"
+
+msgid "{gripped_mm} mm in the jaws hold nothing"
+msgstr "{gripped_mm} mm in den Backen halten nichts"
+
+msgid "Blank: scanned part{}, {}, held on D{} x {gripped_mm}"
+msgstr "Rohteil: gescanntes Teil{}, {}, gespannt auf D{} x {gripped_mm}"
+
+msgid " (SIMULATED scan)"
+msgstr " (SIMULIERTER Scan)"
+
+msgid ", Z0 is {faced} mm behind its scanned front face"
+msgstr ", Z0 liegt {faced} mm hinter der gescannten Stirnfläche"
+
+msgid "{} fits another surface better"
+msgstr "{} passt besser zu einer anderen Fläche"
+
+msgid "no operation of the plan cuts {name}"
+msgstr "kein Arbeitsgang der Planung schneidet {name}"
+
+msgid "the groove at z {}…{}"
+msgstr "der Einstich bei z {}…{}"
+
+msgid "{faced} mm come off the front face, and the program's zero is the new one: set the work offset {faced} mm further towards the chuck than the scanned face; z in these notes still counts from the scanned face"
+msgstr "{faced} mm kommen von der Stirnfläche weg, und die neue ist der Nullpunkt des Programms: den Nullpunkt {faced} mm weiter zum Futter setzen als die gescannte Fläche; z in diesen Hinweisen zählt weiter ab der gescannten Fläche"
+
+msgid "a step {SHOULDER_GAP} mm long stays in front of the shoulder beside a new diameter, because the scan does not give a shoulder's position closely enough to cut up to it: take {SHOULDER_GAP} mm off the shoulder too if another part has to seat there"
+msgstr "vor der Schulter neben einem neuen Durchmesser bleibt eine {SHOULDER_GAP} mm lange Stufe, weil der Scan die Lage einer Schulter nicht genau genug angibt, um bis an sie heran zu schneiden: auch {SHOULDER_GAP} mm von der Schulter abnehmen, wenn dort ein anderes Teil anliegen soll"
+
+msgid "scanned part"
+msgstr "gescanntes Teil"
+
+msgid "the scan is SIMULATED, not a measurement: this program fits no real part"
+msgstr "der Scan ist SIMULIERT, keine Messung: dieses Programm passt zu keinem echten Teil"
+
+msgid "the scan ends at z {}, the jaws' face is at z {}: the part is taken to go on with the last diameter seen"
+msgstr "der Scan endet bei z {}, die Backenfläche liegt bei z {}: es wird angenommen, dass das Teil mit dem letzten gesehenen Durchmesser weitergeht"
+
+msgid "the part is not round at z {}…{} (a flat, a hexagon or a keyway): it stays as it is, and jaws must not close on it unless they fit it"
+msgstr "das Teil ist bei z {}…{} nicht rund (eine Fläche, ein Sechskant oder eine Passfedernut): es bleibt, wie es ist, und Backen dürfen dort nur spannen, wenn sie dazu passen"
+
+msgid "sizes hold only as well as the tool offsets agree with the scanner: turn one test cut, scan it and correct the offset before the last pass"
+msgstr "die Maße stimmen nur so gut, wie die Werkzeugmaße zum Scanner passen: einen Probeschnitt drehen, scannen und das Maß vor dem letzten Schnitt berichtigen"
+
+msgid "{edits} change(s) to the scanned part are cut; no other surface is touched"
+msgstr "{edits} Änderung(en) am gescannten Teil werden geschnitten; keine andere Fläche wird berührt"
+
+msgid "; {} new edge(s) broken by {} mm (ISO 13715)"
+msgstr "; {} neue Kante(n) um {} mm gebrochen (ISO 13715)"
+
+msgid "no turning tool of the set reaches the new edge at z {}: it stays sharp, break it by hand"
+msgstr "kein Drehwerkzeug des Satzes erreicht die neue Kante bei z {}: sie bleibt scharf, von Hand brechen"
+
+msgid "a thread runs out there"
+msgstr "dort läuft ein Gewinde aus"
+
+msgid "turning adds no material, so the diameter has to be turned smaller too"
+msgstr "Drehen trägt keinen Werkstoff auf, der Durchmesser muss also auch kleiner gedreht werden"
+
+msgid "R{radius} is larger than the step or the surface beside it"
+msgstr "R{radius} ist größer als die Stufe oder die Fläche daneben"
+
+msgid "the part has no material left for R{radius} there: move the shoulder behind it back by about as much, or turn the diameter further down"
+msgstr "für R{radius} hat das Teil dort keinen Werkstoff mehr: die Schulter dahinter um etwa so viel zurücksetzen oder den Durchmesser kleiner drehen"
+
+msgid "only a diameter carries a thread"
+msgstr "nur ein Durchmesser trägt ein Gewinde"
+
+msgid "the scanner sees the outside only, so only outside threads can be added"
+msgstr "der Scanner sieht nur die Außenseite, es gehen also nur Außengewinde"
+
+msgid "its length is not a usable size"
+msgstr "seine Länge ist kein brauchbares Maß"
+
+msgid "the thread sets the diameter, so nothing else can be asked of it"
+msgstr "das Gewinde bestimmt den Durchmesser, mehr lässt sich von ihm nicht verlangen"
+
+msgid "the part in front of it (Ø{}) is wider than the root of {thread} (Ø{}), so the insert cannot run in"
+msgstr "das Teil davor (Ø{}) ist dicker als der Kern von {thread} (Ø{}), die Schneide kann also nicht anlaufen"
+
+msgid "it is asked for twice"
+msgstr "es ist zweimal verlangt"
+
+msgid "at least {SHOULDER_GAP} mm have to come off, because the scan does not say how square it is"
+msgstr "mindestens {SHOULDER_GAP} mm müssen abgenommen werden, weil der Scan nicht sagt, wie rechtwinklig sie ist"
+
+msgid "{faced} mm off it would take away {what}, which is to be changed too"
+msgstr "mit {faced} mm fiele {what} weg, was ebenfalls geändert werden soll"
+
+msgid "at least {SHOULDER_GAP} mm have to come off, because the scan does not say closer where it stands"
+msgstr "mindestens {SHOULDER_GAP} mm müssen abgenommen werden, weil der Scan ihre Lage nicht genauer angibt"
+
+msgid "it is the front face, which is faced instead"
+msgstr "es ist die Stirnfläche, die stattdessen geplant wird"
+
+msgid "the surface behind it is only {} mm long"
+msgstr "die Fläche dahinter ist nur {} mm lang"
+
+# crates/intuicam-project/src/lib.rs
+
+msgid "no part loaded"
+msgstr "kein Teil geladen"
+
+msgid "the program is not released, the simulation found: {}"
+msgstr "das Programm ist nicht freigegeben, die Simulation fand: {}"
+
+msgid "the part has no setup {0}"
+msgstr "das Teil hat keine Aufspannung {0}"
+
+msgid "the part is being planned"
+msgstr "das Teil wird gerade geplant"
+
+msgid "the planner stopped: {0}"
+msgstr "die Planung wurde abgebrochen: {0}"
+
+msgid "Blank: setup 1 part flipped, gripped D{} x {} in {}"
+msgstr "Rohteil: Teil aus Aufspannung 1 gewendet, gespannt auf D{} x {} in {}"
+
+msgid "bored soft jaws"
+msgstr "ausgedrehten weichen Backen"
+
+msgid "the jaws"
+msgstr "den Backen"
+
+msgid "Blank: setup 1 part flipped"
+msgstr "Rohteil: Teil aus Aufspannung 1 gewendet"
+
+msgid "{broken} sharp edge(s) broken {} × 45° (ISO 13715 {})"
+msgstr "{broken} scharfe Kante(n) gebrochen {} × 45° (ISO 13715 {})"
+
+msgid "chamfer {} × 45° on the Ø{} edge at z {}"
+msgstr "Fase {} × 45° an der Kante Ø{} bei z {}"
+
+msgid "roundover R{} on the Ø{} edge at z {}"
+msgstr "Rundung R{} an der Kante Ø{} bei z {}"
+
+msgid "edges: {}"
+msgstr "Kanten: {}"
+
+msgid "not an IntuiCAM project: {0}"
+msgstr "kein IntuiCAM-Projekt: {0}"
+
+msgid "the project was written by a newer IntuiCAM (format {0}, this build reads up to {FORMAT_VERSION})"
+msgstr "das Projekt stammt aus einem neueren IntuiCAM (Format {0}, diese Version liest bis {FORMAT_VERSION})"
+
+# crates/intuicam-project/src/scan.rs
+
+msgid "not a measured profile: {0}"
+msgstr "kein gemessenes Profil: {0}"
+
+msgid "format \"{0}\" is not supported (this version reads \"{PROFILE_FORMAT}\")"
+msgstr "Format „{0}“ wird nicht unterstützt (diese Version liest „{PROFILE_FORMAT}“)"
+
+msgid "units \"{0}\" are not supported (the format is in \"mm\")"
+msgstr "Einheit „{0}“ wird nicht unterstützt (das Format rechnet in „mm“)"
+
+msgid "axes \"{0}\" are not supported (the format is in ISO 841 axes)"
+msgstr "Achsen „{0}“ werden nicht unterstützt (das Format hat die Achsen nach ISO 841)"
+
+msgid "its surface values must not be negative"
+msgstr "seine Oberflächenwerte dürfen nicht negativ sein"
+
+msgid "straightness of the Z slide"
+msgstr "Geradheit des Z-Schlittens"
+
+msgid "drift since the datum was measured"
+msgstr "Drift seit der Messung des Bezugs"
+
+msgid "surface finish (turned surfaces scan smaller than a micrometer reads)"
+msgstr "Oberflächenrauheit (gedrehte Flächen erscheinen im Scan kleiner, als eine Bügelmessschraube sie misst)"
+
+# crates/intuicam-project/src/gdt.rs
+
+msgid "the part has no exact faces"
+msgstr "das Teil hat keine exakten Flächen"
+
+msgid "a face that was not found in the part"
+msgstr "einer Fläche, die im Teil nicht gefunden wurde"
+
+msgid "a rounded face"
+msgstr "einer Rundung"
+
+msgid "an end face"
+msgstr "einer Stirnfläche"
+
+msgid "a cone"
+msgstr "einem Kegel"
+
+msgid "it is on {what}"
+msgstr "sie liegt an {what}"
+
+msgid "the scan is not evaluated for it"
+msgstr "der Scan wird dafür nicht ausgewertet"
+
+msgid "it is in a bore, which the scanner does not see"
+msgstr "sie liegt in einer Bohrung, die der Scanner nicht sieht"
+
+msgid "it is over a tenth of the diameter; check the unit of tolerances in the file"
+msgstr "sie ist größer als ein Zehntel des Durchmessers; die Einheit der Toleranzen in der Datei prüfen"
+
+msgid "the modifier {} is not evaluated"
+msgstr "der Zusatz {} wird nicht ausgewertet"
+
+msgid "the scan has no usable section on it, or not from enough angles"
+msgstr "der Scan hat keinen brauchbaren Schnitt darauf oder nicht aus genug Winkeln"
+
+msgid "the scan has only one section on it"
+msgstr "der Scan hat nur einen Schnitt darauf"
+
+msgid "the material requirement may allow more"
+msgstr "die Maximum-Material-Bedingung lässt vielleicht mehr zu"
+
+msgid "it needs two sections seen from at least 105 angles; stop the carriage there"
+msgstr "sie braucht zwei Schnitte aus mindestens 105 Winkeln; den Schlitten dort anhalten"
+
+msgid "the scanner's uncertainty leaves out the straightness of the Z slide"
+msgstr "die Unsicherheit des Scanners enthält die Geradheit des Z-Schlittens nicht"
+
+msgid "it names no datum"
+msgstr "sie nennt keinen Bezug"
+
+msgid "a system of several datums is not evaluated"
+msgstr "ein System aus mehreren Bezügen wird nicht ausgewertet"
+
+msgid "the model has no datum {letter}"
+msgstr "das Modell hat keinen Bezug {letter}"
+
+msgid "datum {letter} is on {what}"
+msgstr "Bezug {letter} liegt an {what}"
+
+msgid "datum {letter} is in a bore, which the scanner does not see"
+msgstr "Bezug {letter} liegt in einer Bohrung, die der Scanner nicht sieht"
+
+msgid "the scan has too few usable sections on datum {only}"
+msgstr "der Scan hat zu wenige brauchbare Schnitte auf Bezug {only}"
+
+# crates/intuicam-project/src/scan_part.rs
+
+msgid "the scan shows no surface: it has no {MIN_SAMPLES} reliable samples in a row"
+msgstr "der Scan zeigt keine Oberfläche: er hat keine {MIN_SAMPLES} zuverlässigen Messpunkte hintereinander"
+
+msgid "groove Ø{f}"
+msgstr "Einstich Ø{f}"
+
+msgid "chamfer Ø{f} → Ø{b}"
+msgstr "Fase Ø{f} → Ø{b}"
+
+msgid "taper Ø{f} → Ø{b}"
+msgstr "Kegel Ø{f} → Ø{b}"
+
+msgid "radius R{}, Ø{f} → Ø{b}"
+msgstr "Radius R{}, Ø{f} → Ø{b}"
+
+msgid "contour Ø{f} → Ø{b}"
+msgstr "Kontur Ø{f} → Ø{b}"
+
+# crates/intuicam-project/src/scan_stops.rs
+
+msgid "the frame rate and the spindle speed must be positive"
+msgstr "Bildrate und Drehzahl müssen positiv sein"
+
+msgid "no spindle speed near {0} /min shows a section from enough angles; try a slower one"
+msgstr "keine Drehzahl nahe {0} U/min zeigt einen Schnitt aus genug Winkeln; eine langsamere versuchen"
+
+msgid "{what} is on {on}"
+msgstr "{what} liegt an {on}"
+
+msgid "{what} is in a bore, which the scanner does not see"
+msgstr "{what} liegt in einer Bohrung, die der Scanner nicht sieht"
+
+msgid "only one datum, single or common, is evaluated"
+msgstr "nur ein einzelner oder gemeinsamer Bezug wird ausgewertet"
+
+msgid "datum {letter}"
+msgstr "Bezug {letter}"
+
+msgid "no room for two stops on Ø{} at z {} to {}"
+msgstr "kein Platz für zwei Halte auf Ø{} bei z {} bis {}"
+
+# crates/intuicam-project/src/tool_setting.rs
+
+msgid "one of the tools has to be an outside turning tool: it prepares the bar"
+msgstr "eines der Werkzeuge muss ein Außendrehwerkzeug sein: es bereitet die Stange vor"
+
+msgid "tool T{0} is in the list twice"
+msgstr "Werkzeug T{0} steht zweimal in der Liste"
+
+msgid "T{0}: the offset's uncertainty and the depth of cut have to be positive numbers, the depth above {LEAST_CUT} mm"
+msgstr "T{0}: die Unsicherheit des Werkzeugmaßes und die Schnitttiefe müssen positive Zahlen sein, die Tiefe über {LEAST_CUT} mm"
+
+msgid "T{0}: how far it stands out of its holder, and the smallest bore a bar enters, have to be known"
+msgstr "T{0}: es muss bekannt sein, wie weit es aus dem Halter steht und wie eng die Bohrung für eine Bohrstange sein darf"
+
+msgid "T{tool} needs a hole of at least Ø{need}: add a drill that wide, or use a bar with such a hole"
+msgstr "T{tool} braucht ein Loch von mindestens Ø{need}: einen so großen Bohrer dazunehmen oder eine Stange mit einem solchen Loch benutzen"
+
+msgid "T{tool} has to stand {need} mm out of its holder here, it has {reach}"
+msgstr "T{tool} muss hier {need} mm aus dem Halter stehen, es sind {reach}"
+
+msgid "the bar has to be thicker than Ø{0} for these tools"
+msgstr "die Stange muss für diese Werkzeuge dicker als Ø{0} sein"
+
+msgid "the bar has to stand {need} mm out of the chuck for these tools, it has {free}"
+msgstr "die Stange muss für diese Werkzeuge {need} mm aus dem Futter stehen, es sind {free}"
+
+msgid "T{0}: the scanner has no reliable reading of its cut"
+msgstr "T{0}: der Scanner hat keine zuverlässige Messung seines Schnitts"
+
+msgid "T{tool}: the cut lies {off} mm from where it was expected, more than the {unsure} mm the tool was said to be off"
+msgstr "T{tool}: der Schnitt liegt {off} mm neben der erwarteten Stelle, mehr als die {unsure} mm, um die das Werkzeug falsch stehen sollte"
+
+msgid "T{0}: it never touched the bar: check that it is in its place and not broken"
+msgstr "T{0}: es hat die Stange nie berührt: prüfen, ob es an seinem Platz und heil ist"
+
+# crates/intuicam-project/src/touch_setter.rs
+
+msgid "one of the tools has to be an outside turning tool: the others are set to its Z"
+msgstr "eines der Werkzeuge muss ein Außendrehwerkzeug sein: die anderen werden auf sein Z eingestellt"
+
+msgid "the sizes of the cup and what is not known of it have to be positive numbers, the bore smaller than the outside"
+msgstr "die Maße des Bechers und ihre Unsicherheit müssen positive Zahlen sein, die Bohrung kleiner als außen"
+
+msgid "T{0}: the offset's uncertainty has to be a positive number"
+msgstr "T{0}: die Unsicherheit des Werkzeugmaßes muss eine positive Zahl sein"
+
+msgid "T{tool} needs a cup with a bore of Ø{need} or more"
+msgstr "T{tool} braucht einen Becher mit einer Bohrung von Ø{need} oder mehr"
+
+msgid "T{tool} would have to go {need} mm past the rim, there is room for {room}"
+msgstr "T{tool} müsste {need} mm über den Rand hinaus fahren, Platz ist für {room}"
+
+msgid "the rim has to be wider than {0} mm for these tools"
+msgstr "der Rand muss für diese Werkzeuge breiter als {0} mm sein"
+
+msgid "T{0}: a touch is missing: the program did not run to its end"
+msgstr "T{0}: eine Berührung fehlt: das Programm lief nicht bis zum Ende"
+
+msgid "T{tool}: the cup sits {off} mm beside the axis, more than {unsure}: clamp it again"
+msgstr "T{tool}: der Becher sitzt {off} mm neben der Achse, mehr als {unsure}: neu spannen"
+
+# crates/intuicam-tooling/src/thread.rs
+
+msgid "'{0}' is not an ISO metric thread designation such as M20x1.5-6g"
+msgstr "'{0}' ist keine metrische ISO-Gewindebezeichnung wie M20x1.5-6g"
+
+msgid "M{0} has no ISO 261 coarse pitch: give the pitch, e.g. M{0}x1.5"
+msgstr "M{0} hat keine Regelsteigung nach ISO 261: die Steigung angeben, zum Beispiel M{0}x1.5"
+
+msgid "tolerance position '{0}' is not supported (g, h, G, H)"
+msgstr "Toleranzfeldlage '{0}' wird nicht unterstützt (g, h, G, H)"
+
+# crates/intuicam-tooling/src/tailstock.rs
+
+msgid "'{s}' is not off, auto or a position on the tailstock's scale in mm"
+msgstr "'{s}' ist weder off noch auto noch eine Stellung auf der Skala des Reitstocks in mm"
+
+msgid "it slides from {near} to {far} on its scale, not to {reading}"
+msgstr "er fährt von {near} bis {far} auf seiner Skala, nicht bis {reading}"
+
+msgid "at {reading} on its scale the centre does not reach the work: it has to stand between {} and {}"
+msgstr "bei {reading} auf seiner Skala erreicht die Spitze das Werkstück nicht: er muss zwischen {} und {} stehen"
+
+# crates/intuicam-tooling/src/slenderness.rs
+
+msgid "EN 1561 informative range (unverified)"
+msgstr "informativer Bereich aus EN 1561 (ungeprüft)"
+
+msgid "typical value for CuZn39Pb3 (unverified)"
+msgstr "üblicher Wert für CuZn39Pb3 (ungeprüft)"
+
+msgid "typical value for POM-C (unverified)"
+msgstr "üblicher Wert für POM-C (ungeprüft)"
+
+msgid "typical value for Ti6Al4V (unverified)"
+msgstr "üblicher Wert für Ti6Al4V (ungeprüft)"
+
+# crates/intuicam-tooling/src/material.rs
+
+msgid "P – steel"
+msgstr "P – Stahl"
+
+msgid "M – stainless steel"
+msgstr "M – nichtrostender Stahl"
+
+msgid "K – cast iron"
+msgstr "K – Gusseisen"
+
+msgid "N – non-ferrous"
+msgstr "N – Nichteisenmetalle"
+
+msgid "S – special alloys and titanium"
+msgstr "S – Sonderlegierungen und Titan"
+
+msgid "H – hard materials"
+msgstr "H – harte Werkstoffe"
+
+msgid "non-alloy steel, < 0.25 % C, annealed"
+msgstr "unlegierter Stahl, < 0.25 % C, geglüht"
+
+msgid "non-alloy steel, ≥ 0.25 % C, annealed"
+msgstr "unlegierter Stahl, ≥ 0.25 % C, geglüht"
+
+msgid "non-alloy steel, < 0.55 % C, quenched and tempered"
+msgstr "unlegierter Stahl, < 0.55 % C, vergütet"
+
+msgid "non-alloy steel, ≥ 0.55 % C, annealed"
+msgstr "unlegierter Stahl, ≥ 0.55 % C, geglüht"
+
+msgid "non-alloy steel, ≥ 0.55 % C, quenched and tempered"
+msgstr "unlegierter Stahl, ≥ 0.55 % C, vergütet"
+
+msgid "low alloy steel, annealed"
+msgstr "niedriglegierter Stahl, geglüht"
+
+msgid "low alloy steel, quenched and tempered, 930 N/mm²"
+msgstr "niedriglegierter Stahl, vergütet, 930 N/mm²"
+
+msgid "low alloy steel, quenched and tempered, 1000 N/mm²"
+msgstr "niedriglegierter Stahl, vergütet, 1000 N/mm²"
+
+msgid "low alloy steel, quenched and tempered, 1200 N/mm²"
+msgstr "niedriglegierter Stahl, vergütet, 1200 N/mm²"
+
+msgid "high alloyed and tool steel, annealed"
+msgstr "hochlegierter Stahl und Werkzeugstahl, geglüht"
+
+msgid "high alloyed and tool steel, quenched and tempered"
+msgstr "hochlegierter Stahl und Werkzeugstahl, vergütet"
+
+msgid "stainless steel, ferritic / martensitic"
+msgstr "nichtrostender Stahl, ferritisch / martensitisch"
+
+msgid "stainless steel, martensitic"
+msgstr "nichtrostender Stahl, martensitisch"
+
+msgid "stainless steel, austenitic, duplex"
+msgstr "nichtrostender Stahl, austenitisch, Duplex"
+
+msgid "grey cast iron, ferritic / pearlitic"
+msgstr "Grauguss, ferritisch / perlitisch"
+
+msgid "grey cast iron, pearlitic"
+msgstr "Grauguss, perlitisch"
+
+msgid "nodular cast iron, ferritic"
+msgstr "Sphäroguss, ferritisch"
+
+msgid "nodular cast iron, pearlitic"
+msgstr "Sphäroguss, perlitisch"
+
+msgid "malleable cast iron, ferritic"
+msgstr "Temperguss, ferritisch"
+
+msgid "malleable cast iron, pearlitic"
+msgstr "Temperguss, perlitisch"
+
+msgid "aluminium wrought alloy, not hardenable"
+msgstr "Aluminium-Knetlegierung, nicht aushärtbar"
+
+msgid "aluminium wrought alloy, hardenable"
+msgstr "Aluminium-Knetlegierung, aushärtbar"
+
+msgid "aluminium cast alloy, ≤ 12 % Si, not hardenable"
+msgstr "Aluminium-Gusslegierung, ≤ 12 % Si, nicht aushärtbar"
+
+msgid "aluminium cast alloy, ≤ 12 % Si, hardenable"
+msgstr "Aluminium-Gusslegierung, ≤ 12 % Si, aushärtbar"
+
+msgid "aluminium cast alloy, > 12 % Si, high temperature"
+msgstr "Aluminium-Gusslegierung, > 12 % Si, warmfest"
+
+msgid "copper alloy, > 1 % Pb, free cutting"
+msgstr "Kupferlegierung, > 1 % Pb, Automatenlegierung"
+
+msgid "electrolytic copper"
+msgstr "Elektrolytkupfer"
+
+msgid "duroplastics, fibre plastics"
+msgstr "Duroplaste, Faserkunststoffe"
+
+msgid "hard rubber"
+msgstr "Hartgummi"
+
+msgid "heat-resistant alloy, Fe based, annealed"
+msgstr "warmfeste Legierung auf Fe-Basis, geglüht"
+
+msgid "heat-resistant alloy, Fe based, hardened"
+msgstr "warmfeste Legierung auf Fe-Basis, ausgehärtet"
+
+msgid "heat-resistant alloy, Ni or Co based, annealed"
+msgstr "warmfeste Legierung auf Ni- oder Co-Basis, geglüht"
+
+msgid "heat-resistant alloy, Ni or Co based, hardened"
+msgstr "warmfeste Legierung auf Ni- oder Co-Basis, ausgehärtet"
+
+msgid "heat-resistant alloy, Ni or Co based, cast"
+msgstr "warmfeste Legierung auf Ni- oder Co-Basis, gegossen"
+
+msgid "titanium, pure, Rm 400 N/mm²"
+msgstr "Reintitan, Rm 400 N/mm²"
+
+msgid "titanium alloy, alpha + beta, hardened, Rm 1050 N/mm²"
+msgstr "Titanlegierung, Alpha + Beta, ausgehärtet, Rm 1050 N/mm²"
+
+msgid "hardened steel, 55 HRC"
+msgstr "gehärteter Stahl, 55 HRC"
+
+msgid "hardened steel, 60 HRC"
+msgstr "gehärteter Stahl, 60 HRC"
+
+msgid "chilled cast iron, cast"
+msgstr "Hartguss, gegossen"
+
+msgid "cast iron, hardened, 55 HRC"
+msgstr "Gusseisen, gehärtet, 55 HRC"
+
+msgid "Structural steel S235JR (1.0038)"
+msgstr "Baustahl S235JR (1.0038)"
+
+msgid "Carbon steel C45 (1.0503), normalized"
+msgstr "Stahl C45 (1.0503), normalgeglüht"
+
+msgid "Alloy steel 42CrMo4 (1.7225), QT"
+msgstr "Stahl 42CrMo4 (1.7225), vergütet"
+
+msgid "Free-cutting steel 11SMnPb30 (1.0718)"
+msgstr "Automatenstahl 11SMnPb30 (1.0718)"
+
+msgid "Stainless steel X5CrNi18-10 (1.4301)"
+msgstr "Rostfreier Stahl X5CrNi18-10 (1.4301)"
+
+msgid "Grey cast iron EN-GJL-250"
+msgstr "Grauguss EN-GJL-250"
+
+msgid "Aluminium EN AW-6082 (AlSi1MgMn)"
+msgstr "Aluminium EN AW-6082 (AlSi1MgMn)"
+
+msgid "Brass CuZn39Pb3 (CW614N)"
+msgstr "Messing CuZn39Pb3 (CW614N)"
+
+msgid "Plastic POM-C"
+msgstr "Kunststoff POM-C"
+
+msgid "Titanium Ti6Al4V (3.7165)"
+msgstr "Titan Ti6Al4V (3.7165)"
+
+msgid "Hardened steel 55 HRC"
+msgstr "Gehärteter Stahl 55 HRC"
+
+msgid "the file names several materials ({}): choose the one to be cut"
+msgstr "die Datei nennt mehrere Werkstoffe ({}): den wählen, der gedreht wird"
+
+msgid "its {d} g/cm³ does not fit the chosen material ({} g/cm³)"
+msgstr "ihre {d} g/cm³ passen nicht zum gewählten Werkstoff ({} g/cm³)"
+
+msgid "from the file: {label}"
+msgstr "aus der Datei: {label}"
+
+msgid "from the file: {label}, but {misfit}"
+msgstr "aus der Datei: {label}, aber {misfit}"
+
+msgid "the file says \"{label}\", not which grade: choose the material{}"
+msgstr "die Datei nennt „{label}“, aber nicht die Sorte: Werkstoff wählen{}"
+
+msgid "the file gives a density: {misfit}"
+msgstr "die Datei gibt eine Dichte an: {misfit}"
+
+# crates/intuicam-io/src/lib.rs
+
+msgid "cannot parse the file: {0}"
+msgstr "die Datei lässt sich nicht lesen: {0}"
+
+msgid "no body could be read: {0}"
+msgstr "kein Körper ließ sich lesen: {0}"
+
+msgid "unknown model format '{0}' (STEP .stp/.step or STL .stl)"
+msgstr "unbekanntes Modellformat '{0}' (STEP .stp/.step oder STL .stl)"
+
+msgid "STEP text is not UTF-8"
+msgstr "der STEP-Text ist kein UTF-8"
+
+# crates/intuicam-io/src/step.rs
+
+msgid "edge {} out of range"
+msgstr "Kante {} außerhalb des Bereichs"
+
+msgid "{whole}; exact pcurves: {e}"
+msgstr "{whole}; exakte Flächenkurven: {e}"
+
+msgid "{whole}; surface not evaluable"
+msgstr "{whole}; Fläche nicht auswertbar"
+
+msgid "{whole}; fit of edge {}: {e}"
+msgstr "{whole}; Anpassung der Kante {}: {e}"
+
+msgid "the edge at {t} lies more than {max_gap} mm off the face"
+msgstr "die Kante bei {t} liegt mehr als {max_gap} mm neben der Fläche"
+
+msgid "no fit within {MAX_SPANS} spans"
+msgstr "keine Anpassung mit {MAX_SPANS} Abschnitten"
+
+msgid "no point on the edge"
+msgstr "kein Punkt auf der Kante"
+
+msgid "{p} does not lie within {max_accept} mm of the face"
+msgstr "{p} liegt nicht innerhalb von {max_accept} mm an der Fläche"
+
+msgid "face {}: {}"
+msgstr "Fläche {}: {}"
+
+msgid "#{} {}: not meshed: {e}"
+msgstr "#{} {}: nicht vernetzt: {e}"
+
+msgid "#{} {}: tessellated solid without triangles"
+msgstr "#{} {}: vernetzter Körper ohne Dreiecke"
+
+msgid "#{}: tessellated geometry (no exact faces; sections from the triangles)"
+msgstr "#{}: Geometrie nur als Netz (keine exakten Flächen; Schnitte aus den Dreiecken)"
+
+msgid "#{}: {skipped} items that are not triangulated faces left out"
+msgstr "#{}: {skipped} Elemente, die keine vernetzten Flächen sind, wurden ausgelassen"
+
+msgid "no solid in the file (MANIFOLD_SOLID_BREP, BREP_WITH_VOIDS, FACETED_BREP or TESSELLATED_SOLID)"
+msgstr "kein Körper in der Datei (MANIFOLD_SOLID_BREP, BREP_WITH_VOIDS, FACETED_BREP oder TESSELLATED_SOLID)"
+
+msgid "product structure not applied: {e}"
+msgstr "die Baugruppenstruktur wurde nicht angewandt: {e}"
+
+# crates/intuicam-report/src/lib.rs
+
+msgid "measured by hand: there is no characteristic {0}"
+msgstr "von Hand gemessen: es gibt kein Merkmal {0}"
+
+msgid "measured by hand: characteristic {no} is {is}, not {given}"
+msgstr "von Hand gemessen: Merkmal {no} ist {is}, nicht {given}"
+
+msgid "measured by hand: characteristic {0} is given twice"
+msgstr "von Hand gemessen: Merkmal {0} ist zweimal angegeben"
+
+msgid "measured by hand: characteristic {0} needs readings, an uncertainty above 0 and the instrument"
+msgstr "von Hand gemessen: Merkmal {0} braucht Messwerte, eine Unsicherheit über 0 und das Messgerät"
+
+msgid "measured by hand: characteristic {0} is a thread: give \"gauge_passed\" and the instrument, no readings"
+msgstr "von Hand gemessen: Merkmal {0} ist ein Gewinde: \"gauge_passed\" und die Lehre angeben, keine Messwerte"
+
+msgid "optical scan, {} sections over {} % of the length"
+msgstr "optischer Scan, {} Schnitte über {} % der Länge"
+
+msgid "not measured: the scan states no uncertainty along the axis"
+msgstr "nicht gemessen: der Scan nennt keine Unsicherheit entlang der Achse"
+
+msgid "not measured: the scanner sees the outside only"
+msgstr "nicht gemessen: der Scanner sieht nur die Außenseite"
+
+msgid "not measured: no usable sample of the scan lies on it"
+msgstr "nicht gemessen: kein brauchbarer Messpunkt des Scans liegt darauf"
+
+msgid "optical scan, {} sections"
+msgstr "optischer Scan, {} Schnitte"
+
+msgid "not measured: {why}"
+msgstr "nicht gemessen: {why}"
+
+msgid "not measured"
+msgstr "nicht gemessen"
+
+msgid "; modifiers of the model: {}"
+msgstr "; Zusätze des Modells: {}"
+
+msgid "not measured: needs a thread gauge (go and no-go)"
+msgstr "nicht gemessen: braucht eine Gewindelehre (Gut und Ausschuss)"
+
+msgid "not measured: the part has no cylinder for it"
+msgstr "nicht gemessen: das Teil hat keinen Zylinder dafür"
+
+msgid "all turned surfaces, µm"
+msgstr "alle gedrehten Flächen, µm"
+
+msgid "not measured: needs a roughness tester"
+msgstr "nicht gemessen: braucht ein Rauheitsmessgerät"
+
+msgid "report number"
+msgstr "Berichtsnummer"
+
+msgid "date of issue"
+msgstr "Ausgabedatum"
+
+msgid "date of measurement"
+msgstr "Messdatum"
+
+msgid "issuer (name and address)"
+msgstr "Aussteller (Name und Anschrift)"
+
+msgid "serial or batch number of the part"
+msgstr "Serien- oder Losnummer des Teils"
+
+msgid "approval person"
+msgstr "genehmigende Person"
+
+msgid "serial number of the scanner"
+msgstr "Seriennummer des Scanners"
+
+msgid "flagged unreliable by the scanner"
+msgstr "vom Scanner als unzuverlässig markiert"
+
+msgid "with a value missing"
+msgstr "mit fehlendem Wert"
+
+msgid "next to a step"
+msgstr "neben einer Stufe"
+
+msgid "on a thread"
+msgstr "auf einem Gewinde"
+
+msgid "off the part"
+msgstr "neben dem Teil"
+
+msgid "gauged, {}: passed"
+msgstr "gelehrt, {}: bestanden"
+
+msgid "gauged, {}: failed"
+msgstr "gelehrt, {}: nicht bestanden"
+
+msgid "by hand, {}, {} readings"
+msgstr "von Hand, {}, {} Messwerte"
+
+msgid "; replaces the scan ({}, {})"
+msgstr "; ersetzt den Scan ({}, {})"
+
+# crates/intuicam-report/src/layout.rs
+
+msgid "does not conform"
+msgstr "nicht konform"
+
+msgid "not proved"
+msgstr "nicht nachgewiesen"
+
+msgid "not given"
+msgstr "nicht angegeben"
+
+msgid "SIMULATED DATA. No part was measured for this report."
+msgstr "SIMULIERTE DATEN. Für diesen Bericht wurde kein Teil gemessen."
+
+msgid "Measurement report"
+msgstr "Messbericht"
+
+msgid "The part conforms to its specification"
+msgstr "Das Teil erfüllt seine Spezifikation"
+
+msgid "The part does not conform to its specification"
+msgstr "Das Teil erfüllt seine Spezifikation nicht"
+
+msgid "Conformity of the part is not proved"
+msgstr "Die Konformität des Teils ist nicht nachgewiesen"
+
+msgid "Conformity of the part is not stated: not everything was measured"
+msgstr "Keine Aussage zur Konformität des Teils: nicht alles wurde gemessen"
+
+msgid "{n} conform"
+msgstr "{n} konform"
+
+msgid "{n} do not conform"
+msgstr "{n} nicht konform"
+
+msgid "{total} characteristics: {counts}. Decided by ISO 14253-1:2017, expanded uncertainty k = 2."
+msgstr "{total} Merkmale: {counts}. Nach ISO 14253-1:2017, erweiterte Unsicherheit k = 2."
+
+msgid "Drawing, revision"
+msgstr "Zeichnung, Änderungsstand"
+
+msgid "Serial or batch number"
+msgstr "Serien- oder Losnummer"
+
+msgid "Measured on"
+msgstr "Gemessen am"
+
+msgid "Scanner calibration"
+msgstr "Kalibrierung des Scanners"
+
+msgid "Part temperature"
+msgstr "Teiletemperatur"
+
+msgid "Scale {scale}"
+msgstr "Maßstab {scale}"
+
+msgid "Dimensions in mm. Numbers in circles: see the list of results."
+msgstr "Maße in mm. Zahlen in Kreisen: siehe Liste der Ergebnisse."
+
+msgid "{} more lengths are in the list of results."
+msgstr "{} weitere Längen stehen in der Liste der Ergebnisse."
+
+msgid "Lower limit"
+msgstr "Untergrenze"
+
+msgid "Upper limit"
+msgstr "Obergrenze"
+
+msgid "Values in mm, roughness in µm. Measured: mean. Smallest and largest: local diameters (for a scan, their bounds), or the single readings taken by hand. Geometrical tolerances: the deviation; where the scan gives only bounds of it, both, and the upper one as measured. U: expanded uncertainty, k = 2."
+msgstr "Werte in mm, Rauheit in µm. Gemessen: Mittelwert. Kleinster und größter Wert: örtliche Durchmesser (bei einem Scan ihre Schranken) oder die einzelnen von Hand gemessenen Werte. Geometrische Toleranzen: die Abweichung; wo der Scan nur Schranken dafür gibt, beide, und die obere als gemessen. U: erweiterte Unsicherheit, k = 2."
+
+msgid "bore {}"
+msgstr "Bohrung {}"
+
+msgid "groove {}"
+msgstr "Einstich {}"
+
+msgid "bore groove {}"
+msgstr "Inneneinstich {}"
+
+msgid "How the part was measured and judged"
+msgstr "Wie das Teil gemessen und beurteilt wurde"
+
+msgid "Outside diameters: optical profile scan (IntuiSCAN), one section every {} mm, {} of {} sections used."
+msgstr "Außendurchmesser: optischer Profilscan (IntuiSCAN), ein Schnitt alle {} mm, {} von {} Schnitten benutzt."
+
+msgid " Left out: {left_out}."
+msgstr " Ausgelassen: {left_out}."
+
+msgid "Surface: {} µm (U = {} µm) were added to every scanned diameter, because a micrometer touches the peaks of the feed marks (Ra {} µm given) and the scan reads their mean line."
+msgstr "Oberfläche: {} µm (U = {} µm) wurden zu jedem gescannten Durchmesser addiert, weil eine Bügelmessschraube die Spitzen der Vorschubriefen berührt (Ra {} µm angegeben) und der Scan ihre Mittellinie misst."
+
+msgid "The scanner warns: {w}"
+msgstr "Der Scanner warnt: {w}"
+
+msgid "Decision rule (ISO 14253-1:2017 §5.2 to 5.4): a characteristic conforms when its values lie inside the limits by at least U, and does not conform when they lie outside by more than U. In between, neither is proved."
+msgstr "Entscheidungsregel (ISO 14253-1:2017 §5.2 bis 5.4): ein Merkmal ist konform, wenn seine Werte um mindestens U innerhalb der Grenzen liegen, und nicht konform, wenn sie um mehr als U außerhalb liegen. Dazwischen ist beides nicht nachgewiesen."
+
+msgid "Size (ISO 14405-1, ISO 8015): the drawing names no other operator, so every local two-point diameter has to be inside the limits. The scan gives the mean, smallest and largest radius of each section. The mean proves a size outside its limits; twice the smallest and largest radius bound the local diameters and prove it inside. {}"
+msgstr "Größenmaß (ISO 14405-1, ISO 8015): die Zeichnung nennt keinen anderen Operator, also muss jeder örtliche Zweipunkt-Durchmesser innerhalb der Grenzen liegen. Der Scan gibt den mittleren, kleinsten und größten Radius jedes Schnitts. Der Mittelwert weist ein Maß außerhalb seiner Grenzen nach; der doppelte kleinste und größte Radius begrenzen die örtlichen Durchmesser und weisen es innerhalb nach. {}"
+
+msgid "They are taken about the centre of the section, without its run-out."
+msgstr "Sie gelten um die Mitte des Schnitts, ohne seinen Rundlauf."
+
+msgid "These bounds include the run-out in the chuck, so a good diameter can stay not proved."
+msgstr "Diese Schranken enthalten den Rundlauf im Futter, ein guter Durchmesser kann also ohne Nachweis bleiben."
+
+msgid "Geometrical tolerances (ISO 1101) and datums are those of the imported model. Datums: {datums}. A datum axis is the least-squares line through the centres of the measured sections, not the axis of the associated cylinder of ISO 5459. The points are not filtered, and the error motion of the spindle is part of every value. Form and run-out conform only where sections were seen from at least 105 angles."
+msgstr "Geometrische Toleranzen (ISO 1101) und Bezüge sind die des eingelesenen Modells. Bezüge: {datums}. Eine Bezugsachse ist die Ausgleichsgerade durch die Mitten der gemessenen Schnitte, nicht die Achse des zugeordneten Zylinders nach ISO 5459. Die Punkte sind nicht gefiltert, und die Bewegungsabweichung der Spindel steckt in jedem Wert. Form und Rundlauf sind nur dort konform, wo Schnitte aus mindestens 105 Winkeln gesehen wurden."
+
+msgid "Limits: ISO 286-2 for tolerance classes, the drawing's own limits where given, otherwise the general tolerance {}. Lengths are taken from the front face, because the model does not say how the drawing dimensions them."
+msgstr "Grenzen: ISO 286-2 für Toleranzklassen, die Grenzen der Zeichnung, wo angegeben, sonst die Allgemeintoleranz {}. Längen zählen ab der Stirnfläche, weil das Modell nicht sagt, wie die Zeichnung sie bemaßt."
+
+msgid "Drawing: ISO 128-2, 128-3 and 129-1, lettered to ISO 3098 type B, vertical. Numbers in circles, measured values and marks are additional information (ISO 129-1 §5.10)."
+msgstr "Zeichnung: ISO 128-2, 128-3 und 129-1, Schrift nach ISO 3098 Typ B, senkrecht. Zahlen in Kreisen, Messwerte und Zeichen sind zusätzliche Angaben (ISO 129-1 §5.10)."
+
+msgid "What limits this report"
+msgstr "Was diesen Bericht einschränkt"
+
+msgid "The scan is simulated. The results describe a simulated part and show what the report looks like; they say nothing about a real one."
+msgstr "Der Scan ist simuliert. Die Ergebnisse beschreiben ein simuliertes Teil und zeigen, wie der Bericht aussieht; über ein echtes sagen sie nichts."
+
+msgid "The scanner's file does not say whether its frames were measured or simulated."
+msgstr "Die Datei des Scanners sagt nicht, ob ihre Bilder gemessen oder simuliert sind."
+
+msgid "The uncertainty of the scan leaves out: {}. Decisions within a few µm of a limit are less certain than stated, so the uncertainty does not yet meet ISO 14253-1."
+msgstr "Die Unsicherheit des Scans enthält nicht: {}. Entscheidungen, die wenige µm an einer Grenze liegen, sind weniger sicher als angegeben, die Unsicherheit erfüllt ISO 14253-1 also noch nicht."
+
+msgid "Not listed, and not checked: chamfers, radii, cones, edge breaks, and form, orientation, location and run-out tolerances (the imported model has none)."
+msgstr "Nicht aufgeführt und nicht geprüft: Fasen, Radien, Kegel, Kantenbrüche sowie Form-, Richtungs-, Orts- und Lauftoleranzen (das eingelesene Modell hat keine)."
+
+msgid "Not listed, and not checked: chamfers, radii, cones, edge breaks, and tolerances the imported model does not have."
+msgstr "Nicht aufgeführt und nicht geprüft: Fasen, Radien, Kegel, Kantenbrüche und Toleranzen, die das eingelesene Modell nicht hat."
+
+msgid "The part temperature is not given. Sizes hold at 20 °C (ISO 1), and nothing was corrected."
+msgstr "Die Teiletemperatur ist nicht angegeben. Maße gelten bei 20 °C (ISO 1), und nichts wurde korrigiert."
+
+msgid "Sizes hold at 20 °C (ISO 1). They were not corrected for the part temperature."
+msgstr "Maße gelten bei 20 °C (ISO 1). Sie wurden nicht auf die Teiletemperatur korrigiert."
+
+msgid "Required by ISO/IEC 17025 §7.8.2.1 or ISO 7200, but not given: {}."
+msgstr "Nach ISO/IEC 17025 §7.8.2.1 oder ISO 7200 nötig, aber nicht angegeben: {}."
+
+msgid "The content follows ISO/IEC 17025:2017 §7.8 for test reports. That is not an accreditation, and this is not an inspection certificate to EN 10204."
+msgstr "Der Inhalt folgt ISO/IEC 17025:2017 §7.8 für Prüfberichte. Das ist keine Akkreditierung, und dies ist kein Abnahmeprüfzeugnis nach EN 10204."
+
+msgid "The results relate only to the part named here. Copy this report only as a whole."
+msgstr "Die Ergebnisse gelten nur für das hier genannte Teil. Diesen Bericht nur vollständig vervielfältigen."
+
+msgid "Date, signature: creator"
+msgstr "Datum, Unterschrift: Ersteller"
+
+msgid "Date, signature: approval"
+msgstr "Datum, Unterschrift: Genehmigung"
+
+msgid "Legal owner"
+msgstr "Gesetzlicher Eigentümer"
+
+msgid "Approval person"
+msgstr "Genehmigende Person"
+
+msgid "Document type"
+msgstr "Dokumentenart"
+
+msgid "Supplementary title: drawing, revision"
+msgstr "Zusatztitel: Zeichnung, Änderungsstand"
+
+msgid "Identification number"
+msgstr "Identifikationsnummer"
+
+msgid "Date of issue"
+msgstr "Ausgabedatum"
+
+msgid "Paper size"
+msgstr "Papierformat"
+
+msgid "{} is the {} Ø{} from {} to {} mm behind the front face"
+msgstr "{} ist {} Ø{}, {} bis {} mm hinter der Stirnfläche"
+
+msgid "{} is not a cylinder of the part"
+msgstr "{} ist kein Zylinder des Teils"
+
+# crates/intuicam-view/src/lathe.rs
+
+msgid "+Z to the right, +X up   (drag: pan, scroll: zoom, double-click: fit)"
+msgstr "+Z nach rechts, +X nach oben   (Ziehen: verschieben, Rad: Zoom, Doppelklick: einpassen)"
+
+# single words
+
+msgid "Facing"
+msgstr "Planen"
+
+msgid "Drilling"
+msgstr "Bohren"
+
+msgid "Grooving"
+msgstr "Einstechen"
+
+msgid "Threading"
+msgstr "Gewindedrehen"
+
+msgid "larger"
+msgstr "größer"
+
+msgid "smaller"
+msgstr "kleiner"
+
+msgid "internal"
+msgstr "innere"
+
+msgid "front"
+msgstr "vorn"
+
+msgid "back"
+msgstr "hinten"
+
+msgid "straightness"
+msgstr "Geradheit"
+
+msgid "flatness"
+msgstr "Ebenheit"
+
+msgid "roundness"
+msgstr "Rundheit"
+
+msgid "cylindricity"
+msgstr "Zylindrizität"
+
+msgid "line profile"
+msgstr "Linienprofil"
+
+msgid "surface profile"
+msgstr "Flächenprofil"
+
+msgid "parallelism"
+msgstr "Parallelität"
+
+msgid "perpendicularity"
+msgstr "Rechtwinkligkeit"
+
+msgid "angularity"
+msgstr "Neigung"
+
+msgid "position"
+msgstr "Position"
+
+msgid "concentricity"
+msgstr "Konzentrizität"
+
+msgid "coaxiality"
+msgstr "Koaxialität"
+
+msgid "symmetry"
+msgstr "Symmetrie"
+
+msgid "circular run-out"
+msgstr "Rundlauf"
+
+msgid "total run-out"
+msgstr "Gesamtlauf"
+
+msgid "conforms"
+msgstr "konform"
+
+msgid "customer"
+msgstr "Kunde"
+
+msgid "creator"
+msgstr "Ersteller"
+
+msgid "none"
+msgstr "keine"
+
+msgid "bore"
+msgstr "die Bohrung"
+
+msgid "cylinder"
+msgstr "der Zylinder"
+
+msgid "No."
+msgstr "Nr."
+
+msgid "Part"
+msgstr "Teil"
+
+msgid "Material"
+msgstr "Werkstoff"
+
+msgid "Customer"
+msgstr "Kunde"
+
+msgid "Order"
+msgstr "Auftrag"
+
+msgid "Place"
+msgstr "Ort"
+
+msgid "Lathe"
+msgstr "Drehmaschine"
+
+msgid "Scanner"
+msgstr "Scanner"
+
+msgid "Measured"
+msgstr "Gemessen"
+
+msgid "Smallest"
+msgstr "Kleinster"
+
+msgid "Largest"
+msgstr "Größter"
+
+msgid "Specification"
+msgstr "Spezifikation"
+
+msgid "Decision"
+msgstr "Entscheidung"
+
+msgid "Results"
+msgstr "Ergebnisse"
+
+msgid "Remarks"
+msgstr "Bemerkungen"
+
+msgid "Creator"
+msgstr "Ersteller"
+
+msgid "Title"
+msgstr "Titel"
+
+msgid "Language"
+msgstr "Sprache"
+
+msgid "Sheet"
+msgstr "Blatt"
+
+msgid "en"
+msgstr "de"
+
+msgid "headstock"
+msgstr "Spindelkasten"
+
+msgid "chuck body"
+msgstr "Futterkörper"
+
+msgid "chuck jaw"
+msgstr "Futterbacke"
+
+msgid "carriage"
+msgstr "Bettschlitten"
+
+msgid "turret body"
+msgstr "Revolverkörper"
+
+msgid "turret station {n}"
+msgstr "Revolverstation {n}"
+
+msgid "tailstock"
+msgstr "Reitstock"
+
+msgid "workpiece"
+msgstr "Werkstück"
+
+msgid "by hand, {}, 1 reading"
+msgstr "von Hand, {}, 1 Messwert"
+
+msgid "revision"
+msgstr "Änderungsstand"
+
+msgid "End of report"
+msgstr "Ende des Berichts"
+
+# texts put together from others
+
+msgid "{}; {}"
+msgstr "{}; {}"
+
+msgid "{}, {}"
+msgstr "{}, {}"
+
+msgid "{}: {}"
+msgstr "{}: {}"
+
+msgid "{} and {}"
+msgstr "{} und {}"
+
+msgid "{} N cut on Ø{}, {} mm in front of the jaws"
+msgstr "Schnitt mit {} N auf Ø{}, {} mm vor den Backen"
+
+msgid "straightness {}"
+msgstr "Geradheit {}"
+
+msgid "flatness {}"
+msgstr "Ebenheit {}"
+
+msgid "roundness {}"
+msgstr "Rundheit {}"
+
+msgid "cylindricity {}"
+msgstr "Zylindrizität {}"
+
+msgid "line profile {}"
+msgstr "Linienprofil {}"
+
+msgid "surface profile {}"
+msgstr "Flächenprofil {}"
+
+msgid "parallelism {}"
+msgstr "Parallelität {}"
+
+msgid "perpendicularity {}"
+msgstr "Rechtwinkligkeit {}"
+
+msgid "angularity {}"
+msgstr "Neigung {}"
+
+msgid "position {}"
+msgstr "Position {}"
+
+msgid "concentricity {}"
+msgstr "Konzentrizität {}"
+
+msgid "coaxiality {}"
+msgstr "Koaxialität {}"
+
+msgid "symmetry {}"
+msgstr "Symmetrie {}"
+
+msgid "circular run-out {}"
+msgstr "Rundlauf {}"
+
+msgid "total run-out {}"
+msgstr "Gesamtlauf {}"

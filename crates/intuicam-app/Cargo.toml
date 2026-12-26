@@ -27,6 +27,7 @@ eframe.workspace = true
 egui.workspace = true
 intuicam-theme.workspace = true
 intuicam-view.workspace = true
+intuicam-words.workspace = true
 intuicam-tips.workspace = true
 log.workspace = true
 serde.workspace = true
