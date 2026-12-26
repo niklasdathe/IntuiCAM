@@ -22,6 +22,7 @@ pub fn colour(role: Role, v: &ViewColors) -> Color32 {
         Role::Rapid => v.rapid.c(),
         Role::Finish => v.insert.c(),
         Role::Ink => v.caption.c(),
+        Role::Chuck => v.jaw.c(),
     }
 }
 
@@ -92,13 +93,19 @@ pub fn paint_panel(ui: &mut Ui, panel: &Panel, size: Vec2) {
                         Stroke::NONE,
                     ));
                 }
-                painter.text(
-                    Pos2::new(pa.x.max(pb.x) + 5.0, pa.y.min(pb.y) - 2.0),
-                    egui::Align2::LEFT_BOTTOM,
-                    label,
-                    egui::FontId::proportional(11.0),
-                    ink,
-                );
+                // a dimension along z has its value centred above it, one along r beside it
+                let (at, align) = if (pb.x - pa.x).abs() > (pb.y - pa.y).abs() {
+                    (
+                        Pos2::new((pa.x + pb.x) / 2.0, pa.y.min(pb.y) - 3.0),
+                        egui::Align2::CENTER_BOTTOM,
+                    )
+                } else {
+                    (
+                        Pos2::new(pa.x.max(pb.x) + 5.0, pa.y.min(pb.y) - 2.0),
+                        egui::Align2::LEFT_BOTTOM,
+                    )
+                };
+                painter.text(at, align, label, egui::FontId::proportional(11.0), ink);
             }
         }
     }
@@ -110,6 +117,7 @@ pub fn card(ui: &mut Ui, tip: &Tip, ill: Option<&Illustration>, more: bool) {
     let t = intuicam_theme::current(ui.ctx());
     let n = ill.map_or(2, |i| i.panels.len().max(1)) as f32;
     let width = n * PANEL_WIDTH + (n - 1.0) * 10.0;
+    ui.set_min_width(width);
     ui.set_max_width(width);
     ui.horizontal(|ui| {
         ui.label(RichText::new(tip.title).strong().size(14.0));
@@ -132,10 +140,10 @@ pub fn card(ui: &mut Ui, tip: &Tip, ill: Option<&Illustration>, more: bool) {
                 for p in &ill.panels {
                     ui.vertical(|ui| {
                         paint_panel(ui, p, Vec2::new(PANEL_WIDTH, PANEL_HEIGHT));
-                        ui.vertical_centered(|ui| {
-                            ui.set_max_width(PANEL_WIDTH);
-                            ui.label(RichText::new(&p.caption).small());
-                        });
+                        ui.add_sized(
+                            [PANEL_WIDTH, 16.0],
+                            egui::Label::new(RichText::new(&p.caption).small()),
+                        );
                     });
                 }
             });
