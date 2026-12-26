@@ -91,7 +91,7 @@ without its tip.
 
 ## The settings and their drawings
 
-From the app as of `0f33d80` (`crates/intuicam-app/src/app.rs`): 31 settings.
+From the app as of `765f980` (`crates/intuicam-app/src/app.rs`): 31 settings.
 
 **Job panel**
 

@@ -1,6 +1,6 @@
 {
   "derived_from": "docs/perf/data/2026-12-12-cloud-vm.json",
-  "commit": "23301a662566",
+  "commit": "99b94534e0c7",
   "rule": "guard = 1.5 x upper 95 % CI of the median, rounded up to 2 significant figures; target from Nielsen's response-time limits (docs/perf/budgets.md)",
   "budgets": [
     {

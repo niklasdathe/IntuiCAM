@@ -418,8 +418,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   grid (X −5…131, Z −385…15, assorted spindle angles) and at 25 evenly spaced rows of the
   recorded run `01_facing_and_od_turn_g64p0.001.trace.csv.gz`. Each trace pose keeps its CSV
   row. The reference of the closed-loop C1 gate (`crates/intuicam-io/tests/vismach_twin.rs`).
-- **Source:** `runner/vismach_poses.py` of `niklasdathe/linuxcnc-lathe-sim` (sim PR 17 merged as 674cb8c; the TopPlate markers re-recorded 40 mm towards −X after issue #260 moved the toolpost, every other value bit-identical;
-  the tool tip in the toolpost's chuck-side face, issue #234; first recorded at 592c1de) running LinuxCNC's own `lib/python/vismach.py` at
+- **Source:** `runner/vismach_poses.py` of `niklasdathe/linuxcnc-lathe-sim` (sim PR 17 merged as acc8960; the TopPlate markers re-recorded 40 mm towards −X after issue #260 moved the toolpost, every other value bit-identical;
+  the tool tip in the toolpost's chuck-side face, issue #234; first recorded at 152f4a3) running LinuxCNC's own `lib/python/vismach.py` at
   commit `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (sha256 `41b883b4…59d2d3c`) on the sim's
   `vismach/modulathe_v2_gui.py` scene, Mesa llvmpipe 25.2.8 under Xvfb, 2026-12-12.
 - **Licence:** LinuxCNC is GPL-2.0; this file is program *output* for our input, not
@@ -458,7 +458,7 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   of the sim's `hal/trace.hal`). The recorded input of the closed-loop C2 gate
   (`recorded_trace_cuts_the_part_within_the_closed_forms_and_the_readback` in
   `crates/intuicam-nc/tests/linuxcnc_sim.rs`), replayed on every push.
-- **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at 7ae2f8d on
+- **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at 9429244 on
   LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), feed override 100 (`--feed-override 100`) (feed moves capped at the axes' 50 mm/s, so not valid for timing; issue #376), 2026-12-22
   (recorded again after the finishing moves of issues #445 to #448 and #450),
   saved by the live test `part_cut_from_the_trace_matches_closed_forms_and_the_readback`
@@ -479,18 +479,18 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   Z −40). Replayed on every push by `recorded_sabotage_runs_are_refused_at_the_right_line`
   in `crates/intuicam-nc/tests/linuxcnc_sim.rs`, which also checks that the programs equal
   the ones the corpus builds.
-- **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` (sim PR 17 merged as 674cb8c; the TopPlate markers re-recorded 40 mm towards −X after issue #260 moved the toolpost, every other value bit-identical; issue #234) on
+- **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` (sim PR 17 merged as acc8960; the TopPlate markers re-recorded 40 mm towards −X after issue #260 moved the toolpost, every other value bit-identical; issue #234) on
   LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), the runner's default feed
   override 25 (feed moves capped at the axes' 50 mm/s, so not valid for timing; issue #376), 2026-12-12, saved by the live
   test `sabotage_runs_are_refused_at_the_right_line_live` with
   `INTUICAM_KEEP_C3_TRACES=<dir>` (then `gzip -9 -n`). `chamfered_shaft_twin_setup`
-  re-recorded the same way at sim dfb1a81 on 2026-12-13, after the planner's Boolean
-  operations moved to a fixed grid (issue #322) changed its program by a few µm, and again at sim f45808c on 2026-12-14, after its
-  header lost the manual toolpost's reload finding (issue #380), and at sim 7ae2f8d on
+  re-recorded the same way at sim 8787166 on 2026-12-13, after the planner's Boolean
+  operations moved to a fixed grid (issue #322) changed its program by a few µm, and again at sim 0309b48 on 2026-12-14, after its
+  header lost the manual toolpost's reload finding (issue #380), and at sim 9429244 on
   2026-12-22, after the finishing moves of issues #445 to #448 and #450 and the
   clamping finding in the header (#443), and at sim 5005093 on 2026-12-23, after the
   contour passes (#485) and then the roughing passes (#479) were held to the spindle's
-  power and the chuck, and at sim 29f0b16 on 2026-12-24, after tall shoulders were faced
+  power and the chuck, and at sim 24404ab on 2026-12-24, after tall shoulders were faced
   first (#536).
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM test input and output (proprietary, see `LICENSE`).
@@ -507,7 +507,7 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   `crates/intuicam-cli/tests/verify.rs`.
 - **Source:** `intuicam verify c2_shaft.stl --machine intui-lathe --edge-break 0 --tools
   paulimot-12mm --feed-override 1 --program … --linuxcnc … --lathe-sim …` on
-  `niklasdathe/linuxcnc-lathe-sim` `9247e7c`, 2026-12-25 (gzip level 9).
+  `niklasdathe/linuxcnc-lathe-sim` `7818880`, 2026-12-25 (gzip level 9).
 - **Licence:** as above.
 
 ## `closed_loop/intui_x_slide_into_tailstock.{ngc,csv.gz}` (verify on the Intui lathe, #474)
@@ -550,7 +550,7 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   `collar_shaft_recorded_runs` and `fillet_head_recorded_run` in
   `crates/intuicam-project/tests/closed_loop_part.rs`, which also checks that the
   programs equal the ones posted today.
-- **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at 29f0b16 on
+- **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at 24404ab on
   LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), feed override 100 (`--feed-override 100`) (feed moves capped at the axes' 50 mm/s, so not valid for timing; issue #376), 2026-12-24
   (recorded again after tall shoulders were faced first, issue #536),
   saved by the live tests `collar_shaft_runs_live` and `fillet_head_runs_live` with
@@ -569,7 +569,7 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   on the jaw face). The reference of `crates/intuicam-project/tests/verify_threads.rs`.
 - **Source:** `intuicam verify assets/models/showcase_sleeve.intuicam --linuxcnc <lcnc>
   --lathe-sim <sim> --out <dir>` (its `program.ngc`, `tool.tbl`, `trace.csv`, then
-  `gzip -9 -n`), `niklasdathe/linuxcnc-lathe-sim` at 0bd7701 on LinuxCNC
+  `gzip -9 -n`), `niklasdathe/linuxcnc-lathe-sim` at ee5822b on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-26, recorded again after
   threads were cut to the middle of their tolerance (issue #640). A run of 61.3 s.
 - **Licence:** LinuxCNC is GPL-2.0; the trace is program *output* for our input. The
@@ -601,15 +601,15 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   `runner/run_sim.py --ini configs/modulathe_v2/modulathe_v2_headless.ini --ngc <part>.ngc
   --tool-table <part>.tbl --g54-z <z> --g54-x 0 --feed-override 1 --timeout 260
   --trace <part>.csv` (the runs last longer than the runner's default limit of 30 s, #490)
-  of `niklasdathe/linuxcnc-lathe-sim` at 29f0b16 on LinuxCNC
+  of `niklasdathe/linuxcnc-lathe-sim` at 24404ab on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-24, recorded again after
   tall shoulders were faced first, issue #536 (then `gzip -9 -n`). Runs of 145.2 s and 72.5 s.
 - **`recessed_disc`** (issue #571): the same for a disc with a ring recess in its face, cut
   with a 3 mm face grooving tool as T10. Its tool table comes from the program, so the
   simulator needs no tool of its own for it. Recorded 2026-12-25 with linuxcnc-lathe-sim at
-  9af7ade on the same LinuxCNC; a run of 78.6 s.
+  a4ebe6d on the same LinuxCNC; a run of 78.6 s.
 - **`thin_pin`** (issue #578): the same for a pin Ø3 × 30 turned in sections out of Ø10 bar.
-  Recorded 2026-12-25 in the same way with linuxcnc-lathe-sim at 0bd7701; a run of 124.0 s.
+  Recorded 2026-12-25 in the same way with linuxcnc-lathe-sim at ee5822b; a run of 124.0 s.
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the planner or post changes the programs: the test reads the

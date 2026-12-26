@@ -20,7 +20,7 @@
   "modulathe": {
    "title": "ModuLathe v2, turned parts",
    "repository": "https://github.com/niklasdathe/linuxcnc-lathe-sim",
-   "commit": "a8b436040b17b8b80461de802f3fca735871a679",
+   "commit": "8c1ccf259485d3d939abd85266478e44bdf383e2",
    "licence": "MIT, (c) 2024 Maxim Kachurovskiy",
    "licence_source": "tests/reference/machines/modulathe_v2/LICENSE"
   },

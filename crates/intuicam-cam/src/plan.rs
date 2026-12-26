@@ -6576,7 +6576,7 @@ mod tests {
     }
 
     // Reference: no outside authority; regression test for issue #214. The values are
-    // the ones measured on Sample 1 (default_lathe, main efd37b9): 2.15e-6 mm² over
+    // the ones measured on Sample 1 (default_lathe, main af1e8c3): 2.15e-6 mm² over
     // 3.36e-7 mm depth, far below the 1 µm model tolerance.
     #[test]
     fn sub_nanometre_rounding_is_not_reported_as_a_gouge() {
