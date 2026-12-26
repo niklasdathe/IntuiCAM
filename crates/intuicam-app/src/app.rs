@@ -392,11 +392,12 @@ impl IntuiCamApp {
                 job,
                 warnings,
                 material_note,
+                choose_end,
             }) => {
                 self.material_note = material_note;
                 self.settings = job.settings.clone();
                 self.job = job;
-                self.planning.new_part();
+                self.planning.new_part(choose_end);
                 self.part_view = None;
                 self.selection = None;
                 self.hovered = None;
@@ -444,6 +445,7 @@ impl IntuiCamApp {
             job: Job::from_solved(s),
             warnings: Vec::new(),
             material_note: None,
+            choose_end: false,
         });
         self.show_loaded("Sample part", loaded);
     }
@@ -1726,9 +1728,16 @@ impl IntuiCamApp {
     /// Shows the results that arrived since the last frame.
     fn take_results(&mut self) {
         let before = self.job.settings.setup_strategy;
-        if self.planning.take(&mut self.job, &self.settings)
-            && self.job.settings.setup_strategy != before
-        {
+        let flip = self.settings.analysis.flip;
+        let taken = self.planning.take(&mut self.job, &mut self.settings);
+        if self.settings.analysis.flip != flip {
+            let note = "Turned the part end for end: less is left to do this way. \
+                        \"Turn the part end for end\" in the settings turns it back.";
+            let said = self.message.take().filter(|(_, error)| !error);
+            let said = said.map_or(String::new(), |(m, _)| m + "\n");
+            self.message = Some((said + note, false));
+        }
+        if taken && self.job.settings.setup_strategy != before {
             self.selected = None;
             self.view2.fitted = false;
             self.machine3d = None;
@@ -2952,6 +2961,8 @@ pub(crate) struct Loaded {
     warnings: Vec<String>,
     /// As [`IntuiCamApp::material_note`].
     material_note: Option<(String, bool)>,
+    /// A new part: the planner chooses which end is turned first.
+    choose_end: bool,
 }
 
 /// Reads a STEP/STL model, to be planned with `settings`, or a saved `.intuicam` project.
@@ -2980,6 +2991,7 @@ fn load_project(bytes: &[u8]) -> Result<Loaded, String> {
         job,
         warnings: Vec::new(),
         material_note: None,
+        choose_end: false,
     })
 }
 
@@ -3025,6 +3037,7 @@ fn load_model(settings: &Settings, name: &str, m: intuicam_io::Model) -> Loaded 
         job,
         warnings,
         material_note,
+        choose_end: true,
     }
 }
 
@@ -3039,6 +3052,7 @@ fn apply_sample(mut loaded: Loaded, sample: &Sample) -> Loaded {
         ..(sample.settings)()
     };
     loaded.material_note = None;
+    loaded.choose_end = false;
     job.set_pending();
     loaded
 }

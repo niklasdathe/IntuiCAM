@@ -55,14 +55,17 @@ fn plan_with(rear: f64, lib: &ToolLibrary) -> Plan {
 /// [`plan_with`] with the chuck's jaws `closer` mm nearer the part than stock sizing puts
 /// them (less bar between the parting groove and the jaws).
 fn plan_gripped(rear: f64, lib: &ToolLibrary, closer: f64) -> Plan {
-    let prof = shaft(rear);
-    let feats = recognize_features(&prof);
+    plan_profile(&shaft(rear), lib, closer)
+}
+
+fn plan_profile(prof: &TurnProfile, lib: &ToolLibrary, closer: f64) -> Plan {
+    let feats = recognize_features(prof);
     let machine = MachineProfile::generic_fanuc();
-    let mut stock = intuicam_analysis::size_stock(&prof, &machine.chuck, &Default::default());
+    let mut stock = intuicam_analysis::size_stock(prof, &machine.chuck, &Default::default());
     stock.chuck_face_z += closer;
     let mat = builtin_material("c45").unwrap();
     plan(&PlanRequest {
-        profile: &prof,
+        profile: prof,
         features: &feats,
         stock: &stock,
         material: &mat,
@@ -337,4 +340,28 @@ fn short_step_is_finished_by_turning_more_bar_down() {
     assert!(v.holder_collision_depth < 1e-3, "{v:?}");
     assert!(v.gouge_depth < 1e-3, "{v:?}");
     assert!(with.warnings.iter().all(|w| !w.is_critical()));
+}
+
+// Reference: geometry. A rear edge that falls off by 0.06 mm over 1 mm of radius (86.6° to the
+// axis) is steeper than a trailing cutting edge can follow; the triangle on it has
+// 0.06·1/2 = 0.03 mm². Without a finding the plan would claim a finished part.
+#[test]
+fn a_sliver_on_a_steep_rear_edge_is_named() {
+    let p = Zr::new;
+    let prof = TurnProfile {
+        outer: vec![p(0.0, 10.0), p(0.06 - 20.0, 10.0), p(-20.0, 9.0)],
+        length: 20.0,
+        max_radius: 10.0,
+        ..shaft(15.0)
+    };
+    let plan = plan_profile(&prof, &ToolLibrary::default_lathe(), 0.0);
+    let left = plan.verification.leftover_area;
+    assert!(left > 0.01 && left < 0.06 / 2.0 + 0.002, "{left}");
+    assert!(
+        plan.warnings.iter().any(|w| {
+            w.severity == Severity::Incomplete && w.message.contains("a little material stays")
+        }),
+        "{:#?}",
+        plan.warnings
+    );
 }

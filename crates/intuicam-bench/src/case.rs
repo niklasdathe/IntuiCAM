@@ -27,6 +27,9 @@ pub const GOUGE_LIMIT: f64 = 1e-4;
 /// Depth (mm) beyond which a cut into the finished section is a gouge: the accuracy of
 /// a section read from a mesh (see the `section` check, 10 µm, and the axis, 1 µm).
 pub const GOUGE_DEPTH: f64 = 1e-3;
+/// Thickness (mm) up to which material that stays is not counted as left: the 10 µm a section
+/// read from a mesh is accurate to (the `section` check).
+pub const LEFT_DEPTH: f64 = 1e-2;
 /// Material hit by rapid moves (mm²), as in the planner's own tests.
 pub const RAPID_LIMIT: f64 = 1e-6;
 
@@ -539,7 +542,7 @@ pub(crate) fn judge_plan(
     );
     // as for gouges: material is left only where it stands thicker than the model is
     // accurate; a sliver of a few nm along the whole outline is rounding
-    if left_depth <= GOUGE_DEPTH {
+    if left_depth <= LEFT_DEPTH {
         left.status = Status::Pass;
     }
     checks.push(left);

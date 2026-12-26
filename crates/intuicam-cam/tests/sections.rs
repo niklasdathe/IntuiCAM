@@ -217,3 +217,31 @@ fn a_rounded_rear_end_keeps_a_neck_until_it_is_cut_off() {
         p.warnings
     );
 }
+
+// Reference: geometry. On an edge that falls off towards the back at an angle a, the centre
+// of a nose of radius r stands r·sin a behind the point it touches, and the nose reaches a
+// further r back: the last section has to end that far behind the part. A trailing edge that
+// follows 30° makes a fall of 0.15 in 0.5 (17°) whole, but not a chamfer of 45°, and then
+// the plan says what stays.
+#[test]
+fn the_last_section_reaches_past_a_falling_rear_edge() {
+    let (r, length) = (1.5, 40.0);
+    for (along, drop, whole) in [(0.5, 0.15, true), (0.3, 0.3, false)] {
+        let outline = [
+            (0.0, 0.0),
+            (0.0, r - drop),
+            (-along, r),
+            (along - length, r),
+            (-length, r - drop),
+            (-length, 0.0),
+        ];
+        let (p, _) = planned(&outline, 13.0);
+        assert!(critical(&p).is_empty(), "{:#?}", critical(&p));
+        let (op, [_, back]) = *sections(&p).last().expect("sections");
+        let sin = drop / f64::hypot(along, drop);
+        assert!(back <= -length - op.nose_radius * (1.0 + sin), "{back}");
+        let stays = p.warnings.iter().any(|w| w.message.contains("stays"));
+        assert_eq!(stays, !whole, "{:#?}", p.warnings);
+        assert_eq!(p.verification.leftover_area < 1e-2, whole);
+    }
+}

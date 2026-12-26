@@ -29,7 +29,12 @@ const NEAR_SHOULDER: f64 = 0.5;
 /// just behind the part, where a nose of radius `nose` has left its back edge: the blade
 /// that cuts it off starts from the full bar, which holds it while the rear is turned.
 pub(crate) fn stretches(wp: &Workpiece, nose: f64) -> Vec<[f64; 2]> {
-    let end = (-wp.length - nose - 0.1).max(wp.remnant_start());
+    // on an edge that falls off towards the back the nose stands up to its radius further
+    // behind the point it touches
+    let radius = |z: f64| part_diameters(wp, z).0;
+    let falls = radius(-wp.length + 0.01) < radius(-wp.length + nose) - 0.01;
+    let behind = nose * if falls { 2.0 } else { 1.0 } + 0.1;
+    let end = (-wp.length - behind).max(wp.remnant_start());
     let neck = rear_neck(wp);
     let mut out = Vec::new();
     let mut front = 0.0;
