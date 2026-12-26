@@ -229,8 +229,10 @@ In order; each item names its reference, as in the phase tables above.
    (#558). Thin parts get lighter cuts, a roughing pass that would snap one is refused,
    and a bar that already has the finished diameter keeps its surface (#556). Pins too
    thin even for that are turned in short sections out of thicker bar, each finished
-   beside the full bar (#578). Open:
-   programs by turners at the machine.
+   beside the full bar (#578). A new part is planned both ways round, and the end that
+   leaves less undone goes in front, so a bore that widens behind its mouth is bored from
+   its wide end (#605). Open: the bores in #606, the two parts in #590 and programs by
+   turners at the machine.
 7. **Releases**: a native build offered for download (Windows, macOS, Linux) beside
    the web build; CI green on every push (`fmt`, `clippy -D warnings`, tests, wasm
    build).

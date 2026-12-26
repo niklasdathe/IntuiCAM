@@ -367,6 +367,8 @@ pub fn run(part: &RealPart, step: &[u8], settings: &Settings) -> RealRun {
     settings.analysis.stock.diameter = part.bar.or(settings.analysis.stock.diameter);
     let mut job = Job::new(settings);
     job.set_part_with_faces(part.id.clone(), model.merged(), model.faces.clone());
+    // the end that leaves less open, as a new part is opened with it
+    job.turn_to_better_end();
     let analysis = match job.analysis() {
         Ok(a) => a.clone(),
         Err(e) => {

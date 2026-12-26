@@ -212,6 +212,9 @@ struct PlanArgs {
     /// Turn the part end for end in the chuck.
     #[arg(long)]
     flip: bool,
+    /// Keep the end the analysis turns first, also where the other one leaves less undone.
+    #[arg(long)]
+    keep_end: bool,
     /// Print the wall time of every pipeline stage (STEP read, analysis, planning,
     /// simulation, post, readback) to stderr; see docs/perf.
     #[arg(long)]
@@ -627,7 +630,8 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
 fn build_job(a: &PlanArgs) -> Result<Job, String> {
     let name = a.input.to_string_lossy().to_string();
     let bytes = read(&a.input)?;
-    let mut job = if name.to_ascii_lowercase().ends_with(".intuicam") {
+    let from_project = name.to_ascii_lowercase().ends_with(".intuicam");
+    let mut job = if from_project {
         let text = String::from_utf8(bytes).map_err(|_| "the project is not UTF-8".to_string())?;
         Job::from_project(Project::from_json(&text).map_err(|e| e.to_string())?)
     } else {
@@ -823,6 +827,20 @@ fn build_job(a: &PlanArgs) -> Result<Job, String> {
             o.diameter_um != fit.diameter_um || o.side().is_some_and(|s| Some(s) != fit.side())
         });
         s.fits.push(fit);
+    }
+    if !(from_project || a.flip || a.keep_end) {
+        let strategy = job.settings.setup_strategy;
+        job.settings.setup_strategy = match a.multi_setup {
+            MultiSetupArg::Off => SetupStrategy::SingleSetup,
+            MultiSetupArg::Auto => SetupStrategy::Auto,
+            MultiSetupArg::Two => SetupStrategy::TwoSetup,
+        };
+        if job.turn_to_better_end() {
+            println!(
+                "note      turned end for end: less is left to do this way (--keep-end keeps it)"
+            );
+        }
+        job.settings.setup_strategy = strategy;
     }
     Ok(job)
 }

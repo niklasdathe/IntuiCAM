@@ -176,10 +176,7 @@
    },
    "expect": {
     "outcome": "partly",
-    "extra": [
-     "Ø8.0 mm drill"
-    ],
-    "why": "the bore widens behind its drilled mouth and no boring bar fits"
+    "why": "no boring bar follows the drill to the flat step in the bore"
    }
   },
   {
@@ -286,8 +283,7 @@
     "faces": 5
    },
    "expect": {
-    "outcome": "partly",
-    "why": "the back edge of the hole is out of reach"
+    "outcome": "made"
    }
   },
   {
@@ -673,8 +669,7 @@
     "faces": 4
    },
    "expect": {
-    "outcome": "partly",
-    "why": "the rounded rear end keeps a neck until it is cut off"
+    "outcome": "made"
    }
   },
   {
@@ -804,8 +799,7 @@
     "faces": 6
    },
    "expect": {
-    "outcome": "partly",
-    "why": "the bore widens behind its mouth, where the boring bar does not fit"
+    "outcome": "made"
    }
   },
   {

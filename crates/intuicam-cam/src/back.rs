@@ -34,6 +34,9 @@ use crate::workpiece::Workpiece;
 
 /// Smallest leftover (mm²) worth a pass or a finding.
 pub const MIN_AREA: f64 = 0.05;
+/// Smallest leftover (mm²) that is named where it is too little for a pass. A planning
+/// choice, no standard.
+const SMALL_AREA: f64 = 0.005;
 /// Smallest depth (mm) of a leftover into the part worth a pass or a finding.
 pub const MIN_DEPTH: f64 = 0.01;
 /// Radial allowance (mm) the roughing passes leave for the contour pass, at most.
@@ -147,6 +150,37 @@ fn mirror_z_outline(k: &[Zr]) -> Vec<Zr> {
 /// corner (which no tool of that radius removes).
 #[must_use]
 pub fn significant_residual(ctx: &Context<'_>, standing: &MultiPolygon<f64>) -> Vec<Residual> {
+    let corner = CORNER_TOL * corner_fillet_area(ctx.finish_nose);
+    residuals(ctx, standing, |r| r.area > MIN_AREA && r.area > corner)
+}
+
+/// External material too little for a pass, but more than a nose leaves in the corner it
+/// lies in, if it lies in one: the part is not complete with it.
+fn small_residual(ctx: &Context<'_>, standing: &MultiPolygon<f64>) -> Vec<Residual> {
+    let corner = CORNER_TOL * corner_fillet_area(ctx.finish_nose);
+    let significant = |r: &Residual| r.area > MIN_AREA && r.area > corner;
+    // the outline runs from the front to the back: the part lies to its left
+    let concave: Vec<Zr> = ctx
+        .outer
+        .windows(3)
+        .filter(|w| (w[1] - w[0]).cross(w[2] - w[1]) < -1e-9)
+        .map(|w| w[1])
+        .collect();
+    residuals(ctx, standing, |r| {
+        let in_corner = concave.iter().any(|c| {
+            (r.z_back - 1e-2..=r.z_front + 1e-2).contains(&c.z)
+                && (r.r_min - 1e-2..=r.r_max + 1e-2).contains(&c.r)
+        });
+        !significant(r) && !in_corner && r.area > SMALL_AREA
+    })
+}
+
+/// The external material `standing` that `counts` and reaches deeper than [`MIN_DEPTH`].
+fn residuals(
+    ctx: &Context<'_>,
+    standing: &MultiPolygon<f64>,
+    counts: impl Fn(&Residual) -> bool,
+) -> Vec<Residual> {
     let wp = ctx.wp;
     let (Some(first), Some(last)) = (ctx.outer.first(), ctx.outer.last()) else {
         return Vec::new();
@@ -177,30 +211,25 @@ pub fn significant_residual(ctx: &Context<'_>, standing: &MultiPolygon<f64>) -> 
     // a real residual they would stretch its span over faces that are already finished.
     let left = left.buffer(-SLIVER).buffer(SLIVER).intersection(&left);
     let part = wp.part();
-    let corner = CORNER_TOL * corner_fillet_area(ctx.finish_nose);
     let mut out: Vec<Residual> = left
         .0
         .iter()
         .filter_map(|poly| {
-            let area = poly.unsigned_area();
-            if area <= MIN_AREA || area <= corner {
-                return None;
-            }
-            let region = MultiPolygon(vec![poly.clone()]);
-            let depth = depth_into(&region, &part);
-            if depth <= MIN_DEPTH {
-                return None;
-            }
             let b = poly.bounding_rect()?;
-            Some(Residual {
+            let mut r = Residual {
                 region: poly.clone(),
-                area,
+                area: poly.unsigned_area(),
                 z_front: b.max().x,
                 z_back: b.min().x,
                 r_min: b.min().y,
                 r_max: b.max().y,
-                depth,
-            })
+                depth: 0.0,
+            };
+            if !counts(&r) {
+                return None;
+            }
+            r.depth = depth_into(&MultiPolygon(vec![poly.clone()]), &part);
+            (r.depth > MIN_DEPTH).then_some(r)
         })
         .collect();
     out.sort_by(|a, b| b.z_front.total_cmp(&a.z_front));
@@ -726,6 +755,8 @@ pub fn apply(
         warnings.extend(later.iter().map(handed_over_finding));
         comps = now;
     }
+    let mut small = small_residual(ctx, standing);
+    small.retain(|r| ctx.next_setup_from.is_none_or(|z| r.z_front > z + 1e-9));
     // a neck that carries the part until it is cut off is no work for a tool
     if operations[fin_at].section.is_some() {
         if let Some((n, finding)) = crate::sections::neck_finding(ctx.wp) {
@@ -733,9 +764,18 @@ pub fn apply(
                 warnings.push(finding);
             }
             // (the nose stops its own radius in front of it)
-            comps.retain(|r| r.z_front > n.z + ctx.finish_nose + 0.1);
+            let in_front = |r: &Residual| r.z_front > n.z + ctx.finish_nose + 0.1;
+            comps.retain(in_front);
+            small.retain(in_front);
         }
     }
+    warnings.extend(small.iter().map(|r| {
+        Finding::incomplete(format!(
+            "a little material stays where the turning tools do not reach: {}; take it off by \
+             hand or in a second setup",
+            r.describe()
+        ))
+    }));
     if comps.is_empty() {
         return None;
     }
