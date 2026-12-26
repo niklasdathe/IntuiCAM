@@ -569,9 +569,9 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   on the jaw face). The reference of `crates/intuicam-project/tests/verify_threads.rs`.
 - **Source:** `intuicam verify assets/models/showcase_sleeve.intuicam --linuxcnc <lcnc>
   --lathe-sim <sim> --out <dir>` (its `program.ngc`, `tool.tbl`, `trace.csv`, then
-  `gzip -9 -n`), `niklasdathe/linuxcnc-lathe-sim` at bb27071 on LinuxCNC
-  `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-25, recorded again after
-  the load of a pass was taken with the insert's real edges (issue #547). A run of 61.3 s.
+  `gzip -9 -n`), `niklasdathe/linuxcnc-lathe-sim` at 0bd7701 on LinuxCNC
+  `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-26, recorded again after
+  threads were cut to the middle of their tolerance (issue #640). A run of 61.3 s.
 - **Licence:** LinuxCNC is GPL-2.0; the trace is program *output* for our input. The
   program is IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the sleeve or the post changes its program (the test says so).

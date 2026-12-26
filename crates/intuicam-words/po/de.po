@@ -634,11 +634,14 @@ msgstr "{th}: die Schneide passt nicht in die Länge des Gewindes"
 msgid "the insert would touch the part behind the thread, so the run-out ends at z {z_end}"
 msgstr "die Schneide würde das Teil hinter dem Gewinde berühren, daher endet der Auslauf bei z {z_end}"
 
-msgid "{th} in the Ø{} bore, bored to Ø{crest_d} (D1 + EI, ISO 965-1): {} passes of constant chip area to {} mm (5/8 H, ISO 68-1), {}° flank infeed, {} spring pass"
-msgstr "{th} in der Bohrung Ø{}, ausgedreht auf Ø{crest_d} (D1 + EI, ISO 965-1): {} Schnitte mit gleichem Spanquerschnitt bis {} mm (5/8 H, ISO 68-1), {}° Flankenzustellung, {} Leerschnitt"
+msgid "{th} in the Ø{} bore, bored to Ø{crest_d} (minor diameter D1, ISO 965-1): {} passes of constant chip area to {} mm, {}° flank infeed, {} spring pass"
+msgstr "{th} in der Bohrung Ø{}, ausgedreht auf Ø{crest_d} (Kerndurchmesser D1, ISO 965-1): {} Schnitte mit gleichem Spanquerschnitt bis {} mm, {}° Flankenzustellung, {} Leerschnitt"
 
-msgid "{th} on the Ø{} cylinder, crest turned to Ø{crest_d} (d + es, ISO 965-1): {} passes of constant chip area to {} mm (h3, DIN 13-1), {}° flank infeed, {} spring pass"
-msgstr "{th} auf dem Zylinder Ø{}, Außendurchmesser gedreht auf Ø{crest_d} (d + es, ISO 965-1): {} Schnitte mit gleichem Spanquerschnitt bis {} mm (h3, DIN 13-1), {}° Flankenzustellung, {} Leerschnitt"
+msgid "{th} on the Ø{} cylinder, crest turned to Ø{crest_d} (major diameter d, ISO 965-1): {} passes of constant chip area to {} mm, {}° flank infeed, {} spring pass"
+msgstr "{th} auf dem Zylinder Ø{}, Außendurchmesser d gedreht auf Ø{crest_d} (ISO 965-1): {} Schnitte mit gleichem Spanquerschnitt bis {} mm, {}° Flankenzustellung, {} Leerschnitt"
+
+msgid "; pitch diameter Ø{least} to Ø{most}, cut to the middle"
+msgstr "; Flankendurchmesser Ø{least} bis Ø{most}, auf die Mitte geschnitten"
 
 msgid "{th}: {n}, short of its undercut, which is left uncut"
 msgstr "{th}: {n}, vor seinem Freistich, der ungeschnitten bleibt"
@@ -2183,6 +2186,9 @@ msgstr "M{0} hat keine Regelsteigung nach ISO 261: die Steigung angeben, zum Bei
 msgid "tolerance position '{0}' is not supported (g, h, G, H)"
 msgstr "Toleranzfeldlage '{0}' wird nicht unterstützt (g, h, G, H)"
 
+msgid "tolerance grade {0} is not an ISO 965-1 grade (3 to 9)"
+msgstr "Toleranzgrad {0} gibt es nach ISO 965-1 nicht (3 bis 9)"
+
 # crates/intuicam-tooling/src/tailstock.rs
 
 msgid "'{s}' is not off, auto or a position on the tailstock's scale in mm"
@@ -2500,6 +2506,9 @@ msgstr "nicht gemessen"
 
 msgid "; modifiers of the model: {}"
 msgstr "; Zusätze des Modells: {}"
+
+msgid "ISO 965-1, limits of the pitch diameter"
+msgstr "ISO 965-1, Grenzmaße des Flankendurchmessers"
 
 msgid "not measured: needs a thread gauge (go and no-go)"
 msgstr "nicht gemessen: braucht eine Gewindelehre (Gut und Ausschuss)"
