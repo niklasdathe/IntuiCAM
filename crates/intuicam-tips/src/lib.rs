@@ -37,15 +37,18 @@ pub enum TipId {
     /// The bar's diameter: the next standard size, or one given
     /// (`StockOptions::diameter`).
     BarDiameter,
+    /// Bar already has the finished diameter (cold drawn or ground bar).
+    FinishedBar,
 }
 
 impl TipId {
     /// Every tip, in the order of the app's panels.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::SurfaceRoughness,
         Self::GeneralTolerance,
         Self::TurnEndForEnd,
         Self::BarDiameter,
+        Self::FinishedBar,
         Self::FinishingAllowance,
         Self::RoughingStrategy,
     ];
@@ -60,6 +63,7 @@ impl TipId {
             Self::GeneralTolerance => &GENERAL_TOLERANCE,
             Self::TurnEndForEnd => &TURN_END_FOR_END,
             Self::BarDiameter => &BAR_DIAMETER,
+            Self::FinishedBar => &FINISHED_BAR,
         }
     }
 
@@ -73,6 +77,7 @@ impl TipId {
             Self::GeneralTolerance => "general-tolerance",
             Self::TurnEndForEnd => "turn-end-for-end",
             Self::BarDiameter => "bar-diameter",
+            Self::FinishedBar => "finished-bar",
         }
     }
 }
@@ -162,6 +167,19 @@ const BAR_DIAMETER: Tip = Tip {
            planner takes the smallest that leaves at least its radial allowance outside the \
            part's largest diameter. Give a size when you have a bar at hand: a larger bar \
            means more roughing passes and a longer cycle, but no other change.",
+};
+
+const FINISHED_BAR: Tip = Tip {
+    title: "Bar already has the finished diameter",
+    standard: "EN 10278",
+    summary: "The bar is as large as the part's largest diameter, as cold drawn or ground \
+              bar is sold. That surface is left as bought; only what lies inside it is \
+              turned.",
+    more: "Bright bar (EN 10278) is drawn or ground to a tolerance class h of ISO 286, with \
+           a clean, fine surface. When the part's largest diameter may keep that surface \
+           and tolerance, buy the bar at that size: there is less to rough away and that \
+           diameter needs no finishing pass. Otherwise leave it off, and the planner takes \
+           the next standard size of EN 10060 and turns the outside.",
 };
 
 /// What a part of a drawing stands for; each front end gives it its theme colour.

@@ -245,3 +245,13 @@ fn bar_panels_show_the_next_en_10060_size_and_the_given_one() {
         format!("Given: Ø{:.0}", intuicam_tips::GIVEN_BAR)
     );
 }
+
+#[test]
+fn finished_bar_panels_keep_the_largest_diameter() {
+    // Reference: EN 10278 bright bar is bought at the finished size; the example part's
+    // largest radius is 15 (SECTION, the Ø30 collar), so the bar is Ø30. Without it the
+    // next EN 10060 size above Ø30 plus allowance is Ø32 (EN 10060 size list).
+    let ill = drawing(TipId::FinishedBar);
+    assert_eq!(ill.panels[0].caption, "Ø32 bar: the outside is turned");
+    assert_eq!(ill.panels[1].caption, "Ø30 bright bar: kept as bought");
+}

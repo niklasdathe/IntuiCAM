@@ -66,6 +66,7 @@ pub fn illustrate(id: TipId, ctx: &Context) -> Illustration {
         TipId::GeneralTolerance => general_tolerance(),
         TipId::TurnEndForEnd => end_for_end(ctx),
         TipId::BarDiameter => bar_diameter(ctx),
+        TipId::FinishedBar => finished_bar(ctx),
     }
 }
 
@@ -494,5 +495,39 @@ fn bar_diameter(ctx: &Context) -> Illustration {
         panels,
         legend: vec![(Role::Stock, "bar"), (Role::Part, "part")],
         note: "The example part analysed with and without a bar size.".into(),
+    }
+}
+
+/// The bar around the example part when its outside is turned and when the bar already
+/// has the part's largest diameter, both from the analysis (`finished_outside`).
+fn finished_bar(ctx: &Context) -> Illustration {
+    let panels = [false, true]
+        .into_iter()
+        .map(|finished| {
+            let mut o = AnalysisOptions::default();
+            o.stock.finished_outside = finished;
+            let a = example::analysis_with(&ctx.inputs.machine, &o);
+            let d = a.stock.diameter;
+            let mut p = setup_panel(
+                &a,
+                if finished {
+                    format!("Ø{d:.0} bright bar: kept as bought")
+                } else {
+                    format!("Ø{d:.0} bar: the outside is turned")
+                },
+            );
+            p.items.push(Item::Dim {
+                a: Zr::new(3.0, 0.0),
+                b: Zr::new(3.0, a.stock.radius()),
+                label: format!("Ø{d:.0}"),
+            });
+            p.z.1 = 12.0;
+            p
+        })
+        .collect();
+    Illustration {
+        panels,
+        legend: vec![(Role::Stock, "bar"), (Role::Part, "part")],
+        note: "The example part analysed with and without a finished bar.".into(),
     }
 }
