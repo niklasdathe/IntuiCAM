@@ -424,6 +424,19 @@ pub fn evaluate(
         .collect()
 }
 
+/// Why the value of `t` cannot be trusted: a tight tolerance 1000 times too large can stay
+/// under [`WIDEST`] and would pass a bad part (#646).
+pub(crate) fn doubtful_unit(t: &GeometricTolerance) -> Option<String> {
+    // without the noise of the conversion to mm
+    let value = (t.value * 1e6).round() / 1e9;
+    t.unit_doubtful.then(|| {
+        format!(
+            "the file gives it as {value} m although the part is in a smaller unit, so it \
+             probably means {value} mm; correct the unit in the file"
+        )
+    })
+}
+
 /// Fills `check`, or says why the scan cannot judge it.
 fn judge(
     check: &mut GeometryCheck,
@@ -442,6 +455,9 @@ fn judge(
     };
     if on.iter().any(|c| c.side == Side::Inner) {
         return Err("it is in a bore, which the scanner does not see".into());
+    }
+    if let Some(why) = doubtful_unit(&t) {
+        return Err(why);
     }
     if on.iter().any(|c| t.value > WIDEST * 2.0 * c.radius) {
         return Err(
