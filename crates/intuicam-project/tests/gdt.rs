@@ -235,7 +235,7 @@ fn a_few_angles_never_prove_the_form() {
 fn what_cannot_be_judged_says_why() {
     let m = scan(FINE, |_| (0.0, [0.0; 2], 0.0));
     type Change = fn(&mut GeometricTolerance, &mut Vec<DatumFeature>);
-    let cases: [(G, f64, Change, &str); 8] = [
+    let cases: [(G, f64, Change, &str); 9] = [
         (G::Position, 0.02, |_, _| (), "not evaluated for it"),
         (
             G::CircularRunout,
@@ -264,6 +264,13 @@ fn what_cannot_be_judged_says_why() {
         ),
         // Open CASCADE writes 0.02 mm as 0.02 m
         (G::CircularRunout, 20.0, |_, _| (), "unit"),
+        // and 0.0015 mm as 0.0015 m, which is under a tenth of the diameter (#646)
+        (
+            G::CircularRunout,
+            1.5,
+            |t, _| t.unit_doubtful = true,
+            "0.0015 m although",
+        ),
         (
             G::CircularRunout,
             0.02,

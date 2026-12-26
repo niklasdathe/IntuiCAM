@@ -29,6 +29,9 @@
 use solidcore_step::p21::{Entity, Exchange, Param};
 use solidcore_step::units::{unit_factor, UnitKind};
 
+/// A metre in mm, less what rounding may take off.
+const METRE: f64 = 999.0;
+
 pub use intuicam_geom::exact::{
     DatumFeature, GeometricCharacteristic, GeometricSpecification, GeometricTolerance,
     ToleranceCallout,
@@ -160,15 +163,32 @@ fn measure(ex: &Exchange, e: &Entity) -> Option<f64> {
         Param::Typed(_, inner) => inner.first()?.as_f64()?,
         other => other.as_f64()?,
     };
-    let scale = match m
-        .get(1)
-        .and_then(Param::as_ref_id)
-        .and_then(|u| unit_factor(ex, u))
-    {
-        Some((UnitKind::Length, f)) => f,
-        _ => 1.0,
-    };
-    Some(v * scale)
+    Some(v * length_unit(ex, e).unwrap_or(1.0))
+}
+
+/// Millimetres per unit of a measure item, `None` when it names no length unit.
+fn length_unit(ex: &Exchange, e: &Entity) -> Option<f64> {
+    let m = e
+        .record("MEASURE_WITH_UNIT")
+        .or_else(|| e.record("LENGTH_MEASURE_WITH_UNIT"))?;
+    match unit_factor(ex, m.get(1).and_then(Param::as_ref_id)?)? {
+        (UnitKind::Length, f) => Some(f),
+        _ => None,
+    }
+}
+
+/// Whether some shape of the file is in metres (or a larger unit): the unit of the
+/// representation context (ISO 10303-43) of its shape representations.
+fn shape_in_metres(ex: &Exchange) -> bool {
+    ex.entities.values().any(|e| {
+        e.records.iter().any(|r| {
+            r.name.ends_with("SHAPE_REPRESENTATION")
+                && r.params
+                    .get(2)
+                    .and_then(Param::as_ref_id)
+                    .is_some_and(|c| solidcore_step::units::context(ex, c).units.len >= METRE)
+        })
+    })
 }
 
 /// The values of a size's `dimensional_characteristic_representation` (mm): its
@@ -281,6 +301,7 @@ pub fn geometric_specification(ex: &Exchange) -> GeometricSpecification {
         }
     }
     let mut out = GeometricSpecification::default();
+    let metres_are_usual = shape_in_metres(ex);
     for (id, e) in &ex.entities {
         if let Some((record, characteristic)) = KINDS.iter().find(|k| e.has(k.0)) {
             // name, description, magnitude, toleranced aspect; then, on a simple instance,
@@ -289,10 +310,12 @@ pub fn geometric_specification(ex: &Exchange) -> GeometricSpecification {
             let magnitude = own
                 .and_then(|p| p.get(2))
                 .and_then(Param::as_ref_id)
-                .and_then(|m| measure(ex, ex.get(m)?));
-            let (Some(own), Some(value)) = (own, magnitude.filter(|v| *v >= 0.0)) else {
+                .and_then(|m| ex.get(m));
+            let value = magnitude.and_then(|m| measure(ex, m));
+            let (Some(own), Some(value)) = (own, value.filter(|v| *v >= 0.0)) else {
                 continue;
             };
+            let unit = magnitude.and_then(|m| length_unit(ex, m));
             let aspect = own.get(3).and_then(Param::as_ref_id);
             // on a dimension: on what that dimension applies to
             let aspect = aspect.map(|a| {
@@ -325,6 +348,7 @@ pub fn geometric_specification(ex: &Exchange) -> GeometricSpecification {
             out.tolerances.push(GeometricTolerance {
                 characteristic: *characteristic,
                 value,
+                unit_doubtful: !metres_are_usual && unit.is_some_and(|u| u >= METRE),
                 diametral: round.contains(id),
                 datums,
                 modifiers,
