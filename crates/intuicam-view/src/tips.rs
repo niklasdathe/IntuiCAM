@@ -105,13 +105,7 @@ pub fn paint_panel(ui: &mut Ui, panel: &Panel, size: Vec2) {
                         egui::Align2::LEFT_BOTTOM,
                     )
                 };
-                painter.text(
-                    at,
-                    align,
-                    label,
-                    egui::FontId::proportional(11.0),
-                    ink,
-                );
+                painter.text(at, align, label, egui::FontId::proportional(11.0), ink);
             }
         }
     }
