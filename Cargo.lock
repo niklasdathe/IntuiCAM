@@ -2051,6 +2051,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "intuicam-drawing"
+version = "0.1.0"
+dependencies = [
+ "intuicam-bench",
+ "intuicam-geom",
+ "intuicam-io",
+ "intuicam-tooling",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "intuicam-geom"
 version = "0.1.0"
 dependencies = [

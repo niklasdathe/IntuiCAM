@@ -144,7 +144,7 @@ jobs:
         run: >
           cargo build --locked --target wasm32-unknown-unknown
           -p intuicam-geom -p intuicam-analysis -p intuicam-tooling -p intuicam-cam
-          -p intuicam-post -p intuicam-project -p intuicam-io -p intuicam-view -p intuicam-job -p intuicam-report
+          -p intuicam-post -p intuicam-project -p intuicam-io -p intuicam-view -p intuicam-job -p intuicam-report -p intuicam-drawing
       - name: Trunk and wasm-tools, prebuilt (compiling them took 9 minutes)
         if: (github.event_name != 'push' || github.ref == 'refs/heads/main')
         uses: taiki-e/install-action@v2

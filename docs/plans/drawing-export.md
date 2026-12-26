@@ -1,6 +1,10 @@
 # Plan: technical drawings conforming to ISO / DIN
 
-Status: plan, 2026-12-11. Nothing here is implemented yet. Tracks Niklas's ask: export
+Status, 2026-12-26: D0 and D1 are built (`intuicam-drawing`, issue #592); not yet in the
+app or the CLI (D5). Open in them: the texts of ISO 128-3, of ISO 128-2 Annexes A and D and of
+ISO 5456-2 Annex A were not read; FreeCAD TechDraw was not compared (its hidden lines come from
+Open CASCADE, which was); the NIST models are not turned parts, so 130 generated bench parts
+took their place. Plan of 2026-12-11. Tracks Niklas's ask: export
 a technical drawing of the turned part that fully conforms to ISO and DIN (the DIN EN
 ISO adoptions are identical texts), with every dimension, radius (roundover), chamfer,
 thread, tolerance, datum, surface texture and edge condition on it, ready to hand to

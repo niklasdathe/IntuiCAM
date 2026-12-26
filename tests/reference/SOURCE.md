@@ -397,6 +397,19 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   AP214), then `python occt_section.py <name>_occt.step <name>_section_occt.json`.
 - **Licence:** as above: Open CASCADE *output* for our input (proprietary, see `LICENSE`).
 
+## `drawing/write_sleeve.py`, `drawing/hlr_occt.py`, `drawing/grooved_sleeve_occt.step`, `drawing/*_hlr_occt.json`
+
+- **What:** views of three turned parts by Open CASCADE's hidden-line removal, the reference for
+  `intuicam-drawing`: from outside (visible and hidden lines), and without the quarter in front of
+  and under the axis, which is a half section. `grooved_sleeve_occt.step` is a part made for it,
+  with a stepped bore and a recess, a groove in its face, a round groove, a fillet, a roundover
+  and a cone; its section is in the script. The others are `step/collar_shaft_fits_occt.step`
+  and `step/fillet_head_occt.step`. Points `[z, x]` in mm; arcs as 129 points.
+- **Source:** Open CASCADE 8.0 through `cadquery-ocp` 8.0.1.1 (PyPI):
+  `python write_sleeve.py grooved_sleeve_occt.step`, then
+  `python hlr_occt.py <name>_occt.step <name>_hlr_occt.json` (`HLRBRep_Algo`, `BRepAlgoAPI_Cut`).
+- **Licence:** as above: Open CASCADE *output* for our input (proprietary, see `LICENSE`).
+
 ## `linuxcnc/vismach/modulathe_v2_poses.json`
 
 - **What:** where LinuxCNC's Vismach puts the ModuLathe v2 tool tip and three box corners
