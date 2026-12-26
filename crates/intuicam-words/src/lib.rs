@@ -84,6 +84,8 @@ struct Entry {
     german: Vec<Piece>,
     /// Letters of the English words: how much of a sentence the entry explains.
     letters: usize,
+    /// Whether the entry only joins its values, as "{} and {}" does.
+    joins: bool,
 }
 
 impl Entry {
@@ -104,7 +106,9 @@ impl Entry {
                 german.push(Piece::Value(at));
             }
         }
+        let in_words = words.iter().flat_map(|w| w.chars());
         Self {
+            joins: names.len() > 1 && in_words.filter(|c| c.is_alphabetic()).count() <= 3,
             letters: words.iter().map(|w| w.chars().count()).sum(),
             words,
             same,
@@ -150,6 +154,13 @@ impl Reading {
         self.letters > other.letters
             || (self.letters == other.letters && self.entries < other.entries)
     }
+}
+
+/// Whether there is a word in small letters in it, which a designation such as "T4" or "SCLCR"
+/// does not have.
+fn has_plain_words(text: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric())
+        .any(|w| w.chars().count() > 2 && w.chars().all(char::is_lowercase))
 }
 
 /// Looks up a sentence and the values in it, every part once.
@@ -228,9 +239,14 @@ impl<'t> Reader<'t> {
             }
             found.push(value);
             if n + 2 == e.words.len() {
-                let r = me.put_together(e, found, depth);
-                if r.beats(best) {
-                    *best = r;
+                // "right, facing and chamfering" is a tool's name: no "und" between English words
+                let foreign =
+                    |v: &&'t str| has_plain_words(v) && me.best(v, depth + 1).letters == 0;
+                if !(e.joins && found.iter().any(foreign)) {
+                    let r = me.put_together(e, found, depth);
+                    if r.beats(best) {
+                        *best = r;
+                    }
                 }
             } else {
                 me.values(e, after, found, depth, best);
@@ -298,6 +314,9 @@ mod tests {
             "Stahl C45 (1.0503), normalgeglüht"
         );
         assert_eq!(de("SCLCR1212-06"), "SCLCR1212-06");
+        // a tool's name is not said in half German
+        let tool = "T4 SSSCR1215H09 right, facing and chamfering";
+        assert_eq!(de(tool), tool);
         let s = "no part loaded";
         assert_eq!(Language::English.say(s), s);
     }
