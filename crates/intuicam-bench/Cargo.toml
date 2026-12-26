@@ -28,4 +28,5 @@ serde_json.workspace = true
 
 
 [dev-dependencies]
+intuicam-words.workspace = true
 geo.workspace = true

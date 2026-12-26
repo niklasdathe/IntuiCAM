@@ -10,6 +10,7 @@ use geo::{MultiPolygon, TriangulateEarcut};
 use intuicam_cam::simulate::remove;
 use intuicam_cam::{MoveKind, OperationKind, Plan};
 use intuicam_geom::lathe::Zr;
+use intuicam_words::Language;
 
 /// Pan and zoom.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -95,6 +96,8 @@ pub struct PlaybackFrame {
 
 /// What to show.
 pub struct Scene<'a> {
+    /// The language of the caption and the hint.
+    pub language: Language,
     /// The plan.
     pub plan: &'a Plan,
     /// The chosen operation.
@@ -295,7 +298,7 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
         painter.text(
             rect.left_top() + Vec2::new(10.0, 8.0),
             Align2::LEFT_TOP,
-            format!("{}: {}", op.kind.label(), op.tool_name),
+            format!("{}: {}", scene.language.say(op.kind.label()), op.tool_name),
             FontId::proportional(15.0),
             tv.caption.c(),
         );
@@ -316,7 +319,9 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
     painter.text(
         rect.left_bottom() + Vec2::new(10.0, -8.0),
         Align2::LEFT_BOTTOM,
-        "+Z to the right, +X up   (drag: pan, scroll: zoom, double-click: fit)",
+        scene
+            .language
+            .say("+Z to the right, +X up   (drag: pan, scroll: zoom, double-click: fit)"),
         FontId::proportional(12.0),
         tv.hint.c(),
     );

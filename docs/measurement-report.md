@@ -90,3 +90,16 @@ No single standard fixes a measurement report. These govern its parts:
 
 Not listed and not checked: chamfers, radii, cones, edge breaks, and geometrical tolerances
 the imported model does not have. The report is not an inspection certificate to EN 10204.
+
+## German
+
+`Report::to_pdf_in(Language::German)` prints the report in German: its texts, the material and
+the methods. What somebody wrote (header, part name, remarks, the scanner's warnings) stays as
+written, and the title block names the language (ISO 7200 Table 3).
+
+The German of this and of every other sentence IntuiCAM says (findings, errors, names of
+surfaces and materials) stands in `crates/intuicam-words/po/de.po`. An app shows a sentence
+with `Language::German.say(text)`; program headers and job files stay English. A new text in
+the source needs its German there: the test `sources` names what is missing.
+
+![The report of a simulated scan in German](images/measurement-report-german.png)
