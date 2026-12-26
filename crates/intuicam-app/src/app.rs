@@ -32,10 +32,10 @@ fn th(ui: &Ui) -> intuicam_theme::Theme {
     intuicam_theme::current(ui.ctx())
 }
 
-/// How long planning may take before the window says so (s): below it an edit feels
+/// How long planning or reading a file may take before the window says so (s): below it an edit feels
 /// immediate and a note would only flicker. Reference: Nielsen, Usability Engineering,
 /// ch. 5 (0.1 s response-time limit); **unverified**, as in `docs/perf/budgets.md`.
-const PLANNING_NOTE_AFTER_S: f64 = 0.1;
+const NOTE_AFTER_S: f64 = 0.1;
 
 /// How close (screen points) the pointer must come to an edge to pick it.
 const EDGE_PICK_PX: f64 = 7.0;
@@ -93,8 +93,33 @@ pub const FIRST_SAMPLE: &str = "showcase_shaft";
 type FetchedSample =
     std::rc::Rc<std::cell::RefCell<Option<Result<intuicam_project::SolvedJob, String>>>>;
 
-/// Files picked by the user, handed over from the dialog (async on the web).
-type Picked = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+/// A file to open: on the desktop its path, read when its turn comes, in the browser its
+/// name and content.
+#[cfg(not(target_arch = "wasm32"))]
+type File = std::path::PathBuf;
+#[cfg(target_arch = "wasm32")]
+type File = (String, Vec<u8>);
+
+/// Files to open, handed over from the dialog (async on the web).
+type Picked = Arc<Mutex<Vec<File>>>;
+
+/// A run file picked by the user: its name and content.
+type PickedRun = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+
+/// A part file being read off the window's thread ([`crate::reader`] on the desktop,
+/// [`crate::kernel`] in the browser).
+struct Importing {
+    name: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    reply: crate::reader::Reply<Read>,
+    #[cfg(target_arch = "wasm32")]
+    reply: crate::kernel::Reply<intuicam_io::Model>,
+    /// The sample it is, whose setup is applied to it.
+    #[cfg(not(target_arch = "wasm32"))]
+    sample: Option<&'static Sample>,
+    /// Since when it is read (egui's time, s), once a frame was drawn.
+    since: Option<f64>,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -149,7 +174,7 @@ pub struct IntuiCamApp {
     /// A LinuxCNC run played instead of the planned one.
     recorded: Option<crate::playback::Recorded>,
     /// A run file picked by the user, handed over from the dialog (async on the web).
-    picked_run: Picked,
+    picked_run: PickedRun,
     /// The Toolpaths tab shows the machine in 3D instead of the 2D section.
     view_3d: bool,
     /// Playback pauses at problems on the time bar.
@@ -182,9 +207,8 @@ pub struct IntuiCamApp {
     /// Frames drawn, up to the two after which the page shows the app.
     #[cfg(target_arch = "wasm32")]
     frames: u8,
-    /// A model file the kernel worker is reading, and its name.
-    #[cfg(target_arch = "wasm32")]
-    importing: Option<(String, crate::kernel::Reply<intuicam_io::Model>)>,
+    /// The part file being read.
+    importing: Option<Importing>,
     /// A sample part being fetched.
     #[cfg(target_arch = "wasm32")]
     fetching: FetchedSample,
@@ -261,53 +285,87 @@ impl IntuiCamApp {
             tips: crate::tips::Tips::default(),
             #[cfg(target_arch = "wasm32")]
             frames: 0,
-            #[cfg(target_arch = "wasm32")]
             importing: None,
             #[cfg(target_arch = "wasm32")]
             fetching: FetchedSample::default(),
         };
         #[cfg(not(target_arch = "wasm32"))]
-        app.load_sample(&SAMPLES[0]);
+        {
+            // no part until the sample is read
+            app.job.set_pending();
+            app.load_sample(&cc.egui_ctx, &SAMPLES[0]);
+        }
         #[cfg(target_arch = "wasm32")]
         app.take_sample(sample);
         app
     }
 
     /// Opens a part or project file, a recorded LinuxCNC run (`.csv`, `.csv.gz`) or a
-    /// measured profile (`.json`), given on the command line or dropped on the window.
+    /// measured profile (`.json`) on a later frame, after those asked for before it.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open_path(&mut self, path: &std::path::Path) {
-        match std::fs::read(path) {
-            Ok(bytes) => self.open_bytes(&path.to_string_lossy(), bytes),
-            Err(e) => self.message = Some((format!("{}: {e}", path.display()), true)),
+        self.picked.lock().unwrap().push(path.to_path_buf());
+    }
+
+    /// Opens a file by what its name says it is ([`FileKind`]). A part is read off the
+    /// window's thread, from the disk too; [`Self::take_arrived`] opens what was read.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn open(&mut self, ctx: &egui::Context, path: File) {
+        let name = path.to_string_lossy().into_owned();
+        let kind = FileKind::of(&name);
+        if kind == FileKind::Part {
+            let file = file_name(&name).to_string();
+            let reply = crate::reader::start(ctx, {
+                let file = file.clone();
+                move || {
+                    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+                    read_part(&file, &bytes)
+                }
+            });
+            self.importing = Some(Importing {
+                name: file,
+                reply,
+                sample: None,
+                since: None,
+            });
+            return;
+        }
+        match std::fs::read(&path) {
+            Ok(bytes) => self.open_companion(kind, name, bytes),
+            Err(e) => self.message = Some((format!("{name}: {e}"), true)),
         }
     }
 
-    /// Opens a file by what its name says it is ([`FileKind`]).
-    fn open_bytes(
-        &mut self,
-        #[cfg(target_arch = "wasm32")] ctx: &egui::Context,
-        path: &str,
-        bytes: Vec<u8>,
-    ) {
-        match FileKind::of(path) {
+    /// Opens a file by what its name says it is ([`FileKind`]). A model goes to the kernel
+    /// worker; [`Self::take_arrived`] opens what it read.
+    #[cfg(target_arch = "wasm32")]
+    fn open(&mut self, ctx: &egui::Context, (path, bytes): File) {
+        let kind = FileKind::of(&path);
+        if kind != FileKind::Part {
+            self.open_companion(kind, path, bytes);
+            return;
+        }
+        let name = file_name(&path).to_string();
+        if is_project(&name) {
+            let loaded = read_project(&bytes).map(load_project);
+            self.show_loaded(&name, loaded);
+            return;
+        }
+        let request = intuicam_kernel_web::Request::ReadModel { name: name.clone() };
+        self.importing = Some(Importing {
+            name,
+            reply: crate::kernel::ask(ctx, &request, &bytes),
+            since: None,
+        });
+    }
+
+    /// Opens a file that belongs to the part that is open.
+    fn open_companion(&mut self, kind: FileKind, path: String, bytes: Vec<u8>) {
+        if kind == FileKind::Scan {
+            self.load_scan(&path, &bytes);
+        } else {
             // played once the Toolpaths tab shows
-            FileKind::Run => {
-                self.picked_run
-                    .lock()
-                    .unwrap()
-                    .push((path.to_string(), bytes));
-            }
-            FileKind::Scan => self.load_scan(path, &bytes),
-            FileKind::Part => {
-                let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-                self.load(
-                    #[cfg(target_arch = "wasm32")]
-                    ctx,
-                    name,
-                    &bytes,
-                );
-            }
+            self.picked_run.lock().unwrap().push((path, bytes));
         }
     }
 
@@ -324,14 +382,19 @@ impl IntuiCamApp {
     }
 
     /// The next picked file to open. One picked with a part waits until the part is read:
-    /// a scan belongs to the part that is open.
-    fn next_picked(&self) -> Option<(String, Vec<u8>)> {
+    /// a scan belongs to the part that is open. Another part takes the place of the one
+    /// being read.
+    fn next_picked(&self) -> Option<File> {
+        let mut picked = self.picked.lock().unwrap();
+        let next = picked.first()?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let name = next.to_string_lossy();
         #[cfg(target_arch = "wasm32")]
-        if self.importing.is_some() {
+        let name = &next.0;
+        if self.importing.is_some() && FileKind::of(&name) != FileKind::Part {
             return None;
         }
-        let mut picked = self.picked.lock().unwrap();
-        (!picked.is_empty()).then(|| picked.remove(0))
+        Some(picked.remove(0))
     }
 
     /// Opens the files dropped on the window, the part before what belongs to it.
@@ -360,28 +423,6 @@ impl IntuiCamApp {
                 ctx.request_repaint();
             });
         }
-    }
-
-    /// Opens a part or project file. On the web a model file goes to the kernel worker,
-    /// and [`Self::take_arrived`] opens what it read.
-    fn load(
-        &mut self,
-        #[cfg(target_arch = "wasm32")] ctx: &egui::Context,
-        name: &str,
-        bytes: &[u8],
-    ) {
-        #[cfg(target_arch = "wasm32")]
-        if !is_project(name) {
-            let request = intuicam_kernel_web::Request::ReadModel { name: name.into() };
-            self.message = Some((format!("Reading {name}…"), false));
-            self.importing = Some((name.into(), crate::kernel::ask(ctx, &request, bytes)));
-            return;
-        }
-        #[cfg(target_arch = "wasm32")]
-        let loaded = load_project(bytes);
-        #[cfg(not(target_arch = "wasm32"))]
-        let loaded = load_bytes(&self.settings, name, bytes);
-        self.show_loaded(name, loaded);
     }
 
     /// Shows the job just loaded, which is planned if it has no results yet, or why it
@@ -417,13 +458,16 @@ impl IntuiCamApp {
         }
     }
 
-    /// Opens a sample's STEP file and applies its setup, keeping the classes its PMI
-    /// gave.
+    /// Reads a sample's STEP file; [`Self::take_arrived`] opens it with its setup, keeping
+    /// the classes its PMI gave.
     #[cfg(not(target_arch = "wasm32"))]
-    fn load_sample(&mut self, sample: &Sample) {
-        let loaded =
-            load_bytes(&self.settings, sample.file, sample.step).map(|l| apply_sample(l, sample));
-        self.show_loaded(sample.file, loaded);
+    fn load_sample(&mut self, ctx: &egui::Context, sample: &'static Sample) {
+        self.importing = Some(Importing {
+            name: sample.file.into(),
+            reply: crate::reader::start(ctx, || read_part(sample.file, sample.step)),
+            sample: Some(sample),
+            since: None,
+        });
     }
 
     /// Fetches a solved sample; [`Self::take_arrived`] opens it.
@@ -450,21 +494,59 @@ impl IntuiCamApp {
         self.show_loaded("Sample part", loaded);
     }
 
-    /// Opens what the kernel worker read or the page fetched since the last frame.
-    #[cfg(target_arch = "wasm32")]
+    /// Opens the part file that was read, or the sample the page fetched, since the last
+    /// frame. A model is planned with the settings that hold now, not those from when its
+    /// reading began.
     fn take_arrived(&mut self) {
-        let fetched = self.fetching.borrow_mut().take();
-        if let Some(solved) = fetched {
-            self.take_sample(solved);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let fetched = self.fetching.borrow_mut().take();
+            if let Some(solved) = fetched {
+                self.take_sample(solved);
+            }
         }
-        let read = self
-            .importing
-            .as_ref()
-            .and_then(|(name, reply)| Some((name.clone(), reply.take()?)));
-        if let Some((name, model)) = read {
+        let Some(read) = self.importing.as_ref().and_then(|i| i.reply.take()) else {
+            return;
+        };
+        let Some(import) = self.importing.take() else {
+            return;
+        };
+        let name = &import.name;
+        #[cfg(target_arch = "wasm32")]
+        let loaded = read.map(|m| load_model(&self.settings, name, m));
+        #[cfg(not(target_arch = "wasm32"))]
+        let loaded = read.map(|r| {
+            let loaded = load_read(&self.settings, name, r);
+            match import.sample {
+                Some(sample) => apply_sample(loaded, sample),
+                None => loaded,
+            }
+        });
+        self.show_loaded(name, loaded);
+    }
+
+    /// Says which file is being read, once that takes long enough to notice, and lets the
+    /// user give it up.
+    fn reading_note(&mut self, ui: &mut Ui) {
+        let Some(import) = &mut self.importing else {
+            return;
+        };
+        let now = ui.input(|i| i.time);
+        let wait = *import.since.get_or_insert(now) + NOTE_AFTER_S - now;
+        if wait > 0.0 {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(wait));
+            return;
+        }
+        // drawn from the right
+        let cancel = ui
+            .small_button("Cancel")
+            .on_hover_text("Keep the part that is open")
+            .clicked();
+        ui.label(format!("Reading {}…", import.name));
+        ui.spinner();
+        if cancel {
             self.importing = None;
-            let loaded = model.map(|m| load_model(&self.settings, &name, m));
-            self.show_loaded(&name, loaded);
         }
     }
 
@@ -506,13 +588,7 @@ impl IntuiCamApp {
                 .add_filter(filter, extensions)
                 .pick_file()
             {
-                match std::fs::read(&path) {
-                    Ok(b) => picked
-                        .lock()
-                        .unwrap()
-                        .push((path.to_string_lossy().to_string(), b)),
-                    Err(e) => log::error!("{}: {e}", path.display()),
-                }
+                picked.lock().unwrap().push(path);
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -549,7 +625,7 @@ impl IntuiCamApp {
                     .clicked()
                 {
                     #[cfg(not(target_arch = "wasm32"))]
-                    self.load_sample(sample);
+                    self.load_sample(ui.ctx(), sample);
                     #[cfg(target_arch = "wasm32")]
                     self.fetch_sample(ui.ctx(), sample);
                 }
@@ -1601,12 +1677,17 @@ impl IntuiCamApp {
                 {
                     self.request_export();
                 }
+                self.reading_note(ui);
                 self.planning_note(ui);
             });
         });
         ui.separator();
         if self.job.is_pending() {
-            ui.weak("The part shows here as soon as it is planned.");
+            ui.weak(if self.job.part().is_none() && self.importing.is_none() {
+                "Open a part or a sample on the left."
+            } else {
+                "The part shows here as soon as it is planned."
+            });
             return;
         }
         if matches!(self.tab, Tab::Plan | Tab::GCode) {
@@ -1716,12 +1797,12 @@ impl IntuiCamApp {
 
     /// Says that the part is being planned, once that takes long enough to notice.
     fn planning_note(&mut self, ui: &mut Ui) {
-        if !self.outdated() {
+        if !self.outdated() || self.job.part().is_none() {
             self.outdated_since = None;
             return;
         }
         let now = ui.input(|i| i.time);
-        let wait = *self.outdated_since.get_or_insert(now) + PLANNING_NOTE_AFTER_S - now;
+        let wait = *self.outdated_since.get_or_insert(now) + NOTE_AFTER_S - now;
         if wait > 0.0 {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(wait));
@@ -2745,15 +2826,9 @@ impl IntuiCamApp {
 
 impl eframe::App for IntuiCamApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        #[cfg(target_arch = "wasm32")]
         self.take_arrived();
-        while let Some((name, bytes)) = self.next_picked() {
-            self.open_bytes(
-                #[cfg(target_arch = "wasm32")]
-                ui.ctx(),
-                &name,
-                bytes,
-            );
+        while let Some(file) = self.next_picked() {
+            self.open(ui.ctx(), file);
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -2815,8 +2890,10 @@ impl eframe::App for IntuiCamApp {
         self.tips.frame(ui.ctx(), &self.settings);
         self.show_safety_modals(ui);
         let dragging = ui.input(|i| i.pointer.any_down());
-        self.planning
-            .ask(ui.ctx(), &self.job, &self.settings, dragging);
+        if self.job.part().is_some() {
+            self.planning
+                .ask(ui.ctx(), &self.job, &self.settings, dragging);
+        }
     }
 }
 
@@ -2976,39 +3053,71 @@ pub(crate) struct Loaded {
     choose_end: bool,
 }
 
-/// Reads a STEP/STL model, to be planned with `settings`, or a saved `.intuicam` project.
+/// What a part file holds.
+#[cfg(not(target_arch = "wasm32"))]
+enum Read {
+    Model(intuicam_io::Model),
+    Project(Box<Project>),
+}
+
+/// Reads a STEP/STL model or a saved `.intuicam` project.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_part(name: &str, bytes: &[u8]) -> Result<Read, String> {
+    if is_project(name) {
+        return read_project(bytes).map(|p| Read::Project(Box::new(p)));
+    }
+    intuicam_io::read_model(name, bytes)
+        .map(Read::Model)
+        .map_err(|e| e.to_string())
+}
+
+/// The job of a file that was read, to be planned with `settings`.
 ///
 /// A new CAD part clears what was chosen for the part before (chamfers, threads, how it
 /// stands, its bar, edits of its operations) and adopts any
 /// semantic PMI fits from the file; a `.intuicam` project restores everything it saved.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn load_bytes(settings: &Settings, name: &str, bytes: &[u8]) -> Result<Loaded, String> {
-    if is_project(name) {
-        return load_project(bytes);
+fn load_read(settings: &Settings, name: &str, read: Read) -> Loaded {
+    match read {
+        Read::Model(m) => load_model(settings, name, m),
+        Read::Project(p) => load_project(*p),
     }
-    let m = intuicam_io::read_model(name, bytes).map_err(|e| e.to_string())?;
-    Ok(load_model(settings, name, m))
+}
+
+/// [`read_part`] and [`load_read`] in one.
+#[cfg(test)]
+pub(crate) fn load_bytes(settings: &Settings, name: &str, bytes: &[u8]) -> Result<Loaded, String> {
+    read_part(name, bytes).map(|r| load_read(settings, name, r))
 }
 
 fn is_project(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".intuicam")
 }
 
-fn load_project(bytes: &[u8]) -> Result<Loaded, String> {
+/// The last part of a path, of whichever system it is.
+fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+fn read_project(bytes: &[u8]) -> Result<Project, String> {
     let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
-    let mut job = Job::from_project(Project::from_json(text).map_err(|e| e.to_string())?);
+    Project::from_json(text).map_err(|e| e.to_string())
+}
+
+fn load_project(project: Project) -> Loaded {
+    let mut job = Job::from_project(project);
     job.set_pending();
-    Ok(Loaded {
+    Loaded {
         job,
         warnings: Vec::new(),
         material_note: None,
         choose_end: false,
-    })
+    }
 }
 
 /// A job of the model read from the file `name`, with `settings`.
 fn load_model(settings: &Settings, name: &str, m: intuicam_io::Model) -> Loaded {
-    let stem = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let stem = file_name(name);
     let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s).to_string();
     let mut job = Job::new(settings.clone());
     job.set_part_with_faces(stem, m.merged(), m.faces.clone());
@@ -3226,12 +3335,86 @@ mod tests {
         assert_eq!(job.settings.threads[0].thread.designation(), "M24x1.5-6H");
     }
 
-    /// Draws frames until the plan is made (at most a minute).
+    // Reference: the plan of the same file read and planned in one go, without the window
+    // (differential). The rest is this app's own choice and has no outside reference: the
+    // file is read off the window's thread, so frames are drawn meanwhile; another part
+    // takes the place of the one being read; a scan waits for its part; a file that cannot
+    // be read keeps the part that is open.
+    #[test]
+    fn a_part_is_read_while_the_window_goes_on() {
+        let models =
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/models"));
+        let mut app = egui_kittest::Harness::builder()
+            .with_size([1400.0, 900.0])
+            .build_eframe(|cc| IntuiCamApp::new(cc));
+        settle(&mut app);
+        assert_eq!(app.state().job.part_name(), "showcase_shaft");
+
+        // the frame that opens the file has not read it, and shows the part before
+        app.state_mut().open_path(&models.join("collar_shaft.step"));
+        app.step();
+        assert!(app.state().importing.is_some());
+        assert_eq!(app.state().job.part_name(), "showcase_shaft");
+        // a setting changed while it is read holds for the new part too
+        let c45 = intuicam_tooling::builtin_material("c45").unwrap();
+        app.state_mut().settings.material = c45.clone();
+        app.state_mut()
+            .open_path(&models.join("threaded_sleeve.step"));
+        app.step();
+        assert_eq!(
+            app.state().importing.as_ref().unwrap().name,
+            "threaded_sleeve.step"
+        );
+        settle(&mut app);
+        let bytes = std::fs::read(models.join("threaded_sleeve.step")).unwrap();
+        let state = app.state_mut();
+        assert_eq!(state.job.part_name(), "threaded_sleeve");
+        assert_eq!(state.settings.material, c45);
+        let mut before = (SAMPLES[0].settings)();
+        before.material = c45;
+        let direct = load_bytes(&before, "threaded_sleeve.step", &bytes).unwrap();
+        let mut direct = Job::from_project(direct.job.to_project());
+        assert_eq!(state.job.plan().unwrap(), direct.plan().unwrap());
+
+        // a scan opened with a part is shown beside that part
+        let folder = std::env::temp_dir().join(format!("intuicam-reading-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let scan = folder.join("profile.json");
+        std::fs::write(&scan, "{}").unwrap();
+        state.open_path(&models.join("collar_shaft.step"));
+        state.open_path(&scan);
+        app.step();
+        assert!(app.state().message.is_none());
+        assert_eq!(app.state().picked.lock().unwrap().len(), 1);
+        settle(&mut app);
+        assert_eq!(app.state().job.part_name(), "collar_shaft");
+        let (text, error) = app.state().message.clone().unwrap();
+        assert!(text.contains("profile.json") && error, "{text}");
+
+        // no STEP file, and no file at all: the part stays, and the user is told
+        let broken = folder.join("broken.step");
+        std::fs::write(&broken, "ISO-10303-21; nothing").unwrap();
+        for path in [broken, folder.join("missing.step")] {
+            app.state_mut().open_path(&path);
+            settle(&mut app);
+            let file = path.file_name().unwrap().to_str().unwrap();
+            let (text, error) = app.state().message.clone().unwrap();
+            assert!(text.contains(file) && error, "{text}");
+            assert_eq!(app.state().job.part_name(), "collar_shaft");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Draws frames until the file asked for is open and its plan is made (at most a
+    /// minute).
     fn settle(app: &mut egui_kittest::Harness<'_, IntuiCamApp>) {
         for _ in 0..1200 {
             app.step();
             let state = app.state_mut();
-            if !state.outdated() && state.job.plan().is_ok() {
+            let open = state.importing.is_none()
+                && state.picked.lock().unwrap().is_empty()
+                && state.job.part().is_some();
+            if open && !state.outdated() && state.job.plan().is_ok() {
                 app.run_steps(3);
                 return;
             }
