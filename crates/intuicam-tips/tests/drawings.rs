@@ -154,3 +154,94 @@ fn strategy_panels_run_along_and_across_the_axis() {
     assert!(la > 2.0 * lr, "longitudinal: axial {la}, radial {lr}");
     assert!(tr > ta, "transverse: axial {ta}, radial {tr}");
 }
+
+/// The labels of a panel's dimensions.
+fn dim_labels(items: &[Item]) -> Vec<String> {
+    items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Dim { label, .. } => Some(label.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+// Reference: ISO 2768-1:1989 Table 1, permissible deviations for linear dimensions
+// (over 6 up to 30 mm: m ±0.2, c ±0.5; over 30 up to 120 mm: m ±0.3, c ±0.8), read off
+// the table, not from the code. The collar band is the diameter's band on the radius
+// (± t/2), drawn ×8.
+#[test]
+fn tolerance_panels_show_the_iso_2768_values() {
+    let ill = drawing(TipId::GeneralTolerance);
+    let want = [("Ø30 ±0.2", "50 ±0.3", 0.2), ("Ø30 ±0.5", "50 ±0.8", 0.5)];
+    for (p, (d, l, td)) in ill.panels.iter().zip(want) {
+        assert_eq!(dim_labels(&p.items), [d, l], "{}", p.caption);
+        let Item::Region { rings, .. } = &p.items[0] else {
+            panic!()
+        };
+        let collar = &rings[0];
+        let h = collar.iter().map(|q| q.r).fold(f64::MIN, f64::max)
+            - collar.iter().map(|q| q.r).fold(f64::MAX, f64::min);
+        assert!(
+            (h - td * intuicam_tips::BAND_EXAGGERATION).abs() < 1e-9,
+            "{h}"
+        );
+    }
+}
+
+/// The part's outline in a setup panel.
+fn part_outline(items: &[Item]) -> &[Zr] {
+    items
+        .iter()
+        .find_map(|i| match i {
+            Item::Region {
+                rings,
+                role: Role::Part,
+                ..
+            } => Some(rings[0].as_slice()),
+            _ => None,
+        })
+        .unwrap()
+}
+
+/// Distance from `q` to the closed polyline `ring`.
+fn dist(ring: &[Zr], q: Zr) -> f64 {
+    ring.iter()
+        .zip(ring.iter().cycle().skip(1))
+        .map(|(a, b)| {
+            let (dz, dr) = (b.z - a.z, b.r - a.r);
+            let t = (((q.z - a.z) * dz + (q.r - a.r) * dr) / (dz * dz + dr * dr).max(1e-18))
+                .clamp(0.0, 1.0);
+            ((a.z + t * dz - q.z).powi(2) + (a.r + t * dr - q.r).powi(2)).sqrt()
+        })
+        .fold(f64::MAX, f64::min)
+}
+
+// Reference: ISO 841 (front face at Z0, the part towards −Z) and the mirror z → −L − z,
+// closed form: turned end for end, every point of the section drawn as it was lies on
+// the mirrored section, and the example's section (L = 50) is what the panel shows.
+#[test]
+fn end_for_end_panels_are_mirror_images() {
+    let ill = drawing(TipId::TurnEndForEnd);
+    let (a, b) = (
+        part_outline(&ill.panels[0].items),
+        part_outline(&ill.panels[1].items),
+    );
+    for &(z, r) in &intuicam_tips::example::SECTION {
+        assert!(dist(a, Zr::new(z, r)) < 1e-6, "as drawn: ({z}, {r})");
+        assert!(dist(b, Zr::new(-50.0 - z, r)) < 1e-6, "flipped: ({z}, {r})");
+    }
+}
+
+// Reference: EN 10060:2003 Table 1, which lists 30 and 32 mm round bars and none in
+// between: the example's Ø30 collar with its radial allowance needs the 32 mm bar. A
+// given size is used as it is.
+#[test]
+fn bar_panels_show_the_next_en_10060_size_and_the_given_one() {
+    let ill = drawing(TipId::BarDiameter);
+    assert_eq!(ill.panels[0].caption, "Next standard size: Ø32");
+    assert_eq!(
+        ill.panels[1].caption,
+        format!("Given: Ø{:.0}", intuicam_tips::GIVEN_BAR)
+    );
+}

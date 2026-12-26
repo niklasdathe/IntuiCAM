@@ -1,11 +1,12 @@
 //! The drawings of the tips.
 
 use geo::MultiPolygon;
-use intuicam_analysis::PartAnalysis;
+use intuicam_analysis::{AnalysisOptions, PartAnalysis};
 use intuicam_cam::config::polygon;
 use intuicam_cam::simulate::remove;
 use intuicam_cam::{MoveKind, OperationKind, Plan, PlanOverrides, RoughingStrategy, Toolpath};
 use intuicam_geom::lathe::Zr;
+use intuicam_tooling::tolerance::GeneralTolerance;
 
 use crate::example::{self, Inputs};
 use crate::{Illustration, Item, Panel, Role, TipId};
@@ -62,6 +63,9 @@ pub fn illustrate(id: TipId, ctx: &Context) -> Illustration {
         TipId::FinishingAllowance => allowance(ctx),
         TipId::RoughingStrategy => strategy(ctx),
         TipId::SurfaceRoughness => roughness(ctx),
+        TipId::GeneralTolerance => general_tolerance(),
+        TipId::TurnEndForEnd => end_for_end(ctx),
+        TipId::BarDiameter => bar_diameter(ctx),
     }
 }
 
@@ -322,4 +326,173 @@ pub fn cusp_surface(f: f64, rn: f64, length: f64) -> Vec<Zr> {
             Zr::new(z, rn - (rn * rn - t * t).sqrt())
         })
         .collect()
+}
+
+/// The classes the general tolerance tip compares.
+pub const TOLERANCE_CLASSES: [GeneralTolerance; 2] =
+    [GeneralTolerance::Medium, GeneralTolerance::Coarse];
+/// How many times larger the tolerance bands are drawn than the part.
+pub const BAND_EXAGGERATION: f64 = 8.0;
+
+fn band(z0: f64, z1: f64, r0: f64, r1: f64) -> Vec<Zr> {
+    vec![
+        Zr::new(z0, r0),
+        Zr::new(z1, r0),
+        Zr::new(z1, r1),
+        Zr::new(z0, r1),
+    ]
+}
+
+/// The bands ISO 2768-1 Table 1 allows the example part's collar diameter (Ø30) and
+/// length (50 mm) in two classes, drawn on the part ×8 (the values from
+/// [`GeneralTolerance::linear`]).
+fn general_tolerance() -> Illustration {
+    let section = example::section();
+    let (d, l) = (30.0, 50.0);
+    let panels = TOLERANCE_CLASSES
+        .into_iter()
+        .filter_map(|class| {
+            let (td, tl) = (class.linear(d)?, class.linear(l)?);
+            let e = BAND_EXAGGERATION;
+            // a diameter ± t moves the radius by ± t/2; a length ± t moves the front face
+            let rd = td / 2.0 * e;
+            let lz = tl * e;
+            let items = vec![
+                Item::Region {
+                    rings: vec![
+                        band(-32.0, -20.0, 15.0 - rd, 15.0 + rd),
+                        band(-lz, lz, 0.0, 9.0),
+                    ],
+                    role: Role::Leftover,
+                    outline: false,
+                },
+                Item::Region {
+                    rings: vec![section.clone()],
+                    role: Role::Part,
+                    outline: true,
+                },
+                Item::Dim {
+                    a: Zr::new(-22.0, 0.0),
+                    b: Zr::new(-22.0, 15.0),
+                    label: format!("Ø{d:.0} ±{td}"),
+                },
+                Item::Dim {
+                    a: Zr::new(-l, 20.0),
+                    b: Zr::new(0.0, 20.0),
+                    label: format!("{l:.0} ±{tl}"),
+                },
+            ];
+            Some(Panel {
+                caption: format!("{} ({:?})", class.letter(), class).to_lowercase(),
+                z: (-l - 2.0, 6.0),
+                r: (0.0, 25.0),
+                exaggerate: 1.0,
+                items,
+            })
+        })
+        .collect();
+    Illustration {
+        panels,
+        legend: vec![(Role::Leftover, "allowed band, drawn ×8")],
+        note: "ISO 2768-1 Table 1 on the example part.".into(),
+    }
+}
+
+/// The part in the chuck as it was drawn and turned end for end, from the analysis of
+/// the example part with and without `flip`: front face at Z0, the chuck behind.
+fn end_for_end(ctx: &Context) -> Illustration {
+    let panels = [false, true]
+        .into_iter()
+        .map(|flip| {
+            let a = example::analysis_with(
+                &ctx.inputs.machine,
+                &AnalysisOptions {
+                    flip,
+                    ..AnalysisOptions::default()
+                },
+            );
+            setup_panel(
+                &a,
+                if flip {
+                    "Turned end for end".into()
+                } else {
+                    "As drawn".into()
+                },
+            )
+        })
+        .collect();
+    Illustration {
+        panels,
+        legend: vec![(Role::Stock, "bar"), (Role::Chuck, "chuck jaws")],
+        note: "The example part analysed both ways; the front face at Z0.".into(),
+    }
+}
+
+/// A part in its bar and the chuck jaws, from its analysis.
+fn setup_panel(a: &PartAnalysis, caption: String) -> Panel {
+    let st = &a.stock;
+    let r = st.radius();
+    let jaw = 8.0;
+    let back = st.chuck_face_z - 12.0;
+    let items = vec![
+        Item::Region {
+            rings: vec![band(back, st.front_allowance.max(0.0), 0.0, r)],
+            role: Role::Stock,
+            outline: false,
+        },
+        Item::Region {
+            rings: vec![a.profile.outer.clone()],
+            role: Role::Part,
+            outline: true,
+        },
+        Item::Region {
+            rings: vec![band(back, st.chuck_face_z, r, r + jaw)],
+            role: Role::Chuck,
+            outline: false,
+        },
+    ];
+    Panel {
+        caption,
+        z: (back, 6.0),
+        r: (0.0, r + jaw + 1.0),
+        exaggerate: 1.0,
+        items,
+    }
+}
+
+/// A bar size the bar diameter tip shows beside the planner's choice (mm).
+pub const GIVEN_BAR: f64 = 40.0;
+
+/// The bar around the example part: the size the analysis picks (EN 10060) and a larger
+/// one given, both from the analysis.
+fn bar_diameter(ctx: &Context) -> Illustration {
+    let panels = [None, Some(GIVEN_BAR)]
+        .into_iter()
+        .map(|d| {
+            let mut o = AnalysisOptions::default();
+            o.stock.diameter = d;
+            let a = example::analysis_with(&ctx.inputs.machine, &o);
+            let got = a.stock.diameter;
+            let mut p = setup_panel(
+                &a,
+                match d {
+                    None => format!("Next standard size: Ø{got:.0}"),
+                    Some(_) => format!("Given: Ø{got:.0}"),
+                },
+            );
+            p.items.push(Item::Dim {
+                a: Zr::new(3.0, 0.0),
+                b: Zr::new(3.0, a.stock.radius()),
+                label: format!("Ø{got:.0}"),
+            });
+            p.z.1 = 12.0;
+            p.r.1 = GIVEN_BAR / 2.0 + 9.0;
+            p
+        })
+        .collect();
+    Illustration {
+        panels,
+        legend: vec![(Role::Stock, "bar"), (Role::Part, "part")],
+        note: "The example part analysed with and without a bar size.".into(),
+    }
 }
