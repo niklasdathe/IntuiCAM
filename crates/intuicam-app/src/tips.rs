@@ -116,3 +116,24 @@ impl Tips {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use intuicam_tips::TipId;
+
+    // Reference: none outside the app (a coverage check, kept as a regression test): every
+    // tip of `intuicam-tips` is attached to a setting in the app's panels, so none is
+    // written and then never shown (plan `docs/plans/setting-tips.md`, "Every setting
+    // gets one").
+    #[test]
+    fn every_tip_is_attached_to_a_setting() {
+        let app = include_str!("app.rs");
+        for id in TipId::ALL {
+            let name = format!("TipId::{id:?}");
+            assert!(
+                app.contains(&format!("attach(r, {name})")),
+                "{name} is not attached in app.rs"
+            );
+        }
+    }
+}

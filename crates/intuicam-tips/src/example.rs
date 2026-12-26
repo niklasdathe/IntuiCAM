@@ -65,12 +65,30 @@ pub fn flange(machine: &MachineProfile) -> PartAnalysis {
     analysis_of(&FLANGE, machine)
 }
 
+/// The example part analysed with `options` (turned end for end, a bar given).
+///
+/// # Panics
+///
+/// Never for the fixed section with the options the tips use (checked by the tests).
+#[must_use]
+pub fn analysis_with(machine: &MachineProfile, options: &AnalysisOptions) -> PartAnalysis {
+    analysis_of_with(&SECTION, machine, options)
+}
+
 fn analysis_of(section: &[(f64, f64)], machine: &MachineProfile) -> PartAnalysis {
+    analysis_of_with(section, machine, &AnalysisOptions::default())
+}
+
+fn analysis_of_with(
+    section: &[(f64, f64)],
+    machine: &MachineProfile,
+    options: &AnalysisOptions,
+) -> PartAnalysis {
     let mut s: Vec<Zr> = section.iter().map(|&(z, r)| Zr::new(z, r)).collect();
     // counter-clockwise, as a section is revolved
     s.reverse();
     let mesh = revolve(&s, 96, &Frame::from_z(DVec3::ZERO, DVec3::Z, DVec3::X));
-    analyze(&mesh, &machine.chuck, &AnalysisOptions::default()).expect("example part")
+    analyze(&mesh, &machine.chuck, options).expect("example part")
 }
 
 /// What the example is planned with: the user's material, machine and tools where the
