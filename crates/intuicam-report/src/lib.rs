@@ -39,6 +39,7 @@ use intuicam_project::scan::{MeasuredProfile, ScanReport, Use};
 use intuicam_project::{
     Characteristic, Decision, DimensionKind, Job, JobError, ToleranceSource, ToleranceZone,
 };
+use intuicam_words::Language;
 use serde::{Deserialize, Serialize};
 
 /// What the report needs to know beyond the part and its measurements. Every field may stay
@@ -548,10 +549,16 @@ impl Report {
         .collect()
     }
 
-    /// The report as a PDF file (A4).
+    /// The report as a PDF file (A4), in English.
     #[must_use]
     pub fn to_pdf(&self) -> Vec<u8> {
-        layout::pdf(self)
+        self.to_pdf_in(Language::English)
+    }
+
+    /// The report as a PDF file (A4). What the header and the part's file say stays as written.
+    #[must_use]
+    pub fn to_pdf_in(&self, language: Language) -> Vec<u8> {
+        layout::pdf(self, language)
     }
 }
 
@@ -595,10 +602,10 @@ fn apply(it: &mut Item, m: &HandMeasurement) -> Result<(), ReportError> {
     let hi = m.readings.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     #[allow(clippy::cast_precision_loss)]
     let mean = m.readings.iter().sum::<f64>() / m.readings.len() as f64;
-    let mut method = format!("by hand, {}, {} readings", m.instrument, m.readings.len());
-    if m.readings.len() == 1 {
-        method.truncate(method.len() - 1);
-    }
+    let mut method = match m.readings.len() {
+        1 => format!("by hand, {}, 1 reading", m.instrument),
+        n => format!("by hand, {}, {} readings", m.instrument, n),
+    };
     if let Some(v) = &it.value {
         method.push_str(&format!(
             "; replaces the scan ({:.4}, {})",
