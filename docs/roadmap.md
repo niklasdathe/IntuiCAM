@@ -576,7 +576,8 @@ and corpus (19 cases), the first run with hypotheses H1–H7 judged
 ([`docs/perf/budgets.md`](perf/budgets.md), `crates/intuicam-perf/budgets.json`).
 Next: step 4 on the candidates listed in the results, largest first.
 Of step 4, planning and simulation run off the UI thread since 2026-12-22 (#428,
-[`docs/web-app.md`](web-app.md)); reading a STEP file still blocks the desktop window.
+[`docs/web-app.md`](web-app.md)), and part files are read off it on the desktop too
+(`intuicam-app::reader`).
 
 **Order.** 1 → 2 → 3 first (no optimisation before the numbers exist), then 4 and 5
 together, largest measured cost first. **Reference:** there is no standard for
