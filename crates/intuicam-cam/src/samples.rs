@@ -107,6 +107,22 @@ pub fn recessed_disc_mesh() -> TriMesh {
     revolve(&recessed_disc_section(), 256, &frame)
 }
 
+/// A pin Ø3 × 30 with a 0.3 × 45° chamfer in front (issue #578): ten times as long as it is
+/// thick, it is turned in sections out of thicker bar.
+#[must_use]
+pub fn thin_pin_mesh() -> TriMesh {
+    let section = [
+        (0.0, 0.0),
+        (0.0, 1.2),
+        (-0.3, 1.5),
+        (-30.0, 1.5),
+        (-30.0, 0.0),
+    ]
+    .map(|(z, r)| Zr::new(z, r));
+    let frame = Frame::from_z(DVec3::ZERO, DVec3::Z, DVec3::X);
+    revolve(&section, 160, &frame)
+}
+
 /// Section of the "showcase shaft", the first sample part (`assets/models/`), drawn to
 /// use every outside feature the planner has, in two setups. Front to back (setup 1):
 /// a Ø30 × 14 collar with a 1 × 45° chamfer, which setup 2 grips; a Ø12 × 6 counterbore

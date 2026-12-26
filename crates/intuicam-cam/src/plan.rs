@@ -221,6 +221,10 @@ pub struct Operation {
     /// edge cuts the allowance over most of its height at once ([`crate::load`], #465).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peak_cuts: Vec<PeakCut>,
+    /// The stretch `[front, back]` (z) this turning operation takes, when thin work is
+    /// turned in sections ([`crate::sections`]). `None` when it takes the whole outside.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<[f64; 2]>,
 }
 
 /// The result of planning.
@@ -979,7 +983,7 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
 /// [`plan_setup`] in the chuck, or between it and the tailstock centre when the work needs
 /// it and [`SetupPlanOptions::tailstock`] allows it.
 fn plan_between(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Result<Plan, PlanError> {
-    let mut free = plan_held(req, setup_opts, Hold::default())?;
+    let free = plan_held(req, setup_opts, Hold::default())?;
     if !setup_opts.tailstock.wanted() || !free.warnings.iter().any(asks_for_support) {
         return Ok(lighter_in_the_chuck(free, req, setup_opts));
     }
@@ -987,6 +991,7 @@ fn plan_between(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Result<
         let hold = Hold {
             centre: Some(centre),
             light,
+            sections: false,
         };
         plan_held(req, setup_opts, hold)
             .map_err(|e| e.to_string())
@@ -1018,28 +1023,62 @@ fn plan_between(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Result<
     match held {
         Ok(p) => Ok(p),
         Err(why) => {
-            free.warnings.push(Finding::incomplete(format!(
-                "tailstock centre: {why}; the part is planned in the chuck only"
-            )));
-            Ok(lighter_in_the_chuck(free, req, setup_opts))
+            let mut p = lighter_in_the_chuck(free, req, setup_opts);
+            let text = format!("tailstock centre: {why}; the part is planned in the chuck only");
+            // nothing is missing when it can be made without
+            p.warnings.push(if p.warnings.iter().any(asks_for_support) {
+                Finding::incomplete(text)
+            } else {
+                Finding::info(text)
+            });
+            Ok(p)
         }
     }
 }
 
-/// [`with_lighter_cuts`] of `free`, planned in the chuck only, unless its part reaches too far
-/// out of it ([`crate::slender::MAX_LENGTH_RATIO`]).
+/// [`with_lighter_cuts`] of `free`, planned in the chuck only: over the whole length at once
+/// unless it reaches too far out for its diameter ([`crate::slender::MAX_LENGTH_RATIO`]),
+/// and else in sections ([`crate::sections`]) unless the bar does so too.
 fn lighter_in_the_chuck(free: Plan, req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Plan {
-    let out_of_chuck = free.workpiece.stock_front - free.workpiece.chuck_face;
-    if out_of_chuck > crate::slender::MAX_LENGTH_RATIO * 2.0 * req.profile.max_radius {
-        return free;
-    }
-    with_lighter_cuts(free, |light| {
+    let again = |light: LightCuts, sections: bool| {
         let hold = Hold {
             centre: None,
             light: Some(light),
+            sections,
         };
         plan_held(req, setup_opts, hold).ok()
-    })
+    };
+    let out_of_chuck = free.workpiece.stock_front - free.workpiece.chuck_face;
+    let too_long = out_of_chuck > crate::slender::MAX_LENGTH_RATIO * 2.0 * req.profile.max_radius;
+    let whole = if too_long {
+        free
+    } else {
+        with_lighter_cuts(free, |light| again(light, false))
+    };
+    if setup_opts.rework || setup_opts.initial_stock.is_some() {
+        return whole;
+    }
+    let thinnest_bar = out_of_chuck / crate::slender::MAX_LENGTH_RATIO;
+    if thinnest_bar <= req.stock.diameter + 1e-9 {
+        return with_lighter_cuts(whole, |light| again(light, true));
+    }
+    let mut whole = whole;
+    let bends = whole
+        .warnings
+        .iter()
+        .any(|f| f.is_critical() && f.message.starts_with(SLENDER));
+    let thicker = StockSpec {
+        diameter: thinnest_bar.ceil(),
+        ..req.stock.clone()
+    };
+    if bends && bar_findings(&thicker, req.machine).is_empty() {
+        whole.warnings.push(Finding::info(format!(
+            "thin part: from a bar of Ø{:.0} or more it can be turned in short sections, each \
+             finished while the bar behind it is still thick",
+            thicker.diameter
+        )));
+    }
+    whole
 }
 
 /// `first`, or where a cut bends its part too far, the first plan with lighter cuts on the
@@ -1078,6 +1117,8 @@ struct Hold<'a> {
     centre: Option<CentreUse<'a>>,
     /// Cuts its outside no heavier than this.
     light: Option<LightCuts>,
+    /// Finishes its outside section by section from the front ([`crate::sections`]).
+    sections: bool,
 }
 
 /// How a plan makes room for a tailstock centre.
@@ -1729,8 +1770,11 @@ fn plan_setup_with_relief(
             roughing: None,
             centre: Vec::new(),
             peak_cuts: Vec::new(),
+            section: None,
         })
     };
+    // the section the turning pushed next takes
+    let section = std::cell::Cell::new(None);
     // the peak cuts of the contour pass pushed next
     let peak_cuts = std::cell::Cell::new(Vec::new());
     let wh_spec = setup_opts
@@ -1903,6 +1947,7 @@ fn plan_setup_with_relief(
             reason,
         ) {
             op.peak_cuts = peak_cuts.take();
+            op.section = section.get();
             cut_log
                 .borrow_mut()
                 .push((op.outline.clone(), op.path.clone()));
@@ -2665,235 +2710,352 @@ fn plan_setup_with_relief(
             -1e4,
             1e4,
         )]));
-    // 3. rough turning: G71-style passes, then a contour pass at the allowance
-    // (the holder too: a pass stops where its holder would meet the part)
-    let cs_r = ConfigSpace::with_holder(
-        &turned_around(allowance),
-        &kr,
-        &rough.tool.holder_parts(),
-        gr.nose_radius,
-    );
-    let strategy = ov.roughing.unwrap_or_default();
-    // Transverse passes feed towards −x: the trailing-edge shadow of `cs_r` models what
-    // a pass towards −z leaves under its holder, so these stop instead where the holder,
-    // swept down against the part, meets it or the stock the passes before left (#251)
-    let (mut roughing, standing) = match strategy {
-        RoughingStrategy::Longitudinal => (
-            ops::rough_turn_with_holder(
-                &cs_r,
-                &kr,
-                &rough.tool.holder_parts(),
-                &faced,
-                wp.stock_radius,
-                0.0,
-                wp.remnant_start(),
-                gr.nose_radius,
-                gr.nose_radius,
-                rough_data.depth_of_cut,
-                rough_data.feed_per_rev,
-            ),
-            None,
-        ),
-        RoughingStrategy::Transverse => {
-            let protected = turned_around(allowance);
-            let holder = rough.tool.holder_parts();
-            let cs_face = ConfigSpace::with_holder_obstacle(&protected, &protected, &kr, &holder);
-            let (passes, standing) = ops::rough_face_with_holder(
-                &cs_face,
-                &kr,
-                &holder,
-                wp.stock_radius,
-                0.0,
-                wp.remnant_start(),
-                gr.nose_radius,
-                gr.nose_radius,
-                rough_data.depth_of_cut,
-                rough_data.feed_per_rev,
-            );
-            (passes, Some(standing))
-        }
-    };
     let r_start = if centre_hole.is_some() {
         // the centre stands in the face: come in at its edge
         wp.front_outer_radius - 1e-3
     } else {
         (wp.front_outer_radius - 1.0).max((wp.front_outer_radius + wp.front_bore_radius) / 2.0)
     };
-    let chain = ops::contour_chain(&cs_r, r_start, wp.remnant_start() + 1.0)
-        .ok_or_else(|| PlanError::NoContour("roughing".into()))?;
-    if only_changes {
-        let to_turn = faced.difference(&turned_around(allowance));
-        roughing = filter_rough_passes(&roughing, 0.0, |p| {
-            crate::rework::cuts_any(&kr, p, &to_turn)
-        });
-        let excess = crate::simulate::remove(&to_turn, &[(kr.clone(), roughing.clone())]);
-        if let Some(p) = crate::rework::contour_where_it_cuts(
-            &cs_r,
-            &chain,
-            &kr,
-            &excess,
-            rough_data.feed_per_rev,
-            home,
-        ) {
-            roughing.append(&p);
+    // 3. in sections: thin work is roughed and finished stretch by stretch from the front,
+    // so that the bar behind the tool is still thick (#578)
+    if hold.sections {
+        if let Some((tool, c, path, k, reason)) = finish_face.take() {
+            push(
+                OperationKind::FinishFacing,
+                tool.tool,
+                false,
+                c,
+                constant_speed(&c),
+                path,
+                k,
+                tool.geometry.nose_radius,
+                reason,
+            );
         }
-    } else {
-        let contour = ops::contour_pass(&cs_r, &chain, rough_data.feed_per_rev, home);
-        roughing.append(&walls_first(
-            &cs_r,
-            &chain,
-            contour,
-            &roughing,
-            gr,
-            &rough_data,
-            false,
-            &faced,
-        ));
-    }
-    let (roughing, rough_data) = guard(
-        &cutting_outline(gr),
-        &rough_data,
-        &roughing,
-        Some((rough.tool, &kr)),
-        &chip_log,
-    );
-    let after_roughing = crate::simulate::remove(&faced, &[(kr.clone(), roughing.clone())]);
-    push(
-        OperationKind::RoughTurning,
-        rough.tool,
-        false,
-        rough_data,
-        constant_speed(&rough_data),
-        roughing,
-        kr.clone(),
-        gr.nose_radius,
-        format!(
-            "strongest edge (εr {:.0}°); {}passes of ≤ {:.2} mm, {:.2} mm left for \
-             finishing",
-            gr.included_angle_deg,
-            // the default keeps the wording recorded programs carry in their comments
-            match strategy {
-                RoughingStrategy::Longitudinal => "",
-                RoughingStrategy::Transverse => "transverse ",
-            },
-            rough_data.depth_of_cut,
-            allowance
-        ),
-    );
-
-    // 3b. rest roughing: where the roughing tool's holder kept it out (a pocket behind a
-    // collar, under the holder's trailing clearance) and the finishing tool reaches, the
-    // finishing tool roughs first, so that its finishing cut stays at the allowance
-    let cs_rest = ConfigSpace::with_holder(
-        &turned_around(allowance),
-        &kf,
-        &finish.tool.holder_parts(),
-        gf.nose_radius,
-    );
-    let top_r = wp.stock_radius + gr.nose_radius.max(gf.nose_radius) + CLEARANCE;
-    let lowest = |cs: &ConfigSpace, z: f64, rn: f64| {
-        cs.free_intervals_at_z(z, rn, top_r)
-            .first()
-            .map(|&(lo, _)| lo - rn)
-    };
-    // (not in the outer grooves: their blades cut them after finishing)
-    let in_groove = |z: f64| {
-        req.features.iter().any(|f| {
-            f.kind == FeatureKind::Groove
-                && f.side == Side::Outer
-                && z >= f.z_back - 1.0
-                && z <= f.z_front + 1.0
-        })
-    };
-    // the lowest each reaches, every half millimetre; the finishing tool's taken as the
-    // highest within a millimetre either way, so that a shoulder (which the smaller nose
-    // merely comes closer to) does not count, only a stretch the roughing tool missed
-    let mut samples = Vec::new();
-    let mut z = -0.5;
-    while z > wp.remnant_start() {
-        if !in_groove(z) {
-            // (after transverse passes, the lower of what they and the contour reached)
-            let reached = lowest(&cs_r, z, gr.nose_radius).map(|a| {
-                standing
-                    .as_ref()
-                    .map(|s| s.top_at(z))
-                    .filter(|t| t.is_finite())
-                    .map_or(a, |t| a.min(t))
-            });
-            samples.push((z, reached, lowest(&cs_rest, z, gf.nose_radius)));
-        }
-        z -= 0.5;
-    }
-    let left = samples
-        .iter()
-        .filter_map(|&(z, a, _)| {
-            let b = samples
-                .iter()
-                .filter(|s| (s.0 - z).abs() <= 1.0 + 1e-9)
-                .map(|s| s.2)
-                .try_fold(f64::NEG_INFINITY, |m, b| b.map(|b| m.max(b)))?;
-            Some(a? - b)
-        })
-        .fold(0.0_f64, f64::max);
-    if left > finish_data.depth_of_cut {
-        let rest_data = data_for(OperationKind::RoughTurning, finish.tool, d_stock);
-        let rhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
-        let mut rest = ops::rough_pockets_with_holder(
-            &cs_rest,
-            &kf,
-            &finish.tool.holder_parts(),
-            &after_roughing,
-            wp.stock_radius,
-            0.0,
-            wp.remnant_start(),
-            gf.nose_radius,
-            gf.nose_radius,
-            rest_data.depth_of_cut,
-            rest_data.feed_per_rev,
-        );
-        let to_turn = only_changes.then(|| after_roughing.difference(&turned_around(allowance)));
-        if let Some(m) = &to_turn {
-            rest = filter_rough_passes(&rest, 0.0, |p| crate::rework::cuts_any(&kf, p, m));
-        }
-        if let Some(chain) = ops::contour_chain(&cs_rest, r_start, wp.remnant_start() + 1.0) {
-            let feed = rest_data.feed_per_rev;
-            let pass = match &to_turn {
-                Some(m) => {
-                    let excess = crate::simulate::remove(m, &[(kf.clone(), rest.clone())]);
-                    crate::rework::contour_where_it_cuts(
-                        &cs_rest, &chain, &kf, &excess, feed, rhome,
-                    )
-                }
-                None => Some(ops::contour_pass(&cs_rest, &chain, feed, rhome)),
+        let rough_data = data_for(OperationKind::RoughTurning, finish.tool, d_stock);
+        let rn = gf.nose_radius;
+        let shome = Zr::new(home.z, wp.stock_radius + rn + CLEARANCE);
+        let holder = finish.tool.holder_parts();
+        let stretches = crate::sections::stretches(&wp, rn);
+        let count = stretches.len();
+        for (i, [front, back]) in stretches.into_iter().enumerate() {
+            // the bar behind the section stays whole, and the rear end strong enough
+            let kept = |allowance: f64| {
+                let bar = crate::config::rect(-1e4, back, 0.0, wp.stock_radius + 1.0);
+                let rear = crate::sections::rear_neck(&wp)
+                    .map(|n| crate::config::rect(-1e4, n.z, 0.0, n.r));
+                let extra = std::iter::once(bar).chain(rear);
+                let around = turned_around(allowance).0;
+                crate::config::union_all(around.into_iter().chain(extra).collect())
             };
-            if let Some(pass) = pass {
-                rest.append(&pass);
+            section.set(Some([front, back]));
+            for finishing in [false, true] {
+                let (allow, c) = if finishing {
+                    (0.0, finish_data)
+                } else {
+                    (allowance, rough_data)
+                };
+                let keep = kept(allow);
+                let cs = ConfigSpace::with_holder(&keep, &kf, &holder, rn);
+                let standing = crate::simulate::remove(&faced, &cut_log.borrow());
+                let to_turn = standing.difference(&keep);
+                let mut path = Toolpath::new(shome);
+                if !finishing {
+                    path = filter_rough_passes(
+                        &ops::rough_turn_with_holder(
+                            &cs,
+                            &kf,
+                            &holder,
+                            &standing,
+                            wp.stock_radius,
+                            front,
+                            wp.remnant_start(),
+                            rn,
+                            rn,
+                            c.depth_of_cut,
+                            c.feed_per_rev,
+                        ),
+                        front,
+                        |p| crate::rework::cuts_any(&kf, p, &to_turn),
+                    );
+                }
+                let chain = ops::contour_chain(&cs, r_start, wp.remnant_start() + 1.0)
+                    .ok_or_else(|| PlanError::NoContour("turning in sections".into()))?;
+                let excess = crate::simulate::remove(&to_turn, &[(kf.clone(), path.clone())]);
+                if let Some(p) = crate::rework::contour_where_it_cuts(
+                    &cs,
+                    &chain,
+                    &kf,
+                    &excess,
+                    c.feed_per_rev,
+                    shome,
+                ) {
+                    path.append(&p);
+                }
+                if finishing {
+                    slow_down_on_fits(&mut path, rn, false, &outer_marks);
+                }
+                let (path, c) = guard(
+                    &cutting_outline(gf),
+                    &c,
+                    &path,
+                    Some((finish.tool, &kf)),
+                    &chip_log,
+                );
+                let part = format!("section {}/{count} to z {back:.1}", i + 1);
+                push(
+                    if finishing {
+                        OperationKind::FinishTurning
+                    } else {
+                        OperationKind::RoughTurning
+                    },
+                    finish.tool,
+                    false,
+                    c,
+                    constant_speed(&c),
+                    path,
+                    kf.clone(),
+                    rn,
+                    if finishing {
+                        with_fits(part, &outer_fits)
+                    } else {
+                        format!(
+                            "{part}: thin work, finished before the bar behind it is turned; \
+                             passes of ≤ {:.2} mm",
+                            c.depth_of_cut
+                        )
+                    },
+                );
             }
         }
-        let (rest, rest_data) = guard(
-            &cutting_outline(gf),
-            &rest_data,
-            &rest,
-            Some((finish.tool, &kf)),
+        section.set(None);
+    }
+    let strategy = ov.roughing.unwrap_or_default();
+    if !hold.sections {
+        // 3. rough turning: G71-style passes, then a contour pass at the allowance
+        // (the holder too: a pass stops where its holder would meet the part)
+        let cs_r = ConfigSpace::with_holder(
+            &turned_around(allowance),
+            &kr,
+            &rough.tool.holder_parts(),
+            gr.nose_radius,
+        );
+        // Transverse passes feed towards −x: the trailing-edge shadow of `cs_r` models what
+        // a pass towards −z leaves under its holder, so these stop instead where the holder,
+        // swept down against the part, meets it or the stock the passes before left (#251)
+        let (mut roughing, standing) = match strategy {
+            RoughingStrategy::Longitudinal => (
+                ops::rough_turn_with_holder(
+                    &cs_r,
+                    &kr,
+                    &rough.tool.holder_parts(),
+                    &faced,
+                    wp.stock_radius,
+                    0.0,
+                    wp.remnant_start(),
+                    gr.nose_radius,
+                    gr.nose_radius,
+                    rough_data.depth_of_cut,
+                    rough_data.feed_per_rev,
+                ),
+                None,
+            ),
+            RoughingStrategy::Transverse => {
+                let protected = turned_around(allowance);
+                let holder = rough.tool.holder_parts();
+                let cs_face =
+                    ConfigSpace::with_holder_obstacle(&protected, &protected, &kr, &holder);
+                let (passes, standing) = ops::rough_face_with_holder(
+                    &cs_face,
+                    &kr,
+                    &holder,
+                    wp.stock_radius,
+                    0.0,
+                    wp.remnant_start(),
+                    gr.nose_radius,
+                    gr.nose_radius,
+                    rough_data.depth_of_cut,
+                    rough_data.feed_per_rev,
+                );
+                (passes, Some(standing))
+            }
+        };
+        let chain = ops::contour_chain(&cs_r, r_start, wp.remnant_start() + 1.0)
+            .ok_or_else(|| PlanError::NoContour("roughing".into()))?;
+        if only_changes {
+            let to_turn = faced.difference(&turned_around(allowance));
+            roughing = filter_rough_passes(&roughing, 0.0, |p| {
+                crate::rework::cuts_any(&kr, p, &to_turn)
+            });
+            let excess = crate::simulate::remove(&to_turn, &[(kr.clone(), roughing.clone())]);
+            if let Some(p) = crate::rework::contour_where_it_cuts(
+                &cs_r,
+                &chain,
+                &kr,
+                &excess,
+                rough_data.feed_per_rev,
+                home,
+            ) {
+                roughing.append(&p);
+            }
+        } else {
+            let contour = ops::contour_pass(&cs_r, &chain, rough_data.feed_per_rev, home);
+            roughing.append(&walls_first(
+                &cs_r,
+                &chain,
+                contour,
+                &roughing,
+                gr,
+                &rough_data,
+                false,
+                &faced,
+            ));
+        }
+        let (roughing, rough_data) = guard(
+            &cutting_outline(gr),
+            &rough_data,
+            &roughing,
+            Some((rough.tool, &kr)),
             &chip_log,
         );
+        let after_roughing = crate::simulate::remove(&faced, &[(kr.clone(), roughing.clone())]);
         push(
             OperationKind::RoughTurning,
-            finish.tool,
+            rough.tool,
             false,
-            rest_data,
-            constant_speed(&rest_data),
-            rest,
-            kf.clone(),
-            gf.nose_radius,
+            rough_data,
+            constant_speed(&rough_data),
+            roughing,
+            kr.clone(),
+            gr.nose_radius,
             format!(
-                "rest roughing: up to {left:.2} mm the roughing holder cannot reach, \
-                 passes of ≤ {:.2} mm",
-                rest_data.depth_of_cut
+                "strongest edge (εr {:.0}°); {}passes of ≤ {:.2} mm, {:.2} mm left for \
+             finishing",
+                gr.included_angle_deg,
+                // the default keeps the wording recorded programs carry in their comments
+                match strategy {
+                    RoughingStrategy::Longitudinal => "",
+                    RoughingStrategy::Transverse => "transverse ",
+                },
+                rough_data.depth_of_cut,
+                allowance
             ),
         );
-    }
 
+        // 3b. rest roughing: where the roughing tool's holder kept it out (a pocket behind a
+        // collar, under the holder's trailing clearance) and the finishing tool reaches, the
+        // finishing tool roughs first, so that its finishing cut stays at the allowance
+        let cs_rest = ConfigSpace::with_holder(
+            &turned_around(allowance),
+            &kf,
+            &finish.tool.holder_parts(),
+            gf.nose_radius,
+        );
+        let top_r = wp.stock_radius + gr.nose_radius.max(gf.nose_radius) + CLEARANCE;
+        let lowest = |cs: &ConfigSpace, z: f64, rn: f64| {
+            cs.free_intervals_at_z(z, rn, top_r)
+                .first()
+                .map(|&(lo, _)| lo - rn)
+        };
+        // (not in the outer grooves: their blades cut them after finishing)
+        let in_groove = |z: f64| {
+            req.features.iter().any(|f| {
+                f.kind == FeatureKind::Groove
+                    && f.side == Side::Outer
+                    && z >= f.z_back - 1.0
+                    && z <= f.z_front + 1.0
+            })
+        };
+        // the lowest each reaches, every half millimetre; the finishing tool's taken as the
+        // highest within a millimetre either way, so that a shoulder (which the smaller nose
+        // merely comes closer to) does not count, only a stretch the roughing tool missed
+        let mut samples = Vec::new();
+        let mut z = -0.5;
+        while z > wp.remnant_start() {
+            if !in_groove(z) {
+                // (after transverse passes, the lower of what they and the contour reached)
+                let reached = lowest(&cs_r, z, gr.nose_radius).map(|a| {
+                    standing
+                        .as_ref()
+                        .map(|s| s.top_at(z))
+                        .filter(|t| t.is_finite())
+                        .map_or(a, |t| a.min(t))
+                });
+                samples.push((z, reached, lowest(&cs_rest, z, gf.nose_radius)));
+            }
+            z -= 0.5;
+        }
+        let left = samples
+            .iter()
+            .filter_map(|&(z, a, _)| {
+                let b = samples
+                    .iter()
+                    .filter(|s| (s.0 - z).abs() <= 1.0 + 1e-9)
+                    .map(|s| s.2)
+                    .try_fold(f64::NEG_INFINITY, |m, b| b.map(|b| m.max(b)))?;
+                Some(a? - b)
+            })
+            .fold(0.0_f64, f64::max);
+        if left > finish_data.depth_of_cut {
+            let rest_data = data_for(OperationKind::RoughTurning, finish.tool, d_stock);
+            let rhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
+            let mut rest = ops::rough_pockets_with_holder(
+                &cs_rest,
+                &kf,
+                &finish.tool.holder_parts(),
+                &after_roughing,
+                wp.stock_radius,
+                0.0,
+                wp.remnant_start(),
+                gf.nose_radius,
+                gf.nose_radius,
+                rest_data.depth_of_cut,
+                rest_data.feed_per_rev,
+            );
+            let to_turn =
+                only_changes.then(|| after_roughing.difference(&turned_around(allowance)));
+            if let Some(m) = &to_turn {
+                rest = filter_rough_passes(&rest, 0.0, |p| crate::rework::cuts_any(&kf, p, m));
+            }
+            if let Some(chain) = ops::contour_chain(&cs_rest, r_start, wp.remnant_start() + 1.0) {
+                let feed = rest_data.feed_per_rev;
+                let pass = match &to_turn {
+                    Some(m) => {
+                        let excess = crate::simulate::remove(m, &[(kf.clone(), rest.clone())]);
+                        crate::rework::contour_where_it_cuts(
+                            &cs_rest, &chain, &kf, &excess, feed, rhome,
+                        )
+                    }
+                    None => Some(ops::contour_pass(&cs_rest, &chain, feed, rhome)),
+                };
+                if let Some(pass) = pass {
+                    rest.append(&pass);
+                }
+            }
+            let (rest, rest_data) = guard(
+                &cutting_outline(gf),
+                &rest_data,
+                &rest,
+                Some((finish.tool, &kf)),
+                &chip_log,
+            );
+            push(
+                OperationKind::RoughTurning,
+                finish.tool,
+                false,
+                rest_data,
+                constant_speed(&rest_data),
+                rest,
+                kf.clone(),
+                gf.nose_radius,
+                format!(
+                    "rest roughing: up to {left:.2} mm the roughing holder cannot reach, \
+                 passes of ≤ {:.2} mm",
+                    rest_data.depth_of_cut
+                ),
+            );
+        }
+    }
     // 4. rough boring, planned mirrored like external turning
     // a bar must pass the library's minimum bore (a hard limit) and, with its measured
     // envelope, clear the wall of every section it has to bore
@@ -3149,69 +3311,70 @@ fn plan_setup_with_relief(
         );
     }
 
-    // 5. finish turning
-    let cs_f = ConfigSpace::with_holder(
-        &turned_around(0.0),
-        &kf,
-        &finish.tool.holder_parts(),
-        gf.nose_radius,
-    );
-    let chain = ops::contour_chain(&cs_f, r_start, wp.remnant_start() + 1.0)
-        .ok_or_else(|| PlanError::NoContour("finishing".into()))?;
-    let fhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
-    let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
-    let mut finishing = if only_changes {
-        crate::rework::contour_where_it_cuts(
-            &cs_f,
-            &chain,
+    if !hold.sections {
+        // 5. finish turning
+        let cs_f = ConfigSpace::with_holder(
+            &turned_around(0.0),
             &kf,
-            &remaining_excess().difference(&turned_around(0.0)),
-            finish_data.feed_per_rev,
-            fhome,
-        )
-        .unwrap_or_else(|| Toolpath::new(fhome))
-    } else {
-        walls_first(
-            &cs_f,
-            &chain,
-            ops::contour_pass(&cs_f, &chain, finish_data.feed_per_rev, fhome),
-            &Toolpath::new(fhome),
-            gf,
-            &finish_data,
-            false,
-            &standing,
-        )
-    };
-    slow_down_on_fits(&mut finishing, gf.nose_radius, false, &outer_marks);
-    let (finishing, finish_data) = guard(
-        &cutting_outline(gf),
-        &finish_data,
-        &finishing,
-        Some((finish.tool, &kf)),
-        &chip_log,
-    );
-    push(
-        OperationKind::FinishTurning,
-        finish.tool,
-        false,
-        finish_data,
-        constant_speed(&finish_data),
-        finishing,
-        kf.clone(),
-        gf.nose_radius,
-        with_fits(
-            format!(
-                "best access (εr {:.0}°); feed {:.3} mm/rev for Ra {:.1} µm with rε {:.1} \
-                 (Ra = f²/(32 rε))",
-                gf.included_angle_deg,
+            &finish.tool.holder_parts(),
+            gf.nose_radius,
+        );
+        let chain = ops::contour_chain(&cs_f, r_start, wp.remnant_start() + 1.0)
+            .ok_or_else(|| PlanError::NoContour("finishing".into()))?;
+        let fhome = Zr::new(home.z, wp.stock_radius + gf.nose_radius + CLEARANCE);
+        let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
+        let mut finishing = if only_changes {
+            crate::rework::contour_where_it_cuts(
+                &cs_f,
+                &chain,
+                &kf,
+                &remaining_excess().difference(&turned_around(0.0)),
                 finish_data.feed_per_rev,
-                finish_data.expected_ra_um.unwrap_or(f64::NAN),
-                gf.nose_radius
+                fhome,
+            )
+            .unwrap_or_else(|| Toolpath::new(fhome))
+        } else {
+            walls_first(
+                &cs_f,
+                &chain,
+                ops::contour_pass(&cs_f, &chain, finish_data.feed_per_rev, fhome),
+                &Toolpath::new(fhome),
+                gf,
+                &finish_data,
+                false,
+                &standing,
+            )
+        };
+        slow_down_on_fits(&mut finishing, gf.nose_radius, false, &outer_marks);
+        let (finishing, finish_data) = guard(
+            &cutting_outline(gf),
+            &finish_data,
+            &finishing,
+            Some((finish.tool, &kf)),
+            &chip_log,
+        );
+        push(
+            OperationKind::FinishTurning,
+            finish.tool,
+            false,
+            finish_data,
+            constant_speed(&finish_data),
+            finishing,
+            kf.clone(),
+            gf.nose_radius,
+            with_fits(
+                format!(
+                    "best access (εr {:.0}°); feed {:.3} mm/rev for Ra {:.1} µm with rε {:.1} \
+                 (Ra = f²/(32 rε))",
+                    gf.included_angle_deg,
+                    finish_data.feed_per_rev,
+                    finish_data.expected_ra_um.unwrap_or(f64::NAN),
+                    gf.nose_radius
+                ),
+                &outer_fits,
             ),
-            &outer_fits,
-        ),
-    );
-
+        );
+    }
     // 6. finish boring
     // the bar for rest boring: among the bars that pass the minimum bore and clear every
     // wall, one of smaller nose radius than the finishing bar's (and reaching a square
@@ -5599,14 +5762,22 @@ pub fn slenderness_findings(
             OperationKind::FinishTurning | OperationKind::BackTurning
         )
     });
-    let mut force: f64 = 0.0;
-    for op in finishing {
+    let force_of = |op: &Operation| {
         let (ap, f) = (op.cutting.depth_of_cut, op.cutting.feed_per_rev);
         if ap > 1e-6 && f > 1e-6 {
             let h = (f * 0.996).max(0.02); // hm = f·sin κr, κr ≈ 85–95°
-            force = force.max(material.specific_cutting_force(h) * ap * f);
+            material.specific_cutting_force(h) * ap * f
+        } else {
+            0.0
         }
+    };
+    if operations.iter().any(|o| o.section.is_some()) {
+        let cuts: Vec<([f64; 2], f64)> = finishing
+            .filter_map(|o| Some((o.section?, force_of(o))))
+            .collect();
+        return crate::sections::findings(wp, material, quality, fits, &cuts);
     }
+    let force = finishing.map(force_of).fold(0.0, f64::max);
     let mut out = slender_findings_under(wp, material, quality, fits, force);
     if !out.iter().any(Finding::is_critical) {
         let peaks: Vec<&PeakCut> = operations
@@ -5744,7 +5915,15 @@ fn slender_findings_under(
     let length = wp.length;
     let diameters = |z: f64| part_diameters(wp, z);
     let (e, e_source) = youngs_modulus(material);
-    let beam = Beam::sample(reach, e, 800, |x| diameters(wp.chuck_face + x));
+    let beam = Beam::sample(reach, e, 800, |x| {
+        let z = wp.chuck_face + x;
+        // turned down behind the part as well, as far as the blade that cuts it off needs
+        if (wp.remnant_start()..-length).contains(&z) {
+            crate::sections::diameters_in(wp, None, f64::NEG_INFINITY, z)
+        } else {
+            diameters(z)
+        }
+    });
     // the thinnest finished diameter holds the tightest general tolerance
     let d_min = (0..=200)
         .map(|i| diameters(-length * f64::from(i) / 200.0).0)
