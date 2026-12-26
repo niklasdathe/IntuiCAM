@@ -638,26 +638,31 @@ impl Machine3d {
             .tools
             .iter()
             .filter_map(|t| {
-                let op = plan.operations.iter().find(|o| o.tool_number == t.number)?;
+                let shape = plan.tool_shape(t.number)?;
+                // the bar stop has no operation, and no model but this shape
+                let op = plan.operations.iter().find(|o| o.tool_number == t.number);
                 // On desktop show the same plan outline immediately and refine off-thread.
                 #[cfg(not(target_arch = "wasm32"))]
-                if let Some(step) = intuicam_io::tool_model::tool_step(&op.tool_id) {
-                    exact.push((t.number, step, op.outline.clone(), op.holder.clone()));
+                if let Some(step) = op.and_then(|o| intuicam_io::tool_model::tool_step(&o.tool_id))
+                {
+                    exact.push((t.number, step, shape.outline.clone(), shape.holder.clone()));
                 }
                 #[cfg(target_arch = "wasm32")]
-                exact.push((
-                    t.number,
-                    crate::kernel::ask(
-                        ctx,
-                        &intuicam_kernel_web::Request::Tool {
-                            id: op.tool_id.clone(),
-                            outline: op.outline.clone(),
-                            holder: op.holder.clone(),
-                        },
-                        &[],
-                    ),
-                ));
-                let holder: Vec<[DVec3; 3]> = op
+                if let Some(op) = op {
+                    exact.push((
+                        t.number,
+                        crate::kernel::ask(
+                            ctx,
+                            &intuicam_kernel_web::Request::Tool {
+                                id: op.tool_id.clone(),
+                                outline: op.outline.clone(),
+                                holder: op.holder.clone(),
+                            },
+                            &[],
+                        ),
+                    ));
+                }
+                let holder: Vec<[DVec3; 3]> = shape
                     .holder
                     .iter()
                     .flat_map(|p| extrude_zr(p, HOLDER_HALF))

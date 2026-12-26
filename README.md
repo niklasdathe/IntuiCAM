@@ -111,6 +111,15 @@ z −60 to be sawn off by hand.
 
 ![Toolpaths: partial parting off with the Paulimot set](docs/images/partial-parting.png)
 
+**Pulling the bar out against a stop.** With `--bar-stop` (the app: "Pull the bar out against
+a stop") the program begins with the turret bringing a stop to where the bar's front has to be,
+and waits with `M00`. Pull the bar out until it touches, clamp it, and start again: it then
+stands out of the jaws as planned. For the Intui lathe (T9 in station 5, a design), in the first
+setup only. Where the turret would meet the parked tailstock, from about 175 mm of part length
+on, the plan says so and the bar is set by measuring.
+
+![The stop comes in, the bar is pulled out against it, the stop backs off](docs/images/issues/bar-stop/steps.png)
+
 **Parting off in a program of its own.** `--part-off-separately` writes the parting cut as a
 second program (`<name>_part_off.ngc`), so that the part can be scanned on its bar, on the
 axis it was turned on, and corrected before it is cut off

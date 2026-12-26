@@ -27,7 +27,7 @@
 use geo::{Distance, Euclidean, MultiPolygon, Polygon};
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::{
-    DerivedStations, HandChange, HolderBody, MachineProfile, SlidePart, SlideSlab,
+    BarStop, DerivedStations, HandChange, HolderBody, MachineProfile, SlidePart, SlideSlab,
     StationAssignment, StationMountKind, Tailstock, TailstockPlace, Tool, ToolKind, ToolLibrary,
     TurretGeometry,
 };
@@ -590,7 +590,86 @@ impl<'a> Mounted<'a> {
         t: &Tailstock,
         place: &TailstockPlace,
     ) -> Option<String> {
-        let work = self.at_work(op)?;
+        self.path_meets_tailstock(
+            &op.path,
+            &op.tool_name,
+            &self.at_work(op)?,
+            i,
+            t,
+            place,
+            false,
+        )
+    }
+
+    /// The bar stop as it stands in its station.
+    fn bar_stop(&self, s: &BarStop) -> AtWork {
+        let (u, half) = (self.turret.tip_radius - s.pin_in, s.shank_half);
+        let back = self.turret.slot_floor_z;
+        let front = back - 2.0 * half;
+        let outer = self.turret.tip_radius;
+        AtWork {
+            pocket: s.station,
+            solid: StationedTool {
+                ref_z: -s.reach,
+                ref_x: u,
+                slices: vec![
+                    (-s.reach, front, Section::Circle(u, s.face_radius)),
+                    (
+                        front,
+                        back,
+                        Section::Rect([outer - s.shank_length, outer, -half, half]),
+                    ),
+                ],
+            },
+        }
+    }
+
+    /// [`Self::meets_tailstock`] for the bar stop moving along `path`.
+    pub(crate) fn stop_meets_tailstock(
+        &self,
+        stop: &BarStop,
+        path: &Toolpath,
+        t: &Tailstock,
+        place: &TailstockPlace,
+    ) -> Option<String> {
+        self.path_meets_tailstock(path, &stop.name, &self.bar_stop(stop), 0, t, place, true)
+    }
+
+    /// Whether the bar stop, left in its station, comes nearer than [`CLOSE`] to the chuck or
+    /// the bar in one of the operations. It stands in front of the tool plane, away from the
+    /// tailstock, so that is not looked at.
+    pub(crate) fn stop_in_the_way(
+        &self,
+        stop: &BarStop,
+        operations: &[Operation],
+        machine: &MachineProfile,
+        workpiece: &Workpiece,
+    ) -> bool {
+        let stood = self.bar_stop(stop);
+        let mut bodies = chuck_with_jaws(machine, workpiece);
+        bodies.0.extend(workpiece.stock().0);
+        operations.iter().any(|op| {
+            self.at_work(op).is_some_and(|work| {
+                let steps = i64::from(stop.station) - i64::from(work.pocket);
+                along(&op.path, true, CLOSE, |at| {
+                    let slices = stood.solid.beside(&work.solid, at, steps, self.count);
+                    gap(&slices, &bodies, CLOSE)
+                }) < CLOSE
+            })
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn path_meets_tailstock(
+        &self,
+        path: &Toolpath,
+        name: &str,
+        work: &AtWork,
+        i: usize,
+        t: &Tailstock,
+        place: &TailstockPlace,
+        point_too: bool,
+    ) -> Option<String> {
         let polygons = |parts: Vec<Vec<Zr>>| parts.into_iter().map(|p| crate::config::polygon(&p));
         // the quill, then the head behind it
         let mut bodies = polygons(t.body(place));
@@ -620,23 +699,23 @@ impl<'a> Mounted<'a> {
         ];
         let near = |f: &dyn Fn(Zr) -> Vec<(f64, f64, f64)>, bodies: &[(&MultiPolygon, f64)]| {
             bodies.iter().any(|&(body, limit)| {
-                along(&op.path, false, limit, |at| gap(&f(at), body, limit)) < limit
+                along(path, false, limit, |at| gap(&f(at), body, limit)) < limit
             })
         };
         for part in self.slide {
             let slices_at =
                 |at: Zr| slide_part_at(part, self.turret, &work.solid, at, work.pocket, self.count);
-            if near(&slices_at, &bodies) || self.meets_column(part, op, &work, t, place) {
+            if near(&slices_at, &bodies) || self.meets_column(part, path, work, t, place) {
                 return Some(called(part).into());
             }
         }
         if near(
             &|at| work.solid.beside(&work.solid, at, 0, self.count),
-            &bodies[..2],
+            &bodies[..if point_too { 3 } else { 2 }],
         ) {
-            return Some(op.tool_name.clone());
+            return Some(name.into());
         }
-        self.beside(&work, i)
+        self.beside(work, i)
             .find(|(p, _, solid)| {
                 let steps = i64::from(*p) - i64::from(work.pocket);
                 near(
@@ -652,7 +731,7 @@ impl<'a> Mounted<'a> {
     fn meets_column(
         &self,
         part: &SlidePart,
-        op: &Operation,
+        path: &Toolpath,
         work: &AtWork,
         t: &Tailstock,
         place: &TailstockPlace,
@@ -661,7 +740,7 @@ impl<'a> Mounted<'a> {
             && part.slabs.iter().any(|s| {
                 let nearest = s.outlines.iter().flatten().map(|p| p[0]);
                 let nearest = nearest.fold(f64::INFINITY, f64::min);
-                along(&op.path, false, HEAD_CLEARANCE, |at| {
+                along(path, false, HEAD_CLEARANCE, |at| {
                     let x = nearest + at.r + work.solid.ref_x - self.turret.tip_radius;
                     if x + t.column >= COLUMN_CLEARANCE {
                         return HEAD_CLEARANCE;
