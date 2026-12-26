@@ -26,8 +26,10 @@
 //!
 //! Modes the program relies on must be set by the program itself before its first
 //! motion (units, plane, distance, feed and, on LinuxCNC, diameter mode): a program
-//! that leans on the machine's start-up settings cannot be verified here.
+//! that leans on the machine's start-up settings cannot be verified here. Programs written
+//! by hand are read with the machine's state and more words by [`crate::hand`].
 
+use crate::hand::{self, Hand, Loose};
 use intuicam_geom::lathe::Zr;
 use serde::{Deserialize, Serialize};
 
@@ -217,34 +219,81 @@ enum MotionMode {
     ArcCcw,
     Thread,
     G76,
+    /// `G33.1`, in programs written by hand.
+    Tap,
     Cancelled,
 }
 
 /// The reader's state between blocks.
-struct State {
+pub(crate) struct State {
     dialect: Dialect,
-    pos: (Option<f64>, Option<f64>), // (z, radius)
+    pub(crate) pos: (Option<f64>, Option<f64>), // (z, radius)
     /// The last move was `G53 X`: a tool change leaves the slide at that `X`.
     machine_x: bool,
     motion: Option<MotionMode>,
     feed: f64,
-    feed_mode: Option<FeedMode>,
+    pub(crate) feed_mode: Option<FeedMode>,
     css: bool,
     s: Option<f64>,
     css_clamp: Option<f64>,
-    spindle_on: bool,
+    pub(crate) spindle_on: bool,
     clockwise: bool,
     selected: Option<u32>,
-    tool: Option<u32>,
-    diameter: Option<bool>,
-    plane_set: bool,
-    units_set: bool,
-    distance_set: bool,
-    ended: bool,
+    pub(crate) tool: Option<u32>,
+    pub(crate) diameter: Option<bool>,
+    /// The plane, once set: `true` for `G18`.
+    pub(crate) plane_zx: Option<bool>,
+    /// Millimetres in the unit of length, once set.
+    pub(crate) unit: Option<f64>,
+    pub(crate) distance_set: bool,
+    pub(crate) ended: bool,
     /// `G61` / `G64 P` tolerance in force (`None`: unbounded blending).
     path_tolerance: Option<f64>,
     /// Largest tolerance any motion ran with so far: `Some(None)` once one was unbounded.
-    worst_tolerance: Option<Option<f64>>,
+    pub(crate) worst_tolerance: Option<Option<f64>>,
+    /// Set for a program written by hand.
+    pub(crate) hand: Option<Hand>,
+}
+
+impl State {
+    pub(crate) fn new(dialect: Dialect) -> State {
+        State {
+            dialect,
+            pos: (None, None),
+            machine_x: false,
+            motion: None,
+            feed: 0.0,
+            feed_mode: None,
+            css: false,
+            s: None,
+            css_clamp: None,
+            spindle_on: false,
+            clockwise: true,
+            selected: None,
+            tool: None,
+            // Fanuc lathes program X as a diameter (parameter, unverified); LinuxCNC must
+            // be told
+            diameter: (dialect == Dialect::Fanuc).then_some(true),
+            plane_zx: None,
+            unit: None,
+            distance_set: false,
+            ended: false,
+            path_tolerance: None,
+            worst_tolerance: None,
+            hand: None,
+        }
+    }
+
+    /// Takes the path tolerance in force after a block, if the block `moved`.
+    pub(crate) fn note_tolerance(&mut self, moved: bool) {
+        if moved {
+            self.worst_tolerance = Some(match (self.worst_tolerance, self.path_tolerance) {
+                (None, t) => t,
+                (Some(Some(a)), Some(b)) => Some(a.max(b)),
+                _ => None,
+            });
+        }
+    }
 }
 
 /// Reads `text`.
@@ -254,30 +303,7 @@ struct State {
 /// The first line the reader does not understand, or a program without its end.
 pub fn read(text: &str, dialect: Dialect) -> Result<NcProgram, ReadError> {
     let _span = tracing::info_span!("nc.read").entered();
-    let mut st = State {
-        dialect,
-        pos: (None, None),
-        machine_x: false,
-        motion: None,
-        feed: 0.0,
-        feed_mode: None,
-        css: false,
-        s: None,
-        css_clamp: None,
-        spindle_on: false,
-        clockwise: true,
-        selected: None,
-        tool: None,
-        // Fanuc lathes program X as a diameter (parameter, unverified); LinuxCNC must
-        // be told
-        diameter: (dialect == Dialect::Fanuc).then_some(true),
-        plane_set: false,
-        units_set: false,
-        distance_set: false,
-        ended: false,
-        path_tolerance: None,
-        worst_tolerance: None,
-    };
+    let mut st = State::new(dialect);
     let mut out = NcProgram::default();
     let mut first_block = true;
     for (i, raw) in text.lines().enumerate() {
@@ -300,13 +326,7 @@ pub fn read(text: &str, dialect: Dialect) -> Result<NcProgram, ReadError> {
         let words = words(&code).map_err(err)?;
         let motions_before = out.motions.len();
         block(&mut st, &mut out, n, &words, first_block).map_err(err)?;
-        if out.motions.len() > motions_before {
-            st.worst_tolerance = Some(match (st.worst_tolerance, st.path_tolerance) {
-                (None, t) => t,
-                (Some(Some(a)), Some(b)) => Some(a.max(b)),
-                _ => None,
-            });
-        }
+        st.note_tolerance(out.motions.len() > motions_before);
         first_block = false;
     }
     if !st.ended {
@@ -325,19 +345,26 @@ pub fn read(text: &str, dialect: Dialect) -> Result<NcProgram, ReadError> {
     Ok(out)
 }
 
-/// The line without its comments; an unclosed or nested comment is an error.
+/// Stands where a comment was, so that a number does not go on after it (`X1 (a) 2`).
+pub(crate) const COMMENT: char = '\u{c}';
+
+/// The line without its comments, a [`COMMENT`] in the place of each; an unclosed or nested
+/// comment is an error.
 ///
 /// In LinuxCNC a `;` outside parentheses starts a comment that runs to the end of the
 /// line (LinuxCNC documentation, G-code overview, "Comments"). In Fanuc programs `;` is
 /// the end-of-block character, which this reader does not take, so it stays an error.
-fn strip_comments(line: &str, dialect: Dialect) -> Result<String, String> {
+pub(crate) fn strip_comments(line: &str, dialect: Dialect) -> Result<String, String> {
     let mut out = String::new();
     let mut inside = false;
     for c in line.chars() {
         match (inside, c) {
             (false, '(') => inside = true,
             (true, '(') => return Err("a comment inside a comment".into()),
-            (true, ')') => inside = false,
+            (true, ')') => {
+                inside = false;
+                out.push(COMMENT);
+            }
             (false, ')') => return Err("a ')' without its '('".into()),
             (false, ';') if dialect == Dialect::LinuxCnc => return Ok(out),
             (false, ';') => return Err("';' comments are not read in Fanuc programs".into()),
@@ -413,6 +440,12 @@ struct Block {
     tool_length: Option<u32>,
     work_offset: Option<u32>,
     machine: bool,
+    /// `G28` (0) or `G30` (1): go there; `G28.1` or `G30.1`: store it.
+    go_home: Option<usize>,
+    store_home: Option<usize>,
+    /// `G92` (0) to `G92.3` (3).
+    g92: Option<u32>,
+    arc_centres_absolute: Option<bool>,
     path_mode: Option<u32>,
     g50: bool,
     dwell: bool,
@@ -437,8 +470,35 @@ fn set<T>(slot: &mut Option<T>, v: T, what: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The G codes read only in a program written by hand; `false` for any other.
+fn hand_code(b: &mut Block, g: f64) -> Result<bool, String> {
+    let tenths = (g * 10.0).round();
+    if (g * 10.0 - tenths).abs() > 1e-6 || !(0.0..=9999.0).contains(&tenths) {
+        return Err(format!("G{g} is not read"));
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let code = tenths as u32;
+    match code {
+        170 => set(&mut b.plane, 17, "plane")?,
+        200 => set(&mut b.units, 20, "units")?,
+        910 => set(&mut b.distance, 91, "distance mode")?,
+        901 => set(&mut b.arc_centres_absolute, true, "arc distance mode")?,
+        911 => set(&mut b.arc_centres_absolute, false, "arc distance mode")?,
+        331 => set(&mut b.motion, MotionMode::Tap, "motion")?,
+        280 => set(&mut b.go_home, 0, "G28")?,
+        300 => set(&mut b.go_home, 1, "G30")?,
+        281 => set(&mut b.store_home, 0, "G28.1")?,
+        301 => set(&mut b.store_home, 1, "G30.1")?,
+        591..=593 => set(&mut b.work_offset, code - 531, "work coordinate system")?,
+        611 => set(&mut b.path_mode, 61, "path control mode")?,
+        920..=923 => set(&mut b.g92, code - 920, "G92")?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
 #[allow(clippy::too_many_lines)] // one pass over the RS274NGC order of execution
-fn block(
+pub(crate) fn block(
     st: &mut State,
     out: &mut NcProgram,
     line: usize,
@@ -446,6 +506,7 @@ fn block(
     first_block: bool,
 ) -> Result<(), String> {
     let linuxcnc = st.dialect == Dialect::LinuxCnc;
+    let by_hand = st.hand.is_some();
     let mut b = Block::default();
     for (k, &(letter, v, text)) in words.iter().enumerate() {
         match letter {
@@ -459,6 +520,7 @@ fn block(
                     return Err("O words are read only as a Fanuc program number".into());
                 }
             }
+            'G' if by_hand && hand_code(&mut b, v)? => {}
             'G' => {
                 let g = code_number('G', v, text)?;
                 match (g, linuxcnc) {
@@ -485,6 +547,7 @@ fn block(
                     (7, true) => set(&mut b.diameter, true, "diameter mode")?,
                     (8, true) => set(&mut b.diameter, false, "diameter mode")?,
                     (43 | 49, true) => set(&mut b.tool_length, g, "tool length")?,
+                    (53, true) if b.machine => return Err("two G53 in one block".into()),
                     (53, true) => b.machine = true,
                     (54..=59, _) => set(&mut b.work_offset, g, "work coordinate system")?,
                     // LinuxCNC G-code reference, "G61, G61.1 Exact Path Mode" and
@@ -511,6 +574,9 @@ fn block(
                         }
                         b.m6 = true;
                     }
+                    (7, true) if by_hand => set(&mut b.coolant, m, "coolant")?,
+                    // the override knobs move nothing
+                    (48 | 49, true) if by_hand => {}
                     _ => return Err(format!("M{m} is not read")),
                 }
             }
@@ -557,25 +623,53 @@ fn block(
         return Ok(());
     }
 
+    let axis_codes = [
+        b.machine,
+        b.go_home.is_some(),
+        b.store_home.is_some(),
+        b.g92.is_some(),
+    ];
+    let others = &axis_codes[1..];
+    if axis_codes.iter().filter(|c| **c).count() > 1
+        || (others.contains(&true) && b.motion.is_some_and(|m| m != MotionMode::Cancelled))
+    {
+        return Err("two codes for the axis words of one block".into());
+    }
+
     // words that belong to a code that is not in the block
     let motion_now = b.motion.or(st.motion);
     let g76 = b.motion == Some(MotionMode::G76);
+    let tap = b.motion == Some(MotionMode::Tap);
     for (letter, _) in &b.letters {
         let ok = match letter {
-            'I' => matches!(motion_now, Some(MotionMode::ArcCw | MotionMode::ArcCcw)) || g76,
+            'I' => matches!(motion_now, Some(MotionMode::ArcCw | MotionMode::ArcCcw)) || g76 || tap,
             'K' => {
                 matches!(motion_now, Some(MotionMode::ArcCw | MotionMode::ArcCcw))
                     || g76
+                    || tap
                     || (linuxcnc && motion_now == Some(MotionMode::Thread))
             }
             'D' => b.spindle_mode == Some(true),
             'P' => g76 || b.path_mode == Some(64) || b.dwell,
+            'R' if by_hand
+                && matches!(motion_now, Some(MotionMode::ArcCw | MotionMode::ArcCcw)) =>
+            {
+                true
+            }
+            'H' if by_hand && b.tool_length == Some(43) => true,
+            'Q' if by_hand && b.path_mode == Some(64) => true,
             'Q' | 'R' | 'J' | 'H' | 'E' | 'L' => g76,
             _ => true,
         };
         if !ok {
             return Err(format!("{letter} without the code it belongs to"));
         }
+    }
+
+    let axis_word = b.get('X').is_some() || b.get('Z').is_some();
+    let arc_word = ['I', 'K', 'R'].iter().any(|c| b.get(*c).is_some());
+    if arc_word && ((b.motion.is_none() && !axis_word) || others.contains(&true)) {
+        return Err("I, K or R without a move".into());
     }
 
     // 1. feed mode, F
@@ -589,7 +683,12 @@ fn block(
         if f < 0.0 {
             return Err("a negative F".into());
         }
-        st.feed = f;
+        // F comes before G20/G21 in the order of execution: it is in the units in force
+        // before this block
+        st.feed = f * st
+            .unit
+            .or(b.units.map(|u| hand::unit(u == 20)))
+            .unwrap_or(1.0);
     }
     // 2. spindle mode, S (and the Fanuc G50 S clamp, which takes the S word)
     if b.g50 {
@@ -665,29 +764,34 @@ fn block(
         Some(5) => st.spindle_on = false,
         _ => {}
     }
-    if st.spindle_on && st.s.is_none() {
+    // by hand, the speed may have been set before the program
+    if st.spindle_on && st.s.is_none() && !by_hand {
         return Err("spindle started without a speed".into());
     }
     // 5. modes
-    if b.plane.is_some() {
-        st.plane_set = true;
+    if let Some(p) = b.plane {
+        st.plane_zx = Some(p == 18);
     }
-    if b.units.is_some() {
-        st.units_set = true;
+    if let Some(u) = b.units {
+        st.unit = Some(hand::unit(u == 20));
     }
     if let Some(d) = b.diameter {
         st.diameter = Some(d);
     }
-    if b.distance.is_some() {
+    if let Some(d) = b.distance {
         st.distance_set = true;
+        if let Some(h) = &mut st.hand {
+            h.incremental = d == 91;
+        }
     }
-    if let Some(wo) = b.work_offset {
+    if let Some(wo) = b.work_offset.filter(|wo| *wo <= 59) {
         out.work_offset = Some(wo);
     }
+    offsets(st, out, line, &b)?;
     match b.path_mode {
         Some(61) => st.path_tolerance = Some(0.0),
         Some(64) => {
-            let p = if g76 { None } else { b.get('P') };
+            let p = if g76 { None } else { b.get('P') }.map(|p| p * st.unit.unwrap_or(1.0));
             if p.is_some_and(|p| p < 0.0) {
                 return Err("G64 P must not be negative".into());
             }
@@ -701,7 +805,24 @@ fn block(
     if let Some(m) = b.motion {
         st.motion = Some(m);
     }
-    if b.machine {
+    if let Some(k) = b.go_home {
+        go_home(st, out, line, k, axes)?;
+    } else if let Some(k) = b.store_home {
+        if has_axes {
+            return Err("G28.1 and G30.1 take no axis words".into());
+        }
+        let pos = st.pos;
+        if let Some(h) = &mut st.hand {
+            h.homes[k] = match (pos, h.shift()) {
+                ((Some(z), Some(r)), Some(s)) => Some(Zr::new(z, r) + s),
+                _ => None,
+            };
+        }
+    } else if b.g92.is_some() {
+        set_here(st, &b, axes)?;
+    } else if b.machine && by_hand {
+        machine_move_by_hand(st, out, line, axes)?;
+    } else if b.machine {
         machine_move(st, out, line, axes)?;
     } else if has_axes || b.motion.is_some_and(|m| m != MotionMode::Cancelled) {
         st.machine_x = false;
@@ -720,6 +841,203 @@ fn block(
     Ok(())
 }
 
+/// `G43`, `G49` and the work offset, for a program written by hand.
+fn offsets(st: &mut State, out: &mut NcProgram, line: usize, b: &Block) -> Result<(), String> {
+    let Some(h) = &mut st.hand else {
+        return Ok(());
+    };
+    if let Some(on) = b.arc_centres_absolute {
+        h.arc_centres_absolute = on;
+    }
+    match b.tool_length {
+        Some(43) => {
+            let tool = match b.get('H') {
+                Some(n) if n < 0.0 || n.fract() != 0.0 => {
+                    return Err("G43 H must be a whole number".into());
+                }
+                // H0 is the tool in use, as without H (LinuxCNC, "G43", for machines whose
+                // tools keep their places)
+                None | Some(0.0) => st.tool,
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                Some(n) => {
+                    out.selected_tools.push((line, n as u32));
+                    Some(n as u32)
+                }
+            };
+            h.use_tool_offset(&mut st.pos, tool);
+        }
+        Some(_) => h.no_tool_offset(&mut st.pos),
+        None => {}
+    }
+    if let Some(n) = b.work_offset.and_then(|g| u8::try_from(g - 53).ok()) {
+        h.use_work_offset(&mut st.pos, line, n);
+    }
+    Ok(())
+}
+
+/// What a length in the program's units is in z and as a radius, in mm.
+fn scales(st: &State) -> Result<(f64, f64), String> {
+    let unit = st
+        .unit
+        .ok_or("a length before the program set its units (G21)")?;
+    let diameter = st
+        .diameter
+        .ok_or("a length before the program set diameter or radius mode (G7/G8)")?;
+    Ok((unit, if diameter { 0.5 * unit } else { unit }))
+}
+
+/// `G92` to `G92.3`.
+fn set_here(st: &mut State, b: &Block, (z, x): (Option<f64>, Option<f64>)) -> Result<(), String> {
+    let (sz, sr) = scales(st)?;
+    let (Some(h), Some(how)) = (&mut st.hand, b.g92) else {
+        return Ok(());
+    };
+    match (how, z.is_some() || x.is_some()) {
+        (0, true) => h.set_here(&mut st.pos, (z.map(|z| z * sz), x.map(|x| x * sr))),
+        (0, false) => return Err("G92 without X or Z".into()),
+        (_, true) => return Err(format!("G92.{how} takes no axis words")),
+        (_, false) => h.change_g92(&mut st.pos, how),
+    }
+    Ok(())
+}
+
+/// Moves to `to`, an axis at a time known or not, and says so: as a motion when both ends
+/// are known, else as a [`Loose`] one.
+fn go(
+    st: &mut State,
+    out: &mut NcProgram,
+    line: usize,
+    kind: MotionKind,
+    (z, r): (Option<f64>, Option<f64>),
+) -> Result<(), String> {
+    let feed_mode = st
+        .feed_mode
+        .ok_or("motion before the program set its feed mode")?;
+    let to = (z.or(st.pos.0), r.or(st.pos.1));
+    if let ((Some(z0), Some(r0)), (Some(z1), Some(r1))) = (st.pos, to) {
+        out.motions.push(Motion {
+            line,
+            tool: st.tool,
+            from: Zr::new(z0, r0),
+            to: Zr::new(z1, r1),
+            kind,
+            spindle: spindle(st),
+            feed_mode,
+            machine_x: false,
+        });
+    } else if let Some(h) = st.hand.as_mut().filter(|_| z.is_some() || r.is_some()) {
+        let shift = h.shift();
+        h.loose.push(Loose { line, z, r, shift });
+    }
+    st.pos = to;
+    Ok(())
+}
+
+/// `G28` and `G30`: a rapid to the point given, then those axes, or all without words, to a
+/// place stored in the control (LinuxCNC G-code reference, "G28"). Unless the program
+/// stored it itself (`G28.1`), the place is not known, and after it neither is the position.
+fn go_home(
+    st: &mut State,
+    out: &mut NcProgram,
+    line: usize,
+    k: usize,
+    (z, x): (Option<f64>, Option<f64>),
+) -> Result<(), String> {
+    let some = z.is_some() || x.is_some();
+    if some {
+        let (sz, sr) = scales(st)?;
+        let to = ends(st, z.map(|z| z * sz), x.map(|x| x * sr));
+        go(st, out, line, MotionKind::Rapid, to)?;
+    }
+    let Some(h) = &st.hand else { return Ok(()) };
+    let (goes_z, goes_r) = (z.is_some() || !some, x.is_some() || !some);
+    if let Some((home, s)) = h.homes[k].zip(h.shift()) {
+        let to = (
+            goes_z.then_some(home.z - s.z),
+            goes_r.then_some(home.r - s.r),
+        );
+        return go(st, out, line, MotionKind::Rapid, to);
+    }
+    st.pos = (st.pos.0.filter(|_| !goes_z), st.pos.1.filter(|_| !goes_r));
+    Ok(())
+}
+
+/// Where axis words in mm lead: to themselves, or on from the position under `G91`.
+fn ends(st: &State, z: Option<f64>, r: Option<f64>) -> (Option<f64>, Option<f64>) {
+    if st.hand.as_ref().is_some_and(|h| h.incremental) {
+        let on = |by: Option<f64>, at: Option<f64>| by.zip(at).map(|(b, a)| a + b);
+        (on(z, st.pos.0), on(r, st.pos.1))
+    } else {
+        (z, r)
+    }
+}
+
+/// `G53` with `G0` or `G1` in a program written by hand: any axes to machine coordinates.
+fn machine_move_by_hand(
+    st: &mut State,
+    out: &mut NcProgram,
+    line: usize,
+    (z, x): (Option<f64>, Option<f64>),
+) -> Result<(), String> {
+    let kind = match st.motion {
+        Some(MotionMode::Rapid) => MotionKind::Rapid,
+        Some(MotionMode::Linear) if st.feed > 0.0 => MotionKind::Linear { feed: st.feed },
+        Some(MotionMode::Linear) => return Err("G1 with no feed (F)".into()),
+        _ => return Err("G53 is read only with G0 or G1".into()),
+    };
+    if z.is_none() && x.is_none() {
+        return Err("G53 without X or Z".into());
+    }
+    let (sz, sr) = scales(st)?;
+    let Some(h) = &mut st.hand else { return Ok(()) };
+    if h.incremental {
+        return Err("G53 in incremental distance mode (G91)".into());
+    }
+    let (z, r) = (z.map(|z| z * sz), x.map(|x| x * sr));
+    if let Some(s) = h.shift() {
+        let to = (z.map(|z| z - s.z), r.map(|r| r - s.r));
+        return go(st, out, line, kind, to);
+    }
+    // where the program's zero is, is not known: the end is known on the machine only
+    h.loose.push(Loose {
+        line,
+        z,
+        r,
+        shift: Some(Zr::new(0.0, 0.0)),
+    });
+    st.pos = (
+        st.pos.0.filter(|_| z.is_none()),
+        st.pos.1.filter(|_| r.is_none()),
+    );
+    Ok(())
+}
+
+/// The centre of an arc given by its radius: a positive one turns through less than half a
+/// circle, a negative one through more (LinuxCNC G-code reference, "Radius Format Arcs").
+/// Closed form: it lies on the chord's perpendicular through its middle, to the right of
+/// the way for the short clockwise arc.
+fn centre_of_radius(from: Zr, to: Zr, radius: f64, clockwise: bool) -> Result<Zr, String> {
+    let (dz, dr) = (to.z - from.z, to.r - from.r);
+    let chord = dz.hypot(dr);
+    if chord < 1e-6 {
+        return Err("an arc with R that ends where it starts".into());
+    }
+    let above = radius * radius - 0.25 * chord * chord;
+    // as far as an end may lie off its circle below
+    if radius.abs() + 0.001 < 0.5 * chord {
+        return Err(format!(
+            "R {:.4} mm is too small to reach the end",
+            radius.abs()
+        ));
+    }
+    let h = above.max(0.0).sqrt() / chord;
+    let side = if clockwise == (radius > 0.0) { h } else { -h };
+    Ok(Zr::new(
+        from.z + 0.5 * dz + side * dr,
+        from.r + 0.5 * dr - side * dz,
+    ))
+}
+
 /// `G0 G53 X`: a rapid of X alone to a machine coordinate (LinuxCNC G-code reference,
 /// "G53 Move in Machine Coordinates": not modal, G0 or G1 must be active). The way the
 /// post moves the slide clear before a tool change; other `G53` moves are not read.
@@ -732,7 +1050,7 @@ fn machine_move(
     let (None, Some(x), Some(MotionMode::Rapid)) = (z, x, st.motion) else {
         return Err("G53 is read only as a rapid (G0) of X alone".into());
     };
-    if !(st.plane_set && st.units_set && st.distance_set) {
+    if st.plane_zx.is_none() || st.unit.is_none() || !st.distance_set {
         return Err("G53 before the program set its plane, units and distance mode".into());
     }
     let (Some(diameter), Some(feed_mode)) = (st.diameter, st.feed_mode) else {
@@ -767,9 +1085,9 @@ fn motion(
     if mode == MotionMode::Cancelled {
         return Err("axis words after G80".into());
     }
-    if !(st.plane_set && st.units_set) {
+    let (Some(in_zx), Some(unit)) = (st.plane_zx, st.unit) else {
         return Err("motion before the program set its plane (G18) and units (G21)".into());
-    }
+    };
     if st.dialect == Dialect::LinuxCnc && !st.distance_set {
         return Err("motion before the program set absolute distance (G90)".into());
     }
@@ -779,17 +1097,36 @@ fn motion(
     let feed_mode = st
         .feed_mode
         .ok_or("motion before the program set its feed mode")?;
-    let scale = if diameter { 0.5 } else { 1.0 };
-    let to_z = z.or(st.pos.0);
-    let to_r = x.map(|x| x * scale).or(st.pos.1);
+    let scale = if diameter { 0.5 * unit } else { unit };
+    let has_axes = z.is_some() || x.is_some();
+    let (end_z, end_r) = ends(st, z.map(|z| z * unit), x.map(|x| x * scale));
+    if (z.is_some() && end_z.is_none()) || (x.is_some() && end_r.is_none()) {
+        return Err("a relative move (G91) from an unknown position".into());
+    }
+    let whole = end_z.or(st.pos.0).is_some() && end_r.or(st.pos.1).is_some();
+    if st.hand.is_some() && mode == MotionMode::Rapid && has_axes && !whole {
+        return go(st, out, line, MotionKind::Rapid, (end_z, end_r));
+    }
+    let to_z = end_z.or(st.pos.0);
+    let to_r = end_r.or(st.pos.1);
     let (Some(tz), Some(tr)) = (to_z, to_r) else {
         return Err("the first move after a tool change must give both X and Z".into());
     };
     let to = Zr::new(tz, tr);
-    if mode != MotionMode::G76 && (z.is_none() && x.is_none()) {
+    if mode != MotionMode::G76 && !has_axes {
         return Err("a motion code without X or Z".into());
     }
     let from = match st.pos {
+        // where the machine stands before the first move is not the program's: the move that
+        // gives both axes begins the path at its end
+        _ if mode == MotionMode::Rapid
+            && st.hand.is_some()
+            && out.motions.is_empty()
+            && z.is_some()
+            && x.is_some() =>
+        {
+            to
+        }
         (Some(z), Some(r)) => Zr::new(z, r),
         _ if mode == MotionMode::Rapid => to,
         _ => return Err("a cutting move from an unknown position".into()),
@@ -798,12 +1135,12 @@ fn motion(
     // LinuxCNC: "Cannot feed with zero spindle speed in feed per rev mode"
     if mode != MotionMode::Rapid
         && feed_mode == FeedMode::PerRevolution
-        && st.s.is_none_or(|s| s <= 0.0)
+        && st.s.map_or(!st.spindle_on, |s| s <= 0.0)
     {
         return Err("a feed per revolution with no spindle speed (S)".into());
     }
     // LinuxCNC: "Spindle not turning in G33"
-    if matches!(mode, MotionMode::Thread | MotionMode::G76) && !st.spindle_on {
+    if matches!(mode, MotionMode::Thread | MotionMode::G76 | MotionMode::Tap) && !st.spindle_on {
         return Err("a thread with the spindle stopped".into());
     }
     let kind = match mode {
@@ -818,10 +1155,20 @@ fn motion(
             if feed <= 0.0 {
                 return Err("an arc with no feed (F)".into());
             }
-            if b.get('I').is_none() && b.get('K').is_none() {
-                return Err("an arc without I or K".into());
+            if !in_zx {
+                return Err("an arc outside the ZX plane (G18)".into());
             }
-            let centre = from + Zr::new(b.get('K').unwrap_or(0.0), b.get('I').unwrap_or(0.0));
+            let clockwise = mode == MotionMode::ArcCw;
+            let absolute = st.hand.as_ref().is_some_and(|h| h.arc_centres_absolute);
+            let centre = match (b.get('I'), b.get('K'), b.get('R')) {
+                (None, None, Some(r)) => centre_of_radius(from, to, r * unit, clockwise)?,
+                (_, _, Some(_)) => return Err("an arc with R and I or K".into()),
+                (None, None, None) => return Err("an arc without I or K".into()),
+                // radius values in both modes (LinuxCNC reads I unscaled in G7)
+                (Some(i), Some(k), None) if absolute => Zr::new(k * unit, i * unit),
+                _ if absolute => return Err("G90.1 needs both I and K".into()),
+                (i, k, None) => from + Zr::new(k.unwrap_or(0.0) * unit, i.unwrap_or(0.0) * unit),
+            };
             let (r0, r1) = (centre.distance(from), centre.distance(to));
             if r0 < 1e-6 {
                 return Err("an arc of zero radius".into());
@@ -835,7 +1182,7 @@ fn motion(
                 ));
             }
             MotionKind::Arc {
-                clockwise: mode == MotionMode::ArcCw,
+                clockwise,
                 centre,
                 feed,
             }
@@ -846,7 +1193,7 @@ fn motion(
                 if b.get('F').is_some() {
                     return Err("F with G33 (the lead is K)".into());
                 }
-                b.get('K').ok_or("G33 without K")?
+                b.get('K').ok_or("G33 without K")? * unit
             } else {
                 feed
             };
@@ -854,6 +1201,32 @@ fn motion(
                 return Err("a thread with no lead".into());
             }
             MotionKind::Thread { lead }
+        }
+        MotionMode::Tap => {
+            // LinuxCNC G-code reference, "G33.1 Rigid Tapping": in at the lead, the spindle
+            // turns round, and back out to where it began
+            let lead = b.get('K').ok_or("G33.1 without K")? * unit;
+            if b.get('F').is_some() {
+                return Err("F with G33.1 (the lead is K)".into());
+            }
+            if lead <= 0.0 {
+                return Err("a thread with no lead".into());
+            }
+            for (from, to) in [(from, to), (to, from)] {
+                out.motions.push(Motion {
+                    line,
+                    tool: st.tool,
+                    from,
+                    to,
+                    kind: MotionKind::Thread { lead },
+                    spindle: spindle(st),
+                    feed_mode,
+                    machine_x: false,
+                });
+            }
+            // the next motion must name its code
+            st.motion = None;
+            return Ok(());
         }
         MotionMode::G76 => {
             if z.is_none() || x.is_some() {
@@ -870,7 +1243,7 @@ fn motion(
                 return Err("G76 H must be a whole number".into());
             }
             let c = G76 {
-                pitch: need('P')?,
+                pitch: need('P')? * unit,
                 z_end: tz,
                 crest_offset: need('I')? * scale,
                 first_depth: need('J')? * scale,
@@ -927,7 +1300,12 @@ fn spindle(st: &State) -> Spindle {
         speed: st.s.map(|s| {
             if st.css {
                 SpindleSpeed::Css {
-                    vc: s,
+                    // feet per minute under G20 (LinuxCNC G-code reference, "G96")
+                    vc: if st.unit == Some(hand::unit(true)) {
+                        s * 0.3048
+                    } else {
+                        s
+                    },
                     max_rpm: st.css_clamp,
                 }
             } else {
