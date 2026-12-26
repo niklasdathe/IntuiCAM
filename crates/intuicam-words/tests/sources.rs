@@ -1,7 +1,7 @@
 //! Every text of the sources below has its German, and no German is left without its text.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use intuicam_words::{po, GERMAN};
 
@@ -12,6 +12,7 @@ const SOURCES: &[&str] = &[
     "intuicam-analysis/src/exact.rs",
     "intuicam-analysis/src/features.rs",
     "intuicam-analysis/src/lib.rs",
+    "intuicam-analysis/src/profile.rs",
     "intuicam-analysis/src/setup.rs",
     "intuicam-analysis/src/stock.rs",
     "intuicam-cam/src/back.rs",
@@ -19,15 +20,18 @@ const SOURCES: &[&str] = &[
     "intuicam-cam/src/dimension.rs",
     "intuicam-cam/src/fit.rs",
     "intuicam-cam/src/multi_setup.rs",
+    "intuicam-cam/src/neck.rs",
     "intuicam-cam/src/neighbours.rs",
     "intuicam-cam/src/overrides.rs",
     "intuicam-cam/src/plan.rs",
+    "intuicam-cam/src/sections.rs",
     "intuicam-cam/src/slender.rs",
     "intuicam-cam/src/stations.rs",
     "intuicam-cam/src/thread.rs",
     "intuicam-geom/src/exact.rs",
     "intuicam-io/src/lib.rs",
     "intuicam-io/src/step.rs",
+    "intuicam-io/src/stl.rs",
     "intuicam-nc/src/check.rs",
     "intuicam-nc/src/closed_loop.rs",
     "intuicam-nc/src/limits.rs",
@@ -51,6 +55,42 @@ const SOURCES: &[&str] = &[
     "intuicam-tooling/src/tailstock.rs",
     "intuicam-tooling/src/thread.rs",
     "intuicam-view/src/lathe.rs",
+];
+
+/// Files of the same crates with texts that no screen in German shows: tool and machine names,
+/// the makers of 3D models, exports, recorded traces, IntuiCAM's own window.
+const ELSEWHERE: &[&str] = &[
+    "intuicam-cam/src/render.rs",
+    "intuicam-cam/src/sequence.rs",
+    "intuicam-cam/src/stepnc.rs",
+    "intuicam-geom/src/stl.rs",
+    "intuicam-io/src/cache.rs",
+    "intuicam-io/src/machine_model/exported.rs",
+    "intuicam-io/src/machine_model/full.rs",
+    "intuicam-io/src/machine_model/mod.rs",
+    "intuicam-io/src/pmi.rs",
+    "intuicam-io/src/tool_model.rs",
+    "intuicam-io/src/write.rs",
+    "intuicam-nc/src/probe.rs",
+    "intuicam-nc/src/trace.rs",
+    "intuicam-project/src/handoff.rs",
+    "intuicam-project/src/verify.rs",
+    "intuicam-report/src/pdf.rs",
+    "intuicam-tooling/src/drill_holder.rs",
+    "intuicam-tooling/src/holder.rs",
+    "intuicam-tooling/src/iso.rs",
+    "intuicam-tooling/src/library.rs",
+    "intuicam-tooling/src/linuxcnc.rs",
+    "intuicam-tooling/src/machine.rs",
+    "intuicam-tooling/src/solidcraft.rs",
+    "intuicam-tooling/src/station.rs",
+    "intuicam-tooling/src/tool.rs",
+    "intuicam-view/src/finer.rs",
+    "intuicam-view/src/gpu.rs",
+    "intuicam-view/src/playback.rs",
+    "intuicam-view/src/select.rs",
+    "intuicam-view/src/tips.rs",
+    "intuicam-view/src/view3d.rs",
 ];
 
 /// Calls whose text nobody reads on a screen.
@@ -148,6 +188,49 @@ fn is_text(text: &str) -> bool {
     let words = po::split(text).0.concat();
     let letters = |w: &[u8]| w.iter().all(u8::is_ascii_lowercase);
     text.contains(' ') && !text.contains('\n') && words.as_bytes().windows(2).any(letters)
+}
+
+/// The Rust files under `dir`.
+fn rust_files(dir: &Path, all: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("a folder of sources") {
+        let path = entry.expect("a readable folder").path();
+        if path.is_dir() {
+            rust_files(&path, all);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            all.push(path);
+        }
+    }
+}
+
+// Regression test without an outside reference: a new file with texts is not forgotten.
+#[test]
+fn every_file_with_texts_is_listed() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let folders: BTreeSet<&str> = SOURCES
+        .iter()
+        .filter_map(|f| Some(f.split_once("/src/")?.0))
+        .collect();
+    let mut new = Vec::new();
+    for folder in folders {
+        let mut files = Vec::new();
+        rust_files(&crates.join(folder).join("src"), &mut files);
+        for path in files {
+            let file = path.strip_prefix(&crates).expect("below the crates");
+            let file = file.to_string_lossy().replace('\\', "/");
+            let code = std::fs::read_to_string(&path).expect("a source file");
+            let has_text = literals(&code).iter().any(|(before, text)| {
+                !NOT_SHOWN.iter().any(|c| before.trim_end().ends_with(c)) && is_text(&bare(text))
+            });
+            if has_text && !SOURCES.contains(&&*file) && !ELSEWHERE.contains(&&*file) {
+                new.push(file);
+            }
+        }
+    }
+    new.sort();
+    assert!(
+        new.is_empty(),
+        "add to SOURCES what a screen shows, the rest to ELSEWHERE: {new:#?}"
+    );
 }
 
 // Reference: The Rust Reference, "Tokens" (comments, character and string literals) for reading
