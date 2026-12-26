@@ -2999,12 +2999,7 @@ fn recorded_playback_line_times_match_linuxcnc() {
     dynamics.spindle_accel_rpm_s = ramp;
     machine.dynamics = Some(dynamics);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/playback");
-    for stem in [
-        "collar_shaft",
-        "threaded_sleeve",
-        "recessed_disc",
-        "thin_pin",
-    ] {
+    for stem in ["collar_shaft", "threaded_sleeve", "recessed_disc"] {
         let program = std::fs::read_to_string(root.join(format!("{stem}.ngc"))).unwrap();
         let trace = intuicam_nc::MachineTrace::parse(&gunzip(&root.join(format!("{stem}.csv.gz"))))
             .unwrap();

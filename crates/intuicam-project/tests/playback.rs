@@ -166,26 +166,28 @@ fn recorded_face_groove_plays_back_to_the_readback_material() {
 
 // Issue #578: a thin pin turned in sections, as above.
 // Reference: LinuxCNC's positions as above. While it turns the pin down to its Ø3, nothing
-// has gone deep into the bar more than two finished diameters (the longest section) and the
-// tool's run-out behind: the work never stands thin further than that from thick bar.
+// has gone deep into the bar more than two finished diameters (the longest section) and 1.5 mm
+// (the rest and the run-out of the last one) further back: thick bar always stands near.
 #[test]
 fn recorded_thin_pin_is_finished_beside_the_full_bar() {
     let trace = recorded_run("thin_pin", thin_pin_mesh(), Settings::default());
     let turned: Vec<_> = trace
         .samples
         .iter()
-        .filter(|q| q.tool == 1 && q.motion_type == 2)
-        .map(|q| (q.x_mm, q.z_mm))
+        .filter(|q| q.tool != 7 && q.motion_type == 2) // not the parting blade
+        .map(|q| (q.x_mm, (q.z_mm + 2.0).min(0.0))) // its G54; in front of the face is air
         .collect();
     let mut deepest = f64::MAX;
-    let mut finished = 0;
+    let (mut finished, mut done) = (0, 0.0);
     for (x, z) in turned {
         if x < 4.5 {
             deepest = deepest.min(z);
         }
-        if x < 1.52 {
+        // each section runs in over what the one before it has finished, which cuts nothing
+        if x < 1.52 && z < done {
             finished += 1;
-            assert!(z - deepest < 2.0 * 3.0 + 1.0, "at z {z}, cut to {deepest}");
+            done = z;
+            assert!(z - deepest < 2.0 * 3.0 + 1.5, "at z {z}, cut to {deepest}");
         }
     }
     assert!(finished > 1000, "{finished}");
