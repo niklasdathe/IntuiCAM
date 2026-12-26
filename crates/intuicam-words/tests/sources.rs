@@ -42,6 +42,7 @@ const SOURCES: &[&str] = &[
     "intuicam-project/src/gdt.rs",
     "intuicam-project/src/hollow.rs",
     "intuicam-project/src/lib.rs",
+    "intuicam-project/src/part_off.rs",
     "intuicam-project/src/rework.rs",
     "intuicam-project/src/scan.rs",
     "intuicam-project/src/scan_part.rs",

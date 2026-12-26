@@ -1749,6 +1749,14 @@ msgstr "die {} mm Wand, die über der Bohrung {} bei z {} bleiben, sind zu dünn
 msgid "no strength is known for {}, so the wall left is not checked"
 msgstr "für {} ist keine Festigkeit bekannt, die übrige Wand ist also nicht geprüft"
 
+# crates/intuicam-project/src/part_off.rs
+
+msgid "Blank: the turned part, still on its bar"
+msgstr "Rohling: das gedrehte Teil, noch an seiner Stange"
+
+msgid "the part stays on its bar: a program of its own parts it off"
+msgstr "das Teil bleibt an seiner Stange: ein eigenes Programm sticht es ab"
+
 # crates/intuicam-project/src/rework.rs
 
 msgid "no edits"
