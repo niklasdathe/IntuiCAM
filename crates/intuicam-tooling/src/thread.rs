@@ -12,10 +12,11 @@
 //!   deviations of positions g and G, checked against Table 1 of DIN ISO 965-1:2026-09.
 //!   Positions h and H have none.
 //!
-//! The tolerance grade (the 6 of 6g) is kept and printed, but the thread is cut to the
-//! basic profile shifted by the fundamental deviation: the grade's tolerances (`Td2`,
-//! `TD2`) are not implemented, so the operator sizes the thread with a gauge and the wear
-//! offset, as is common practice.
+//! - **ISO 965-1** tolerances of the pitch diameter (`Td2`, `TD2`) and of the crest (`Td`,
+//!   `TD1`). The thread is cut to the middle of both zones, which leaves the same room for
+//!   wear and measuring error either way (#640). A diameter and pitch the tables do not
+//!   pair has no tolerance; it is cut to the basic profile shifted by the fundamental
+//!   deviation and sized with a gauge.
 
 use serde::{Deserialize, Serialize};
 
@@ -191,6 +192,93 @@ pub const DEVIATION_G_UM: [(f64, f64); 24] = [
     (6.0, 80.0),
 ];
 
+/// ISO 965-1 pitch diameter tolerance `Td2` of grade 6 (µm): per range of the nominal
+/// diameter, its upper end (mm, inclusive; the first range starts above 0.99) and the
+/// tolerance by pitch. Every other grade, and `TD2`, follows from it ([`preferred`]).
+/// Values as published in IS 14962-1:2001 (the Indian Standard identical to ISO 965-1:1998),
+/// Tables 5 and 6; **unverified** against DIN ISO 965-1:2026-09.
+#[rustfmt::skip]
+const PITCH_DIAMETER_6_UM: [(f64, &[(f64, f64)]); 8] = [
+    (
+        1.4,
+        &[(0.2, 48.0), (0.25, 53.0), (0.3, 56.0)],
+    ),
+    (
+        2.8,
+        &[(0.2, 50.0), (0.25, 56.0), (0.35, 63.0), (0.4, 67.0), (0.45, 71.0)],
+    ),
+    (
+        5.6,
+        &[(0.35, 67.0), (0.5, 75.0), (0.6, 85.0), (0.7, 90.0), (0.75, 90.0), (0.8, 95.0)],
+    ),
+    (
+        11.2,
+        &[(0.75, 100.0), (1.0, 112.0), (1.25, 118.0), (1.5, 132.0)],
+    ),
+    (
+        22.4,
+        &[(1.0, 118.0), (1.25, 132.0), (1.5, 140.0), (1.75, 150.0), (2.0, 160.0), (2.5, 170.0)],
+    ),
+    (
+        45.0,
+        &[(1.0, 125.0), (1.5, 150.0), (2.0, 170.0), (3.0, 200.0), (3.5, 212.0), (4.0, 224.0), (4.5, 236.0)],
+    ),
+    (
+        90.0,
+        &[(1.5, 160.0), (2.0, 180.0), (3.0, 212.0), (4.0, 236.0), (5.0, 250.0), (5.5, 265.0), (6.0, 280.0)],
+    ),
+    (
+        180.0,
+        &[(2.0, 190.0), (3.0, 224.0), (4.0, 250.0), (6.0, 300.0), (8.0, 335.0)],
+    ),
+];
+
+/// ISO 965-1 crest tolerances of grade 6 by pitch (µm): `(P, Td, TD1)`, the major diameter
+/// outside and the minor diameter inside. Same source as [`PITCH_DIAMETER_6_UM`], Tables 3
+/// and 4. For P 0.2 and 0.25 the standard gives `TD1` at finer grades only.
+const CREST_6_UM: [(f64, f64, f64); 24] = [
+    (0.2, 56.0, 60.0),
+    (0.25, 67.0, 71.0),
+    (0.3, 75.0, 85.0),
+    (0.35, 85.0, 100.0),
+    (0.4, 95.0, 112.0),
+    (0.45, 100.0, 125.0),
+    (0.5, 106.0, 140.0),
+    (0.6, 125.0, 160.0),
+    (0.7, 140.0, 180.0),
+    (0.75, 140.0, 190.0),
+    (0.8, 150.0, 200.0),
+    (1.0, 180.0, 236.0),
+    (1.25, 212.0, 265.0),
+    (1.5, 236.0, 300.0),
+    (1.75, 265.0, 335.0),
+    (2.0, 280.0, 375.0),
+    (2.5, 335.0, 450.0),
+    (3.0, 375.0, 500.0),
+    (3.5, 425.0, 560.0),
+    (4.0, 475.0, 600.0),
+    (4.5, 500.0, 670.0),
+    (5.0, 530.0, 710.0),
+    (5.5, 560.0, 750.0),
+    (6.0, 600.0, 800.0),
+];
+
+/// `um` moved by `steps` in the series R 40 of ISO 3 preferred numbers, in which ISO 965-1
+/// rounds its tolerances: one grade is four steps (a factor of 1.25).
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn preferred(um: f64, steps: i32) -> f64 {
+    const R40: [f64; 40] = [
+        100.0, 106.0, 112.0, 118.0, 125.0, 132.0, 140.0, 150.0, 160.0, 170.0, 180.0, 190.0, 200.0,
+        212.0, 224.0, 236.0, 250.0, 265.0, 280.0, 300.0, 315.0, 335.0, 355.0, 375.0, 400.0, 425.0,
+        450.0, 475.0, 500.0, 530.0, 560.0, 600.0, 630.0, 670.0, 710.0, 750.0, 800.0, 850.0, 900.0,
+        950.0,
+    ];
+    let place = (40.0 * um.log10()).round() as i32 + steps;
+    let decade = 10f64.powi(place.div_euclid(40) - 2);
+    // whole micrometres, a half to the even one, as the tables have them
+    (R40[place.rem_euclid(40) as usize] * decade).round_ties_even()
+}
+
 fn same(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-9
 }
@@ -207,6 +295,9 @@ pub fn coarse_pitch(diameter: f64) -> Option<f64> {
 /// Why a designation could not be read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ThreadError {
+    /// A tolerance grade ISO 965-1 does not have.
+    #[error("tolerance grade {0} is not an ISO 965-1 grade (3 to 9)")]
+    Grade(u8),
     /// Not of the form `M<d>[x<P>][-<class>][-LH]`.
     #[error("'{0}' is not an ISO metric thread designation such as M20x1.5-6g")]
     Syntax(String),
@@ -278,6 +369,9 @@ impl MetricThread {
                 "" => return Err(syntax()),
                 other => return Err(ThreadError::Position(other.into())),
             };
+            if !(3..=9).contains(&grade) {
+                return Err(ThreadError::Grade(grade));
+            }
             thread.grade = grade;
             thread.position = position;
             thread.internal = is_internal;
@@ -362,20 +456,112 @@ impl MetricThread {
         }
     }
 
-    /// Where the cut starts and ends (diameters, mm): `(crest, root)`. External: from the
-    /// turned major diameter `d + es` down to `d3 + es`; internal: from the bored minor
-    /// diameter `D1 + EI` up to `D + EI`.
+    /// Tolerance of the pitch diameter (mm): `Td2` outside, `TD2` inside (ISO 965-1). `None`
+    /// where the standard gives none for this diameter, pitch and grade.
     #[must_use]
-    pub fn cut_diameters(&self) -> (f64, f64) {
-        let dev = self.fundamental_deviation();
-        if self.internal {
-            (self.minor_diameter() + dev, self.diameter + dev)
+    pub fn pitch_diameter_tolerance(&self) -> Option<f64> {
+        // the finest pitch of the coarser grades, as the tables stop
+        let (grades, offset, finest) = if self.internal {
+            let finest = match self.grade {
+                8 => 0.8,
+                7 => 0.5,
+                6 => 0.3,
+                5 => 0.25,
+                _ => 0.0,
+            };
+            // TD2 is 1.32 Td2 of the same grade: five steps
+            (4..=8, 5, finest)
         } else {
-            (self.diameter + dev, self.root_diameter() + dev)
+            let finest = match self.grade {
+                8 | 9 => 0.8,
+                7 => 0.35,
+                _ => 0.0,
+            };
+            (3..=9, 0, finest)
+        };
+        if !grades.contains(&self.grade) || self.pitch < finest - 1e-9 || self.diameter <= 0.99 {
+            return None;
+        }
+        let (_, by_pitch) = PITCH_DIAMETER_6_UM
+            .iter()
+            .find(|(upper, _)| self.diameter <= upper + 1e-9)?;
+        let (_, um) = by_pitch.iter().find(|(p, _)| same(*p, self.pitch))?;
+        Some(preferred(*um, 4 * (i32::from(self.grade) - 6) + offset) / 1000.0)
+    }
+
+    /// Tolerance of the crest (mm): the major diameter outside (`Td`), the minor diameter
+    /// inside (`TD1`). A grade the crest does not have (`Td` has 4, 6 and 8) gets the next
+    /// finer one, or the finest. `None` for a pitch ISO 965-1 does not list.
+    #[must_use]
+    pub fn crest_tolerance(&self) -> Option<f64> {
+        let (_, major, minor) = CREST_6_UM.iter().find(|(p, ..)| same(*p, self.pitch))?;
+        // above grade 6 the tables start at coarser pitches; the next finer grade stands in
+        let has = |g: u8| match (self.internal, g) {
+            (false, 8) | (true, 8) => self.pitch >= 0.8 - 1e-9,
+            (false, 4 | 6) | (true, 4) => true,
+            (true, 7) => self.pitch >= 0.5 - 1e-9,
+            (true, 6) => self.pitch >= 0.3 - 1e-9,
+            (true, 5) => self.pitch >= 0.25 - 1e-9,
+            _ => false,
+        };
+        let grade = (4..=self.grade).rev().find(|g| has(*g)).unwrap_or(4);
+        let um = if self.internal { minor } else { major };
+        Some(preferred(*um, 4 * (i32::from(grade) - 6)) / 1000.0)
+    }
+
+    /// Limits of a diameter whose limit at maximum material is `at_most_material`.
+    fn limits(&self, at_most_material: f64, tolerance: f64) -> [f64; 2] {
+        if self.internal {
+            [at_most_material, at_most_material + tolerance]
+        } else {
+            [at_most_material - tolerance, at_most_material]
         }
     }
 
-    /// Total radial depth of the thread cut (mm): `h3 = (17/24)H` outside, `(5/8)H` inside.
+    /// Smallest and largest pitch diameter (mm) of the tolerance class (ISO 965-1).
+    #[must_use]
+    pub fn pitch_diameter_limits(&self) -> Option<[f64; 2]> {
+        let max_material = self.pitch_diameter() + self.fundamental_deviation();
+        Some(self.limits(max_material, self.pitch_diameter_tolerance()?))
+    }
+
+    /// Smallest and largest crest diameter (mm): the major diameter outside, the minor one
+    /// inside (ISO 965-1).
+    #[must_use]
+    pub fn crest_limits(&self) -> Option<[f64; 2]> {
+        let basic = if self.internal {
+            self.minor_diameter()
+        } else {
+            self.diameter
+        };
+        let max_material = basic + self.fundamental_deviation();
+        Some(self.limits(max_material, self.crest_tolerance()?))
+    }
+
+    /// Where the cut starts and ends (diameters, mm): `(crest, root)`. The crest is the
+    /// middle of its tolerance. The root is the basic one (`d3` of DIN 13-1 outside, `D`
+    /// inside) shifted by the fundamental deviation and half the pitch diameter tolerance:
+    /// the insert forms the flanks, so moving it moves the pitch diameter by as much, to
+    /// the middle of its zone.
+    #[must_use]
+    pub fn cut_diameters(&self) -> (f64, f64) {
+        let dev = self.fundamental_deviation();
+        // both tolerances point into the material
+        let sign = if self.internal { 0.5 } else { -0.5 };
+        let (crest, root) = if self.internal {
+            (self.minor_diameter(), self.diameter)
+        } else {
+            (self.diameter, self.root_diameter())
+        };
+        let half = |t: Option<f64>| sign * t.unwrap_or(0.0);
+        (
+            crest + dev + half(self.crest_tolerance()),
+            root + dev + half(self.pitch_diameter_tolerance()),
+        )
+    }
+
+    /// Total radial depth of the thread cut (mm): `h3 = (17/24)H` outside and `(5/8)H` inside,
+    /// less and more by the tolerances ([`Self::cut_diameters`]).
     #[must_use]
     pub fn depth(&self) -> f64 {
         let (a, b) = self.cut_diameters();
@@ -565,13 +751,126 @@ mod tests {
         assert!((nut.fundamental_deviation() - 0.032).abs() < 1e-12);
         let h = MetricThread::parse("M20-6H", true).unwrap();
         assert_eq!(h.fundamental_deviation(), 0.0);
-        // the cut: external from d + es to d3 + es, depth h3 = 17/24 H
-        let (crest, root) = bolt.cut_diameters();
-        assert!((crest - 19.968).abs() < 1e-12);
-        assert!((bolt.depth() - 17.0 / 24.0 * bolt.fundamental_height()).abs() < 1e-12);
-        assert!((root - (bolt.root_diameter() - 0.032)).abs() < 1e-12);
-        // internal: from D1 to D, depth 5/8 H
+        // a pitch the tolerance tables do not give this diameter: the basic profile shifted
+        // by es from d to d3, depth h3 = 17/24 H; inside from D1 to D, depth 5/8 H
+        let (bolt, nut) = (
+            MetricThread::new(100.0, 1.0, false),
+            MetricThread::new(100.0, 0.9, true),
+        );
+        assert_eq!(bolt.pitch_diameter_tolerance(), None);
+        assert_eq!(nut.crest_tolerance(), None);
+        let (_, root) = bolt.cut_diameters();
+        assert!((root - (bolt.root_diameter() - 0.026)).abs() < 1e-12);
         assert!((nut.depth() - 0.625 * nut.fundamental_height()).abs() < 1e-12);
+    }
+
+    // Reference: DIN 13 limits of size of coarse threads 6g and 6H as Otto Ganter GmbH
+    // prints them in the technical annex of its catalogue ("Metric ISO Threads"): d max and
+    // min, d2 max and min, D2 min and max, D1 min and max (mm).
+    #[test]
+    fn limits_of_size_match_the_published_table() {
+        #[rustfmt::skip]
+        let table = [
+            (2.5, [2.480, 2.380, 2.188, 2.117, 2.208, 2.303, 2.013, 2.138]),
+            (3.0, [2.980, 2.874, 2.655, 2.580, 2.675, 2.775, 2.459, 2.599]),
+            (4.0, [3.978, 3.838, 3.523, 3.433, 3.545, 3.663, 3.242, 3.422]),
+            (5.0, [4.976, 4.826, 4.456, 4.361, 4.480, 4.605, 4.134, 4.334]),
+            (6.0, [5.974, 5.794, 5.324, 5.212, 5.350, 5.500, 4.917, 5.153]),
+            (8.0, [7.972, 7.760, 7.160, 7.042, 7.188, 7.348, 6.647, 6.912]),
+            (10.0, [9.968, 9.732, 8.994, 8.862, 9.026, 9.206, 8.376, 8.676]),
+            (12.0, [11.966, 11.701, 10.829, 10.679, 10.863, 11.063, 10.106, 10.441]),
+            (14.0, [13.962, 13.682, 12.663, 12.503, 12.701, 12.913, 11.835, 12.210]),
+            (16.0, [15.962, 15.682, 14.663, 14.503, 14.701, 14.913, 13.835, 14.210]),
+            (20.0, [19.958, 19.623, 18.334, 18.164, 18.376, 18.600, 17.294, 17.744]),
+            (24.0, [23.952, 23.577, 22.003, 21.803, 22.051, 22.316, 20.752, 21.252]),
+        ];
+        for (d, is) in table {
+            let [bolt, nut] =
+                [false, true].map(|i| MetricThread::new(d, coarse_pitch(d).unwrap(), i));
+            let [major_min, major_max] = bolt.crest_limits().unwrap();
+            let [d2_min, d2_max] = bolt.pitch_diameter_limits().unwrap();
+            let [nut2_min, nut2_max] = nut.pitch_diameter_limits().unwrap();
+            let [minor_min, minor_max] = nut.crest_limits().unwrap();
+            let ours = [
+                major_max, major_min, d2_max, d2_min, nut2_min, nut2_max, minor_min, minor_max,
+            ];
+            for (a, b) in ours.iter().zip(is) {
+                // three decimals, the basic size and the tolerance rounded one by one
+                assert!((a - b).abs() < 1.1e-3, "M{d}: {ours:?}");
+            }
+            // cut to the middle: the root moves with the pitch diameter
+            let (crest, root) = bolt.cut_diameters();
+            assert!((crest - (major_min + major_max) / 2.0).abs() < 1e-9);
+            let d2 = root + bolt.pitch_diameter() - bolt.root_diameter();
+            assert!((d2 - (d2_min + d2_max) / 2.0).abs() < 1e-9);
+            let (crest, root) = nut.cut_diameters();
+            assert!((crest - (minor_min + minor_max) / 2.0).abs() < 1e-9);
+            let d2 = root + nut.pitch_diameter() - nut.diameter;
+            assert!((d2 - (nut2_min + nut2_max) / 2.0).abs() < 1e-9);
+        }
+    }
+
+    // Reference: ISO 965-1:1998 as published in IS 14962-1:2001, Tables 3 to 6: whole rows
+    // over all grades, among them the ends of the tables; 0 where the table has a dash.
+    #[test]
+    fn other_grades_follow_the_tables() {
+        let um = |t: Option<f64>| t.map_or(0.0, |v| (v * 1e6).round() / 1e3);
+        let row = |d: f64, p: f64, internal: bool, grades: std::ops::RangeInclusive<u8>| {
+            grades
+                .map(|grade| {
+                    let t = MetricThread {
+                        grade,
+                        ..MetricThread::new(d, p, internal)
+                    };
+                    um(t.pitch_diameter_tolerance())
+                })
+                .collect::<Vec<_>>()
+        };
+        #[rustfmt::skip]
+        let outside = [
+            (1.2, 0.25, [26.0, 34.0, 42.0, 53.0, 0.0, 0.0, 0.0]),
+            (2.0, 0.4, [34.0, 42.0, 53.0, 67.0, 85.0, 0.0, 0.0]),
+            (5.0, 0.8, [48.0, 60.0, 75.0, 95.0, 118.0, 150.0, 190.0]),
+            (10.0, 1.5, [67.0, 85.0, 106.0, 132.0, 170.0, 212.0, 265.0]),
+            (24.0, 1.0, [63.0, 80.0, 100.0, 125.0, 160.0, 200.0, 250.0]),
+            (64.0, 6.0, [140.0, 180.0, 224.0, 280.0, 355.0, 450.0, 560.0]),
+            (100.0, 6.0, [150.0, 190.0, 236.0, 300.0, 375.0, 475.0, 600.0]),
+        ];
+        for (d, p, is) in outside {
+            assert_eq!(row(d, p, false, 3..=9), is, "M{d}x{p}");
+        }
+        #[rustfmt::skip]
+        let inside = [
+            (1.2, 0.25, [45.0, 56.0, 0.0, 0.0, 0.0]),
+            (2.0, 0.4, [56.0, 71.0, 90.0, 0.0, 0.0]),
+            (5.0, 0.8, [80.0, 100.0, 125.0, 160.0, 200.0]),
+            (10.0, 1.5, [112.0, 140.0, 180.0, 224.0, 280.0]),
+            (64.0, 6.0, [236.0, 300.0, 375.0, 475.0, 600.0]),
+            (100.0, 2.0, [160.0, 200.0, 250.0, 315.0, 400.0]),
+        ];
+        for (d, p, is) in inside {
+            assert_eq!(row(d, p, true, 4..=8), is, "M{d}x{p}");
+        }
+        let crest = |p: f64, internal: bool, grade: u8| {
+            um(MetricThread {
+                grade,
+                ..MetricThread::new(20.0, p, internal)
+            }
+            .crest_tolerance())
+        };
+        assert_eq!(
+            [4, 6, 8].map(|g| crest(1.5, false, g)),
+            [150.0, 236.0, 375.0]
+        );
+        assert_eq!(
+            [4, 5, 6, 7, 8].map(|g| crest(1.5, true, g)),
+            [190.0, 236.0, 300.0, 375.0, 475.0]
+        );
+        assert_eq!([4, 6].map(|g| crest(0.5, false, g)), [67.0, 106.0]);
+        assert_eq!(
+            MetricThread::parse("M20-12g", false),
+            Err(ThreadError::Grade(12))
+        );
     }
 
     // Reference: ISO 965-1 designation: M, nominal diameter, × pitch (left out for coarse
