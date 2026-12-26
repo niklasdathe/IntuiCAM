@@ -16,8 +16,8 @@ pub mod svg;
 use intuicam_geom::lathe::Zr;
 
 pub use illustrate::{
-    cusp_height, cusp_surface, illustrate, Context, ALLOWANCES, CUSP_EXAGGERATION, CUSP_LENGTH,
-    ROUGHNESSES,
+    cusp_height, cusp_surface, illustrate, Context, ALLOWANCES, BAND_EXAGGERATION,
+    CUSP_EXAGGERATION, CUSP_LENGTH, GIVEN_BAR, ROUGHNESSES, TOLERANCE_CLASSES,
 };
 
 /// The settings that have a tip.
@@ -29,12 +29,23 @@ pub enum TipId {
     RoughingStrategy,
     /// The surface roughness the finishing feed is chosen for (`Quality::roughness_ra_um`).
     SurfaceRoughness,
+    /// The ISO 2768-1 class for dimensions without their own tolerance
+    /// (`Quality::general_tolerance`).
+    GeneralTolerance,
+    /// Which end of the part faces the tailstock (`AnalysisOptions::flip`).
+    TurnEndForEnd,
+    /// The bar's diameter: the next standard size, or one given
+    /// (`StockOptions::diameter`).
+    BarDiameter,
 }
 
 impl TipId {
     /// Every tip, in the order of the app's panels.
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 6] = [
         Self::SurfaceRoughness,
+        Self::GeneralTolerance,
+        Self::TurnEndForEnd,
+        Self::BarDiameter,
         Self::FinishingAllowance,
         Self::RoughingStrategy,
     ];
@@ -46,6 +57,9 @@ impl TipId {
             Self::FinishingAllowance => &FINISHING_ALLOWANCE,
             Self::RoughingStrategy => &ROUGHING_STRATEGY,
             Self::SurfaceRoughness => &SURFACE_ROUGHNESS,
+            Self::GeneralTolerance => &GENERAL_TOLERANCE,
+            Self::TurnEndForEnd => &TURN_END_FOR_END,
+            Self::BarDiameter => &BAR_DIAMETER,
         }
     }
 
@@ -56,6 +70,9 @@ impl TipId {
             Self::FinishingAllowance => "finishing-allowance",
             Self::RoughingStrategy => "roughing-strategy",
             Self::SurfaceRoughness => "surface-roughness",
+            Self::GeneralTolerance => "general-tolerance",
+            Self::TurnEndForEnd => "turn-end-for-end",
+            Self::BarDiameter => "bar-diameter",
         }
     }
 }
@@ -111,6 +128,42 @@ const SURFACE_ROUGHNESS: Tip = Tip {
            a longer cycle. The drawing exaggerates the height.",
 };
 
+const GENERAL_TOLERANCE: Tip = Tip {
+    title: "General tolerance",
+    standard: "ISO 2768-1",
+    summary: "How far a size without its own tolerance may lie from the drawing: fine, \
+              medium, coarse or very coarse. The planner aims every such size at the \
+              middle of its band and checks it against the band.",
+    more: "ISO 2768-1 gives each class a band that grows with the size: in the medium \
+           class a 30 mm diameter may be 0.2 mm off either way, a 50 mm length 0.3 mm. A \
+           size with its own tolerance (an ISO 286 fit such as h6, or limits from the \
+           drawing) keeps that instead. Choose the class the drawing names in its title \
+           block; medium (ISO 2768-m) is the most common.",
+};
+
+const TURN_END_FOR_END: Tip = Tip {
+    title: "Turn the part end for end",
+    standard: "ISO 841",
+    summary: "Which end of the part is machined at the front, towards the tailstock. The \
+              other end is held in the chuck and parted off last.",
+    more: "The front face lies at Z0 and the part reaches back towards the chuck (ISO 841: \
+           Z along the spindle, positive towards the tailstock). Only what the tool can \
+           reach from the front, and the outside back to the parting cut, is turned in one \
+           setup; put the end with the bore, the thread or the finer surfaces at the front. \
+           Chamfers and threads you picked stay on their edges.",
+};
+
+const BAR_DIAMETER: Tip = Tip {
+    title: "Bar Ø",
+    standard: "EN 10060",
+    summary: "The diameter of the bar the part is turned from. Without one the planner \
+              takes the next standard size that leaves enough to turn away.",
+    more: "Round bar comes in the sizes of EN 10060 (…, 30, 32, 35, 36, 40 mm, …). The \
+           planner takes the smallest that leaves at least its radial allowance outside the \
+           part's largest diameter. Give a size when you have a bar at hand: a larger bar \
+           means more roughing passes and a longer cycle, but no other change.",
+};
+
 /// What a part of a drawing stands for; each front end gives it its theme colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Role {
@@ -128,6 +181,8 @@ pub enum Role {
     Finish,
     /// Dimension lines and labels.
     Ink,
+    /// The chuck's jaws.
+    Chuck,
 }
 
 /// One element of a panel, in model coordinates (`z` along the spindle, `r` radial; ISO
