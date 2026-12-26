@@ -271,6 +271,56 @@ msgstr "{label}: dieser Schnitt auf Ø{diameter} braucht {} kW bei {rpm} U/min, 
 msgid "{SLENDER}{} with {f} N bends it to {stress} N/mm² where it is Ø{d}, above the strength of {}, {strength} N/mm² (M/W, beam clamped at the jaws): it stays bent or breaks off"
 msgstr "{SLENDER}{} mit {f} N biegt es dort, wo es Ø{d} hat, mit {stress} N/mm², mehr als die Festigkeit von {}, {strength} N/mm² (M/W, Balken an den Backen eingespannt): es bleibt krumm oder bricht ab"
 
+# crates/intuicam-cam/src/sections.rs
+
+msgid "thin part: its rear end keeps Ø{} from z {} to {}, so that it carries the part until it is cut off; what stays there is to be taken off by hand or in a second setup"
+msgstr "Dünnes Teil: sein hinteres Ende behält Ø{} von z {} bis {}, damit es das Teil bis zum Abstechen trägt; was dort stehen bleibt, ist von Hand oder in einer zweiten Aufspannung zu entfernen"
+
+msgid "{SLENDER}turned in {} sections from the front, each finished while the bar behind it is still Ø{}; under the {force} N finishing force it bends {bend} mm at most, at z {front}"
+msgstr "{SLENDER}von vorn in {} Abschnitten gedreht, jeder fertig, solange die Stange dahinter noch Ø{} hat; unter der Schlichtkraft von {force} N biegt es sich höchstens {bend} mm, bei z {front}"
+
+msgid "{what}: Ø{d} grows by {} mm, more than its ±{tol} mm tolerance; take a thicker bar"
+msgstr "{what}: Ø{d} wird um {} mm größer, mehr als die Toleranz ±{tol} mm; eine dickere Stange nehmen"
+
+msgid "{what}. A fine mark can stay where two sections meet"
+msgstr "{what}. Wo zwei Abschnitte zusammentreffen, kann eine feine Marke bleiben"
+
+msgid "{}: under the finishing force the part can bend {bend} mm away from the tool, so the diameter grows by up to {} mm of its {} mm zone; take a thicker bar, or a spring pass and measure"
+msgstr "{}: unter der Schlichtkraft kann sich das Teil {bend} mm vom Werkzeug wegbiegen, der Durchmesser wird also um bis zu {} mm seines {} mm breiten Toleranzfelds größer; eine dickere Stange nehmen, oder einen Leerschnitt machen und messen"
+
+msgid "{SLENDER}the bar stands {overhang} mm out of the chuck, {ratio} times its Ø{}; beyond {MAX_UNSUPPORTED_SLENDERNESS} times it needs a tailstock centre or a steady rest (US Army TC 9-524, p. 7-30), which this plan does not set up"
+msgstr "{SLENDER}die Stange steht {overhang} mm aus dem Futter, das {ratio}-Fache ihres Ø{}; über dem {MAX_UNSUPPORTED_SLENDERNESS}-Fachen braucht sie eine Reitstockspitze oder einen Setzstock (US Army TC 9-524, S. 7-30), und diese Planung sieht keinen vor"
+
+# crates/intuicam-cam/src/neck.rs
+
+msgid "behind a shoulder"
+msgstr "hinter einer Schulter"
+
+msgid "; neutral, to follow both walls of the neck"
+msgstr "; neutral, um beiden Wänden des Halses zu folgen"
+
+# crates/intuicam-analysis/src/profile.rs
+
+msgid "a bore opens at the back (chuck side): it needs a second setup"
+msgstr "hinten (Futterseite) öffnet sich eine Bohrung: sie braucht eine zweite Aufspannung"
+
+# crates/intuicam-io/src/stl.rs
+
+msgid "STL: neither binary nor ASCII"
+msgstr "STL: weder binär noch ASCII"
+
+msgid "IntuiCAM {name}"
+msgstr "IntuiCAM {name}"
+
+msgid "STL line {}: bad vertex"
+msgstr "STL-Zeile {}: fehlerhafter Eckpunkt"
+
+msgid "STL line {}: a facet with {} vertices"
+msgstr "STL-Zeile {}: ein Dreieck mit {} Eckpunkten"
+
+msgid "STL: no 'solid' keyword"
+msgstr "STL: das Schlüsselwort 'solid' fehlt"
+
 # crates/intuicam-cam/src/stations.rs
 
 msgid "tool T{t} fits in no free compatible station of the {} stations"
@@ -331,6 +381,18 @@ msgstr "die verlangte Rauheit Ra ist {ra} µm: sie muss eine positive Zahl in µ
 
 msgid "tailstock centre: {why}; the part is planned in the chuck only"
 msgstr "Reitstockspitze: {why}; das Teil ist nur im Futter geplant"
+
+msgid "thin part: from a bar of Ø{} or more it can be turned in short sections, each finished while the bar behind it is still thick"
+msgstr "Dünnes Teil: aus einer Stange ab Ø{} kann es in kurzen Abschnitten gedreht werden, jeder fertig, solange die Stange dahinter noch dick ist"
+
+msgid "turning in sections"
+msgstr "Drehen in Abschnitten"
+
+msgid "section {}/{count} to z {back}"
+msgstr "Abschnitt {}/{count} bis z {back}"
+
+msgid "{part}: thin work, finished before the bar behind it is turned; passes of ≤ {} mm"
+msgstr "{part}: dünnes Teil, fertig gedreht, bevor die Stange dahinter gedreht wird; Schnitte von ≤ {} mm"
 
 msgid "thin part: the outside is turned with lighter cuts, roughing at most {} mm deep at {} mm/rev and finishing {} mm at {} mm/rev, so that it does not bend away from the tool"
 msgstr "Dünnes Teil: außen wird mit leichteren Schnitten gedreht, Schruppen höchstens {} mm tief mit {} mm/U und Schlichten {} mm mit {} mm/U, damit es sich nicht vom Werkzeug wegbiegt"
