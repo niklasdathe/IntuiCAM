@@ -42,8 +42,8 @@ use crate::workpiece::Workpiece;
 /// (IntuiLATHE `params/tools.yaml`, `head_up` and `head_down`, assumed there).
 const BLADE_HEAD: (f64, f64) = (5.0, 4.0);
 
-/// How far (mm) the jaws reach out over the diameter they grip, when the jaws' shape is
-/// not known: IntuiLATHE's `turret.reach` takes jaws of radius 62 on a Ø100 disc (assumed
+/// How far (mm) the jaws reach out over the diameter they grip at least:
+/// IntuiLATHE's `turret.reach` takes jaws of radius 62 on a Ø100 disc (assumed
 /// there).
 const JAW_OVER_GRIP: f64 = 12.0;
 
@@ -402,27 +402,26 @@ pub fn gap(slices: &[(f64, f64, f64)], body: &MultiPolygon<f64>, limit: f64) -> 
     best
 }
 
-/// The chuck with its jaws as the ring they sweep.
+/// The chuck with its jaws as the ring they sweep: at least out to the body's rim, because
+/// jaws of another set, or turned round, can stand there.
 fn chuck_with_jaws(machine: &MachineProfile, wp: &Workpiece) -> MultiPolygon<f64> {
     let mut m = wp.fixture();
-    if machine.chuck.jaw.is_empty() {
-        let body = |f: fn(&Zr) -> f64| {
-            machine
-                .chuck
-                .body
-                .iter()
-                .map(f)
-                .fold(f64::NEG_INFINITY, f64::max)
-        };
-        let (front, radius) = (body(|p| p.z), body(|p| p.r));
-        if front.is_finite() && front < 0.0 {
-            m.0.push(rect(
-                wp.chuck_face + front,
-                wp.chuck_face,
-                0.0,
-                radius.max(wp.stock_radius + JAW_OVER_GRIP),
-            ));
-        }
+    let body = |f: fn(&Zr) -> f64| {
+        machine
+            .chuck
+            .body
+            .iter()
+            .map(f)
+            .fold(f64::NEG_INFINITY, f64::max)
+    };
+    let (front, radius) = (body(|p| p.z), body(|p| p.r));
+    if front.is_finite() && front < 0.0 {
+        m.0.push(rect(
+            wp.chuck_face + front,
+            wp.chuck_face,
+            0.0,
+            radius.max(wp.stock_radius + JAW_OVER_GRIP),
+        ));
     }
     m
 }
