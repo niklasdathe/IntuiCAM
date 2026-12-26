@@ -14,6 +14,7 @@ use intuicam_project::scan::{MeasuredProfile, Sample};
 use intuicam_project::{Decision, FitRequest, Job, Settings, ThreadRequest};
 use intuicam_report::{HandMeasurement, Header, Kind, Report, ReportError};
 use intuicam_tooling::MetricThread;
+use intuicam_words::Language;
 
 const SIMULATED: &str = include_str!("../../../tests/reference/scan/collar_shaft_profile.json");
 
@@ -21,6 +22,19 @@ fn collar_shaft() -> Job {
     let mut job = Job::new(Settings::default());
     job.set_part("collar shaft", collar_shaft_mesh());
     job.settings.fits = vec![FitRequest::parse("Ø20 h6").unwrap()];
+    job
+}
+
+const GEOMETRY_SCAN: &str =
+    include_str!("../../../tests/reference/scan/collar_shaft_gdt_profile.json");
+
+/// The collar shaft with geometrical tolerances in its model.
+fn gdt_shaft() -> Job {
+    let step = include_bytes!("../../../tests/reference/step/collar_shaft_gdt_occt.step");
+    let m = intuicam_io::read_model("collar.step", step).unwrap();
+    let mut job = Job::new(Settings::default());
+    job.set_part_with_faces("collar", m.merged(), m.faces);
+    job.set_gdt(m.gdt);
     job
 }
 
@@ -312,6 +326,45 @@ fn the_pdf_says_what_the_standards_ask_for() {
 
 // Reference: Poppler reads the title block back: the lettering (a font of stroked lines) and
 // words with a letter it lacks, which are in Roboto.
+// Reference: ISO 7200:2004 Table 3 asks for the language code of ISO 639; Poppler reads the
+// words. English is told by its commonest function words. The German wording is ours.
+#[test]
+fn the_german_report_has_no_english_in_it() {
+    for (mut job, scan) in [
+        (
+            collar_shaft(),
+            MeasuredProfile::from_json(SIMULATED).unwrap(),
+        ),
+        (
+            gdt_shaft(),
+            MeasuredProfile::from_json(GEOMETRY_SCAN).unwrap(),
+        ),
+    ] {
+        let r = Report::new(&mut job, &scan, Header::default(), &[]).unwrap();
+        let pdf = r.to_pdf_in(Language::German);
+        if let Some(dir) = std::env::var_os("INTUICAM_REPORT_DIR") {
+            let name = format!("{}.pdf", r.part.replace(' ', "-"));
+            std::fs::write(std::path::Path::new(&dir).join(name), &pdf).unwrap();
+        }
+        let Some(text) = poppler("pdftotext", "german.pdf", &pdf) else {
+            return;
+        };
+        for s in ["Messbericht", "nicht angegeben", "Entscheidungsregel"] {
+            assert!(text.contains(s), "{s}");
+        }
+        // the scanner's own warning is a quotation from its file
+        for line in text.lines().filter(|l| !l.contains("Der Scanner warnt")) {
+            let word = |w: &str| ["the", "of", "and", "is", "not", "to", "by", "with"].contains(&w);
+            assert!(
+                !line.split(|c: char| !c.is_alphanumeric()).any(word),
+                "{line}"
+            );
+        }
+        let words: Vec<&str> = text.split_whitespace().collect();
+        assert!(words.contains(&"de"), "language code");
+    }
+}
+
 #[test]
 fn the_title_block_is_lettered_and_can_be_searched() {
     let header = Header {
@@ -398,13 +451,8 @@ fn a_long_report_keeps_every_line() {
 // fill in what the scanner does not see.
 #[test]
 fn geometrical_tolerances_of_the_model_are_reported() {
-    let step = include_bytes!("../../../tests/reference/step/collar_shaft_gdt_occt.step");
-    let m = intuicam_io::read_model("collar.step", step).unwrap();
-    let mut job = Job::new(Settings::default());
-    job.set_part_with_faces("collar", m.merged(), m.faces);
-    job.set_gdt(m.gdt);
-    let scan = include_str!("../../../tests/reference/scan/collar_shaft_gdt_profile.json");
-    let scan = MeasuredProfile::from_json(scan).unwrap();
+    let mut job = gdt_shaft();
+    let scan = MeasuredProfile::from_json(GEOMETRY_SCAN).unwrap();
     let r = Report::new(&mut job, &scan, Header::default(), &[]).unwrap();
     let geometry: Vec<_> = r
         .items

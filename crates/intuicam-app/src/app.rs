@@ -2364,6 +2364,7 @@ impl IntuiCamApp {
             &mut self.view2,
             &mut self.material,
             &Scene {
+                language: intuicam_words::Language::English,
                 plan: &plan,
                 selected: self.selected,
                 scrub: self.scrub,
