@@ -670,7 +670,7 @@ impl Machine3d {
                 Some((
                     t.number,
                     PartMesh::from_tris(holder, v.holder.c()),
-                    PartMesh::from_tris(extrude_zr(&op.outline, INSERT_HALF), v.insert.c()),
+                    PartMesh::from_tris(extrude_zr(&shape.outline, INSERT_HALF), v.insert.c()),
                 ))
             })
             .collect();
