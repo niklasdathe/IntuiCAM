@@ -11,6 +11,8 @@ mod playback;
 #[cfg(not(target_arch = "wasm32"))]
 mod reader;
 mod scan;
+#[cfg(not(target_arch = "wasm32"))]
+mod spacemouse;
 mod tips;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -32,6 +34,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             let mut app = app::IntuiCamApp::new(cc);
+            app.spacemouse.listen(&cc.egui_ctx);
             // `intuicam-app part.step` (or .stl, .intuicam) opens that file; a LinuxCNC run
             // after it (`run.csv.gz`) plays instead of the planned run, and a measured
             // profile (`profile.json`) is shown beside the part
