@@ -13,6 +13,7 @@ default-members = [
     "crates/intuicam-job",
     "crates/intuicam-report",
     "crates/intuicam-words",
+    "crates/intuicam-drawing",
     "crates/intuicam-plugin",
 ]
 

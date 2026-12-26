@@ -31,11 +31,22 @@ impl Planner {
     }
 }
 
+/// Asks for a frame when dropped, also by a panic of the thread that holds it.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct Repaint(pub egui::Context);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Repaint {
+    fn drop(&mut self) {
+        self.0.request_repaint();
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod engine {
     use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 
-    use super::{Planner, Request, Results};
+    use super::{Planner, Repaint, Request, Results};
 
     /// A thread cannot be stopped: it would go on beside the next one.
     pub const CAN_STOP: bool = false;
@@ -89,14 +100,6 @@ mod engine {
                     Some(Err("it could not plan these settings".into()))
                 }
             }
-        }
-    }
-
-    struct Repaint(egui::Context);
-
-    impl Drop for Repaint {
-        fn drop(&mut self) {
-            self.0.request_repaint();
         }
     }
 }

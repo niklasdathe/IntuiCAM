@@ -8,6 +8,8 @@ mod kernel;
 mod machine_brep;
 mod planning;
 mod playback;
+#[cfg(not(target_arch = "wasm32"))]
+mod reader;
 mod scan;
 mod tips;
 #[cfg(target_arch = "wasm32")]

@@ -255,7 +255,7 @@ In order; each item names its reference, as in the phase tables above.
    threads with backlog 5 (C6), the real machine with phase 5 (C7). About 15 sessions to
    C5. Overlaps backlog 5 (C6) and backlog 8 (the loop is a main performance case).
 
-10. **Technical drawings to ISO / DIN** (proposed): export a drawing of the turned part
+10. **Technical drawings to ISO / DIN** (D0 sheet and D1 view built, `intuicam-drawing`): export a drawing of the turned part
    that fully conforms to ISO and DIN (DIN EN ISO adoptions), with dimensions, radii of
    roundovers, chamfers, threads, tolerances, datums, geometric tolerances, surface
    texture and edge conditions, derived from the exact B-rep section and its AP242 PMI
@@ -576,7 +576,8 @@ and corpus (19 cases), the first run with hypotheses H1–H7 judged
 ([`docs/perf/budgets.md`](perf/budgets.md), `crates/intuicam-perf/budgets.json`).
 Next: step 4 on the candidates listed in the results, largest first.
 Of step 4, planning and simulation run off the UI thread since 2026-12-22 (#428,
-[`docs/web-app.md`](web-app.md)); reading a STEP file still blocks the desktop window.
+[`docs/web-app.md`](web-app.md)), and part files are read off it on the desktop too
+(`intuicam-app::reader`).
 
 **Order.** 1 → 2 → 3 first (no optimisation before the numbers exist), then 4 and 5
 together, largest measured cost first. **Reference:** there is no standard for
