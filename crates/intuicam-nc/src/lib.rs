@@ -6,6 +6,8 @@
 //! * [`read`] is a strict reader of two-axis lathe G-code (ISO 6983-1, LinuxCNC and
 //!   Fanuc dialects), written independently of the post-processor and compared, motion
 //!   for motion, with LinuxCNC's own interpreter in the tests.
+//! * [`hand`] reads programs written by hand for LinuxCNC, as the machine they start on
+//!   runs them: relative and inch moves, parameters, subroutines and loops.
 //! * [`check`] simulates the motions it reads against the plan's bar and part and
 //!   reports what blocks release: gouges, rapids through material, cutting with the
 //!   spindle stopped, a speed above the machine's, constant surface speed without a
@@ -19,6 +21,7 @@
 
 pub mod check;
 pub mod closed_loop;
+pub mod hand;
 pub mod limits;
 pub mod playback;
 pub mod probe;
@@ -33,6 +36,7 @@ pub use closed_loop::{
     turret_collisions, During, MachineBody, MachineScene, Moves, RunCheck, RunCheckOptions,
     RunFinding, RunFindingKind, Stand,
 };
+pub use hand::{read_by_hand, ByHand, Loose, Modes, Start};
 pub use limits::{
     arc_bounds, check_limits, check_program_3d_clearance, tool_envelopes, LimitsReport,
     MachineSetup, ToolEnvelope, ToolOffset,
