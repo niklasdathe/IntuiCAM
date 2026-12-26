@@ -125,11 +125,36 @@ pub struct Tool {
     pub orientation: u8,
 }
 
-/// One clamping of the part and the program that machines it.
+/// What a program does of its setup. A setup is one program, or two with the part left on its
+/// bar between them, to be scanned there (issue #552).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    /// All of it.
+    #[default]
+    Whole,
+    /// Everything but parting off; the finished part stays on its bar.
+    Turning,
+    /// Only parting off, once [`Step::Turning`] of the same setup has run.
+    PartingOff,
+}
+
+impl Step {
+    /// All of the setup.
+    #[must_use]
+    pub fn is_whole(&self) -> bool {
+        *self == Self::Whole
+    }
+}
+
+/// One program and the clamping of the part it runs in.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Setup {
     /// 1 for the first clamping, 2 after the part is turned round.
     pub number: u8,
+    /// What the program does of it; not written when that is everything.
+    #[serde(default, skip_serializing_if = "Step::is_whole")]
+    pub step: Step,
     /// Work offset the program selects (ISO 6983-1 `G54` … `G59`); `None` when it
     /// selects none and runs in the controller's active one.
     pub work_offset: Option<String>,
@@ -236,7 +261,7 @@ pub struct Manifest {
     /// setups); they gate every setup.
     #[serde(default)]
     pub findings: Vec<Finding>,
-    /// The setups in order.
+    /// The programs in the order they run, each with its setup.
     pub setups: Vec<Setup>,
 }
 
@@ -318,6 +343,33 @@ impl Manifest {
     #[must_use]
     pub fn setup_for(&self, file: &str) -> Option<&Setup> {
         self.setups.iter().find(|s| s.program.file == file)
+    }
+
+    /// The program that has to run before the one in `file`: turning, when that one only
+    /// parts off.
+    #[must_use]
+    pub fn runs_after(&self, file: &str) -> Option<&Setup> {
+        let s = self.setup_for(file)?;
+        (s.step == Step::PartingOff)
+            .then(|| {
+                self.setups
+                    .iter()
+                    .find(|o| o.number == s.number && o.step == Step::Turning)
+            })
+            .flatten()
+    }
+
+    /// The program that parts off the part the one in `file` turned and left on its bar.
+    #[must_use]
+    pub fn parted_off_by(&self, file: &str) -> Option<&Setup> {
+        let s = self.setup_for(file)?;
+        (s.step == Step::Turning)
+            .then(|| {
+                self.setups
+                    .iter()
+                    .find(|o| o.number == s.number && o.step == Step::PartingOff)
+            })
+            .flatten()
     }
 
     /// [`Setup::gate`] for the setup that runs `file`, or `None` when this manifest does
