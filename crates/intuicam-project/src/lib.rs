@@ -116,6 +116,11 @@ pub struct Settings {
     /// [`TailstockUse::Auto`]. On a machine whose tailstock is known it can also name the
     /// place it stands at.
     pub tailstock: TailstockUse,
+    /// Begin the program with the turret bringing the machine's bar stop to where the bar's
+    /// front has to be, so that the operator pulls the bar out against it
+    /// ([`Plan::pull_bar_to_stop`]). For the first setup, on a machine that has a stop
+    /// ([`MachineProfile::bar_stop`]). Off by default and in old project files.
+    pub bar_stop: bool,
 }
 
 impl Settings {
@@ -152,6 +157,7 @@ impl Default for Settings {
             part_off_separately: false,
             setup_strategy: SetupStrategy::Auto,
             tailstock: TailstockUse::Off,
+            bar_stop: false,
         }
     }
 }
@@ -444,6 +450,7 @@ type PlanKey = (
     PlanOverrides,
     bool,
     TailstockUse,
+    bool,
 );
 /// The plan's inputs, the setup strategy, the second setup's edits and the stock form.
 type SetupsKey = (
@@ -685,6 +692,9 @@ impl Job {
                     }
                     p.warnings
                         .extend(finished.notes.iter().map(|n| Finding::quality(n.clone())));
+                    if key.10 {
+                        p.pull_bar_to_stop(&key.1, &key.2);
+                    }
                     p
                 })
                 .map_err(JobError::from);
@@ -782,6 +792,9 @@ impl Job {
                         .filter(|n| !(two && n.contains("in a second setup")))
                         .map(|n| Finding::quality(n.clone())),
                 );
+                if s.bar_stop {
+                    p.pull_bar_to_stop(&s.machine, &s.tools);
+                }
                 m
             })
             .map_err(JobError::from)
@@ -833,6 +846,7 @@ impl Job {
             s.overrides.clone(),
             s.partial_parting,
             s.tailstock,
+            s.bar_stop,
         )
     }
 
