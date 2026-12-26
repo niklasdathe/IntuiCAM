@@ -827,6 +827,11 @@ pub struct GeometricTolerance {
     pub characteristic: GeometricCharacteristic,
     /// Width or diameter of the tolerance zone (mm).
     pub value: f64,
+    /// Whether the file gives [`Self::value`] in metres although the shape is in a smaller
+    /// unit. No drawing tolerances a millimetre part in metres; Open CASCADE writes the
+    /// millimetre number with that unit, so the value is likely 1000 times too large.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unit_doubtful: bool,
     /// Whether the zone is a cylinder or circle (`Ø` before the value).
     #[serde(default)]
     pub diametral: bool,

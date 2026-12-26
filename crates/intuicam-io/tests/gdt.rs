@@ -102,3 +102,35 @@ fn solidcrafts_tolerances_are_read_on_their_faces() {
         ],
     );
 }
+
+// Reference: Open CASCADE's writer, whose untouched output gives the tolerances' millimetre
+// values the unit metre (`write_gdt.py` corrects it); ISO 10303-41 `si_unit` for the units.
+#[test]
+fn tolerances_in_metres_on_a_millimetre_part_are_doubted() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/reference/step/collar_shaft_gdt_occt.step"
+    );
+    let text = std::fs::read_to_string(path).unwrap();
+    let read = |text: &str| {
+        read_model("gdt.step", text.as_bytes())
+            .unwrap()
+            .gdt
+            .tolerances
+    };
+    let (mm, m) = ("SI_UNIT(.MILLI.,.METRE.)", "SI_UNIT($,.METRE.)");
+    // the first is the unit of the shape
+    let at = text.find(mm).unwrap() + mm.len();
+    let as_written = format!("{}{}", &text[..at], text[at..].replace(mm, m));
+
+    let right = read(&text);
+    assert!(right.iter().all(|t| !t.unit_doubtful), "{right:?}");
+    let wrong = read(&as_written);
+    assert_eq!(wrong.len(), right.len());
+    for (w, r) in wrong.iter().zip(&right) {
+        assert!(w.unit_doubtful, "{w:?}");
+        assert!((w.value - 1000.0 * r.value).abs() < 1e-9, "{w:?}");
+    }
+    // a part that is in metres itself has its tolerances in metres too
+    assert!(read(&text.replace(mm, m)).iter().all(|t| !t.unit_doubtful));
+}

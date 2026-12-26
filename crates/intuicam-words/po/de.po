@@ -2029,6 +2029,9 @@ msgstr "sie liegt in einer Bohrung, die der Scanner nicht sieht"
 msgid "it is over a tenth of the diameter; check the unit of tolerances in the file"
 msgstr "sie ist größer als ein Zehntel des Durchmessers; die Einheit der Toleranzen in der Datei prüfen"
 
+msgid "the file gives it as {value} m although the part is in a smaller unit, so it probably means {value} mm; correct the unit in the file"
+msgstr "die Datei gibt sie mit {value} m an, obwohl das Teil eine kleinere Einheit hat; gemeint sind wohl {value} mm, die Einheit in der Datei berichtigen"
+
 msgid "the modifier {} is not evaluated"
 msgstr "der Zusatz {} wird nicht ausgewertet"
 
