@@ -70,6 +70,7 @@ const ELSEWHERE: &[&str] = &[
     "intuicam-io/src/machine_model/exported.rs",
     "intuicam-io/src/machine_model/full.rs",
     "intuicam-io/src/machine_model/mod.rs",
+    "intuicam-io/src/machine_model/paulimot.rs",
     "intuicam-io/src/pmi.rs",
     "intuicam-io/src/tool_model.rs",
     "intuicam-io/src/write.rs",
