@@ -40,7 +40,7 @@ cp "$out/sleeve/tool.tbl" "$loop/showcase_sleeve_thread.tbl"
 gzip -9 -n -c "$out/sleeve/trace.csv" >"$loop/showcase_sleeve_thread.csv.gz"
 
 cargo run --locked -p intuicam-project --example playback_programs -- "$out/play"
-for part in collar_shaft threaded_sleeve recessed_disc; do
+for part in collar_shaft threaded_sleeve recessed_disc thin_pin; do
   read -r z _ <"$out/play/$part.g54"
   python3 "$LINUXCNC_LATHE_SIM_DIR/runner/run_sim.py" \
     --ini "$LINUXCNC_LATHE_SIM_DIR/configs/modulathe_v2/modulathe_v2_headless.ini" \
