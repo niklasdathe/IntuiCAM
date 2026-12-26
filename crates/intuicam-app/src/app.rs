@@ -202,6 +202,9 @@ pub struct IntuiCamApp {
     /// The theme file, re-read when it changes.
     #[cfg(not(target_arch = "wasm32"))]
     theme: intuicam_theme::file::Watcher,
+    /// The SpaceMouse that moves the 3D views, if there is one.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub spacemouse: crate::spacemouse::SpaceMouse,
     /// The illustrated tips on the settings.
     tips: crate::tips::Tips,
     /// Frames drawn, up to the two after which the page shows the app.
@@ -282,6 +285,8 @@ impl IntuiCamApp {
             show_safety_dialog: false,
             pending_export: false,
             export_checkbox: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            spacemouse: crate::spacemouse::SpaceMouse::default(),
             tips: crate::tips::Tips::default(),
             #[cfg(target_arch = "wasm32")]
             frames: 0,
@@ -1967,6 +1972,9 @@ impl IntuiCamApp {
                 None
             }
         });
+        #[cfg(not(target_arch = "wasm32"))]
+        self.spacemouse
+            .steer(ui.ctx(), &mut self.orbit, Orbit::default());
         let resp = view3d::show(ui, v, &mut self.orbit, &overlays);
         if self.part_changes() {
             return;
@@ -2494,6 +2502,9 @@ impl IntuiCamApp {
             op.is_some_and(|o| !o.centre.is_empty()),
             pb.solid(),
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        self.spacemouse
+            .steer(ui.ctx(), &mut self.machine_orbit, Orbit::MACHINE);
         view3d::show_scene(
             ui,
             &mut self.machine_orbit,
@@ -2836,7 +2847,10 @@ impl eframe::App for IntuiCamApp {
         self.take_dropped(ui.ctx());
         self.take_results();
         #[cfg(not(target_arch = "wasm32"))]
-        self.theme.poll(ui.ctx());
+        {
+            self.theme.poll(ui.ctx());
+            self.spacemouse.poll(ui.ctx());
+        }
         egui::Panel::top("top").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading(RichText::new("IntuiCAM").strong());
@@ -2846,6 +2860,8 @@ impl eframe::App for IntuiCamApp {
                         self.show_safety_dialog = true;
                     }
                     self.theme_menu(ui);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.spacemouse.note(ui);
                     ui.label(
                         RichText::new("EXPERIMENTAL — VERIFY BEFORE MACHINING")
                             .strong()
