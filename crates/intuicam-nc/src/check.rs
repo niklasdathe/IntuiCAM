@@ -17,7 +17,7 @@
 use geo::{Area, BooleanOps};
 use intuicam_cam::plan::{simulation_findings, COLLISION_DEPTH};
 use intuicam_cam::simulate::{depth_into, Cut, Verification};
-use intuicam_cam::{Finding, OperationKind, Plan, ThreadCycle, Toolpath};
+use intuicam_cam::{Finding, OperationKind, Plan, PlannedShape, ThreadCycle, Toolpath};
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::{MachineProfile, Travel};
 use serde::{Deserialize, Serialize};
@@ -96,20 +96,19 @@ pub fn check(
     };
 
     // the plan's tools, their outlines and what they were planned to do
-    struct Planned<'a> {
-        outline: &'a [Zr],
-        holder: &'a [Vec<Zr>],
+    struct Planned {
+        shape: PlannedShape,
         max_feed: f64,
         leads: Vec<f64>,
         nose: f64,
     }
-    let planned = |n: u32| -> Option<Planned<'_>> {
+    let planned = |n: u32| -> Option<Planned> {
         let ops: Vec<_> = plan
             .operations
             .iter()
             .filter(|o| o.tool_number == n)
             .collect();
-        let first = ops.first()?;
+        let shape = plan.tool_shape(n)?;
         let max_feed = ops
             .iter()
             .flat_map(|o| o.path.moves.iter().filter_map(|m| m.kind.per_rev()))
@@ -121,11 +120,10 @@ pub fn check(
             .filter_map(|o| o.thread.map(|c| c.pitch))
             .collect();
         Some(Planned {
-            outline: &first.outline,
-            holder: &first.holder,
+            shape,
             max_feed,
             leads,
-            nose: first.nose_radius,
+            nose: ops.first().map_or(0.0, |o| o.nose_radius),
         })
     };
 
@@ -146,8 +144,8 @@ pub fn check(
                     let centre = plan.centre_for_tool(n, centre_drilled);
                     centre_drilled |= plan.drills_centre(n);
                     cuts.push(Cut {
-                        outline: p.outline.to_vec(),
-                        holder: p.holder.to_vec(),
+                        outline: p.shape.outline,
+                        holder: p.shape.holder,
                         path,
                         centre,
                     });

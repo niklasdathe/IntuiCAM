@@ -801,6 +801,14 @@ impl IntuiCamApp {
                 TailstockUse::Off
             };
         }
+        if s.machine.bar_stop.is_some() {
+            ui.checkbox(&mut s.bar_stop, "Pull the bar out against a stop")
+                .on_hover_text(
+                    "The program begins with the turret bringing its bar stop to where the \
+                     bar's front has to be, and waits. You pull the bar out until it touches \
+                     the stop and clamp the chuck, so it stands out exactly as planned",
+                );
+        }
         // where it stands, on a machine whose tailstock is known
         if let Some(t) = s.machine.tailstock.as_ref().filter(|_| wanted) {
             let [near, far] = t.travel;
