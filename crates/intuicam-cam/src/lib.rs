@@ -26,6 +26,7 @@ pub mod plan;
 pub mod render;
 mod rework;
 pub mod samples;
+mod sections;
 mod sequence;
 pub mod shape;
 pub mod simulate;
