@@ -146,7 +146,7 @@ IntuiGUI reads the same file, so both apps always look alike.
 Try the hosted web preview directly in your browser at **[niklasdathe.github.io/IntuiCAM](https://niklasdathe.github.io/IntuiCAM/)**, or build and run locally:
 
 ```bash
-cargo run --release -p intuicam-app                                          # desktop app
+cargo run --release -p intuicam-app                                          # desktop app (with a SpaceMouse: docs/spacemouse.md)
 cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step -o part.nc
 cargo run --release -p intuicam-cli -- verify part.step --machine modulathe-v2 --lathe-sim ../linuxcnc-lathe-sim --linuxcnc ../linuxcnc  # run it on the ModuLathe in LinuxCNC, one verdict
 cargo run --release -p intuicam-cli -- compare-scan part.step --profile profile.json --svg scan.svg  # a profile measured by IntuiSCAN beside the plan (docs/scan-profile.md)
