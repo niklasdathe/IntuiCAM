@@ -211,8 +211,8 @@ fn analysis_of_the_step_part_reads_the_drawing() {
     );
 }
 
-/// A real-world file: a three-jaw chuck exported by Autodesk Translation Framework through
-/// ST-Developer (AP214, two solids, the jaw placed three times).
+/// An assembly: our drawing of the lathe's three-jaw chuck
+/// (`intuicam_io::machine_model::paulimot`; two solids, the jaw placed three times).
 ///
 /// Reference: solidcore's own B-rep volume (`solidcore_ops::body::Body::volume`, a known
 /// working implementation, integrating the exact surfaces) for each solid, compared with
@@ -309,6 +309,61 @@ fn centroid(m: &intuicam_geom::mesh::TriMesh) -> intuicam_geom::DVec3 {
         c += w * (a + b + d) / 4.0;
     }
     c / v
+}
+
+/// Our drawing of the Paulimot 4031 has the chuck's published sizes.
+///
+/// Reference: seller's page of item 4031 (paulimot.de, read 2026-12-26): Ø100, register
+/// Ø72, through bore Ø22, 3 x M8 on Ø84. Depths 55 and 74.5 mm: K11-100 tables of other
+/// sellers (`IntuiLATHE` `mechanics/params/spindle.yaml`), not measured on this chuck.
+#[test]
+fn chuck_file_has_the_published_sizes() {
+    let text = include_str!("../../../assets/models/three_jaw_chuck.step");
+    let m = read_step(text, &StepOptions::default()).unwrap();
+    let body = m.bodies.iter().find(|b| b.name.contains("body")).unwrap();
+    let cylinders: Vec<(f64, [f64; 3], [f64; 3])> = body
+        .analytic_faces
+        .iter()
+        .filter_map(|f| match f {
+            AnalyticFace::Cylinder {
+                radius,
+                origin,
+                axis,
+                ..
+            } => Some((*radius, *origin, *axis)),
+            _ => None,
+        })
+        .collect();
+    let along_z = |r: f64, off: f64| {
+        cylinders
+            .iter()
+            .filter(|(radius, o, a)| {
+                a[2].abs() > 1.0 - 1e-9
+                    && (radius - r).abs() < 1e-9
+                    && (o[0].hypot(o[1]) - off).abs() < 1e-6
+            })
+            .map(|(_, o, _)| (o[1].atan2(o[0]).to_degrees().round() + 360.0) % 360.0)
+            .collect::<Vec<_>>()
+    };
+    for d in [100.0, 72.0, 22.0] {
+        assert!(
+            !along_z(d / 2.0, 0.0).is_empty(),
+            "no Ø{d} in {cylinders:?}"
+        );
+    }
+    let mut threads = along_z(4.0, 42.0);
+    threads.sort_by(f64::total_cmp);
+    threads.dedup();
+    assert_eq!(threads, [60.0, 180.0, 300.0]);
+    let span = |b: &intuicam_io::step::Body| {
+        let z = || b.mesh.positions.iter().map(|p| p.z);
+        (z().fold(f64::MAX, f64::min), z().fold(f64::MIN, f64::max))
+    };
+    let (back, front) = span(body);
+    assert!((front - back - 55.0).abs() < 1e-9, "{back} to {front}");
+    for jaw in m.bodies.iter().filter(|b| b.name.contains("jaw")) {
+        assert!((span(jaw).1 - back - 74.5).abs() < 1e-9);
+    }
 }
 
 // Reference: exact revolved drawing dimensions of `collar_shaft_section()` (Ø30, Ø20, Ø17, Ø12,
