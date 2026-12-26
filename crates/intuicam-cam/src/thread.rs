@@ -435,14 +435,29 @@ impl ThreadCycle {
     }
 
     /// The `G76` words that make this cycle, in diameter mode (`G7`):
-    /// `P Z I J K R Q H`, with `I`, `J`, `K` on the diameter.
+    /// `P Z I J K R Q H`, with `I`, `J`, `K` on the diameter. `J` is rounded up to the four
+    /// decimals it is written with: rounded down, the last pass of the degression would stop
+    /// a hair above `K` and the cycle would add a pass that takes nothing.
     #[must_use]
     pub fn g76_words(&self) -> [(char, f64); 8] {
+        const WRITTEN: f64 = 1e4;
+        // the depth as written, for as many passes as planned
+        let depth = (2.0 * self.depth * WRITTEN).round() / WRITTEN;
+        let passes = (self.depth / self.first_depth)
+            .powf(self.degression)
+            .round();
+        let whole = self.first_depth * passes.powf(1.0 / self.degression);
+        let first = if (whole - self.depth).abs() < 1e-9 {
+            // the planned first pass reaches the depth in a whole number of passes
+            (depth / passes.powf(1.0 / self.degression) * WRITTEN + 1e-3).ceil() / WRITTEN
+        } else {
+            2.0 * self.first_depth
+        };
         [
             ('P', self.pitch),
             ('Z', self.z_end),
             ('I', 2.0 * (self.crest_r - self.drive_r)),
-            ('J', 2.0 * self.first_depth),
+            ('J', first),
             ('K', 2.0 * self.depth),
             ('R', self.degression),
             ('Q', self.compound_deg),
@@ -533,7 +548,7 @@ mod tests {
         let t = MetricThread::parse("M20x2.5-6g", false).unwrap();
         let c = cycle_for(&t, 7.5, -26.0, 0.05, 1.0);
         let n = pass_count(t.depth());
-        assert_eq!(n, 10); // h3 = 1.5336 mm
+        assert_eq!(n, 10); // h3 = 1.5336 mm, less (Td - Td2)/4 = 0.041
         let d = c.depths();
         assert_eq!(d.len() as u32, n + 1, "{d:?}");
         let last_step = d[d.len() - 2] - d[d.len() - 3];
@@ -541,15 +556,49 @@ mod tests {
             last_step <= LAST_PASS_DEPTH && last_step > 0.05,
             "{last_step}"
         );
-        // the nose touches the crest d + es = 19.958 and the root d3 + es
-        assert!((c.crest_r - 0.05 - 19.958 / 2.0).abs() < 1e-12);
-        assert!((c.root_r() - 0.05 - (t.root_diameter() - 0.042) / 2.0).abs() < 1e-12);
+        // the nose touches the middle of the crest's zone, 19.623 to 19.958 (DIN 13, 6g), and
+        // the root d3 + es, less half of Td2 = 0.170
+        assert!((c.crest_r - 0.05 - 19.7905 / 2.0).abs() < 1e-9);
+        assert!((c.root_r() - 0.05 - (t.root_diameter() - 0.042 - 0.085) / 2.0).abs() < 1e-9);
         assert!((c.drive_r - c.crest_r - 1.0).abs() < 1e-12);
         // inside: the nose's top touches the bore, the cut goes outwards
         let nut = MetricThread::parse("M24x1.5-6H", true).unwrap();
         let ci = cycle_for(&nut, 4.5, -20.0, 0.05, 1.0);
         assert_eq!(ci.side(), 1.0);
-        assert!((ci.root_r() + 0.05 - 12.0).abs() < 1e-12);
+        // half of TD2 = 0.200 beyond D (ISO 965-1)
+        assert!((ci.root_r() + 0.05 - 12.05).abs() < 1e-9);
+    }
+
+    // Reference: LinuxCNC's G-code reference, G76: pass n is J·n^(1/R) deep and the cycle ends
+    // with the first pass that reaches K. With the words as they are written (four decimals)
+    // it makes as many passes as planned, never one more (`post.rs` runs two on `rs274`).
+    #[test]
+    fn the_written_g76_words_keep_the_number_of_passes() {
+        for um in 100..2000 {
+            for n in 3..25 {
+                let depth = f64::from(um) * 1e-3 + 0.000_037;
+                let c = ThreadCycle {
+                    pitch: 1.5,
+                    z_start: 5.0,
+                    z_end: -30.0,
+                    drive_r: 11.0,
+                    crest_r: 10.5,
+                    depth,
+                    first_depth: depth / f64::from(n).sqrt(),
+                    degression: 2.0,
+                    compound_deg: 29.5,
+                    spring_passes: 1,
+                };
+                let words = c.g76_words();
+                let written = |k| {
+                    let v = words.iter().find(|w| w.0 == k).unwrap().1;
+                    format!("{v:.4}").parse::<f64>().unwrap()
+                };
+                let (j, k) = (written('J'), written('K'));
+                assert!(j * f64::from(n).sqrt() >= k, "{n} passes to {depth}");
+                assert!(j * f64::from(n - 1).sqrt() < k, "{n} passes to {depth}");
+            }
+        }
     }
 
     // Reference: LinuxCNC G-code reference, G76: pass depth J·n^(1/R) while below K,

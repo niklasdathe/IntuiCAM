@@ -265,3 +265,85 @@ fn planned_transverse_roughing_runs_no_holder_through_material() {
     assert!(v.holder_collision_depth < 1e-3, "{v:?}");
     assert!(v.gouge_depth < 1e-3, "{v:?}");
 }
+
+// Reference: LinuxCNC's G72 cycle (documentation, "G72 Facing Roughing Cycle"; recorded in
+// tests/reference/linuxcnc/g72_stepped_disc.canon): each pass runs down to the contour plus
+// the allowance, one depth of cut behind the last. In front of a collar nothing stands in
+// the way, so every pass reaches the spigot's allowance and the closing contour pass is left
+// no more than one step. The default library's holders begin flush with the insert's edge,
+// which stopped every pass at the bar's surface (issue #657).
+#[test]
+fn transverse_passes_reach_the_spigot_in_front_of_a_collar() {
+    let mut prof = profile();
+    prof.outer = [
+        (0.0, 0.0),
+        (0.0, 9.0),
+        (-20.0, 9.0),
+        (-20.0, 15.0),
+        (-32.0, 15.0),
+        (-32.0, 11.0),
+        (-50.0, 11.0),
+        (-50.0, 0.0),
+    ]
+    .iter()
+    .map(|&(z, r)| Zr::new(z, r))
+    .collect();
+    prof.length = 50.0;
+    prof.max_radius = 15.0;
+    let bar = StockSpec {
+        diameter: 32.0,
+        chuck_face_z: -60.0,
+        parting_z: -50.0,
+        ..stock()
+    };
+    let plan = plan_setup(
+        &PlanRequest {
+            profile: &prof,
+            features: &recognize_features(&prof),
+            stock: &bar,
+            material: &builtin_material("c45").unwrap(),
+            machine: &MachineProfile::generic_fanuc(),
+            tools: &ToolLibrary::default_lathe(),
+            quality: Quality::default(),
+            threads: &[],
+            fits: &[],
+        },
+        &SetupPlanOptions {
+            overrides: PlanOverrides {
+                roughing: Some(RoughingStrategy::Transverse),
+                ..PlanOverrides::default()
+            },
+            ..SetupPlanOptions::default()
+        },
+    )
+    .expect("plan");
+    let rough = plan
+        .operations
+        .iter()
+        .find(|o| o.kind == OperationKind::RoughTurning)
+        .expect("roughing");
+    let (ap, rn) = (rough.cutting.depth_of_cut, rough.nose_radius);
+    // the 0.4 mm allowance roughing leaves, and the polygonal nose within a hundredth
+    let floor = 9.0 + 0.4 + rn + 0.01;
+    let mut last = 0.0 + rn;
+    for (a, m) in rough.path.segments() {
+        let down = (a.z - m.to.z).abs() < 1e-9 && a.r > 16.0 && m.to.r < a.r - 1.0;
+        if down && m.kind != intuicam_cam::MoveKind::Rapid && m.to.z > -19.0 {
+            assert!(
+                m.to.r <= floor,
+                "pass at z {:.2} ends at r {:.2}",
+                a.z,
+                m.to.r
+            );
+            assert!(last - m.to.z <= ap + 1e-6, "step to z {:.2}", m.to.z);
+            last = m.to.z;
+        }
+    }
+    // the last pass clears the collar's face with its allowance
+    assert!(last < -20.0 + 0.4 + rn + 0.01, "last pass at z {last:.2}");
+    let v = &plan.verification;
+    assert!(
+        v.holder_collision_depth < 1e-3 && v.gouge_depth < 1e-3,
+        "{v:?}"
+    );
+}

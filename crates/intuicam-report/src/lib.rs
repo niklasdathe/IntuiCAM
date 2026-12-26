@@ -424,8 +424,11 @@ impl Report {
                 kind: Kind::Thread,
                 side,
                 label: t.thread.designation(),
-                source: "ISO 965-1".into(),
-                limits: [None, None],
+                source: "ISO 965-1, limits of the pitch diameter".into(),
+                limits: t
+                    .thread
+                    .pitch_diameter_limits()
+                    .map_or([None; 2], |l| l.map(Some)),
                 nominal: t.thread.diameter,
                 at,
                 value: None,

@@ -242,12 +242,15 @@ mod planned {
         let op = &p.operations[k];
         let c = op.thread.unwrap();
         let rn = op.nose_radius;
-        // ISO 965-1: es = −32 µm for P 1.5, so the crest is Ø19.968; DIN 13-1: h3 = 0.9201
-        assert!((2.0 * (c.crest_r - rn) - 19.968).abs() < 1e-9);
-        assert!((c.depth - 17.0 / 24.0 * 3f64.sqrt() / 2.0 * 1.5).abs() < 1e-9);
+        // ISO 965-1 for P 1.5: es = −32 µm and Td = 236 µm, so the middle of the crest's zone
+        // is Ø19.850; DIN 13-1: h3 = 0.9201, of which the crest takes Td/4 and to which the
+        // middle of the pitch diameter's zone (Td2 = 140 µm) adds Td2/4
+        assert!((2.0 * (c.crest_r - rn) - 19.850).abs() < 1e-9);
+        let h3 = 17.0 / 24.0 * 3f64.sqrt() / 2.0 * 1.5;
+        assert!((c.depth - (h3 - 0.236 / 4.0 + 0.140 / 4.0)).abs() < 1e-9);
         // from 3 pitches in front of the chamfer to the middle of the undercut
         assert!((c.z_start - 4.5).abs() < 1e-9 && (c.z_end + 22.5).abs() < 1e-9);
-        // the finishing pass turns the crest to Ø19.968, not the modelled Ø20
+        // the finishing pass turns the crest to Ø19.850, not the modelled Ø20
         let fin = p
             .operations
             .iter()
@@ -262,10 +265,10 @@ mod planned {
                 .unwrap()
         };
         let (crest, plain) = (turned(-2.0, -20.0), turned(-24.1, -29.0));
-        // the plain Ø20 behind the groove stays nominal; the thread's crest is es lower
+        // the plain Ø20 behind the groove stays nominal; the thread's crest is lower
         // (to the tessellation noise of the revolved mesh, well below 1 µm)
         assert!((plain - 10.0).abs() < 1e-3, "{plain}");
-        assert!((plain - crest - 0.016).abs() < 1e-6, "{crest} vs {plain}");
+        assert!((plain - crest - 0.075).abs() < 1e-6, "{crest} vs {plain}");
         // time: each synchronised pass of length L takes L/(P·n) minutes
         let n = match op.spindle {
             intuicam_cam::Spindle::Fixed { rpm } => rpm,
@@ -314,8 +317,8 @@ mod planned {
             "{:?}",
             p.warnings
         );
-        // M12 inside: its minor diameter D1 = 10.106 (ISO 68-1) is below the Ø12 the
-        // internal threading bar needs
+        // M12 inside: its minor diameter D1, 10.106 to 10.441 (DIN 13, 6H), is below the Ø12
+        // the internal threading bar needs
         let p = planned(&[ThreadRequest {
             thread: MetricThread::parse("M12-6H", true).unwrap(),
             length: None,
@@ -324,7 +327,7 @@ mod planned {
             p.warnings
                 .iter()
                 .any(|w| w
-                    .contains("no internal 60° threading tool for pitch 1.75 that enters Ø10.106")),
+                    .contains("no internal 60° threading tool for pitch 1.75 that enters Ø10.273")),
             "{:?}",
             p.warnings
         );
@@ -352,8 +355,8 @@ mod planned {
             .iter()
             .map(|(t, p)| (t.designation(), p.undercut.is_some()))
             .collect();
-        // the Ø17 groove is an undercut where the root d3 + es (DIN 13-1, ISO 965-1)
-        // is not below it: M20x2 17.508, M20x1.5 18.128, M20x1 18.746; M20 16.891 is
+        // the Ø17 groove is an undercut where the root d3 + es − Td2/2 (DIN 13-1, ISO 965-1)
+        // is not below it: M20x2 17.428, M20x1.5 18.058, M20x1 18.687; M20 16.806 is
         let want: Vec<(String, bool)> = [
             ("M20", false),
             ("M20x2", true),
@@ -422,19 +425,17 @@ mod planned {
         let c = op.thread.unwrap();
         let h = 3f64.sqrt() / 2.0 * 1.5;
         // ISO 68-1: the crests at D1 = D − (5/4)H = 22.376 (6H: EI = 0), cut (5/8)H deep
-        // outwards to D, the nose inside the cut
-        assert!((2.0 * (c.crest_r + op.nose_radius) - (24.0 - 1.25 * h)).abs() < 1e-9);
-        assert!((c.depth - 5.0 / 8.0 * h).abs() < 1e-9);
+        // outwards to D, the nose inside the cut; ISO 965-1: to the middle of TD1 = 300 µm
+        // and of TD2 = 200 µm
+        let d1 = 24.0 - 1.25 * h + 0.150;
+        assert!((2.0 * (c.crest_r + op.nose_radius) - d1).abs() < 1e-9);
+        assert!((c.depth - (5.0 / 8.0 * h - 0.300 / 4.0 + 0.200 / 4.0)).abs() < 1e-9);
         assert!(c.root_r() > c.crest_r && c.drive_r < c.crest_r);
         // the full thread reaches the end of the bore (z −16), the run-out stays in the
         // undercut (z −16 … −19)
         assert!(c.z_end <= -16.0 && c.z_end > -19.0, "{}", c.z_end);
         // the bore is finished to D1 (to the tessellation's noise)
-        assert!(
-            (bored(&p) - (24.0 - 1.25 * h) / 2.0).abs() < 1e-3,
-            "{}",
-            bored(&p)
-        );
+        assert!((bored(&p) - d1 / 2.0).abs() < 1e-3, "{}", bored(&p));
     }
 
     #[test]

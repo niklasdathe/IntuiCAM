@@ -253,7 +253,7 @@ fn a_roundover_asked_for_replaces_the_break_and_is_cut_as_an_arc() {
     assert!(old.settings.edges.rounds.is_empty());
 }
 
-// Reference: ISO 965-1 (M20x1.5-6g crest d + es = 19.968 mm) vs DIN EN ISO 286-2:2019-09
+// Reference: ISO 965-1 (M20x1.5-6g crest 19.732 to 19.968 mm, middle 19.850 mm) vs DIN EN ISO 286-2:2019-09
 // Table 22 (Ø20 h6: 0/−13 µm, midpoint 19.9935 mm, feed marks a third of it) and ISO 13715 edge break on the
 // groove rim. The front Ø20 cylinder (chamfered in front, broken behind) carries the
 // thread and keeps its thread crest while emitting the overlap warning; the rear
@@ -298,17 +298,17 @@ fn fit_check_recognises_chamfered_and_broken_threaded_cylinder() {
     let front_crest = turned_r(-2.0, -20.0);
     let rear_fit = turned_r(-24.5, -29.5);
     assert!(
-        (front_crest - 19.968 / 2.0).abs() < 1e-3,
-        "threaded front Ø20 should stay at crest 9.984, got {front_crest}"
+        (front_crest - 19.850 / 2.0).abs() < 1e-3,
+        "threaded front Ø20 should stay at crest 9.925, got {front_crest}"
     );
     assert!(
         (rear_fit - (19.9935 - 0.013 / 6.0) / 2.0).abs() < 1e-3,
         "unthreaded rear Ø20 should hit Ø20 h6 midpoint less half the feed marks, got {rear_fit}"
     );
     // Circumscribed nose polygon offset cancels out in the difference:
-    // (19.9935 - 19.968) / 2 = 0.01275 mm exact, less the pass's shift for the feed marks,
+    // (19.9935 - 19.850) / 2 = 0.07175 mm exact, less the pass's shift for the feed marks,
     // a sixth of the 0.013 mm zone on the diameter (#448).
-    let expected = 0.01275 - 0.013 / 12.0;
+    let expected = 0.07175 - 0.013 / 12.0;
     assert!(
         ((rear_fit - front_crest) - expected).abs() < 1e-6,
         "radial difference should be {expected}, got {}",
@@ -316,7 +316,7 @@ fn fit_check_recognises_chamfered_and_broken_threaded_cylinder() {
     );
 }
 
-// Reference: ISO 68-1 / ISO 965-1 (M24x1.5-6H minor D1 = 22.37628 mm) vs ISO 286-2
+// Reference: ISO 68-1 / ISO 965-1 (M24x1.5-6H minor D1 = 22.37628 mm, TD1 = 0.300 mm) vs ISO 286-2
 // Table 6 (Ø22.376 H7: 0/+21 µm, midpoint 22.3865 mm) on the countersunk/edge-broken
 // threaded sleeve bore.
 #[test]
@@ -359,9 +359,9 @@ fn fit_check_recognises_chamfered_internal_threaded_bore() {
         .find(|(a, m)| a.z >= -3.0 && m.to.z <= -14.0 && (a.r - m.to.r).abs() < 1e-12)
         .map(|(a, _)| a.r + fin.nose_radius)
         .expect("finish boring cut along tapped bore");
-    let expected_crest_r = (24.0 - 1.25 * 3f64.sqrt() / 2.0 * 1.5) / 2.0;
+    let expected_crest_r = (24.0 - 1.25 * 3f64.sqrt() / 2.0 * 1.5 + 0.150) / 2.0;
     assert!(
         (bore_r - expected_crest_r).abs() < 1e-3,
-        "tapped bore should stay at D1/2 = {expected_crest_r:.4}, got {bore_r:.4}"
+        "tapped bore should stay in the middle of D1 = {expected_crest_r:.4}, got {bore_r:.4}"
     );
 }
