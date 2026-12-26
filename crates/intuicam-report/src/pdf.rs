@@ -483,7 +483,7 @@ impl File {
 }
 
 /// The finished file.
-pub fn write(fonts: &Fonts, pages: &[Page<'_>], title: &str) -> Vec<u8> {
+pub fn write(fonts: &Fonts, pages: &[Page<'_>], title: &str, language: &str) -> Vec<u8> {
     let mut f = File::default();
     f.out.extend(b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
     let font = [false, true].map(|bold| {
@@ -517,7 +517,7 @@ pub fn write(fonts: &Fonts, pages: &[Page<'_>], title: &str) -> Vec<u8> {
     }
     f.object(format!("<< /Type /Pages /Count {} /Kids [{kids}] >>", pages.len()).as_bytes());
     let catalog = f.object(
-        format!("<< /Type /Catalog /Pages {tree} 0 R /Lang (en) /ViewerPreferences << /DisplayDocTitle true >> >>")
+        format!("<< /Type /Catalog /Pages {tree} 0 R /Lang ({language}) /ViewerPreferences << /DisplayDocTitle true >> >>")
             .as_bytes(),
     );
     let info =
