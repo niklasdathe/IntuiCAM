@@ -596,7 +596,7 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   simulator needs no tool of its own for it. Recorded 2026-12-25 with linuxcnc-lathe-sim at
   9af7ade on the same LinuxCNC; a run of 78.6 s.
 - **`thin_pin`** (issue #578): the same for a pin Ø3 × 30 turned in sections out of Ø10 bar.
-  Recorded 2026-12-25 in the same way; a run of @@ s.
+  Recorded 2026-12-25 in the same way with linuxcnc-lathe-sim at 0bd7701; a run of 124.0 s.
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the planner or post changes the programs: the test reads the
