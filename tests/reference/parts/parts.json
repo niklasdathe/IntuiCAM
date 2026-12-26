@@ -481,8 +481,8 @@
     "faces": 1
    },
    "expect": {
-    "outcome": "partly",
-    "why": "bar too large to part off with this blade"
+    "outcome": "refused",
+    "why": "the jaws reach out so far at this diameter (their shape assumed, IntuiLATHE issue 215) that the boring bar beside the turning tool would hit them; without it: bar too large to part off with this blade"
    }
   },
   {
@@ -712,11 +712,11 @@
     "faces": 6
    },
    "expect": {
-    "outcome": "partly",
+    "outcome": "refused",
     "extra": [
      "3.0 mm face grooving tool, 1.1 mm deep at Ø59.7"
     ],
-    "why": "bar too large to part off with this blade"
+    "why": "the jaws reach out so far at this diameter (their shape assumed, IntuiLATHE issue 215) that the boring bar beside the turning tool would hit them; without it: bar too large to part off with this blade"
    }
   },
   {
@@ -840,8 +840,8 @@
     "faces": 8
    },
    "expect": {
-    "outcome": "partly",
-    "why": "bar too large to part off with this blade; the bore widens behind its mouth, where the boring bar does not fit"
+    "outcome": "refused",
+    "why": "the jaws reach out so far at this diameter (their shape assumed, IntuiLATHE issue 215) that the boring bar beside the turning tool would hit them; without it: bar too large to part off with this blade; the bore widens behind its mouth, where the boring bar does not fit"
    }
   }
  ]
