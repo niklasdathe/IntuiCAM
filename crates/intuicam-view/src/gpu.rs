@@ -760,7 +760,12 @@ mod tests {
                 transform: at(v(20., 10., -40.)) * DMat4::from_scale(v(1., 1., 70.)),
             },
         ];
-        let turned = |yaw, pitch, zoom| Orbit { yaw, pitch, zoom };
+        let turned = |yaw, pitch, zoom| Orbit {
+            yaw,
+            pitch,
+            zoom,
+            ..Orbit::default()
+        };
         let orbits = [
             turned(0.0, 0.0, 1.0),
             turned(-0.7, 0.5, 1.0),
@@ -857,7 +862,7 @@ mod tests {
         let rest = Orbit {
             yaw: 0.0,
             pitch: 0.0,
-            zoom: 1.0,
+            ..Orbit::default()
         };
         let seen = |part: PartMesh| {
             let transform = DMat4::IDENTITY;

@@ -28,7 +28,9 @@
 //!
 //! The crate does no I/O: it returns text.
 
-use intuicam_cam::{Finding, MoveKind, Operation, OperationKind, Plan, Spindle, Toolpath};
+use intuicam_cam::{
+    BarStopUse, Finding, MoveKind, Operation, OperationKind, Plan, Spindle, Toolpath,
+};
 use intuicam_geom::arc_fit::{fit_arcs, Arc, Piece};
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::{MachineProfile, Tailstock, TailstockPlace, ToolStationMap};
@@ -163,6 +165,9 @@ pub struct ToolEntry {
     pub orientation: u8,
     /// Tool name.
     pub name: String,
+    /// The turret station it stands in, for a tool no tool set places: the bar stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub station: Option<u32>,
 }
 
 /// A posted program.
@@ -194,7 +199,10 @@ impl Program {
             s.push_str(&format!(
                 "T{n} P{p} X0 Z0 D{d} Q{q} ;{name}\n",
                 n = t.number,
-                p = stations.pocket_of(t.number).unwrap_or(t.number),
+                p = t
+                    .station
+                    .or_else(|| stations.pocket_of(t.number))
+                    .unwrap_or(t.number),
                 d = format_number(2.0 * t.nose_radius, 4),
                 q = t.orientation,
                 name = ascii(&t.name)
@@ -602,7 +610,10 @@ pub fn post_with_notes(
     }
 
     let hand_changes = plan.hand_changes();
-    let check = plan.check_at_start();
+    let stop = plan.bar_stop.as_ref();
+    let mut check = plan.check_at_start();
+    // the bar stop has its station first; its other tool goes in once the bar is clamped
+    check.retain(|a| stop.is_none_or(|b| b.stop.station != a.pocket));
     // where the tailstock has to stand before the first move, on a machine that knows it
     let slid = plan.tailstock.zip(machine.tailstock.as_ref());
     if let Some((place, t)) = slid {
@@ -623,7 +634,10 @@ pub fn post_with_notes(
             ));
         }
     }
-    if slid.is_some_and(|(p, t)| p.supports || p.reading < t.parked) || !check.is_empty() {
+    if slid.is_some_and(|(p, t)| p.supports || p.reading < t.parked)
+        || !check.is_empty()
+        || stop.is_some()
+    {
         // the setup before, or the last run of this program, left another tool there
         for a in &check {
             let op = plan.operations.iter().find(|o| o.tool_number == a.tool);
@@ -632,6 +646,16 @@ pub fn post_with_notes(
                 a.pocket,
                 a.tool,
                 op.map_or("", |o| o.tool_name.as_str())
+            ));
+        }
+        if let Some(b) = stop {
+            w.comment(&format!(
+                "STATION {} MUST HOLD T{} {}",
+                b.stop.station, b.stop.tool, b.stop.name
+            ));
+            w.comment(&format!(
+                "THE BAR MUST NOT STAND FARTHER OUT OF THE JAWS THAN {} MM",
+                format_number(b.loose_stick_out(), 0).trim_end_matches('.')
             ));
         }
         w.comment("CHECK, THEN CYCLE START");
@@ -653,6 +677,31 @@ pub fn post_with_notes(
         w.motion = Some(0);
         Some(r)
     };
+    if let Some(b) = stop {
+        tools.push(ToolEntry {
+            number: b.stop.tool,
+            nose_radius: 0.0,
+            orientation: 0,
+            name: b.stop.name.clone(),
+            station: Some(b.stop.station),
+        });
+        leave(&mut w);
+        pull_bar(&mut w, b);
+        clear = leave(&mut w);
+        w.pos = None;
+        if b.take_out {
+            let (station, stop) = (b.stop.station, &b.stop);
+            w.comment(&format!(
+                "STATION {station}: TAKE OUT T{} {}",
+                stop.tool, stop.name
+            ));
+            w.comment(&match &b.put_in {
+                Some((n, name)) => format!("PUT IN T{n} {name} BY HAND, THEN CYCLE START"),
+                None => "THEN CYCLE START".into(),
+            });
+            w.line("M00");
+        }
+    }
     for (i, op) in plan.operations.iter().enumerate() {
         let point = opts.programmed_point;
         let o = orientation(op, point);
@@ -662,6 +711,7 @@ pub fn post_with_notes(
                 nose_radius: op.nose_radius,
                 orientation: o,
                 name: op.tool_name.clone(),
+                station: None,
             });
         }
         if centre_in == op.centre.is_empty() {
@@ -838,6 +888,32 @@ pub fn post_with_notes(
         text: w.out,
         tools,
     }
+}
+
+/// Brings the bar stop in, waits for the operator to pull the bar out against it, and backs
+/// it off again. The slides move as rapids: the spindle stands, so a feed per revolution
+/// would not move.
+fn pull_bar(w: &mut Writer<'_>, b: &BarStopUse) {
+    w.comment(&format!("BAR STOP - T{} {}", b.stop.tool, b.stop.name));
+    w.line("M05");
+    w.line(&match w.dialect {
+        Dialect::Fanuc => format!("T{0:02}{0:02}", b.stop.tool),
+        Dialect::LinuxCnc => format!("T{} M06 G43", b.stop.tool),
+    });
+    let d = w.opts.decimals;
+    let off = format_number(b.at.z + MachineProfile::BAR_STOP_BACK_OFF, d);
+    w.line(&format!("G00 Z{off}"));
+    w.line(&format!("X{}", format_number(2.0 * b.at.r, d)));
+    w.line(&format!("Z{}", format_number(b.at.z, d)));
+    w.comment("PULL THE BAR OUT UNTIL IT JUST TOUCHES THE STOP, THEN CLAMP THE CHUCK");
+    w.comment(&format!(
+        "IT THEN STANDS {} MM OUT OF THE JAWS",
+        format_number(b.stick_out, 1).trim_end_matches('.')
+    ));
+    w.comment("TAKE THE CHUCK KEY OUT, SHUT THE LID, THEN CYCLE START");
+    w.line("M00");
+    w.line(&format!("Z{off}"));
+    w.motion = Some(0);
 }
 
 /// What the operator does with the tailstock at a stop: its place on the scale where that
