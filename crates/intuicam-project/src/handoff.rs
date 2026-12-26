@@ -9,10 +9,11 @@
 //! unattended.
 
 use intuicam_cam::{Finding, Plan, Severity};
-use intuicam_job::{Manifest, ProgramFile, Setup, Source, Tool};
+use intuicam_job::{Manifest, ProgramFile, Setup, Source, Step, Tool};
 use intuicam_nc::CheckReport;
 use intuicam_post::{Dialect, Program};
 
+use crate::part_off::{part_off_file, StepProgram, PART_OFF_BLANK};
 use crate::{Job, JobError, MultiSetupPlan};
 
 /// The `generator` this build writes.
@@ -60,6 +61,7 @@ pub fn setup(
         .any(|f| f.severity == intuicam_job::Severity::Critical);
     Setup {
         number,
+        step: Step::Whole,
         work_offset: work_offset.map(str::to_string),
         program: ProgramFile::new(
             file,
@@ -107,27 +109,41 @@ impl Job {
     }
 
     /// The manifest of the single-setup job, its program written to `file` (a file name
-    /// beside the manifest).
+    /// beside the manifest), and the one that parts it off to [`part_off_file`] when that is
+    /// a program of its own ([`Job::step_programs`]).
     ///
     /// # Errors
     ///
     /// Those of [`Job::program`]: a program that is not released is not handed on.
     pub fn manifest(&mut self, file: &str) -> Result<Manifest, JobError> {
-        let program = self.program()?.clone();
-        let readback = self.readback()?.clone();
-        let plan = self.plan()?.clone();
+        let programs = self.step_programs()?;
+        Ok(self.steps_manifest(file, &programs))
+    }
+
+    /// [`Job::manifest`] of `programs`, from [`Job::step_programs`].
+    #[must_use]
+    pub fn steps_manifest(&self, file: &str, programs: &[StepProgram]) -> Manifest {
         let mut m = self.manifest_head();
-        m.setups.push(setup(
-            1,
-            self.settings.post.work_offset.map(|w| w.g_code()),
-            file,
-            &plan,
-            &program,
-            &readback,
-            bar_blank(&plan),
-            self.settings.release_unverified,
-        ));
-        Ok(m)
+        for p in programs {
+            let (file, blank) = match p.step {
+                Step::PartingOff => (part_off_file(file), PART_OFF_BLANK.to_string()),
+                Step::Whole | Step::Turning => (file.to_string(), bar_blank(&p.plan)),
+            };
+            m.setups.push(Setup {
+                step: p.step,
+                ..setup(
+                    1,
+                    self.settings.post.work_offset.map(|w| w.g_code()),
+                    &file,
+                    &p.plan,
+                    &p.program,
+                    &p.readback,
+                    blank,
+                    self.settings.release_unverified,
+                )
+            });
+        }
+        m
     }
 
     /// The manifest of a multi-setup job: `programs` holds, per setup of `multi` in order,
@@ -177,7 +193,8 @@ impl Job {
 
     /// Everything the machine needs, named after `stem`: the program of each setup the
     /// part is made in (`<stem>.ngc`, and `<stem>_op2.ngc` for a second setup; `.nc`
-    /// for Fanuc) and the job manifest `<stem>.intuijob` naming them (issue #353). The
+    /// for Fanuc), `<stem>_part_off.ngc` when parting off is a program of its own
+    /// ([`crate::Settings::part_off_separately`]), and the job manifest `<stem>.intuijob` naming them (issue #353). The
     /// files are meant to be written into one folder, as the manifest names its
     /// programs by file name.
     ///
@@ -212,9 +229,11 @@ impl Job {
                 m,
             )
         } else {
-            let text = self.program()?.text.clone();
-            let m = self.manifest(&first)?;
-            (vec![(first, text)], m)
+            let steps = self.step_programs()?;
+            let m = self.steps_manifest(&first, &steps);
+            let files = m.setups.iter().map(|s| s.program.file.clone());
+            let texts = steps.into_iter().map(|s| s.program.text);
+            (files.zip(texts).collect(), m)
         };
         let mut files = programs;
         files.push((format!("{stem}.intuijob"), manifest.to_json()));

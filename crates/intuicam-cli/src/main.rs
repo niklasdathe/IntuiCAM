@@ -6,6 +6,7 @@
 //! intuicam plan part.step --machine bench-linuxcnc --ra 0.8 -o part.ngc --tool-table tool.tbl
 //! intuicam plan part.step --thread M20x1.5 -o part.nc
 //! intuicam plan part.step --fit "Ø20 h6" --fit "Ø12 H7" -o part.nc
+//! intuicam plan part.step --part-off-separately -o part.ngc --job part.intuijob
 //! intuicam plan part.step --edge-break 0.3 --chamfer z0:d20:0.5 --round z-30:d30:1 -o part.nc
 //! intuicam materials | machines | tools
 //! intuicam machine-model --machine modulathe-v2 --step out.step --stl-dir stl/
@@ -33,7 +34,8 @@ use intuicam_analysis::PartAnalysis;
 use intuicam_cam::{
     AxialDatum, DatumTransfer, FitRequest, MultiSetupPlan, Plan, SetupPlan, ThreadRequest,
 };
-use intuicam_post::{Dialect, Program};
+use intuicam_post::{Dialect, Program, ToolEntry};
+use intuicam_project::part_off::{part_off_file, Step};
 use intuicam_project::{
     post_setup, CheckReport, Job, MultiSetupOptions, Project, Settings, SetupStrategy,
     StepNcProject,
@@ -290,6 +292,11 @@ struct PlanArgs {
     /// leaving a web to cut off by hand.
     #[arg(long)]
     no_partial_parting: bool,
+    /// Write the parting cut as a program of its own (`<stem>_part_off.<ext>` beside
+    /// `--output`): the part can then be scanned while its bar still holds it. For parts
+    /// made in one setup; `verify` runs the whole job as one program.
+    #[arg(long)]
+    part_off_separately: bool,
     /// Hold a part too slender for the chuck alone in a tailstock centre as well: drills
     /// a centre hole (ISO 6411 form A) into the front face, and stops the program with
     /// M00 to run the centre in and to back it off before parting. Needs a centre drill in
@@ -766,6 +773,7 @@ fn build_job(a: &PlanArgs) -> Result<Job, String> {
     s.post.linuxcnc_g76 |= a.g76;
     s.release_unverified = a.release_unverified;
     s.partial_parting = !a.no_partial_parting;
+    s.part_off_separately |= a.part_off_separately;
     s.tailstock = a.tailstock;
     if let Some(t) = a.arc_tolerance {
         if !(t >= 0.0 && t.is_finite()) {
@@ -855,26 +863,32 @@ fn run_single_setup(a: &PlanArgs, job: &mut Job) -> Result<(), String> {
     let p = job.plan().map_err(|e| e.to_string())?.clone();
     print_plan_table(&p);
 
-    let program = job.program().map_err(|e| e.to_string())?.clone();
-    let readback = job.readback().map_err(|e| e.to_string())?;
-    print_readback(None, readback);
-    if let Some(out) = &a.output {
-        write(out, &program.text)?;
-        println!(
-            "wrote {} ({:?}, {} lines)",
-            out.display(),
-            program.dialect,
-            program.text.lines().count()
-        );
+    let steps = job.step_programs().map_err(|e| e.to_string())?;
+    if job.settings.part_off_separately && steps.len() == 1 {
+        println!("warning   the plan does not part off: there is one program");
+    }
+    for step in &steps {
+        let label = match step.step {
+            Step::Whole => None,
+            Step::Turning => Some("turning"),
+            Step::PartingOff => Some("parting off"),
+        };
+        print_readback(label, &step.readback);
+        let Some(out) = &a.output else { continue };
+        let out = match step.step {
+            Step::PartingOff => out.with_file_name(part_off_file(&file_name(out)?)),
+            Step::Whole | Step::Turning => out.clone(),
+        };
+        write_program(&out, &step.program)?;
     }
     if let Some(out) = &a.tool_table {
-        let stations = ToolStationMap::of_library(&job.settings.tools, &job.settings.machine);
-        write(out, &program.linuxcnc_tool_table_at(&stations))?;
-        println!("wrote {}", out.display());
+        // one table for all of them
+        let programs: Vec<&Program> = steps.iter().map(|s| &s.program).collect();
+        write_tool_table(out, &programs, job)?;
     }
     if let (Some(out), Some(prog)) = (&a.job, &a.output) {
         same_folder(out, prog)?;
-        let manifest = job.manifest(&file_name(prog)?).map_err(|e| e.to_string())?;
+        let manifest = job.steps_manifest(&file_name(prog)?, &steps);
         write(out, &manifest.to_json())?;
         println!("wrote {}", out.display());
     }
@@ -930,6 +944,9 @@ fn run_multi_setup(a: &PlanArgs, job: &mut Job, an: &PartAnalysis) -> Result<(),
         print_clamping(op2);
     }
     println!("total cycle time {:.0} s", multi.total_cycle_time_s);
+    if job.settings.part_off_separately {
+        println!("warning   parting off stays in the program: only --multi-setup off splits it");
+    }
     for w in &multi.warnings {
         println!("{:<10} {w}", w.severity.label().to_lowercase());
     }
@@ -966,44 +983,14 @@ fn run_multi_setup(a: &PlanArgs, job: &mut Job, an: &PartAnalysis) -> Result<(),
     let posted_op2 = posted_op2.map(|(p, _)| p);
 
     if let Some(out) = &a.output {
-        write(out, &prog1.text)?;
-        println!(
-            "wrote {} ({:?}, {} lines)",
-            out.display(),
-            prog1.dialect,
-            prog1.text.lines().count()
-        );
+        write_program(out, &prog1)?;
         if let Some(prog2) = &posted_op2 {
-            let op2_out = op2_output_path(out);
-            write(&op2_out, &prog2.text)?;
-            println!(
-                "wrote {} ({:?}, {} lines)",
-                op2_out.display(),
-                prog2.dialect,
-                prog2.text.lines().count()
-            );
+            write_program(&op2_output_path(out), prog2)?;
         }
     }
     if let Some(out) = &a.tool_table {
-        let mut merged_tools = prog1.tools.clone();
-        if let Some(prog2) = &posted_op2 {
-            for t in &prog2.tools {
-                if !merged_tools
-                    .iter()
-                    .any(|existing| existing.number == t.number)
-                {
-                    merged_tools.push(t.clone());
-                }
-            }
-        }
-        let merged = Program {
-            dialect: prog1.dialect,
-            text: String::new(),
-            tools: merged_tools,
-        };
-        let stations = ToolStationMap::of_library(&job.settings.tools, &job.settings.machine);
-        write(out, &merged.linuxcnc_tool_table_at(&stations))?;
-        println!("wrote {}", out.display());
+        let programs: Vec<&Program> = std::iter::once(&prog1).chain(&posted_op2).collect();
+        write_tool_table(out, &programs, job)?;
     }
     if let Some(out) = &a.step_nc {
         let name = if job.part_name().is_empty() {
@@ -1026,6 +1013,36 @@ fn run_multi_setup(a: &PlanArgs, job: &mut Job, an: &PartAnalysis) -> Result<(),
         )?;
         println!("wrote {}", out.display());
     }
+    Ok(())
+}
+
+fn write_program(out: &Path, program: &Program) -> Result<(), String> {
+    write(out, &program.text)?;
+    println!(
+        "wrote {} ({:?}, {} lines)",
+        out.display(),
+        program.dialect,
+        program.text.lines().count()
+    );
+    Ok(())
+}
+
+/// Writes one LinuxCNC tool table with the tools of all `programs`.
+fn write_tool_table(out: &Path, programs: &[&Program], job: &Job) -> Result<(), String> {
+    let mut tools: Vec<ToolEntry> = Vec::new();
+    for t in programs.iter().flat_map(|p| &p.tools) {
+        if !tools.iter().any(|o| o.number == t.number) {
+            tools.push(t.clone());
+        }
+    }
+    let merged = Program {
+        dialect: programs[0].dialect,
+        text: String::new(),
+        tools,
+    };
+    let stations = ToolStationMap::of_library(&job.settings.tools, &job.settings.machine);
+    write(out, &merged.linuxcnc_tool_table_at(&stations))?;
+    println!("wrote {}", out.display());
     Ok(())
 }
 

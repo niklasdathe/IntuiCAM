@@ -111,6 +111,11 @@ z −60 to be sawn off by hand.
 
 ![Toolpaths: partial parting off with the Paulimot set](docs/images/partial-parting.png)
 
+**Parting off in a program of its own.** `--part-off-separately` writes the parting cut as a
+second program (`<name>_part_off.ngc`), so that the part can be scanned on its bar, on the
+axis it was turned on, and corrected before it is cut off
+([docs/job-handoff.md](docs/job-handoff.md)).
+
 **G-code that has been read back.** The LinuxCNC program for the Intui lathe is parsed by an
 independent reader and simulated again: 128 motions, no problems. The cycle time is 101 s;
 the turret changes the tools without a stop.

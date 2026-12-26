@@ -2,7 +2,7 @@
 
 use intuicam_job::{
     sha256_hex, Block, Finding, Gate, Manifest, ManifestError, ProgramFile, Setup, Severity,
-    Source, Tool, VERSION,
+    Source, Step, Tool, VERSION,
 };
 
 // Reference: FIPS 180-2 Appendix B.1 and B.2 (NIST's SHA-256 examples, repeated in the
@@ -29,6 +29,7 @@ const PROGRAM: &[u8] = b"%\nO1000 (TEST)\nG7 G18 G21 G40 G80 G90\nM30\n%\n";
 fn setup(findings: Vec<Finding>) -> Setup {
     Setup {
         number: 1,
+        step: Step::Whole,
         work_offset: Some("G54".into()),
         program: ProgramFile::new("test.ngc", PROGRAM, "linuxcnc"),
         blank: "bar".into(),

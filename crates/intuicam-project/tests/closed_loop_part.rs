@@ -379,6 +379,51 @@ fn fillet_head_runs_live() {
     fillet_gate(&r);
 }
 
+// Issue #552: parting off as a program of its own. The turning program and the parting
+// program, run one after the other on LinuxCNC, cut the same part as the one program.
+// Reference: LinuxCNC's servo-rate positions of both ways (output only). Each run stands
+// off its program by at most the path tolerance and the trace's simplification, so the two
+// parts may differ by twice that anywhere on the surface.
+#[test]
+fn parting_off_on_its_own_cuts_the_same_part_live() {
+    let Some((lcnc, sim)) = live_env() else {
+        eprintln!("skipped live C4 runs: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
+        return;
+    };
+    let mut j = step_job("collar_shaft_fits_occt.step");
+    j.settings.part_off_separately = true;
+    let plan = j.plan().unwrap().clone();
+    let g54 = twin_g54(&plan);
+    let cut = |plan: &Plan, prog: &intuicam_post::Program| {
+        let trace = MachineTrace::parse(&run_live(&lcnc, &sim, prog, g54)).unwrap();
+        let nc = read(&prog.text, Dialect::LinuxCnc).unwrap();
+        let first = i32::try_from(nc.motions.first().unwrap().line).unwrap();
+        let (v, left, cuts) = intuicam_nc::simulate_trace(plan, &trace, &tools(prog), g54, first);
+        assert_eq!(cuts.unknown_tool_samples_moving, 0, "{cuts:?}");
+        assert!(v.gouge_depth < 0.005, "{v:?}");
+        left
+    };
+    let whole = cut(&plan, &j.program().unwrap().clone());
+
+    let steps = j.step_programs().unwrap();
+    let on_bar = cut(&steps[0].plan, &steps[0].program);
+    let mut second = steps[1].plan.clone();
+    second.workpiece.initial_stock =
+        Some(intuicam_cam::multi_setup::multipolygon_to_rings(&on_bar));
+    let parted = cut(&second, &steps[1].program);
+
+    let off = 2.0 * (intuicam_post::LINUXCNC_PATH_TOLERANCE_MM * 2f64.sqrt() + trace_uncertainty());
+    for (a, b) in [(&whole, &parted), (&parted, &whole)] {
+        let thick = intuicam_cam::simulate::depth_into(&a.difference(b), b);
+        eprintln!("the parts differ by up to {thick:.5} mm (limit {off:.5})");
+        assert!(thick <= off, "{thick} mm");
+    }
+    let (one, two) = (volume(&whole), volume(&parted));
+    eprintln!("left standing: {one:.3} mm³ and {two:.3} mm³");
+    // the web under the groove is there after both, the bar is whole before it
+    assert!(volume(&on_bar) > one + 1.0);
+}
+
 // ---------------------------------------------------------------------------------------
 // recorded runs
 // ---------------------------------------------------------------------------------------
