@@ -111,6 +111,15 @@ z −60 to be sawn off by hand.
 
 ![Toolpaths: partial parting off with the Paulimot set](docs/images/partial-parting.png)
 
+**Pulling the bar out against a stop.** With `--bar-stop` (the app: "Pull the bar out against
+a stop") the program begins with the turret bringing a stop to where the bar's front has to be,
+and waits with `M00`. Pull the bar out until it touches, clamp it, and start again: it then
+stands out of the jaws as planned. For the Intui lathe (T9 in station 5, a design), in the first
+setup only. Where the turret would meet the parked tailstock, from about 175 mm of part length
+on, the plan says so and the bar is set by measuring.
+
+![The stop comes in, the bar is pulled out against it, the stop backs off](docs/images/issues/bar-stop/steps.png)
+
 **Parting off in a program of its own.** `--part-off-separately` writes the parting cut as a
 second program (`<name>_part_off.ngc`), so that the part can be scanned on its bar, on the
 axis it was turned on, and corrected before it is cut off
@@ -146,7 +155,7 @@ IntuiGUI reads the same file, so both apps always look alike.
 Try the hosted web preview directly in your browser at **[niklasdathe.github.io/IntuiCAM](https://niklasdathe.github.io/IntuiCAM/)**, or build and run locally:
 
 ```bash
-cargo run --release -p intuicam-app                                          # desktop app
+cargo run --release -p intuicam-app                                          # desktop app (with a SpaceMouse: docs/spacemouse.md)
 cargo run --release -p intuicam-cli -- plan assets/models/collar_shaft.step -o part.nc
 cargo run --release -p intuicam-cli -- verify part.step --machine modulathe-v2 --lathe-sim ../linuxcnc-lathe-sim --linuxcnc ../linuxcnc  # run it on the ModuLathe in LinuxCNC, one verdict
 cargo run --release -p intuicam-cli -- compare-scan part.step --profile profile.json --svg scan.svg  # a profile measured by IntuiSCAN beside the plan (docs/scan-profile.md)

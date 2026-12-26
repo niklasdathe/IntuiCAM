@@ -36,6 +36,9 @@ serde_json.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rfd.workspace = true
 env_logger.workspace = true
+# the SpaceMouse: pure Rust on all three systems (`hidapi` compiles C on macOS)
+async-hid = "0.5"
+futures-lite = "2"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 rfd.workspace = true

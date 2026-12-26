@@ -202,6 +202,34 @@ pub struct TurretGeometry {
     pub face_z: f64,
 }
 
+/// A stop in a station of the turret, for setting how far the bar stands out of the chuck: a
+/// pin along `Z` in a square shank, brought to a fixed place. The operator pulls the bar out
+/// against it and clamps the chuck. Lengths in mm.
+///
+/// The tool's reference point is the middle of the pin's front face; it is set in the tool
+/// table like any tool's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BarStop {
+    /// Its tool number.
+    pub tool: u32,
+    /// Its name in the program and on the screen.
+    pub name: String,
+    /// The station that holds it.
+    pub station: u32,
+    /// How far the pin's face stands in front of the turret's tool plane, towards the chuck.
+    pub reach: f64,
+    /// Radius of the face.
+    pub face_radius: f64,
+    /// Half the side of the square shank.
+    pub shank_half: f64,
+    /// From the outer end of the shank to the pin's axis.
+    pub pin_in: f64,
+    /// The shank's length.
+    pub shank_length: f64,
+    /// Farthest out of the jaws the slide can still stand the face, with room to back off.
+    pub max_stick_out: f64,
+}
+
 /// A part that rides on the `X` slide and can come near the work: its outlines seen along
 /// `Z`, slab by slab.
 ///
@@ -476,6 +504,9 @@ pub struct MachineProfile {
     /// A tailstock slid by hand whose places are known. `None`: nothing is known of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tailstock: Option<Tailstock>,
+    /// A stop to pull the bar against, when the machine has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bar_stop: Option<BarStop>,
     /// How tools are held and changed (a turret unless configured otherwise).
     #[serde(default)]
     pub tool_changer: ToolChanger,
@@ -525,6 +556,7 @@ impl MachineProfile {
             tool_indexing: None,
             turret_geometry: None,
             tailstock: None,
+            bar_stop: None,
             tool_changer: ToolChanger::Turret {
                 stations: 12,
                 index_axis: IndexAxis::ParallelToZ,
@@ -577,6 +609,7 @@ impl MachineProfile {
             tool_indexing: None,
             turret_geometry: None,
             tailstock: None,
+            bar_stop: None,
             tool_changer: ToolChanger::default(),
             travel: None,
             chuck: Chuck {
@@ -627,6 +660,28 @@ impl MachineProfile {
         slot_floor_z: 16.0,
         face_z: 8.0,
     };
+
+    /// Room (mm) between the bar stop and the bar's front while it moves in `X`.
+    pub const BAR_STOP_BACK_OFF: f64 = 5.0;
+
+    /// The Intui lathe's bar stop (IntuiLATHE issue #199): an M8 x 60 socket screw, its head
+    /// (ISO 4762: Ø13) towards the chuck, in a 12 x 12 bar in the slot that no tool of the
+    /// standard set needs. A design: it is not made yet. Its face stands 7 mm in front of the
+    /// longest drill of the set. The slide goes to machine `Z` 160.5, the jaws stand at -100.
+    fn intui_bar_stop() -> BarStop {
+        let reach = 46.0;
+        BarStop {
+            tool: 9,
+            name: "Bar stop".into(),
+            station: 5,
+            reach,
+            face_radius: 6.5,
+            shank_half: 6.0,
+            pin_in: 6.5,
+            shank_length: 64.0,
+            max_stick_out: 260.5 - reach - Self::BAR_STOP_BACK_OFF,
+        }
+    }
 
     /// Rated power (kW) of the Intui lathe's spindle motor, StepperOnline
     /// A6M100-1500H2A1-M17 (maker's datasheet, drawing A5981).
@@ -698,6 +753,7 @@ impl MachineProfile {
                 head: poly(&[(0.0, 34.0), (60.0, 39.0), (70.0, 0.0)]),
                 column: 36.0,
             }),
+            bar_stop: Some(Self::intui_bar_stop()),
             tool_changer: ToolChanger::Turret {
                 stations: 8,
                 index_axis: IndexAxis::ParallelToZ,
@@ -825,6 +881,7 @@ impl MachineProfile {
             tool_indexing: None,
             turret_geometry: None,
             tailstock: None,
+            bar_stop: None,
             tool_changer: ToolChanger::Turret {
                 stations: 6,
                 // the model's drum indexes about an axis parallel to the spindle, at
@@ -897,6 +954,7 @@ impl MachineProfile {
             tool_indexing: None,
             turret_geometry: None,
             tailstock: None,
+            bar_stop: None,
             tool_changer: ToolChanger::Toolpost { positions: 1 },
             // Soft limits of the virtual machine (linuxcnc-lathe-sim configs/modulathe_v2,
             // machine zero = tool tip on the axis at the stock face, jaw face at Z -40):

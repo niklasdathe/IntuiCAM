@@ -27,14 +27,85 @@ pub struct Orbit {
     pub pitch: f64,
     /// Zoom factor (1 = fit).
     pub zoom: f64,
+    /// The point in the middle of the view, about which it turns: from the scene's centre,
+    /// in radii of the scene, along its right, its up and towards the viewer at rest.
+    pub focus: DVec3,
 }
 
+/// How far a 3D mouse's cap is pushed and turned, each from −1 to 1, in the axes of the USB
+/// HID Usage Tables §4.2: `x` to the right, `y` towards the user, `z` down, and turns about
+/// them by the right-hand rule.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Cap {
+    /// Push along the axes.
+    pub push: DVec3,
+    /// Turn about the axes.
+    pub turn: DVec3,
+}
+
+/// Turning at a full turn of the cap (rad/s). This and the next two are our own choice: no
+/// standard gives them, and they were not yet tried with a device.
+const CAP_TURN: f64 = 2.5;
+/// Shift at a full push of the cap (half views/s).
+const CAP_SHIFT: f64 = 1.5;
+/// Zoom at a full push of the cap (natural logarithm of the factor, 1/s).
+const CAP_ZOOM: f64 = 1.5;
+
+/// Tilt past which the view does not go (rad).
+const MAX_PITCH: f64 = 1.5;
+
 impl Orbit {
+    /// Moves the scene for `dt` seconds as the hand moves the cap, as if it held the part:
+    /// push right and it goes right, pull and it comes closer, twist and it turns. The
+    /// spindle stays level, so tilting the cap sideways (`turn.y`) does nothing.
+    pub fn follow(&mut self, cap: &Cap, dt: f64) {
+        self.yaw -= cap.turn.z * CAP_TURN * dt;
+        self.tilt(cap.turn.x * CAP_TURN * dt);
+        self.zoom_by((cap.push.y * CAP_ZOOM * dt).exp());
+        // the scene goes right, so the middle of the view moves left on it
+        let (right, up, _) = axes_from(self, DVec3::X, DVec3::Y);
+        let shift = (right * cap.push.x - up * cap.push.z) * (CAP_SHIFT * dt / self.zoom);
+        self.focus = (self.focus - shift).clamp_length_max(1.0);
+    }
+
+    fn tilt(&mut self, by: f64) {
+        self.pitch = (self.pitch + by).clamp(-MAX_PITCH, MAX_PITCH);
+    }
+
+    fn zoom_by(&mut self, factor: f64) {
+        self.zoom = (self.zoom * factor).clamp(0.2, 20.0);
+    }
+
+    /// Drag to turn, scroll to zoom, double-click for `home`.
+    fn follow_pointer(&mut self, ui: &Ui, resp: &egui::Response, home: Orbit) {
+        if resp.dragged() {
+            let d = resp.drag_delta();
+            self.yaw += f64::from(d.x) * 0.008;
+            self.tilt(f64::from(d.y) * 0.008);
+        }
+        if resp.hovered() {
+            let s = ui.input(|i| i.smooth_scroll_delta.y);
+            if s != 0.0 {
+                self.zoom_by(1.0 + f64::from(s) * 0.002);
+            }
+        }
+        if resp.double_clicked() {
+            *self = home;
+        }
+    }
+
+    /// [`Orbit::focus`] in a scene that stands `upright`, `radius` mm large.
+    fn focus_in(&self, upright: Upright, radius: f64) -> DVec3 {
+        let (r, u, f) = (upright.right, upright.up, self.focus);
+        (r * f.x + u * f.y + r.cross(u) * f.z) * radius
+    }
+
     /// The machine seen from the front, a little from above and from the tailstock side.
     pub const MACHINE: Orbit = Orbit {
         yaw: -0.35,
         pitch: 0.35,
         zoom: 1.0,
+        focus: DVec3::ZERO,
     };
 }
 
@@ -44,6 +115,7 @@ impl Default for Orbit {
             yaw: -0.6,
             pitch: 0.45,
             zoom: 1.0,
+            focus: DVec3::ZERO,
         }
     }
 }
@@ -121,6 +193,11 @@ impl MeshView {
         self.tint_key = key;
     }
 
+    /// The point in the middle of the view.
+    fn middle(&self, orbit: &Orbit) -> DVec3 {
+        self.centre + orbit.focus_in(Upright::PART, self.radius)
+    }
+
     /// The front-most triangle under screen point `pos` (front faces only, as drawn).
     fn pick(&self, pos: Pos2, project: impl Fn(DVec3) -> Pos2, toward: DVec3) -> Option<Hit> {
         let mut best: Option<(f64, Hit)> = None;
@@ -190,7 +267,7 @@ fn projection(view: &MeshView, orbit: &Orbit, rect: Rect) -> (impl Fn(DVec3) -> 
     let (right, up, toward) = axes(orbit);
     let scale = f64::from(rect.width().min(rect.height())) * 0.45 / view.radius * orbit.zoom;
     let c = rect.center();
-    let centre = view.centre;
+    let centre = view.middle(orbit);
     let project = move |p: DVec3| -> Pos2 {
         let d = p - centre;
         Pos2::new(
@@ -217,20 +294,7 @@ pub fn show(
 ) -> ViewResponse {
     let size = ui.available_size().max(Vec2::splat(64.0));
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
-    if resp.dragged() {
-        let d = resp.drag_delta();
-        orbit.yaw += f64::from(d.x) * 0.008;
-        orbit.pitch = (orbit.pitch + f64::from(d.y) * 0.008).clamp(-1.5, 1.5);
-    }
-    if resp.hovered() {
-        let s = ui.input(|i| i.smooth_scroll_delta.y);
-        if s != 0.0 {
-            orbit.zoom = (orbit.zoom * (1.0 + f64::from(s) * 0.002)).clamp(0.2, 20.0);
-        }
-    }
-    if resp.double_clicked() {
-        *orbit = Orbit::default();
-    }
+    orbit.follow_pointer(ui, &resp, Orbit::default());
     let painter = ui.painter_at(rect);
     painter.rect_filled(
         rect,
@@ -248,7 +312,7 @@ pub fn show(
             right,
             up,
             toward,
-            centre: view.centre,
+            centre: view.middle(orbit),
             scale,
             sky: DVec3::X,
         };
@@ -526,20 +590,7 @@ pub fn show_scene(
 ) {
     let size = ui.available_size().max(Vec2::splat(64.0));
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
-    if resp.dragged() {
-        let d = resp.drag_delta();
-        orbit.yaw += f64::from(d.x) * 0.008;
-        orbit.pitch = (orbit.pitch + f64::from(d.y) * 0.008).clamp(-1.5, 1.5);
-    }
-    if resp.hovered() {
-        let s = ui.input(|i| i.smooth_scroll_delta.y);
-        if s != 0.0 {
-            orbit.zoom = (orbit.zoom * (1.0 + f64::from(s) * 0.002)).clamp(0.2, 20.0);
-        }
-    }
-    if resp.double_clicked() {
-        *orbit = Orbit::MACHINE;
-    }
+    orbit.follow_pointer(ui, &resp, Orbit::MACHINE);
     let painter = ui.painter_at(rect);
     painter.rect_filled(
         rect,
@@ -547,7 +598,9 @@ pub fn show_scene(
         intuicam_theme::current(ui.ctx()).view.background_3d.c(),
     );
     let (right, up, toward) = axes_from(orbit, upright.right, upright.up);
-    let scale = f64::from(rect.width().min(rect.height())) * 0.45 / radius.max(1.0) * orbit.zoom;
+    let radius = radius.max(1.0);
+    let scale = f64::from(rect.width().min(rect.height())) * 0.45 / radius * orbit.zoom;
+    let centre = centre + orbit.focus_in(upright, radius);
     let c = rect.center();
     let project = |p: DVec3| -> Pos2 {
         let d = p - centre;
@@ -800,7 +853,7 @@ mod tests {
         let rest = Orbit {
             yaw: 0.0,
             pitch: 0.0,
-            zoom: 1.0,
+            ..Orbit::default()
         };
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 400.0));
         let hit = pick_at(&view, &rest, rect, rect.center()).expect("the bar");
@@ -809,6 +862,119 @@ mod tests {
         assert!((hit.point.z + 20.0).abs() < 1e-3 && hit.point.x.abs() < 1e-3);
         assert!(hit.normal.dot(DVec3::Y) >= half.cos() - 1e-9);
         assert!(pick_at(&view, &rest, rect, Pos2::new(200.0, 5.0)).is_none());
+    }
+
+    // Reference: USB HID Usage Tables 1.1, §4.2 (axis usages): X grows from left to right, Y
+    // from far to near, Z from high to low; Rx, Ry, Rz follow the right-hand rule about them.
+    // The view must move a point of the scene on the screen as a hand holding it with that
+    // push or turn would: closed form, the point shifted or rotated (Rodrigues) in the axes
+    // of the screen.
+    #[test]
+    fn the_scene_moves_as_the_cap_is_moved() {
+        // the axes of the device in (right, up, towards the viewer)
+        let device = [DVec3::X, DVec3::Z, DVec3::NEG_Y];
+        let start = Orbit {
+            yaw: 0.4,
+            pitch: 0.3,
+            ..Orbit::default()
+        };
+        // a point of the scene as the screen shows it: right and up in half views at zoom 1
+        let seen = |o: &Orbit, p: DVec3| {
+            let (right, up, _) = axes_from(o, DVec3::X, DVec3::Y);
+            let d = (p - o.focus) * o.zoom;
+            DVec3::new(d.dot(right), d.dot(up), 0.0)
+        };
+        let (right, up, toward) = axes_from(&start, DVec3::X, DVec3::Y);
+        let dt = 1e-4;
+        for on_screen in [
+            DVec3::ZERO,
+            DVec3::new(0.3, 0.2, 0.5),
+            DVec3::new(-0.4, 0.6, -0.1),
+        ] {
+            let p = right * on_screen.x + up * on_screen.y + toward * on_screen.z;
+            for (i, axis) in device.into_iter().enumerate() {
+                let mut push = Cap::default();
+                push.push[i] = 1.0;
+                let mut o = start;
+                o.follow(&push, dt);
+                let moved = (seen(&o, p) - seen(&start, p)) / dt;
+                let expected = if axis.z == 0.0 {
+                    axis * CAP_SHIFT
+                } else {
+                    // closer: larger about the middle, by the same share everywhere
+                    DVec3::new(on_screen.x, on_screen.y, 0.0) * CAP_ZOOM
+                };
+                assert!(
+                    moved.distance(expected) < 1e-3,
+                    "push {i}: {moved} {expected}"
+                );
+            }
+            // about X (tilt); about Z where the scene stands upright on the screen, as the
+            // scene turns about its own upright
+            let mut o = start;
+            o.follow(
+                &Cap {
+                    turn: DVec3::X,
+                    ..Cap::default()
+                },
+                dt,
+            );
+            let mut expected = device[0].cross(on_screen) * CAP_TURN;
+            expected.z = 0.0;
+            let moved = (seen(&o, p) - seen(&start, p)) / dt;
+            assert!(moved.distance(expected) < 1e-3, "tilt: {moved} {expected}");
+
+            let level = Orbit {
+                pitch: 0.0,
+                ..start
+            };
+            let (right, up, toward) = axes_from(&level, DVec3::X, DVec3::Y);
+            let p = right * on_screen.x + up * on_screen.y + toward * on_screen.z;
+            let mut o = level;
+            o.follow(
+                &Cap {
+                    turn: DVec3::Z,
+                    ..Cap::default()
+                },
+                dt,
+            );
+            let mut expected = device[2].cross(on_screen) * CAP_TURN;
+            expected.z = 0.0;
+            let moved = (seen(&o, p) - seen(&level, p)) / dt;
+            assert!(moved.distance(expected) < 1e-3, "twist: {moved} {expected}");
+        }
+    }
+
+    // Reference: the definition of a turn about a point: what is in the middle of the view
+    // stays there. On the Ø20 × 40 bar, moved to show its front end (z = 0) large.
+    #[test]
+    fn the_view_turns_about_its_middle() {
+        let section = [
+            Zr::new(0.0, 10.0),
+            Zr::new(-40.0, 10.0),
+            Zr::new(-40.0, 0.0),
+            Zr::new(0.0, 0.0),
+        ];
+        let view = MeshView::new(&revolve(&section, 64, &Frame::WORLD), Color32::GRAY);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 400.0));
+        // the bar's centre is at z = −20: its front end is that far along the screen's right
+        let mut orbit = Orbit {
+            zoom: 5.0,
+            focus: DVec3::X * 20.0 / view.radius,
+            ..Orbit::default()
+        };
+        for _ in 0..5 {
+            let (project, ..) = projection(&view, &orbit, rect);
+            assert!(project(DVec3::ZERO).distance(rect.center()) < 1e-3);
+            let turn = DVec3::new(0.3, 0.0, 1.0);
+            orbit.follow(
+                &Cap {
+                    turn,
+                    ..Cap::default()
+                },
+                0.1,
+            );
+        }
     }
 
     fn signed_volume(tris: &[[DVec3; 3]]) -> f64 {
@@ -887,7 +1053,7 @@ mod tests {
         let rest = Orbit {
             yaw: 0.0,
             pitch: 0.0,
-            zoom: 1.0,
+            ..Orbit::default()
         };
         let (r, u, t) = axes(&rest);
         assert!((r - DVec3::Z).length() < 1e-12 && (u - DVec3::X).length() < 1e-12);
@@ -896,7 +1062,7 @@ mod tests {
             let (r, u, t) = axes(&Orbit {
                 yaw,
                 pitch,
-                zoom: 1.0,
+                ..Orbit::default()
             });
             for v in [r, u, t] {
                 assert!((v.length() - 1.0).abs() < 1e-12);
