@@ -9,6 +9,7 @@ IntuiGUI #53).
 ```
 flange.ngc          program, setup 1 (G54)
 flange_op2.ngc      program, setup 2 (G55), when the part is turned round
+flange_part_off.ngc parting off, when that is a program of its own (below)
 flange.intuijob     the manifest
 ```
 
@@ -29,7 +30,9 @@ SHA-256 only, no CAM code, builds for wasm), which IntuiGUI depends on.
 | `format`, `version` | `"intuicam-job"`, `1`. A reader refuses newer versions: a newer writer may add a reason to block that an older reader would miss. |
 | `generator`, `part`, `machine`, `material` | For people and for matching the machine. |
 | `findings` | Findings about the job as a whole (clamping, the turn-round between setups). They gate every setup. |
-| `setups[]` | One per clamping, in order. |
+| `setups[]` | The programs in the order they run: one per clamping, or two where parting off is a program of its own. |
+| `setups[].number` | `1` for the first clamping, `2` after the part is turned round. |
+| `setups[].step` | `turning` or `parting_off` where a clamping has two programs; left out when the program is all of it. |
 | `setups[].work_offset` | `G54` … `G59` (ISO 6983-1) the program selects, or `null`. |
 | `setups[].program` | `file` (name beside the manifest), `sha256` (FIPS 180-4, lower-case hex of the file's bytes), `bytes`, `dialect`. |
 | `setups[].blank` | What the setup starts from, in words. |
@@ -37,6 +40,25 @@ SHA-256 only, no CAM code, builds for wasm), which IntuiGUI depends on.
 | `setups[].cycle_time_s` | Planned cycle time. |
 | `setups[].released_unverified` | Written although a finding is critical, because the user released it on purpose. |
 | `setups[].findings[]` | `source` (`plan`, `readback`, `setup`), `severity` (`info`, `quality`, `incomplete`, `critical`), `message`. |
+
+## Turn, scan, part off
+
+A part made in one setup from the bar can only be scanned while the bar holds it. With
+`--part-off-separately` (the app: "Part off in a program of its own";
+`Settings::part_off_separately`) the parting cut goes into a second program:
+
+![One program, or two with the scan between them](images/issues/552/turn-scan-part-off.png)
+
+- `flange.ngc` does everything else and leaves the finished part on its bar; a tailstock
+  centre is backed off at its end.
+- `flange_part_off.ngc` starts by itself: modes, work offset, tool, speed. Where the blade
+  shares its turret station with another tool, it stops first and asks for the blade.
+- Each is read back, simulated and released on its own; the second starts from the material
+  the first leaves. A critical finding of the plan blocks both.
+- `Manifest::parted_off_by` and `Manifest::runs_after` name the other program. The gate does
+  not know what has run: the screen has to see to the order.
+
+A part made in two setups is not split: it stands finished in the jaws after setup 2.
 
 ## The gate
 
