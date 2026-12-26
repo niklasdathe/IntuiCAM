@@ -7,6 +7,8 @@
 (Verify in a simulator and dry-run single-block before cutting.)
 (Check tool offsets, work zero, speeds and clearances. Operator assumes)
 (all risk.)
+(QUALITY: D20 h6: finish turning holds IT6 only under the best)
+(conditions; make a test cut, measure it and correct the tool wear)
 (INCOMPLETE: no drill in the library opens the D12.009 bore; it is not)
 (machined)
 (QUALITY: D12 H7 <+0.000/+0.018, ISO 286> to D12.0090: the bore is not)

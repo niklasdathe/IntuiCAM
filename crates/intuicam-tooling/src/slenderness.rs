@@ -39,8 +39,8 @@ pub const MAX_UNSUPPORTED_SLENDERNESS: f64 = 3.0;
 ///
 /// the three as widely quoted from those clauses, **unverified** against the texts.
 /// Grey cast iron EN-GJL-250 (103 000, the low end of EN 1561's informative range),
-/// brass CuZn39Pb3 (96 000), Ti6Al4V (110 000) and POM-C (2 800) are typical data-sheet
-/// values, **unverified**. Unknown materials of group N take aluminium's, of S
+/// brass CuZn39Pb3 (96 000) and POM-C (2 800) are typical data-sheet values, **unverified**.
+/// Ti6Al4V: 105 000, Böge, Handbuch Maschinenbau (24th ed., 2021), p. 460. Unknown materials of group N take aluminium's, of S
 /// titanium's.
 #[must_use]
 pub fn youngs_modulus(material: &Material) -> (f64, &'static str) {
@@ -48,13 +48,13 @@ pub fn youngs_modulus(material: &Material) -> (f64, &'static str) {
         "en-gjl-250" => (103_000.0, "EN 1561 informative range (unverified)"),
         "cuzn39pb3" => (96_000.0, "typical value for CuZn39Pb3 (unverified)"),
         "pom" => (2_800.0, "typical value for POM-C (unverified)"),
-        "ti6al4v" => (110_000.0, "typical value for Ti6Al4V (unverified)"),
+        "ti6al4v" => (105_000.0, "Böge, Handbuch Maschinenbau, 24th ed., p. 460"),
         _ => match material.group {
             IsoGroup::P | IsoGroup::H => (210_000.0, "EN 1993-1-1 §3.2.6"),
             IsoGroup::M => (200_000.0, "EN 1993-1-4 §2.1.3"),
             IsoGroup::K => (103_000.0, "EN 1561 informative range (unverified)"),
             IsoGroup::N => (70_000.0, "EN 1999-1-1 §3.2.5"),
-            IsoGroup::S => (110_000.0, "typical value for Ti6Al4V (unverified)"),
+            IsoGroup::S => (105_000.0, "Böge, Handbuch Maschinenbau, 24th ed., p. 460"),
         },
     }
 }
@@ -316,7 +316,8 @@ mod tests {
     }
 
     // Reference: EN 1993-1-1 §3.2.6 (steel), EN 1993-1-4 §2.1.3 (austenitic stainless),
-    // EN 1999-1-1 §3.2.5 (aluminium), as quoted, unverified against the texts.
+    // EN 1999-1-1 §3.2.5 (aluminium), as quoted, unverified against the texts; Böge, Handbuch
+    // Maschinenbau (24th ed., 2021), p. 460 (Ti6Al4V).
     #[test]
     fn moduli_by_material() {
         let e = |id: &str| youngs_modulus(&builtin_material(id).unwrap()).0;
@@ -324,6 +325,7 @@ mod tests {
         assert_eq!(e("42crmo4"), 210_000.0);
         assert_eq!(e("x5crni18-10"), 200_000.0);
         assert_eq!(e("en-aw-6082"), 70_000.0);
+        assert_eq!(e("ti6al4v"), 105_000.0);
         assert!(e("pom") < 10_000.0);
     }
 }

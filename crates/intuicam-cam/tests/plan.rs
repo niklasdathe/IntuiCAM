@@ -288,9 +288,12 @@ fn toleranced_diameters_are_machined_to_the_middle_of_their_zone() {
     })
     .expect("plan");
     let found = findings(&p);
-    assert_eq!(found.len(), 2, "{:?}", p.warnings);
-    assert!(found[0].contains("Ø25 h7: no Ø25.000 cylinder outside"));
-    assert!(found[1].contains("Ø30 h5: IT5 is finer"));
+    // Dietrich, Praxis der Zerspantechnik (2016), p. 81: finish turning holds IT7 to IT8, IT6
+    // only under the best conditions. The h6 gets a remark, the H7 none.
+    assert_eq!(found.len(), 3, "{:?}", p.warnings);
+    assert!(found[0].contains("Ø20 h6: finish turning holds IT6 only under the best conditions"));
+    assert!(found[1].contains("Ø25 h7: no Ø25.000 cylinder outside"));
+    assert!(found[2].contains("Ø30 h5: IT5 is finer"));
     let v = &p.verification;
     // the boring bar's DCMT 07 insert (6.35 mm inscribed circle, ISO 1832 Table A.1)
     // touches the bore along its retract: contact, not a collision
@@ -363,9 +366,11 @@ fn explicit_limits_plan_like_the_class_they_equal() {
     })
     .expect("plan");
     let found = findings(&p);
-    assert_eq!(found.len(), 1, "{:?}", p.warnings);
+    // 13 µm at Ø20 is IT6, as for the class
+    assert_eq!(found.len(), 2, "{:?}", p.warnings);
+    assert!(found[0].contains("Ø20 0/-0.013: finish turning holds IT6 only"));
     assert!(
-        found[0].contains("Ø30 ±0.004: a 0.0080 mm zone is IT4 at Ø30"),
+        found[1].contains("Ø30 ±0.004: a 0.0080 mm zone is IT4 at Ø30"),
         "{:?}",
         p.warnings
     );

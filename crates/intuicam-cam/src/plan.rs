@@ -1561,15 +1561,15 @@ fn plan_setup_with_relief(
         match (fit.it_grade(), &fit.class) {
             (Some(g), Some(_)) if g < crate::fit::FINISH_TURNING_IT => {
                 warnings.push(Finding::quality(format!(
-                    "{fit}: IT{g} is finer than finish turning holds (about IT{}, \
-                     unverified); plan a fine finishing or grinding step",
+                    "{fit}: IT{g} is finer than finish turning holds (IT{} at best); \
+                     plan a fine finishing or grinding step",
                     crate::fit::FINISH_TURNING_IT
                 )));
             }
             (Some(g), None) if g < crate::fit::FINISH_TURNING_IT => {
                 warnings.push(Finding::quality(format!(
                     "{fit}: a {:.4} mm zone is {} at Ø{}, finer than finish turning holds \
-                     (about IT{}, unverified); plan a fine finishing or grinding step",
+                     (IT{} at best); plan a fine finishing or grinding step",
                     hi - lo,
                     if g == 0 {
                         "below IT1".to_string()
@@ -1578,6 +1578,12 @@ fn plan_setup_with_relief(
                     },
                     fit.diameter(),
                     crate::fit::FINISH_TURNING_IT
+                )));
+            }
+            (Some(g), _) if g == crate::fit::FINISH_TURNING_IT => {
+                warnings.push(Finding::quality(format!(
+                    "{fit}: finish turning holds IT{g} only under the best conditions; make a \
+                     test cut, measure it and correct the tool wear"
                 )));
             }
             _ => {}

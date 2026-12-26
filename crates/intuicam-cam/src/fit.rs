@@ -18,9 +18,12 @@ use serde::{Deserialize, Serialize};
 /// How close (mm) a modelled cylinder must be to the callout's nominal diameter.
 pub const MATCH: f64 = 0.005;
 
-/// Finest IT grade that fine turning and boring hold on a CNC lathe: IT6 is the grade
-/// usually given for it; IT5 and finer call for grinding or honing (shop practice;
-/// **unverified**, no table with a cited edition and page is at hand).
+/// Finest IT grade that finish turning and boring reach at all: IT6, and only "under the
+/// best conditions" (Dietrich, Praxis der Zerspantechnik, 2016, p. 81); a zone of this grade
+/// gets a finding that asks for a test cut. The usual grades are coarser: IT7 to IT8
+/// (Dietrich; Fritz/Schulze, Fertigungstechnik, 2012, p. 316, for small diameters measured in
+/// the process) or IT8 to IT9 (Böge, Handbuch Maschinenbau, 24th ed., p. 1226). IT5 and finer
+/// call for grinding or honing.
 pub const FINISH_TURNING_IT: u8 = 6;
 
 /// A tolerance zone on the cylinders of one nominal diameter: an ISO 286 class, e.g.

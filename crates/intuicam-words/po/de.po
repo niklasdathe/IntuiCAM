@@ -445,11 +445,14 @@ msgstr "außen "
 msgid "{fit}: the cylinder at z {} carries a thread, which sets its diameter"
 msgstr "{fit}: der Zylinder bei z {} trägt ein Gewinde, das seinen Durchmesser bestimmt"
 
-msgid "{fit}: IT{g} is finer than finish turning holds (about IT{}, unverified); plan a fine finishing or grinding step"
-msgstr "{fit}: IT{g} ist feiner, als Schlichten hält (etwa IT{}, ungeprüft); Feinschlichten oder Schleifen einplanen"
+msgid "{fit}: IT{g} is finer than finish turning holds (IT{} at best); plan a fine finishing or grinding step"
+msgstr "{fit}: IT{g} ist feiner, als Schlichten hält (bestenfalls IT{}); Feinschlichten oder Schleifen einplanen"
 
-msgid "{fit}: a {} mm zone is {} at Ø{}, finer than finish turning holds (about IT{}, unverified); plan a fine finishing or grinding step"
-msgstr "{fit}: eine Zone von {} mm ist {} bei Ø{}, feiner als Schlichten hält (etwa IT{}, ungeprüft); Feinschlichten oder Schleifen einplanen"
+msgid "{fit}: a {} mm zone is {} at Ø{}, finer than finish turning holds (IT{} at best); plan a fine finishing or grinding step"
+msgstr "{fit}: eine Zone von {} mm ist {} bei Ø{}, feiner als Schlichten hält (bestenfalls IT{}); Feinschlichten oder Schleifen einplanen"
+
+msgid "{fit}: finish turning holds IT{g} only under the best conditions; make a test cut, measure it and correct the tool wear"
+msgstr "{fit}: Schlichten hält IT{g} nur unter besten Bedingungen; Probeschnitt machen, messen und den Werkzeugverschleiß korrigieren"
 
 msgid "below IT1"
 msgstr "unter IT1"
@@ -2211,8 +2214,8 @@ msgstr "üblicher Wert für CuZn39Pb3 (ungeprüft)"
 msgid "typical value for POM-C (unverified)"
 msgstr "üblicher Wert für POM-C (ungeprüft)"
 
-msgid "typical value for Ti6Al4V (unverified)"
-msgstr "üblicher Wert für Ti6Al4V (ungeprüft)"
+msgid "Böge, Handbuch Maschinenbau, 24th ed., p. 460"
+msgstr "Böge, Handbuch Maschinenbau, 24. Aufl., S. 460"
 
 # crates/intuicam-tooling/src/material.rs
 

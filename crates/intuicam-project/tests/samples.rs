@@ -8,8 +8,8 @@
 //!   GD&T writer (`tests/reference/step/write_fits.py`, an independent implementation of
 //!   ISO 10303-242), and must be read back as `Ø20 k5` and `Ø30 g6`.
 //! - The shaft's warning: `k5` is tolerance grade IT5 (ISO 286-1:2010 §3.2.6), finer than
-//!   the IT6 finish turning holds (`intuicam_cam::fit::FINISH_TURNING_IT`, shop practice,
-//!   unverified), so the plan asks for a fine finishing or grinding step.
+//!   the IT6 finish turning holds (`intuicam_cam::fit::FINISH_TURNING_IT`; Dietrich, Praxis
+//!   der Zerspantechnik, 2016, p. 81), so the plan asks for a fine finishing or grinding step.
 //! - Everything else (which operations appear, that the sleeve has no finding above
 //!   `Info`) has no outside reference: a regression test of the samples (CLAUDE.md
 //!   rule 1).
@@ -182,6 +182,8 @@ fn the_sleeve_shows_its_features_with_no_finding_but_its_clamping() {
             *s != Severity::Info
                 && !m.contains("workholding: VDI 3106 asks for")
                 && !m.contains("yields in the soft jaws")
+                // g6 is IT6: held only under the best conditions (#641)
+                && !m.starts_with("Ø30 g6: finish turning holds IT6 only")
         })
         .collect();
     assert!(issues.is_empty(), "{issues:?}");

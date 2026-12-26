@@ -552,7 +552,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   programs equal the ones posted today.
 - **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at 24404ab on
   LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), feed override 100 (`--feed-override 100`) (feed moves capped at the axes' 50 mm/s, so not valid for timing; issue #376), 2026-12-24
-  (recorded again after tall shoulders were faced first, issue #536),
+  (recorded again after tall shoulders were faced first, issue #536; the collar shaft once more
+  at sim ee5822b on 2026-12-26, after the remark on IT6 joined its header, issue #641),
   saved by the live tests `collar_shaft_runs_live` and `fillet_head_runs_live` with
   `INTUICAM_KEEP_C4_TRACES=<dir>` (gzip level 9).
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
@@ -571,7 +572,7 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   --lathe-sim <sim> --out <dir>` (its `program.ngc`, `tool.tbl`, `trace.csv`, then
   `gzip -9 -n`), `niklasdathe/linuxcnc-lathe-sim` at ee5822b on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-26, recorded again after
-  threads were cut to the middle of their tolerance (issue #640). A run of 61.3 s.
+  threads were cut to the middle of their tolerance (issue #640) with an infeed of 27° (#642). A run of 61.3 s.
 - **Licence:** LinuxCNC is GPL-2.0; the trace is program *output* for our input. The
   program is IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the sleeve or the post changes its program (the test says so).
