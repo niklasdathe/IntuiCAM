@@ -16,6 +16,7 @@
 //! [`Project`] is what is saved: the settings and the part, as JSON. No I/O happens
 //! here; front ends read and write the bytes.
 
+mod ends;
 pub mod gdt;
 pub mod handoff;
 pub mod hollow;

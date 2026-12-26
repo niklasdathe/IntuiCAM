@@ -14,6 +14,17 @@ struct Request {
     /// The part, when it is another than that of the last request.
     part: Option<Project>,
     settings: Settings,
+    /// Take the end that leaves less open ([`Job::turn_to_better_end`]).
+    #[serde(default)]
+    choose_end: bool,
+}
+
+/// What it gives.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Answer {
+    results: Results,
+    /// The part was turned end for end for it.
+    turned: bool,
 }
 
 /// The planner's side: keeps its job between requests, so that only the stages an edit
@@ -22,12 +33,16 @@ struct Request {
 struct Planner(Job);
 
 impl Planner {
-    fn run(&mut self, request: Request) -> Results {
+    fn run(&mut self, request: Request) -> Answer {
         if let Some(part) = request.part {
             self.0 = Job::from_project(part);
         }
         self.0.settings = request.settings;
-        self.0.results()
+        let turned = request.choose_end && self.0.turn_to_better_end();
+        Answer {
+            results: self.0.results(),
+            turned,
+        }
     }
 }
 
@@ -46,7 +61,7 @@ impl Drop for Repaint {
 mod engine {
     use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 
-    use super::{Planner, Repaint, Request, Results};
+    use super::{Answer, Planner, Repaint, Request};
 
     /// A thread cannot be stopped: it would go on beside the next one.
     pub const CAN_STOP: bool = false;
@@ -57,7 +72,7 @@ mod engine {
 
     struct Running {
         requests: Sender<(Request, egui::Context)>,
-        results: Receiver<Results>,
+        results: Receiver<Answer>,
     }
 
     impl Engine {
@@ -91,7 +106,7 @@ mod engine {
             let _ = running.requests.send((request, ctx.clone()));
         }
 
-        pub fn take(&mut self) -> Option<Result<Results, String>> {
+        pub fn take(&mut self) -> Option<Result<Answer, String>> {
             match self.0.as_ref()?.results.try_recv() {
                 Ok(r) => Some(Ok(r)),
                 Err(TryRecvError::Empty) => None,
@@ -110,7 +125,7 @@ mod engine {
 
     use wasm_bindgen::prelude::*;
 
-    use super::{Planner, Request, Results};
+    use super::{Answer, Planner, Request};
     use crate::worker::{self, Remote, Slot};
 
     #[wasm_bindgen]
@@ -139,12 +154,12 @@ mod engine {
     }
 
     /// Called in the worker (`web/plan-worker.js`): a [`Request`] as JSON gives its
-    /// [`Results`] as JSON.
+    /// [`Answer`] as JSON.
     #[wasm_bindgen]
     pub fn plan(request: &str) -> Result<String, String> {
         let request = serde_json::from_str(request).map_err(|e| e.to_string())?;
-        let results = PLANNER.with_borrow_mut(|p| p.run(request));
-        serde_json::to_string(&results).map_err(|e| e.to_string())
+        let answer = PLANNER.with_borrow_mut(|p| p.run(request));
+        serde_json::to_string(&answer).map_err(|e| e.to_string())
     }
 
     /// Starts the planner, so it is there for the first edit.
@@ -175,7 +190,7 @@ mod engine {
             self.0 = Some(worker::ask(&REMOTE, ctx, &json, &[]));
         }
 
-        pub fn take(&mut self) -> Option<Result<Results, String>> {
+        pub fn take(&mut self) -> Option<Result<Answer, String>> {
             let answer = self.0.as_ref()?.borrow_mut().take()?;
             self.0 = None;
             Some(answer.and_then(|json| serde_json::from_str(&json).map_err(|e| e.to_string())))
@@ -205,34 +220,46 @@ pub struct Planning {
     asked_at: f64,
     /// The planner has the shown part.
     has_part: bool,
+    /// The shown part was just opened from a model: the end to turn first is still open.
+    choose_end: bool,
 }
 
 impl Planning {
     /// The job has another part: what is under way is of no more use.
-    pub fn new_part(&mut self) {
+    pub fn new_part(&mut self, from_model: bool) {
         if self.asked.take().is_some() {
             self.engine.stop();
         }
         self.has_part = false;
+        self.choose_end = from_model;
     }
 
     /// Puts results that arrived into `job`, if they are of the `settings` that hold now
-    /// (or the first of its part). Returns whether the job changed.
-    pub fn take(&mut self, job: &mut Job, settings: &Settings) -> bool {
+    /// (or the first of its part). Returns whether the job changed. A new part the planner
+    /// turned end for end is turned in `settings` too.
+    pub fn take(&mut self, job: &mut Job, settings: &mut Settings) -> bool {
         if self.asked.is_none() {
             return false;
         }
-        let Some(results) = self.engine.take() else {
+        let Some(answer) = self.engine.take() else {
             return false;
         };
-        let Some(asked) = self.asked.take() else {
+        let Some(mut asked) = self.asked.take() else {
             return false;
         };
         if asked != *settings && !job.is_pending() {
             return false;
         }
-        let results = results.unwrap_or_else(|why| Results::refused(JobError::Stopped(why)));
-        job.set_results(asked, results);
+        let answer = answer.unwrap_or_else(|why| Answer {
+            results: Results::refused(JobError::Stopped(why)),
+            turned: false,
+        });
+        if answer.turned {
+            asked.analysis.flip ^= true;
+            settings.analysis.flip ^= true;
+        }
+        self.choose_end = false;
+        job.set_results(asked, answer.results);
         true
     }
 
@@ -256,6 +283,7 @@ impl Planning {
             Request {
                 part,
                 settings: settings.clone(),
+                choose_end: self.choose_end,
             },
         );
         self.has_part = true;
@@ -287,7 +315,7 @@ mod tests {
         let start = Instant::now();
         let mut taken = 0;
         loop {
-            taken += u32::from(planning.take(job, settings));
+            taken += u32::from(planning.take(job, &mut settings.clone()));
             planning.ask(&ctx, job, settings, false);
             if !outdated(job, settings) {
                 return taken;
@@ -321,6 +349,36 @@ mod tests {
         assert_eq!(job.runs(), Runs::default());
     }
 
+    // Reference: geometry. The bore is Ø22 behind a mouth of Ø17: a boring bar comes in from
+    // the front, so it reaches all of it only with the wide end in front.
+    #[test]
+    fn a_new_part_is_shown_with_the_end_that_leaves_less_open() {
+        let ctx = egui::Context::default();
+        let mut job = Job::new(Settings {
+            machine: intuicam_tooling::MachineProfile::builtin()
+                .into_iter()
+                .find(|m| m.id == "intui-lathe")
+                .unwrap(),
+            tools: intuicam_tooling::ToolLibrary::builtin_by_id("intui-standard").unwrap(),
+            ..Settings::for_new_part()
+        });
+        job.set_part("carrier", intuicam_cam::samples::stepped_ring_mesh());
+        job.set_pending();
+        let mut settings = job.settings.clone();
+        let mut planning = Planning::default();
+        planning.new_part(true);
+        let start = Instant::now();
+        while outdated(&job, &settings) {
+            planning.take(&mut job, &mut settings);
+            planning.ask(&ctx, &job, &settings, false);
+            assert!(start.elapsed() < Duration::from_secs(300), "no results");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(settings.analysis.flip);
+        let inner = &job.analysis().unwrap().profile.inner;
+        assert!((inner[0].r - 11.0).abs() < 0.02, "{inner:?}");
+    }
+
     // No outside reference: while a value is dragged nothing is planned, and results of the
     // part before never reach the next one.
     #[test]
@@ -342,7 +400,7 @@ mod tests {
         sleeve.set_part_with_faces("threaded_sleeve", model.merged(), model.faces.clone());
         let expected = sleeve.analysis().unwrap().clone();
         sleeve.set_pending();
-        planning.new_part();
+        planning.new_part(false);
         let settings = sleeve.settings.clone();
         assert_eq!(frames(&mut planning, &mut sleeve, &settings), 1);
         assert_eq!(sleeve.analysis().unwrap(), &expected);

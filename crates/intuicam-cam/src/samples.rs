@@ -107,6 +107,23 @@ pub fn recessed_disc_mesh() -> TriMesh {
     revolve(&recessed_disc_section(), 256, &frame)
 }
 
+/// A ring Ø30 × 8 whose bore is Ø17 over the first 1.5 mm and Ø22 behind, as the worm
+/// carrier of the IntuiLATHE's tool setter has: it is made with the wide end in front.
+#[must_use]
+pub fn stepped_ring_mesh() -> TriMesh {
+    let section = [
+        (0.0, 8.5),
+        (0.0, 15.0),
+        (-8.0, 15.0),
+        (-8.0, 11.0),
+        (-1.5, 11.0),
+        (-1.5, 8.5),
+    ]
+    .map(|(z, r)| Zr::new(z, r));
+    let frame = Frame::from_z(DVec3::ZERO, DVec3::Z, DVec3::X);
+    revolve(&section, 160, &frame)
+}
+
 /// A pin Ø3 × 30 with a 0.3 × 45° chamfer in front (issue #578): ten times as long as it is
 /// thick, it is turned in sections out of thicker bar.
 #[must_use]
