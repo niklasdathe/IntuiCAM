@@ -16,6 +16,7 @@ const SOURCES: &[&str] = &[
     "intuicam-analysis/src/setup.rs",
     "intuicam-analysis/src/stock.rs",
     "intuicam-cam/src/back.rs",
+    "intuicam-cam/src/bar_stop.rs",
     "intuicam-cam/src/centre.rs",
     "intuicam-cam/src/dimension.rs",
     "intuicam-cam/src/fit.rs",

@@ -313,6 +313,10 @@ mod tests {
             de("Carbon steel C45 (1.0503), normalized"),
             "Stahl C45 (1.0503), normalgeglüht"
         );
+        assert_eq!(
+            de("bar stop: the program begins with pulling the bar out to the stop (T9 in station 5), 69.0 mm out of the jaws; station 5 then changes to T2 by hand"),
+            "Stangenanschlag: Das Programm beginnt damit, die Stange bis zum Anschlag zu ziehen (T9 in Station 5), 69.0 mm aus den Backen; Station 5 wird danach von Hand auf T2 gewechselt"
+        );
         assert_eq!(de("SCLCR1212-06"), "SCLCR1212-06");
         // a tool's name is not said in half German
         let tool = "T4 SSSCR1215H09 right, facing and chamfering";
