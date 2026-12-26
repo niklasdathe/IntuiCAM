@@ -72,6 +72,8 @@ pub struct Standing {
     pub top: Vec<f64>,
     insert: Vec<Zr>,
     holder: Vec<Vec<Zr>>,
+    /// z extent of each holder part about the reference point.
+    part_spans: Vec<(f64, f64)>,
     /// z extent of the holder about the reference point.
     holder_span: (f64, f64),
     insert_span: (f64, f64),
@@ -106,6 +108,7 @@ impl Standing {
             dz: COLUMN,
             top: vec![stock_radius; n],
             insert: insert.to_vec(),
+            part_spans: holder.iter().map(|p| span(&mut p.iter())).collect(),
             holder_span: span(&mut holder.iter().flatten()),
             insert_span: span(&mut insert.iter()),
             holder,
@@ -135,9 +138,9 @@ impl Standing {
 
     /// The lowest reference-point `r` at `z` where no holder part, coming down from
     /// above, meets the standing stock: the largest `top − holder bottom` over the
-    /// columns under the holder (`−∞` where nothing stands under it). A column the
-    /// insert spans whole, with the holder's bottom there above the insert's, does not
-    /// count: the insert, coming down ahead of the holder, cuts it first (as
+    /// columns under the holder (`−∞` where nothing stands under it). A column does not
+    /// count where the insert lies below all of the holder over it: the insert, coming
+    /// down ahead of the holder, cuts it first (as
     /// [`crate::simulate::verify_with`] counts it).
     #[must_use]
     pub fn lowest(&self, z: f64) -> f64 {
@@ -148,20 +151,23 @@ impl Standing {
                 continue;
             }
             let (a, b) = self.column(i);
-            let cut_by_insert = lower_over(&self.insert, a - z, b - z, true);
-            for part in &self.holder {
-                if let Some(h) = lower_over(part, a - z, b - z, false) {
-                    if cut_by_insert.is_none_or(|c| c > h) {
-                        need = need.max(top - h);
-                    }
+            for (part, &(lo, hi)) in self.holder.iter().zip(&self.part_spans) {
+                let Some(h) = lower_over(part, a - z, b - z, false) else {
+                    continue;
+                };
+                // only where the part stands over the column: a holder flush with the
+                // insert's edge begins within the column the insert's edge is in (#657)
+                let over = ((a - z).max(lo), (b - z).min(hi));
+                if lower_over(&self.insert, over.0, over.1, true).is_none_or(|c| c > h) {
+                    need = need.max(top - h);
                 }
             }
         }
         need
     }
 
-    /// `true` when the holder, moved from `(z, r)` by `(dz, dr)` with `dz, dr ≥ 0`,
-    /// stays clear of the standing stock. Conservative: the holder's bottom over each
+    /// `true` when the holder, moved by `(dz, dr)` with `dz, dr ≥ 0` from `(z, r)`, where
+    /// the insert has just cut, stays clear of the standing stock. Conservative: the holder's bottom over each
     /// column is taken at its lowest anywhere along the move, at the move's start height.
     #[must_use]
     pub fn clear_moving(&self, z: f64, r: f64, dz: f64) -> bool {
@@ -171,9 +177,18 @@ impl Standing {
                 let top = self.top[i];
                 let (a, b) = self.column(i);
                 top == f64::NEG_INFINITY
-                    || self.holder.iter().all(|part| {
-                        lower_over(part, a - z - dz, b - z, false).is_none_or(|h| r + h >= top)
-                    })
+                    || self
+                        .holder
+                        .iter()
+                        .zip(&self.part_spans)
+                        .all(|(part, &(lo, _))| {
+                            let Some(h) = lower_over(part, a - z - dz, b - z, false) else {
+                                return true;
+                            };
+                            // the insert, which stood here, has cut below it (#657)
+                            let cut = lower_over(&self.insert, (a - z).max(lo), b - z, true);
+                            r + h >= top || cut.is_some_and(|c| c <= h)
+                        })
             })
     }
 
@@ -235,6 +250,17 @@ mod tests {
         let over = vec![rect(0.5, 1.5, 1.5, 5.0)];
         let u = Standing::bar(20.0, -30.0, 0.0, &insert, &over);
         assert_eq!(u.lowest(-11.0), f64::NEG_INFINITY);
+        // a holder that begins a hair behind the insert's edge and stands just above it: the
+        // insert is in front of it everywhere, wherever the columns' edges lie (#657)
+        let flush = vec![rect(0.000_4, 1.9, 0.01, 5.0)];
+        let f = Standing::bar(20.0, -30.0, 0.0, &insert, &flush);
+        for z in [-11.0, -11.003, -11.013] {
+            assert_eq!(f.lowest(z), f64::NEG_INFINITY, "at {z}");
+        }
+        // in front of the insert's edge it meets the bar
+        let proud = vec![rect(-0.001, 1.9, 0.01, 5.0)];
+        let g = Standing::bar(20.0, -30.0, 0.0, &insert, &proud);
+        assert!((g.lowest(-11.013) - 19.99).abs() < 1e-12);
     }
 
     // Reference: closed form. The lower boundary of a triangle with vertices (0, 0),
