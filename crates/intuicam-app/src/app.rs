@@ -706,8 +706,10 @@ impl IntuiCamApp {
             .add(egui::Slider::new(&mut s.quality.roughness_ra_um, 0.4..=12.5).logarithmic(true))
             .labelled_by(name);
         self.tips.attach(r, TipId::SurfaceRoughness);
-        let name = ui.label("General tolerance (ISO 2768-1)").id;
-        egui::ComboBox::from_id_salt("tolerance")
+        let r = ui.label("General tolerance (ISO 2768-1)");
+        let name = r.id;
+        self.tips.attach(r, TipId::GeneralTolerance);
+        let r = egui::ComboBox::from_id_salt("tolerance")
             .selected_text(format!("{:?}", s.quality.general_tolerance))
             .show_ui(ui, |ui| {
                 for t in [
@@ -721,6 +723,7 @@ impl IntuiCamApp {
             })
             .response
             .labelled_by(name);
+        self.tips.attach(r, TipId::GeneralTolerance);
         ui.separator();
         ui.label("Setup");
         let strategy_label = |st: SetupStrategy| match st {
@@ -749,13 +752,11 @@ impl IntuiCamApp {
                  Two setups: always plans G54 + flipped G55.",
             );
         // not before the part's length is known: its chamfers are mirrored with it
-        if ui
-            .add_enabled(
-                analysed,
-                egui::Checkbox::new(&mut s.analysis.flip, "Turn the part end for end"),
-            )
-            .changed()
-        {
+        let r = ui.add_enabled(
+            analysed,
+            egui::Checkbox::new(&mut s.analysis.flip, "Turn the part end for end"),
+        );
+        if self.tips.attach(r, TipId::TurnEndForEnd).changed() {
             // the chamfers stay on their edges
             if let Some(l) = length {
                 s.edges.mirror(l);
@@ -773,9 +774,12 @@ impl IntuiCamApp {
              what lies inside it.",
         );
         let mut fixed = s.analysis.stock.diameter.is_some();
+        let tips = &mut self.tips;
         ui.add_enabled_ui(!s.analysis.stock.finished_outside, |ui| {
             ui.horizontal(|ui| {
-                let name = ui.checkbox(&mut fixed, "Bar Ø").id;
+                let r = ui.checkbox(&mut fixed, "Bar Ø");
+                let name = r.id;
+                tips.attach(r, TipId::BarDiameter);
                 let mut d = s.analysis.stock.diameter.unwrap_or(0.0);
                 if fixed {
                     ui.add(

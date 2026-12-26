@@ -21,6 +21,7 @@ pub fn light(role: Role) -> &'static str {
         Role::Rapid => "#dc3c3c",
         Role::Finish => "#e68c14",
         Role::Ink => "#505050",
+        Role::Chuck => "#919191",
     }
 }
 
@@ -113,11 +114,15 @@ pub fn panel(p: &Panel, w: f64, h: f64, c: Palette) -> String {
                 let (x0, y0) = fit.at(*a);
                 let (x1, y1) = fit.at(*b);
                 let ink = c(Role::Ink);
+                // a dimension along z has its value centred above it, one along r beside it
+                let (tx, ty, anchor) = if (x1 - x0).abs() > (y1 - y0).abs() {
+                    ((x0 + x1) / 2.0, y0.min(y1) - 4.0, "middle")
+                } else {
+                    (x0.max(x1) + 5.0, y0.min(y1) - 3.0, "start")
+                };
                 let _ = write!(
                     s,
-                    r#"<line x1="{x0:.2}" y1="{y0:.2}" x2="{x1:.2}" y2="{y1:.2}" stroke="{ink}" stroke-width="1.2" marker-start="url(#a)" marker-end="url(#a)"/><text x="{:.2}" y="{:.2}" font-size="11" fill="{ink}">{label}</text>"#,
-                    x0.max(x1) + 5.0,
-                    y0.min(y1) - 3.0
+                    r#"<line x1="{x0:.2}" y1="{y0:.2}" x2="{x1:.2}" y2="{y1:.2}" stroke="{ink}" stroke-width="1.2" marker-start="url(#a)" marker-end="url(#a)"/><text x="{tx:.2}" y="{ty:.2}" font-size="11" text-anchor="{anchor}" fill="{ink}">{label}</text>"#
                 );
             }
         }
