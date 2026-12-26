@@ -216,8 +216,8 @@ In order; each item names its reference, as in the phase tables above.
    centred in a fit's zone (#448), a blind hole's cone gets a dwell (#450), and
    a cylinder that can bend out of its fit is reported (#449). P5 real parts **done**:
    45 parts fetched by `scripts/fetch_real_parts.py`, measured by Open CASCADE, run by
-   `intuicam-bench real` (`tests/reference/parts/`); 16 are made completely in the
-   simulation, none fails, the rest is recorded with its reason (#544, #545, #546). P6 order of work **done**: eight rules
+   `intuicam-bench real` (`tests/reference/parts/`); 18 are made completely in the
+   simulation, 2 are refused, none fails, the rest is recorded with its reason (#544, #545, #546). P6 order of work **done**: eight rules
    and the fewest tool changes on every plan (`order-*`), Kendall's τ against published
    programs (`intuicam-bench order`, `tests/reference/order/`). Every plan takes the
    fewest tool changes its order rules allow (#525), and no turning cut asks more of the
@@ -227,7 +227,9 @@ In order; each item names its reference, as in the phase tables above.
    a recorded LinuxCNC run follows the path (#571). A neck
    behind a collar is finished with a neutral tool where that saves the second setup
    (#558). Thin parts get lighter cuts, a roughing pass that would snap one is refused,
-   and a bar that already has the finished diameter keeps its surface (#556). Open:
+   and a bar that already has the finished diameter keeps its surface (#556). Pins too
+   thin even for that are turned in short sections out of thicker bar, each finished
+   beside the full bar (#578). Open:
    programs by turners at the machine.
 7. **Releases**: a native build offered for download (Windows, macOS, Linux) beside
    the web build; CI green on every push (`fmt`, `clippy -D warnings`, tests, wasm

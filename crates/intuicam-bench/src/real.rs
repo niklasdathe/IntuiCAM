@@ -143,6 +143,10 @@ pub struct RealPart {
     pub sha256: String,
     /// What Open CASCADE measured.
     pub occt: Measured,
+    /// Diameter of the bar (mm) where the plan asks for a thicker one than the smallest that
+    /// holds the part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bar: Option<f64>,
     /// What the part does today.
     pub expect: Expected,
 }
@@ -359,7 +363,9 @@ pub fn run(part: &RealPart, step: &[u8], settings: &Settings) -> RealRun {
     ));
 
     // 2. the section
-    let mut job = Job::new(settings.clone());
+    let mut settings = settings.clone();
+    settings.analysis.stock.diameter = part.bar.or(settings.analysis.stock.diameter);
+    let mut job = Job::new(settings);
     job.set_part_with_faces(part.id.clone(), model.merged(), model.faces.clone());
     let analysis = match job.analysis() {
         Ok(a) => a.clone(),
