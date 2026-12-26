@@ -657,8 +657,9 @@ fn a_fillet_leaves_the_square_less_the_quarter_disc() {
     }
 }
 
-// Reference: ISO 965-1 (M20×1.5-6g: es = −32 µm, so the crest is turned to Ø19.968) and
-// DIN 13-1 (d3 = d − 1.22687·P = Ø18.160, so the root is cut to Ø18.128); Pappus for the
+// Reference: ISO 965-1 (M20×1.5-6g: es = −32 µm and Td = 236 µm, so the crest is turned to
+// Ø19.850, the middle; Td2 = 140 µm) and DIN 13-1 (d3 = d − 1.22687·P = Ø18.160, so the root
+// is cut to 18.160 − 0.032 − 0.070 = Ø18.058); Pappus for the
 // chamfer the thread starts on.
 #[test]
 fn a_thread_is_cut_on_its_crest_behind_a_chamfer() {
@@ -686,24 +687,24 @@ fn a_thread_is_cut_on_its_crest_behind_a_chamfer() {
         assert!((c.pitch - 1.5).abs() < 1e-12);
         let crest = r.contour.iter().filter(|p| p.z > -20.0);
         let d = 2.0 * crest.map(|p| p.r).fold(0.0, f64::max);
-        assert!((d - 19.968).abs() < 1e-3, "crest Ø{d}");
+        assert!((d - 19.850).abs() < 1e-3, "crest Ø{d}");
         // the simulation takes the thread down to its root
         let left = r.plan.remaining_material();
         let d = 2.0 * between(&left, -6.0, -5.0).unsigned_area();
-        assert!((d - 18.128).abs() < 2e-3, "root Ø{d}");
+        assert!((d - 18.058).abs() < 2e-3, "root Ø{d}");
         match length {
             Some(l) => assert!((c.z_end + l).abs() < 1e-9, "{c:?}"),
             // not into the shoulder behind the groove
             None => assert!(c.z_end < -18.0 && c.z_end > -24.05, "{c:?}"),
         }
         // the chamfer reaches the root and is no larger than the next tenth
-        let w = 9.984 - r.contour[0].r;
-        assert!((0.92..1.05).contains(&w), "chamfer {w}");
+        let w = 9.925 - r.contour[0].r;
+        assert!((0.89..1.001).contains(&w), "chamfer {w}");
         let pi = std::f64::consts::PI;
         let length = 20.05 - faced;
         let want = pi * 10.051_f64.powi(2) * faced
-            + pi * (10.051_f64.powi(2) - 9.984_f64.powi(2)) * length
-            + pi * w * w * (9.984 - w / 3.0);
+            + pi * (10.051_f64.powi(2) - 9.925_f64.powi(2)) * length
+            + pi * w * w * (9.925 - w / 3.0);
         assert!(
             (r.removed_mm3 - want).abs() < 0.01 * want,
             "{} {want}",
@@ -713,7 +714,7 @@ fn a_thread_is_cut_on_its_crest_behind_a_chamfer() {
         let (program, _) = r.post(&Settings::default()).unwrap();
         // synchronised passes, the last ones on the root
         let (_, thread) = program.text.split_once("G33").unwrap();
-        assert!(thread.contains("K1.5") && thread.contains("X18.128"));
+        assert!(thread.contains("K1.5") && thread.contains("X18.058"));
     }
     let refused = |edits: &[Edit]| plan(&Settings::default(), &part, HELD, edits).unwrap_err();
     assert!(matches!(
@@ -745,11 +746,12 @@ fn a_thread_is_cut_on_its_crest_behind_a_chamfer() {
             z_back: Some(-15.0),
         }])
     };
-    // over a bore the root counts: Ø18.128 less Ø17 leaves 0.564 mm
+    // over a bore the root counts, Ø18.058, and the chamfer in front of it, 1 mm below the
+    // crest: 9.925 − 1 − 8.5 = 0.425 mm
     let bored = in_front(17.0);
     let r = plan_in(&sharp(), &part, HELD, &bored, &[cut(0, None)]).unwrap();
     assert!(
-        (r.wall.unwrap().thickness - 0.564).abs() < 0.1,
+        (r.wall.unwrap().thickness - 0.425).abs() < 0.01,
         "{:?}",
         r.wall
     );

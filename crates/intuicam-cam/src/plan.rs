@@ -1439,8 +1439,8 @@ fn plan_setup_with_relief(
         // the part is made with the hole in its front face, whatever the model says
         profile.inner = hole.wall();
     }
-    // the cylinder a thread is cut on is turned to its crest (ISO 965-1): outside the
-    // major diameter d + es, below the model's; inside the minor diameter D1 + EI,
+    // the cylinder a thread is cut on is turned to its crest, the middle of its tolerance
+    // (ISO 965-1): outside the major diameter, below the model's; inside the minor diameter,
     // which the thread's crests are, however the model draws the bore
     for (t, p) in &placed {
         let crest = t.thread.cut_diameters().0 / 2.0;
@@ -2291,8 +2291,16 @@ fn plan_setup_with_relief(
             let single = plain || bore_is_plain_with_mouth_chamfer(bore, r_bore);
             let sections = bore_sections(bore);
             // a drill within the hole's general tolerance makes it; a fit's zone is
-            // narrower, and no drill larger than its bore holds it
+            // narrower, and no drill larger than its bore holds it; a thread's minor
+            // diameter has limits of its own (ISO 965-1), which the drill must meet
             let makes = |d: f64, r: f64| {
+                let thread = placed.iter().map(|(t, _)| t.thread);
+                if let Some([least, most]) = thread
+                    .filter(|t| t.internal && (t.cut_diameters().0 / 2.0 - r).abs() < 1e-3)
+                    .find_map(|t| t.crest_limits())
+                {
+                    return (least - MODEL_TOL..=most + MODEL_TOL).contains(&d);
+                }
                 let fitted = inner_marks.iter().any(|f| (f.radius - r).abs() < 1e-3);
                 (d - 2.0 * r).abs() <= req.quality.tolerance_at(2.0 * r)
                     && !(fitted && d > 2.0 * r + MODEL_TOL)
@@ -4169,8 +4177,8 @@ fn plan_setup_with_relief(
         };
         let mut reason = if th.internal {
             format!(
-                "{th} in the Ø{:.3} bore, bored to Ø{crest_d:.3} (D1 + EI, ISO 965-1): \
-                 {} passes of constant chip area to {:.3} mm (5/8 H, ISO 68-1), {:.1}° flank \
+                "{th} in the Ø{:.3} bore, bored to Ø{crest_d:.3} (minor diameter D1, ISO 965-1): \
+                 {} passes of constant chip area to {:.3} mm, {:.1}° flank \
                  infeed, {} spring pass",
                 2.0 * p.model_radius,
                 cycle.depths().len() - cycle.spring_passes as usize,
@@ -4180,8 +4188,8 @@ fn plan_setup_with_relief(
             )
         } else {
             format!(
-                "{th} on the Ø{:.3} cylinder, crest turned to Ø{crest_d:.3} (d + es, ISO 965-1): \
-                 {} passes of constant chip area to {:.3} mm (h3, DIN 13-1), {:.1}° flank \
+                "{th} on the Ø{:.3} cylinder, crest turned to Ø{crest_d:.3} (major diameter d, ISO 965-1): \
+                 {} passes of constant chip area to {:.3} mm, {:.1}° flank \
                  infeed, {} spring pass",
                 2.0 * p.model_radius,
                 cycle.depths().len() - cycle.spring_passes as usize,
@@ -4190,6 +4198,11 @@ fn plan_setup_with_relief(
                 cycle.spring_passes
             )
         };
+        if let Some([least, most]) = th.pitch_diameter_limits() {
+            reason.push_str(&format!(
+                "; pitch diameter Ø{least:.3} to Ø{most:.3}, cut to the middle"
+            ));
+        }
         if let Some(n) = note {
             // short of an undercut left uncut, the thread is not made to its drawn length
             let behind_uncut = uncut_grooves
