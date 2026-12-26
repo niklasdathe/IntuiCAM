@@ -1083,7 +1083,186 @@ msgstr "Werkzeughalter durch Werkstoff"
 msgid "tool or holder into the chuck"
 msgstr "Werkzeug oder Halter ins Futter"
 
+# crates/intuicam-nc/src/hand.rs
+
+msgid "the program runs longer than {MAX_BLOCKS} lines"
+msgstr "das Programm läuft länger als {MAX_BLOCKS} Zeilen"
+
+msgid "a % that does not begin the program"
+msgstr "ein %, das nicht am Programmanfang steht"
+
+msgid "no program end (M02 or M30)"
+msgstr "kein Programmende (M02 oder M30)"
+
+msgid "the line is longer than {MAX_LINE} characters"
+msgstr "die Zeile ist länger als {MAX_LINE} Zeichen"
+
+msgid "the program stops itself here (ABORT)"
+msgstr "das Programm bricht hier selbst ab (ABORT)"
+
+msgid "an N word must be a whole number"
+msgstr "ein N-Wort muss eine ganze Zahl sein"
+
+msgid "block delete (/) is not read"
+msgstr "ausblendbare Sätze (/) werden nicht gelesen"
+
+msgid "a '<' without its '>'"
+msgstr "ein '<' ohne sein '>'"
+
+msgid "an O word is read only with a number or a <name>"
+msgstr "ein O-Wort wird nur mit einer Zahl oder einem <Namen> gelesen"
+
+msgid "O{label} {word} is not read"
+msgstr "O{label} {word} wird nicht gelesen"
+
+msgid "'{rest}' after an O word"
+msgstr "'{rest}' hinter einem O-Wort"
+
+msgid "O{label} {word} takes one value in [ ]"
+msgstr "O{label} {word} braucht einen Wert in [ ]"
+
+msgid "#{n} is read before the program sets it"
+msgstr "#{n} wird gelesen, bevor das Programm einen Wert setzt"
+
+msgid "#<{n}> is read before the program sets it"
+msgstr "#<{n}> wird gelesen, bevor das Programm einen Wert setzt"
+
+msgid "a parameter without a word or a '='"
+msgstr "ein Parameter ohne Wort und ohne '='"
+
+msgid "setting #{n} is not read"
+msgstr "Setzen von #{n} wird nicht gelesen"
+
+msgid "'{c}' does not start with a letter"
+msgstr "'{c}' beginnt nicht mit einem Buchstaben"
+
+msgid "'{}' where a '[' belongs"
+msgstr "'{}', wo ein '[' hingehört"
+
+msgid "one value in [ ] belongs here"
+msgstr "hier gehört ein Wert in [ ] hin"
+
+msgid "there is no parameter #{v}"
+msgstr "es gibt keinen Parameter #{v}"
+
+msgid "a '[' without its ']'"
+msgstr "ein '[' ohne sein ']'"
+
+msgid "a value that is not a number"
+msgstr "ein Wert, der keine Zahl ist"
+
+msgid "a word without a valid number"
+msgstr "ein Wort ohne gültige Zahl"
+
+msgid "EXISTS takes a named parameter"
+msgstr "EXISTS braucht einen benannten Parameter"
+
+msgid "'{name}' where a number belongs"
+msgstr "'{name}', wo eine Zahl hingehört"
+
+msgid "ATAN takes [ ]/[ ]"
+msgstr "ATAN braucht [ ]/[ ]"
+
+msgid "the function {name} is not read"
+msgstr "die Funktion {name} wird nicht gelesen"
+
+msgid "a division by zero"
+msgstr "eine Division durch null"
+
+msgid "O{label} has no end"
+msgstr "O{label} hat kein Ende"
+
+msgid "O{label} is used twice"
+msgstr "O{label} wird zweimal verwendet"
+
+msgid "O{label} is defined twice"
+msgstr "O{label} ist zweimal definiert"
+
+msgid "an O word is missing"
+msgstr "ein O-Wort fehlt"
+
+msgid "a repeat takes a whole number"
+msgstr "repeat braucht eine ganze Zahl"
+
+msgid "O{label} has no beginning"
+msgstr "O{label} hat keinen Anfang"
+
+msgid "O{} is called, but the program does not define it before this line"
+msgstr "O{} wird aufgerufen, aber das Programm definiert es nicht vor dieser Zeile"
+
+msgid "more than {MAX_CALLS} calls inside each other"
+msgstr "mehr als {MAX_CALLS} ineinander verschachtelte Aufrufe"
+
+msgid "a call with more than 30 values"
+msgstr "ein Aufruf mit mehr als 30 Werten"
+
+msgid "O{} returns without a call"
+msgstr "O{} kehrt ohne Aufruf zurück"
+
 # crates/intuicam-nc/src/read.rs
+
+msgid "arc distance mode"
+msgstr "Maßangabe für Bogenmittelpunkte"
+
+msgid "two G53 in one block"
+msgstr "zwei G53 in einem Satz"
+
+msgid "two codes for the axis words of one block"
+msgstr "zwei Befehle für die Achswörter eines Satzes"
+
+msgid "I, K or R without a move"
+msgstr "I, K oder R ohne Bewegung"
+
+msgid "G28.1 and G30.1 take no axis words"
+msgstr "G28.1 und G30.1 stehen ohne Achswörter"
+
+msgid "G43 H must be a whole number"
+msgstr "G43 H muss eine ganze Zahl sein"
+
+msgid "a length before the program set its units (G21)"
+msgstr "eine Länge, bevor das Programm die Einheiten festlegt (G21)"
+
+msgid "a length before the program set diameter or radius mode (G7/G8)"
+msgstr "eine Länge, bevor das Programm Durchmesser- oder Radiusangabe festlegt (G7/G8)"
+
+msgid "G92 without X or Z"
+msgstr "G92 ohne X oder Z"
+
+msgid "G92.{how} takes no axis words"
+msgstr "G92.{how} steht ohne Achswörter"
+
+msgid "G53 is read only with G0 or G1"
+msgstr "G53 wird nur mit G0 oder G1 gelesen"
+
+msgid "G53 without X or Z"
+msgstr "G53 ohne X oder Z"
+
+msgid "G53 in incremental distance mode (G91)"
+msgstr "G53 bei Kettenmaß (G91)"
+
+msgid "an arc with R that ends where it starts"
+msgstr "ein Bogen mit R, der dort endet, wo er beginnt"
+
+msgid "R {} mm is too small to reach the end"
+msgstr "R {} mm ist zu klein, um das Ende zu erreichen"
+
+msgid "a relative move (G91) from an unknown position"
+msgstr "eine Bewegung im Kettenmaß (G91) von unbekannter Stelle aus"
+
+msgid "an arc outside the ZX plane (G18)"
+msgstr "ein Bogen außerhalb der ZX-Ebene (G18)"
+
+msgid "an arc with R and I or K"
+msgstr "ein Bogen mit R und I oder K"
+
+msgid "G90.1 needs both I and K"
+msgstr "G90.1 braucht I und K"
+
+msgid "G33.1 without K"
+msgstr "G33.1 ohne K"
+
+msgid "F with G33.1 (the lead is K)"
+msgstr "F bei G33.1 (die Steigung ist K)"
 
 msgid "line {line}: {message}"
 msgstr "Zeile {line}: {message}"

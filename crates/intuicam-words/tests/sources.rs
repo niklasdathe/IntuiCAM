@@ -34,6 +34,7 @@ const SOURCES: &[&str] = &[
     "intuicam-io/src/stl.rs",
     "intuicam-nc/src/check.rs",
     "intuicam-nc/src/closed_loop.rs",
+    "intuicam-nc/src/hand.rs",
     "intuicam-nc/src/limits.rs",
     "intuicam-nc/src/playback.rs",
     "intuicam-nc/src/read.rs",
