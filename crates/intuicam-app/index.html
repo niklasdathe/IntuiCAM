@@ -11,7 +11,6 @@
   <link data-trunk rel="copy-file" href="web/kernel-worker.js">
   <!-- the app's own module once more, planning off the page's thread -->
   <link data-trunk rel="copy-file" href="web/plan-worker.js">
-  <link rel="preload" as="fetch" crossorigin href="samples/showcase_shaft.json?v={{version}}">
   <style>
     /* colours and sizes of the app's own first frame (intuicam-theme, app.rs) */
     :root {
@@ -55,7 +54,7 @@
   <div id="loading">
     <header><b>IntuiCAM</b> CNC turning, as simple as slicing</header>
     <section aria-hidden="true"><i style="width:30%"></i><i style="width:55%"></i><i></i><i style="width:35%"></i><i style="width:80%"></i><i style="width:35%"></i><i style="width:80%"></i><i style="width:45%"></i><i></i></section>
-    <main><p id="loading-status" role="status">Opening the sample part…</p></main>
+    <main><p id="loading-status" role="status">Opening IntuiCAM…</p></main>
     <section aria-hidden="true"><i style="width:45%"></i><i></i><i></i><i style="width:85%"></i><i></i><i style="width:90%"></i></section>
     <noscript>JavaScript and WebAssembly are required to run IntuiCAM in the browser.</noscript>
   </div>

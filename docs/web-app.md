@@ -1,7 +1,7 @@
 # How the web app starts
 
 The page (`crates/intuicam-app`, built by Trunk) shows the safety notice at once and the
-planned sample part about a second later. Four things make that so; keep them when changing
+app, which asks for a part, about a second later; a sample opens planned. Four things make that so; keep them when changing
 the start (issue #423).
 
 1. **The notice is part of the page**, not of the app: it can be read and accepted while the

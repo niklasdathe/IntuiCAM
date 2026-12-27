@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use egui::{Color32, RichText, Ui};
+use egui::{Color32, RichText, Stroke, Ui, Vec2};
 use intuicam_analysis::edges::{cone_corner, EdgeAction};
 use intuicam_analysis::features::Side;
 use intuicam_analysis::{FeatureKind, LatheSetup, PartAnalysis};
@@ -54,6 +54,8 @@ struct Sample {
     settings: fn() -> Settings,
     label: &'static str,
     about: &'static str,
+    /// Its outside, front to back (z, radius; mm), for a small picture.
+    outline: &'static [(f32, f32)],
 }
 
 /// The two sample parts: together they use every feature of the planner. The shaft is
@@ -70,6 +72,20 @@ const SAMPLES: [Sample; 2] = [
         about: "Two setups, M24×1.5 cut in setup 2, stepped blind bore, Ø20 k5 from the \
                 file's PMI, roundovers, an edited finishing feed. Planned with a warning: \
                 the k5 bearing seat is finer than turning holds and needs grinding.",
+        outline: &[
+            (0.0, 14.0),
+            (-1.0, 15.0),
+            (-14.0, 15.0),
+            (-14.0, 10.0),
+            (-42.0, 10.0),
+            (-42.0, 15.0),
+            (-54.0, 15.0),
+            (-54.0, 10.85),
+            (-58.5, 10.85),
+            (-58.5, 12.0),
+            (-72.5, 12.0),
+            (-74.0, 10.5),
+        ],
     },
     Sample {
         file: "showcase_sleeve.step",
@@ -81,12 +97,20 @@ const SAMPLES: [Sample; 2] = [
         about: "Two setups, M24×1 inside, stepped through bore, groove, chamfers front and back, \
                 Ø30 g6 from the file's PMI, an edited roughing depth, straight moves only. \
                 Planned with no finding to act on.",
+        outline: &[
+            (0.0, 14.0),
+            (-14.0, 14.0),
+            (-14.0, 15.0),
+            (-19.0, 15.0),
+            (-19.0, 13.0),
+            (-23.0, 13.0),
+            (-23.0, 15.0),
+            (-28.0, 15.0),
+            (-28.0, 14.5),
+            (-40.0, 14.5),
+        ],
     },
 ];
-
-/// The sample the web app opens on, as `samples/<name>.json` is named.
-#[cfg(target_arch = "wasm32")]
-pub const FIRST_SAMPLE: &str = "showcase_shaft";
 
 /// A sample part being fetched.
 #[cfg(target_arch = "wasm32")]
@@ -218,12 +242,9 @@ pub struct IntuiCamApp {
 }
 
 impl IntuiCamApp {
-    /// A new app with the sample part loaded.
+    /// A new app without a part: it asks for one ([`Self::invitation`]).
     #[must_use]
-    pub fn new(
-        cc: &eframe::CreationContext<'_>,
-        #[cfg(target_arch = "wasm32")] sample: Result<intuicam_project::SolvedJob, String>,
-    ) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // the shared Intui theme (intuicam-theme): our own fonts first, egui's bundled
         // ones kept as fallbacks for symbols; the user's theme file where there is one
         #[cfg(not(target_arch = "wasm32"))]
@@ -294,14 +315,7 @@ impl IntuiCamApp {
             #[cfg(target_arch = "wasm32")]
             fetching: FetchedSample::default(),
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            // no part until the sample is read
-            app.job.set_pending();
-            app.load_sample(&cc.egui_ctx, &SAMPLES[0]);
-        }
-        #[cfg(target_arch = "wasm32")]
-        app.take_sample(sample);
+        app.job.set_pending();
         app
     }
 
@@ -461,6 +475,14 @@ impl IntuiCamApp {
             }
             Err(e) => self.message = Some((format!("{name}: {e}"), true)),
         }
+    }
+
+    /// Opens a sample part, on a later frame.
+    fn open_sample(&mut self, ctx: &egui::Context, sample: &'static Sample) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.load_sample(ctx, sample);
+        #[cfg(target_arch = "wasm32")]
+        self.fetch_sample(ctx, sample);
     }
 
     /// Reads a sample's STEP file; [`Self::take_arrived`] opens it with its setup, keeping
@@ -629,10 +651,7 @@ impl IntuiCamApp {
                     .on_hover_text(sample.about)
                     .clicked()
                 {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    self.load_sample(ui.ctx(), sample);
-                    #[cfg(target_arch = "wasm32")]
-                    self.fetch_sample(ui.ctx(), sample);
+                    self.open_sample(ui.ctx(), sample);
                 }
             }
         });
@@ -1290,7 +1309,11 @@ impl IntuiCamApp {
             .unwrap_or_default();
         let warn = th(ui).ui.warning.c();
         if self.job.is_pending() {
-            ui.weak("Being planned…");
+            ui.weak(if self.job.part().is_none() && self.importing.is_none() {
+                "The steps of the program show here."
+            } else {
+                "Being planned…"
+            });
             // the panel keeps its width for the plan to come
             ui.take_available_width();
             return;
@@ -1695,6 +1718,40 @@ impl IntuiCamApp {
         save_text(&file, &project.to_json());
     }
 
+    /// What the window shows before a part is open: how to open one, and the samples (#682).
+    fn invitation(&mut self, ui: &mut Ui) {
+        let height = ui.available_height();
+        ui.vertical_centered(|ui| {
+            ui.add_space((0.5 * height - 160.0).max(8.0));
+            ui.heading("Drop a part here");
+            ui.label("STEP or STL");
+            ui.add_space(8.0);
+            let choose = egui::Button::new(RichText::new("Choose a file…").strong());
+            if ui.add(choose).clicked() {
+                self.open_dialog(
+                    #[cfg(target_arch = "wasm32")]
+                    ui.ctx(),
+                );
+            }
+            ui.add_space(32.0);
+            ui.weak("Or try it with a sample");
+            ui.add_space(4.0);
+            let size = Vec2::new(170.0, 110.0);
+            #[allow(clippy::cast_precision_loss)]
+            let count = SAMPLES.len() as f32;
+            let row = count * size.x + (count - 1.0) * ui.spacing().item_spacing.x;
+            ui.allocate_ui(Vec2::new(row, size.y), |ui| {
+                ui.horizontal(|ui| {
+                    for sample in &SAMPLES {
+                        if sample_card(ui, sample, size).clicked() {
+                            self.open_sample(ui.ctx(), sample);
+                        }
+                    }
+                });
+            });
+        });
+    }
+
     fn central(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.tab, Tab::Part, "Part");
@@ -1708,7 +1765,8 @@ impl IntuiCamApp {
             ui.selectable_value(&mut self.tab, Tab::Scan, "Scan")
                 .on_hover_text("The measured part beside the planned one");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Save project").clicked() {
+                let part = self.job.part().is_some();
+                if (ui.add_enabled(part, egui::Button::new("Save project"))).clicked() {
                     self.save_project();
                 }
                 let export = egui::Button::new(RichText::new("Export G-code").strong());
@@ -1725,11 +1783,11 @@ impl IntuiCamApp {
         });
         ui.separator();
         if self.job.is_pending() {
-            ui.weak(if self.job.part().is_none() && self.importing.is_none() {
-                "Open a part or a sample on the left."
+            if self.job.part().is_none() && self.importing.is_none() {
+                self.invitation(ui);
             } else {
-                "The part shows here as soon as it is planned."
-            });
+                ui.weak("The part shows here as soon as it is planned.");
+            }
             return;
         }
         if matches!(self.tab, Tab::Plan | Tab::GCode) {
@@ -3239,6 +3297,36 @@ fn load_model(settings: &Settings, name: &str, m: intuicam_io::Model) -> Loaded 
     }
 }
 
+/// A button with a sample's silhouette and name.
+fn sample_card(ui: &mut Ui, sample: &Sample, size: Vec2) -> egui::Response {
+    let card = ui
+        .add_sized(size, egui::Button::new(""))
+        .on_hover_text(sample.about);
+    card.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), sample.label)
+    });
+    let painter = ui.painter();
+    painter.text(
+        card.rect.center_bottom() - Vec2::new(0.0, 8.0),
+        egui::Align2::CENTER_BOTTOM,
+        sample.label,
+        egui::TextStyle::Button.resolve(ui.style()),
+        ui.visuals().text_color(),
+    );
+    // each step as a block on the spindle axis
+    let length = sample.outline.last().map_or(1.0, |p| -p.0);
+    let scale = (size.x - 36.0) / length.max(74.0);
+    let middle = card.rect.center_top() + Vec2::new(0.0, 0.5 * (size.y - 26.0));
+    let at = |z: f32, r: f32| middle + scale * Vec2::new(z + 0.5 * length, r);
+    let fill = th(ui).view.part.c();
+    for w in sample.outline.windows(2) {
+        let ((z0, r0), (z1, r1)) = (w[0], w[1]);
+        let block = vec![at(z1, -r1), at(z0, -r0), at(z0, r0), at(z1, r1)];
+        painter.add(egui::Shape::convex_polygon(block, fill, Stroke::NONE));
+    }
+    card
+}
+
 /// The part of a sample's STEP file with the sample's setup: everything but the ISO 286
 /// classes, which the file's PMI gave.
 #[cfg(not(target_arch = "wasm32"))]
@@ -3425,7 +3513,7 @@ mod tests {
         let mut app = egui_kittest::Harness::builder()
             .with_size([1400.0, 900.0])
             .build_eframe(|cc| IntuiCamApp::new(cc));
-        settle(&mut app);
+        open_first_sample(&mut app);
         assert_eq!(app.state().job.part_name(), "showcase_shaft");
 
         // the frame that opens the file has not read it, and shows the part before
@@ -3483,6 +3571,21 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
+    /// The window opens without a part and asks for one; a click on the first sample opens it.
+    fn open_first_sample(app: &mut egui_kittest::Harness<'_, IntuiCamApp>) {
+        use egui_kittest::kittest::Queryable;
+        app.state_mut().safety_acknowledged = true;
+        app.run_steps(3);
+        assert!(app.state().job.part().is_none());
+        app.get_by_label("Drop a part here");
+        app.check_accessibility();
+        // the button beside "Open…" and the card in the middle
+        let cards: Vec<_> = app.get_all_by_label(SAMPLES[0].label).collect();
+        assert_eq!(cards.len(), 2);
+        cards[1].click();
+        settle(app);
+    }
+
     /// Draws frames until the file asked for is open and its plan is made (at most a
     /// minute).
     fn settle(app: &mut egui_kittest::Harness<'_, IntuiCamApp>) {
@@ -3513,7 +3616,7 @@ mod tests {
         let mut app = egui_kittest::Harness::builder()
             .with_size([1400.0, 2400.0])
             .build_eframe(|cc| IntuiCamApp::new(cc));
-        settle(&mut app);
+        open_first_sample(&mut app);
         app.check_accessibility();
         for (role, name) in [
             (Role::ComboBox, "Material"),
