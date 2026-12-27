@@ -136,6 +136,10 @@ impl ProgramFile {
     }
 }
 
+/// Points `[z, r]` around a region of the lathe's half-plane, in mm, without the first one
+/// again: `z` along the spindle, `r` a radius (ISO 841).
+pub type Outline = Vec<[f64; 2]>;
+
 /// A tool the program calls.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tool {
@@ -148,6 +152,10 @@ pub struct Tool {
     /// LinuxCNC lathe tool orientation 0–9 (LinuxCNC's lathe user manual, "Tool
     /// Orientation").
     pub orientation: u8,
+    /// What of it cuts, about the programmed point: a screen can draw the tool and take away
+    /// what it passes over (issue #715). Empty in older files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outline_mm: Outline,
 }
 
 /// What a program does of its setup. A setup is one program, or two with the part left on its
@@ -239,6 +247,11 @@ pub struct Setup {
     /// left in the jaws.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clamping: Option<Clamping>,
+    /// The work as the program finds it, in the program's coordinates, the clamped end
+    /// included: a bar, a part turned round, or one left on its bar (issue #715). One outline
+    /// for each piece. Empty in older files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub work_mm: Vec<Outline>,
     /// Tools in order of first use.
     pub tools: Vec<Tool>,
     /// Planned cycle time, s.

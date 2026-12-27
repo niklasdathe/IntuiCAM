@@ -34,11 +34,13 @@ fn setup(findings: Vec<Finding>) -> Setup {
         program: ProgramFile::new("test.ngc", PROGRAM, "linuxcnc"),
         blank: "bar".into(),
         clamping: None,
+        work_mm: Vec::new(),
         tools: vec![Tool {
             number: 1,
             name: "SCLCR 1212H09".into(),
             nose_radius_mm: 0.4,
             orientation: 3,
+            outline_mm: Vec::new(),
         }],
         cycle_time_s: 12.0,
         released_unverified: false,
@@ -129,6 +131,8 @@ fn files_from_before_the_clamping_numbers_still_read() {
     let mut m = Manifest::new("IntuiCAM 0.1.0", "p", "m", "s");
     m.setups.push(setup(vec![finding(Severity::Quality)]));
     let text = m.to_json();
-    assert!(!text.contains("clamping") && !text.contains("action"));
+    for new in ["clamping", "action", "outline_mm", "work_mm"] {
+        assert!(!text.contains(new), "{new}");
+    }
     assert_eq!(Manifest::from_json(&text).unwrap(), m);
 }

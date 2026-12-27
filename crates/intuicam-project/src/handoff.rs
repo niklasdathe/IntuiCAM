@@ -9,13 +9,17 @@
 //! unattended.
 
 use intuicam_cam::{Finding, Plan, Severity};
+use intuicam_geom::Zr;
 use intuicam_job::{
-    Action, Clamping, Manifest, ProgramFile, Setup, Source, Step, Stop, Tailstock, Tool, When,
+    Action, Clamping, Manifest, Outline, ProgramFile, Setup, Source, Step, Stop, Tailstock, Tool,
+    When,
 };
+use intuicam_nc::playback::MaterialRun;
 use intuicam_nc::CheckReport;
 use intuicam_post::{Dialect, Program};
 
 use crate::part_off::{part_off_file, StepProgram, PART_OFF_BLANK};
+use crate::verify::tool_table;
 use crate::{Job, JobError, MultiSetupPlan};
 
 /// The `generator` this build writes.
@@ -144,6 +148,31 @@ pub fn clamping(plan: &Plan) -> Clamping {
     }
 }
 
+/// `points` for the job file, to a tenth of a micrometre.
+fn outline(points: impl IntoIterator<Item = Zr>) -> Outline {
+    let round = |v: f64| (v * 1e4).round() / 1e4;
+    let mut out: Outline = points
+        .into_iter()
+        .map(|p| [round(p.z), round(p.r)])
+        .collect();
+    out.dedup();
+    if out.len() > 1 && out.first() == out.last() {
+        out.pop();
+    }
+    out
+}
+
+/// The work of `plan` as its program finds it.
+#[must_use]
+pub fn work(plan: &Plan) -> Vec<Outline> {
+    if let Some(rings) = &plan.workpiece.initial_stock {
+        return rings.iter().map(|r| outline(r.iter().copied())).collect();
+    }
+    let stock = plan.workpiece.stock();
+    let points = |p: &geo::Polygon<f64>| outline(p.exterior().coords().map(|c| Zr::new(c.x, c.y)));
+    stock.iter().map(points).collect()
+}
+
 /// One setup's entry: `program` as written to `file`, the plan it was posted from and
 /// what reading it back found.
 #[must_use]
@@ -164,6 +193,14 @@ pub fn setup(
     let critical = all
         .iter()
         .any(|f| f.severity == intuicam_job::Severity::Critical);
+    let shapes = MaterialRun::from_plan(plan, &tool_table(program));
+    let cuts = |number: u32| {
+        let shape = shapes.tools().iter().find(|t| t.number == number);
+        shape.map_or_else(Outline::new, |t| {
+            // about the programmed point, where the plan has it about its reference point
+            outline(t.outline.iter().map(|p| *p + t.offset))
+        })
+    };
     Setup {
         number,
         step: Step::Whole,
@@ -178,6 +215,7 @@ pub fn setup(
         ),
         blank,
         clamping: Some(clamping(plan)),
+        work_mm: work(plan),
         tools: program
             .tools
             .iter()
@@ -186,6 +224,7 @@ pub fn setup(
                 name: t.name.clone(),
                 nose_radius_mm: t.nose_radius,
                 orientation: t.orientation,
+                outline_mm: cuts(t.number),
             })
             .collect(),
         cycle_time_s: plan.cycle_time_s,

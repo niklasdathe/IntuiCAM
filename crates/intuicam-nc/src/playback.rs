@@ -440,6 +440,12 @@ impl MaterialRun {
         Self::new(plan.workpiece.stock(), tools)
     }
 
+    /// The tools.
+    #[must_use]
+    pub fn tools(&self) -> &[ToolShape] {
+        &self.tools
+    }
+
     /// The raw bar.
     #[must_use]
     pub fn stock(&self) -> &MultiPolygon<f64> {
