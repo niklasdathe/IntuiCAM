@@ -447,8 +447,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **What:** where LinuxCNC's Vismach puts the Intui lathe's tool tip and three box corners of
   one part per moving group (slides, spindle, turret disc and tool, tailstock), at 20 poses
   with assorted spindle and turret angles and the disc lifted or not. The manifest is the one
-  written with the machine's STEP model, IntuiLATHE 35eb8da, 2026-12-25. The reference of
-  `crates/intuicam-io/tests/exported_machine.rs`.
+  written with the machine's STEP model, IntuiLATHE 5e1d093 with its PR 282, 2026-12-27. The
+  reference of `crates/intuicam-io/tests/exported_machine.rs`.
 - **Source:** `runner/vismach_poses.py --machine intui-lathe` of
   `niklasdathe/linuxcnc-lathe-sim` (sim PR 50), running LinuxCNC's own
   `lib/python/vismach.py` at commit `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` on the sim's
@@ -660,10 +660,10 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   and their uncertainty along Z. Put in: the groove and the collar 0.05 mm too far back and the
   shaft 0.45 mm too long. **Simulated, not measured: no scanner has been built.**
 - **Source, licence:** as `collar_shaft_profile.json`, with the runtime of IntuiSCAN's pull
-  request 217, which adds `faces` and `axial`.
+  request 228: the chamfers at the ends are no faces, and the ends have the radius behind them.
 - **Regenerate:** in an IntuiSCAN checkout, `cargo build --release`, then
   `PYTHONPATH=.:<IntuiCAM>/tests/reference/scan python3
-  <IntuiCAM>/tests/reference/scan/scan_collar_shaft_faces.py out.json` (about 7 minutes).
+  <IntuiCAM>/tests/reference/scan/scan_collar_shaft_faces.py out.json` (about 3 minutes on 4 cores).
 
 ## `step/write_drilled.py`, `step/drilled_shoulder_occt.step`, `step/drilled_shoulder_occt.json`
 

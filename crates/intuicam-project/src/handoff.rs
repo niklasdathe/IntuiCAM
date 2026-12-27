@@ -9,13 +9,17 @@
 //! unattended.
 
 use intuicam_cam::{Finding, Plan, Severity};
+use intuicam_geom::Zr;
 use intuicam_job::{
-    Action, Clamping, Manifest, ProgramFile, Setup, Source, Step, Stop, Tailstock, Tool, When,
+    Action, Clamping, Manifest, Outline, ProgramFile, Setup, Source, Step, Stop, Tailstock, Tool,
+    When,
 };
+use intuicam_nc::playback::MaterialRun;
 use intuicam_nc::CheckReport;
 use intuicam_post::{Dialect, Program};
 
 use crate::part_off::{part_off_file, StepProgram, PART_OFF_BLANK};
+use crate::verify::tool_table;
 use crate::{Job, JobError, MultiSetupPlan};
 
 /// The `generator` this build writes.
@@ -122,15 +126,23 @@ pub fn action(message: &str) -> Option<Action> {
 #[must_use]
 pub fn clamping(plan: &Plan) -> Clamping {
     let wp = &plan.workpiece;
-    // the part of setup 1 is no longer as thick as its bar was
-    let carried =
-        (wp.initial_stock.as_ref()).map(|m| m.iter().flatten().fold(0.0, |r: f64, p| r.max(p.r)));
+    // work an earlier program cut is no longer as thick or as long as its bar was
+    let (radius, front, length) = match &wp.initial_stock {
+        None => (wp.stock_radius, wp.stock_front, wp.bar_length()),
+        Some(rings) => {
+            let points = || rings.iter().flatten();
+            let front = points().fold(f64::MIN, |z, p| z.max(p.z));
+            let back = points().fold(f64::MAX, |z, p| z.min(p.z));
+            let radius = points().fold(0.0, |r: f64, p| r.max(p.r));
+            (radius, front, front - back)
+        }
+    };
     Clamping {
-        diameter_mm: 2.0 * carried.unwrap_or(wp.stock_radius),
+        diameter_mm: 2.0 * radius,
         bore_mm: 2.0 * wp.stock_inner_radius,
-        length_mm: wp.bar_length(),
-        stick_out_mm: wp.stock_front - wp.chuck_face,
-        front_z_mm: wp.stock_front,
+        length_mm: length,
+        stick_out_mm: front - wp.chuck_face,
+        front_z_mm: front,
         jaw_face_z_mm: wp.chuck_face,
         stop: plan.bar_stop.as_ref().map(|b| Stop {
             tool: b.stop.tool,
@@ -142,6 +154,31 @@ pub fn clamping(plan: &Plan) -> Clamping {
             supports: t.supports,
         }),
     }
+}
+
+/// `points` for the job file, to a tenth of a micrometre.
+fn outline(points: impl IntoIterator<Item = Zr>) -> Outline {
+    let round = |v: f64| (v * 1e4).round() / 1e4;
+    let mut out: Outline = points
+        .into_iter()
+        .map(|p| [round(p.z), round(p.r)])
+        .collect();
+    out.dedup();
+    if out.len() > 1 && out.first() == out.last() {
+        out.pop();
+    }
+    out
+}
+
+/// The work of `plan` as its program finds it.
+#[must_use]
+pub fn work(plan: &Plan) -> Vec<Outline> {
+    if let Some(rings) = &plan.workpiece.initial_stock {
+        return rings.iter().map(|r| outline(r.iter().copied())).collect();
+    }
+    let stock = plan.workpiece.stock();
+    let points = |p: &geo::Polygon<f64>| outline(p.exterior().coords().map(|c| Zr::new(c.x, c.y)));
+    stock.iter().map(points).collect()
 }
 
 /// One setup's entry: `program` as written to `file`, the plan it was posted from and
@@ -164,6 +201,14 @@ pub fn setup(
     let critical = all
         .iter()
         .any(|f| f.severity == intuicam_job::Severity::Critical);
+    let shapes = MaterialRun::from_plan(plan, &tool_table(program));
+    let cuts = |number: u32| {
+        let shape = shapes.tools().iter().find(|t| t.number == number);
+        shape.map_or_else(Outline::new, |t| {
+            // about the programmed point, where the plan has it about its reference point
+            outline(t.outline.iter().map(|p| *p + t.offset))
+        })
+    };
     Setup {
         number,
         step: Step::Whole,
@@ -177,7 +222,8 @@ pub fn setup(
             },
         ),
         blank,
-        clamping: Some(clamping(plan)),
+        clamping: clamping(plan),
+        work_mm: work(plan),
         tools: program
             .tools
             .iter()
@@ -186,6 +232,7 @@ pub fn setup(
                 name: t.name.clone(),
                 nose_radius_mm: t.nose_radius,
                 orientation: t.orientation,
+                outline_mm: cuts(t.number),
             })
             .collect(),
         cycle_time_s: plan.cycle_time_s,
@@ -235,7 +282,7 @@ impl Job {
                 Step::PartingOff => (part_off_file(file), PART_OFF_BLANK.to_string()),
                 Step::Whole | Step::Turning => (file.to_string(), bar_blank(&p.plan)),
             };
-            let mut entry = Setup {
+            m.setups.push(Setup {
                 step: p.step,
                 ..setup(
                     1,
@@ -247,11 +294,7 @@ impl Job {
                     blank,
                     self.settings.release_unverified,
                 )
-            };
-            if p.step == Step::PartingOff {
-                entry.clamping = None;
-            }
-            m.setups.push(entry);
+            });
         }
         m
     }

@@ -113,8 +113,10 @@ z −60 to be sawn off by hand.
 
 **Pulling the bar out against a stop.** With `--bar-stop` (the app: "Pull the bar out against
 a stop") the program begins with the turret bringing a stop to where the bar's front has to be,
-and waits with `M00`. Pull the bar out until it touches, clamp it, and start again: it then
-stands out of the jaws as planned. For the Intui lathe (T9 in station 5, a design), in the first
+and ends there. Open the lid, pull the bar out until it touches, clamp it, shut the lid and start
+the same program again: the bar then stands out of the jaws as planned. The program cannot wait
+instead, because on the lathe an open lid ends any program. The second start first compares where
+the stop stands and refuses if a hard pull has pushed the slide by more than 0.05 mm. For the Intui lathe (T9 in station 5, a design), in the first
 setup only. Where the turret would meet the parked tailstock, from about 175 mm of part length
 on, the plan says so and the bar is set by measuring.
 

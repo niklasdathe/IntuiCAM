@@ -26,10 +26,10 @@ use sha2::{Digest, Sha256};
 /// The value of [`Manifest::format`].
 pub const FORMAT: &str = "intuicam-job";
 
-/// The manifest version this build writes. A reader accepts this version and older ones,
-/// and refuses newer ones ([`ManifestError::Newer`]): a newer writer may have added a
-/// reason to block that this reader would not see.
-pub const VERSION: u32 = 1;
+/// The manifest version this build writes, and the only one it reads
+/// ([`ManifestError::Version`]): it changes with every change of the format, and the programs
+/// are then posted again.
+pub const VERSION: u32 = 2;
 
 /// File extension of a manifest (`flange.intuijob`).
 pub const EXTENSION: &str = "intuijob";
@@ -104,9 +104,7 @@ pub struct Finding {
     pub severity: Severity,
     /// What it says, for people.
     pub message: String,
-    /// What to do about it, where the operator can do something (issue #701). Not in older
-    /// files.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// What to do about it, where the operator can do something (issue #701).
     pub action: Option<Action>,
 }
 
@@ -136,6 +134,10 @@ impl ProgramFile {
     }
 }
 
+/// Points `[z, r]` around a region of the lathe's half-plane, in mm, without the first one
+/// again: `z` along the spindle, `r` a radius (ISO 841).
+pub type Outline = Vec<[f64; 2]>;
+
 /// A tool the program calls.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tool {
@@ -148,6 +150,9 @@ pub struct Tool {
     /// LinuxCNC lathe tool orientation 0–9 (LinuxCNC's lathe user manual, "Tool
     /// Orientation").
     pub orientation: u8,
+    /// What of it cuts, about the programmed point: a screen can draw the tool and take away
+    /// what it passes over (issue #715).
+    pub outline_mm: Outline,
 }
 
 /// What a program does of its setup. A setup is one program, or two with the part left on its
@@ -164,14 +169,6 @@ pub enum Step {
     PartingOff,
 }
 
-impl Step {
-    /// All of the setup.
-    #[must_use]
-    pub fn is_whole(&self) -> bool {
-        *self == Self::Whole
-    }
-}
-
 /// How the work stands in the chuck when a program starts, in numbers (issue #705): lengths in
 /// mm, `z` in the program's coordinates (ISO 841, work zero on the finished front face).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -179,7 +176,6 @@ pub struct Clamping {
     /// Largest diameter of the work.
     pub diameter_mm: f64,
     /// Bore of a tube, 0 for a solid bar.
-    #[serde(default)]
     pub bore_mm: f64,
     /// Length of the work, clamped end included.
     pub length_mm: f64,
@@ -191,10 +187,8 @@ pub struct Clamping {
     pub jaw_face_z_mm: f64,
     /// The program begins by bringing in a stop to pull the bar out to: there is no front end
     /// to touch before.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<Stop>,
     /// Where the tailstock has to stand, on a machine where that is known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tailstock: Option<Tailstock>,
 }
 
@@ -224,8 +218,7 @@ pub struct Tailstock {
 pub struct Setup {
     /// 1 for the first clamping, 2 after the part is turned round.
     pub number: u8,
-    /// What the program does of it; not written when that is everything.
-    #[serde(default, skip_serializing_if = "Step::is_whole")]
+    /// What the program does of it.
     pub step: Step,
     /// Work offset the program selects (ISO 6983-1 `G54` … `G59`); `None` when it
     /// selects none and runs in the controller's active one.
@@ -235,10 +228,12 @@ pub struct Setup {
     /// What the setup starts from, for people (`Ø30 × 60 mm bar`, the part of setup 1
     /// turned round).
     pub blank: String,
-    /// The same in numbers; not in older files, nor where the program takes over what another
-    /// left in the jaws.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clamping: Option<Clamping>,
+    /// The same in numbers.
+    pub clamping: Clamping,
+    /// The work as the program finds it, in the program's coordinates, the clamped end
+    /// included: a bar, a part turned round, or one left on its bar (issue #715). One outline
+    /// for each piece.
+    pub work_mm: Vec<Outline>,
     /// Tools in order of first use.
     pub tools: Vec<Tool>,
     /// Planned cycle time, s.
@@ -335,7 +330,6 @@ pub struct Manifest {
     pub material: String,
     /// Findings that concern the job as a whole (clamping, the turn-round between
     /// setups); they gate every setup.
-    #[serde(default)]
     pub findings: Vec<Finding>,
     /// The programs in the order they run, each with its setup.
     pub setups: Vec<Setup>,
@@ -350,13 +344,13 @@ pub enum ManifestError {
     /// The `format` field names something else.
     #[error("not an IntuiCAM job file (format \"{0}\")")]
     Format(String),
-    /// Written by a newer IntuiCAM than this reader knows.
-    #[error("job file version {found} is newer than this program reads ({max}); update it")]
-    Newer {
+    /// Written by an IntuiCAM with another version of the format.
+    #[error("job file version {found}, this program reads version {reads}; post the job again")]
+    Version {
         /// The file's version.
         found: u32,
-        /// The newest this build reads.
-        max: u32,
+        /// The one this build reads.
+        reads: u32,
     },
 }
 
@@ -389,13 +383,13 @@ impl Manifest {
         s
     }
 
-    /// Reads a manifest, refusing another format and newer versions.
+    /// Reads a manifest, refusing another format and other versions.
     ///
     /// # Errors
     ///
     /// [`ManifestError`] when the text is not a manifest this build can use.
     pub fn from_json(text: &str) -> Result<Self, ManifestError> {
-        // format and version first, so that a newer file is named as such rather than
+        // format and version first, so that another version is named as such rather than
         // failing on a field this build does not know
         #[derive(Deserialize)]
         struct Head {
@@ -406,10 +400,10 @@ impl Manifest {
         if head.format != FORMAT {
             return Err(ManifestError::Format(head.format));
         }
-        if head.version > VERSION {
-            return Err(ManifestError::Newer {
+        if head.version != VERSION {
+            return Err(ManifestError::Version {
                 found: head.version,
-                max: VERSION,
+                reads: VERSION,
             });
         }
         Ok(serde_json::from_str(text)?)

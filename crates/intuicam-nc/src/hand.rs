@@ -10,7 +10,9 @@
 //!   `G92` to `G92.3`, `M7`, `M48` and `M49`,
 //! * parameters, expressions and functions,
 //! * subroutines, conditions and loops (`o…`), which are run, not only read: the result
-//!   holds every motion in the order the machine makes it, so a line can come twice.
+//!   holds every motion in the order the machine makes it, so a line can come twice,
+//! * `#5400`, `#5420` and `#5422`: the tool, and where the slides stand. A program that asks
+//!   for them and ends inside a condition is read on as the operator starts it again.
 //!
 //! The rule of the strict reader stays: what is not known is an error, never a guess. So a
 //! parameter that the program reads before it sets it is an error, although LinuxCNC would
@@ -24,7 +26,9 @@ use std::collections::HashMap;
 
 use intuicam_geom::lathe::Zr;
 
-use crate::read::{block, strip_comments, Dialect, FeedMode, NcProgram, ReadError, State, COMMENT};
+use crate::read::{
+    block, strip_comments, Dialect, FeedMode, NcProgram, ReadError, State, Stop, StopKind, COMMENT,
+};
 
 /// Most lines a program may run through, loops and subroutines counted each time.
 pub const MAX_BLOCKS: usize = 200_000;
@@ -34,6 +38,9 @@ const MAX_LINE: usize = 255;
 
 /// Deepest nesting of subroutine calls (LinuxCNC, "O codes", "Subroutines").
 const MAX_CALLS: usize = 10;
+
+/// Most times one program is started for one part. No program at hand needs more than three.
+const MAX_STARTS: usize = 10;
 
 /// The modes in force when the program starts; `None` where the machine does not say, and
 /// then the program must set the mode itself before it moves.
@@ -139,6 +146,8 @@ pub(crate) struct Hand {
     g92: Option<Zr>,
     g92_kept: Option<Zr>,
     tool_offset: Option<Zr>,
+    /// The unit of length, in mm, in force when the tool offset was taken.
+    offset_unit: Option<f64>,
     tools: Option<Vec<(u32, Zr)>>,
     /// Where `G28` and `G30` go, in machine coordinates.
     pub(crate) homes: [Option<Zr>; 2],
@@ -162,6 +171,7 @@ impl Hand {
             g92: Some(NONE),
             g92_kept: Some(NONE),
             tool_offset: s.tool_offset,
+            offset_unit: s.modes.inches.map(unit),
             tools: s.tools.clone(),
             homes: s.homes,
             loose: Vec::new(),
@@ -202,19 +212,22 @@ impl Hand {
         }
     }
 
+    /// Whether the unit of length has changed to `now` with a tool offset in use. LinuxCNC then
+    /// goes on with the offset's old number in the new unit where the offset counts by itself:
+    /// 10 mm become 10 inches (observed on `rs274`; the documentation does not say so).
+    pub(crate) fn offset_in_other_unit(&self, now: Option<f64>) -> bool {
+        self.tool_offset != Some(NONE) && self.offset_unit.is_some() && self.offset_unit != now
+    }
+
     /// `G43` with the tool whose offset counts, 0 for none.
-    pub(crate) fn use_tool_offset(&mut self, pos: &mut Pos, tool: Option<u32>) {
+    pub(crate) fn use_tool_offset(&mut self, pos: &mut Pos, tool: Option<u32>, unit: Option<f64>) {
         let to = match (tool, &self.tools) {
             (Some(0), _) => Some(NONE),
             (Some(t), Some(all)) => all.iter().find(|(n, _)| *n == t).map(|(_, o)| *o),
             _ => None,
         };
         self.change(pos, |h| h.tool_offset = to);
-    }
-
-    /// `G49`.
-    pub(crate) fn no_tool_offset(&mut self, pos: &mut Pos) {
-        self.change(pos, |h| h.tool_offset = Some(NONE));
+        self.offset_unit = unit;
     }
 
     /// `G92`: the slides stand at `to` from now on. An axis left out keeps its offset: the
@@ -291,9 +304,13 @@ pub fn read_by_hand(text: &str, start: &Start) -> Result<ByHand, ReadError> {
                 run.wrapped = true;
                 run.at += 1;
             }
-            Line::Flow(o) => run.flow(o).map_err(err)?,
+            Line::Flow(o) => {
+                run.values.look(&st);
+                run.flow(o).map_err(err)?;
+            }
             Line::BadFlow(e) => return Err(err(e.clone())),
             Line::Code(code) => {
+                run.values.look(&st);
                 let (words, set) = run.values.block(code).map_err(err)?;
                 let texts: Vec<String> = words.iter().map(|(_, v)| format!("{v}")).collect();
                 let words: Vec<(char, f64, &str)> = words
@@ -309,7 +326,9 @@ pub fn read_by_hand(text: &str, start: &Start) -> Result<ByHand, ReadError> {
                 st.note_tolerance(out.program.motions.len() > before);
                 let shift = st.hand.as_ref().and_then(Hand::shift);
                 out.shifts.resize(out.program.motions.len(), shift);
-                run.at += 1;
+                if !(st.ended && run.in_condition() && run.start_again(&mut st, &mut out.program)) {
+                    run.at += 1;
+                }
             }
         }
     }
@@ -377,7 +396,7 @@ const FLOWS: [(&str, Flow); 15] = [
 
 /// A line `o<label> word [value]…`.
 #[derive(Debug, Clone, PartialEq)]
-struct OLine {
+pub(crate) struct OLine {
     label: String,
     flow: Flow,
     /// What follows the word, without spaces.
@@ -386,7 +405,7 @@ struct OLine {
 
 /// A line without its comments, spaces and line number, in lower case.
 #[derive(Debug, Clone, PartialEq)]
-enum Line {
+pub(crate) enum Line {
     Blank,
     Percent,
     Flow(OLine),
@@ -396,7 +415,7 @@ enum Line {
     BadFlow(String),
 }
 
-fn line_of(raw: &str) -> Result<Line, String> {
+pub(crate) fn line_of(raw: &str) -> Result<Line, String> {
     if raw.chars().count() > MAX_LINE {
         return Err(format!("the line is longer than {MAX_LINE} characters"));
     }
@@ -533,6 +552,25 @@ impl Values {
             Param::Number(n) => format!("#{n} is read before the program sets it"),
             Param::Name(n) => format!("#<{n}> is read before the program sets it"),
         })
+    }
+
+    /// Takes the tool (0 for none) and the place of the slides from `st`, as LinuxCNC gives them
+    /// (documentation, "Numbered Parameters"): in the program's coordinates and units. `X` is
+    /// the radius under `G7` too: the documentation does not say so, but `rs274` does it.
+    fn look(&mut self, st: &State) {
+        // a program that is not written by hand is read as started without a tool
+        let tool = st.tool.or(st.hand.is_none().then_some(0));
+        let unit = st.unit.unwrap_or(1.0);
+        for (n, v) in [
+            (5400, tool.map(f64::from)),
+            (5420, st.pos.1.map(|r| r / unit)),
+            (5422, st.pos.0.map(|z| z / unit)),
+        ] {
+            match v {
+                Some(v) => self.numbers.insert(n, v),
+                None => self.numbers.remove(&n),
+            };
+        }
     }
 
     fn set(&mut self, p: Param, v: f64) {
@@ -800,10 +838,10 @@ struct Call {
 }
 
 /// The way through the program.
-struct Run<'a> {
+pub(crate) struct Run<'a> {
     lines: &'a [Result<Line, String>],
     /// The line that comes next, from 0.
-    at: usize,
+    pub(crate) at: usize,
     wrapped: bool,
     values: Values,
     calls: Vec<Call>,
@@ -811,10 +849,12 @@ struct Run<'a> {
     repeats: HashMap<usize, u64>,
     /// Subroutines the program has come past, by label: the line of `sub`.
     subs: HashMap<String, usize>,
+    /// The tool and place each run of the program so far left, the last at the end.
+    left: Vec<(Option<u32>, Pos)>,
 }
 
 impl<'a> Run<'a> {
-    fn new(lines: &'a [Result<Line, String>]) -> Run<'a> {
+    pub(crate) fn new(lines: &'a [Result<Line, String>]) -> Run<'a> {
         let mut values = Values::default();
         values.set(Param::Name("_value".into()), 0.0);
         values.set(Param::Name("_value_returned".into()), 0.0);
@@ -826,12 +866,85 @@ impl<'a> Run<'a> {
             calls: Vec::new(),
             repeats: HashMap::new(),
             subs: HashMap::new(),
+            left: Vec::new(),
         }
     }
 
+    /// Runs the present line of a program that is not written by hand, if it is a condition or
+    /// sets named parameters; `false` for any other.
+    pub(crate) fn condition_or_name(&mut self, st: &State) -> Result<bool, String> {
+        match self.lines.get(self.at) {
+            Some(Ok(Line::Flow(o))) => {
+                if !matches!(o.flow, Flow::If | Flow::ElseIf | Flow::Else | Flow::EndIf) {
+                    return Err("of the O words only conditions are read".into());
+                }
+                self.values.look(st);
+                self.flow(o)?;
+            }
+            Some(Ok(Line::BadFlow(e))) => return Err(e.clone()),
+            Some(Ok(Line::Code(code))) if code.starts_with('#') => {
+                self.values.look(st);
+                let (words, set) = self.values.block(code)?;
+                let named = |(p, _): &(Param, f64)| matches!(p, Param::Name(_));
+                if !words.is_empty() || !set.iter().all(named) {
+                    return Err("only named parameters are set, in lines of their own".into());
+                }
+                for (what, v) in set {
+                    self.values.set(what, v);
+                }
+                self.at += 1;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// Whether the present line stands between an `if` and its `endif`.
+    pub(crate) fn in_condition(&self) -> bool {
+        let flows = (0..self.at).filter_map(|i| self.o(i).map(|o| o.flow));
+        let open = flows.fold(0_i32, |n, f| match f {
+            Flow::If => n + 1,
+            Flow::EndIf => n - 1,
+            _ => n,
+        });
+        open > 0
+    }
+
+    /// Goes on from the end of the program in the present line as the operator starts it again,
+    /// if that can lead elsewhere: the program asks where the machine stands, and it does not
+    /// stand as after the run before.
+    pub(crate) fn start_again(&mut self, st: &mut State, out: &mut NcProgram) -> bool {
+        let asks = self.lines.iter().any(|l| {
+            matches!(l, Ok(Line::Flow(OLine { rest: t, .. }) | Line::Code(t))
+                if ["#5400", "#5420", "#5422"].iter().any(|p| t.contains(p)))
+        });
+        let now = (st.tool, st.pos);
+        if !asks || self.left.last() == Some(&now) || self.left.len() + 1 >= MAX_STARTS {
+            return false;
+        }
+        let line = self.at + 1;
+        out.stops.push(Stop {
+            line,
+            after_motions: out.motions.len(),
+            kind: StopKind::StartAgain,
+        });
+        st.start_again(line);
+        let mut left = std::mem::take(&mut self.left);
+        left.push(now);
+        // the numbers and the names with a `_` outlast the program (LinuxCNC, "Parameters")
+        let mut values = std::mem::take(&mut self.values);
+        values.local = Locals::default();
+        *self = Run {
+            left,
+            values,
+            ..Run::new(self.lines)
+        };
+        true
+    }
+
     fn o(&self, i: usize) -> Option<&'a OLine> {
-        match &self.lines[i] {
-            Ok(Line::Flow(o)) => Some(o),
+        match self.lines.get(i) {
+            Some(Ok(Line::Flow(o))) => Some(o),
             _ => None,
         }
     }
@@ -1175,6 +1288,9 @@ mod tests {
             ("o<probe> call", "line 1: O<probe> is called"),
             ("G41", "line 1: G41 is not read"),
             ("/G0 X1 Z1", "line 1: block delete"),
+            // `rs274` takes the 10 mm of tool 2 for 10 inches here
+            ("G43 H2\nG20\nG53 G0 X1", "line 3: G20 or G21 changed"),
+            ("G43 H2\nG20\nG49", "line 3: G20 or G21 changed"),
         ] {
             let e = refused(text, &lathe());
             assert!(e.starts_with(why), "{text}: {e}");

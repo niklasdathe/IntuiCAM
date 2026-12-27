@@ -18,8 +18,11 @@ use std::thread;
 use intuicam_analysis::{analyze, AnalysisOptions};
 use intuicam_cam::samples::{collar_shaft_mesh, threaded_sleeve_mesh};
 use intuicam_cam::{plan, Plan, PlanRequest, Severity, ThreadRequest};
+use intuicam_geom::lathe::Zr;
 use intuicam_geom::mesh::TriMesh;
-use intuicam_nc::{check, read, Dialect, MotionKind, ToolTableEntry};
+use intuicam_nc::{
+    check, read, read_by_hand, Dialect, Modes, MotionKind, Start, StopKind, ToolTableEntry,
+};
 use intuicam_post::{post, PostOptions, Program, ProgrammedPoint};
 use intuicam_tooling::{builtin_material, MachineProfile, MetricThread, Quality, ToolLibrary};
 
@@ -704,6 +707,80 @@ fn tool_change_moves_read_like_linuxcnc() {
         let lc = canon(&lc.expect("LinuxCNC reads the program"));
         assert_eq!(lc[0], (0, (0.0, x), None));
         same(&ours(&prog.text), &lc[1..]).unwrap();
+    }
+}
+
+// The bar stop's program is started again where the lid was open (#704).
+// Reference: LinuxCNC's interpreter on the same program (differential). `rs274` starts without
+// a tool at machine zero, so blocks in front bring it to where the run before ended.
+#[test]
+fn a_program_started_again_reads_like_linuxcnc() {
+    let machine = MachineProfile::intui_lathe();
+    for (take_out, line_numbers) in [(false, false), (true, false), (true, true)] {
+        let mut p = shaft(&machine);
+        p.pull_bar_to_stop(&machine, &ToolLibrary::intui_standard());
+        let b = p.bar_stop.as_mut().expect("a stop");
+        b.take_out = take_out;
+        let front = b.at.z;
+        let opts = PostOptions {
+            line_numbers,
+            ..PostOptions::default()
+        };
+        let prog = post(&p, &machine, intuicam_post::Dialect::LinuxCnc, &opts);
+        let nc = read(&prog.text, Dialect::LinuxCnc).unwrap();
+        let ends: Vec<usize> = (nc.stops.iter())
+            .filter(|s| s.kind == StopKind::StartAgain)
+            .map(|s| s.after_motions)
+            .collect();
+        assert_eq!(ends.len(), if take_out { 2 } else { 1 });
+        let mut begins = vec![0];
+        begins.extend(&ends);
+        let all = ours(&prog.text);
+        assert_eq!(all.len(), nc.motions.len());
+        for (k, &from) in begins.iter().enumerate() {
+            let to = ends.get(k).copied().unwrap_or(all.len());
+            let (before, moves) = match from.checked_sub(1).map(|i| nc.motions[i].to) {
+                Some(at) => (
+                    format!(
+                        "G7 G18 G21 G90\nT9 M06 G43\nG00 X{} Z{}\n",
+                        2.0 * at.r,
+                        at.z
+                    ),
+                    1,
+                ),
+                // the reader knows no place before the first tool: X clear is LinuxCNC's alone
+                None => (String::new(), 1),
+            };
+            let text = before + prog.text.trim_start_matches("%\n");
+            let Some(lc) = rs274(&text, &prog.linuxcnc_tool_table()) else {
+                eprintln!("skipped: set LINUXCNC_RS274");
+                break;
+            };
+            let lc = canon(&lc.expect("LinuxCNC reads the program"));
+            same(&all[from..to], &lc[moves..])
+                .unwrap_or_else(|e| panic!("start {}, take out {take_out}: {e}", k + 1));
+        }
+        // by hand, it goes on from where the machine stands
+        let zero = Zr::new(0.0, 0.0);
+        let start = |z: f64| Start {
+            modes: Modes::from_codes(["G18", "G21", "G90", "G7", "G94", "G54"]),
+            position: Some(Zr::new(z, 0.0)),
+            work_offset: Some(1),
+            work_offsets: vec![(1, zero)],
+            tool: Some(9),
+            tool_offset: Some(zero),
+            tools: Some(prog.tools.iter().map(|t| (t.number, zero)).collect()),
+            ..Start::default()
+        };
+        let on = read_by_hand(&prog.text, &start(front)).unwrap();
+        let (first, last) = (nc.motions[begins[1]], nc.motions.last().unwrap());
+        let place = |m: &intuicam_nc::Motion| (m.from, m.to);
+        assert_eq!(on.program.motions.first().map(place), Some(place(&first)));
+        assert_eq!(on.program.motions.last().map(place), Some(place(last)));
+        // pushed: 0.05 mm is the post's own choice
+        assert!(read_by_hand(&prog.text, &start(front - 0.04)).is_ok());
+        let e = read_by_hand(&prog.text, &start(front - 0.06)).unwrap_err();
+        assert!(e.message.contains("ABORT"), "{e}");
     }
 }
 
