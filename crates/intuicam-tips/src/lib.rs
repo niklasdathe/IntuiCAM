@@ -39,16 +39,19 @@ pub enum TipId {
     BarDiameter,
     /// Bar already has the finished diameter (cold drawn or ground bar).
     FinishedBar,
+    /// The workpiece material.
+    Material,
 }
 
 impl TipId {
     /// Every tip, in the order of the app's panels.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::SurfaceRoughness,
         Self::GeneralTolerance,
         Self::TurnEndForEnd,
         Self::BarDiameter,
         Self::FinishedBar,
+        Self::Material,
         Self::FinishingAllowance,
         Self::RoughingStrategy,
     ];
@@ -64,6 +67,7 @@ impl TipId {
             Self::TurnEndForEnd => &TURN_END_FOR_END,
             Self::BarDiameter => &BAR_DIAMETER,
             Self::FinishedBar => &FINISHED_BAR,
+            Self::Material => &MATERIAL,
         }
     }
 
@@ -78,6 +82,7 @@ impl TipId {
             Self::TurnEndForEnd => "turn-end-for-end",
             Self::BarDiameter => "bar-diameter",
             Self::FinishedBar => "finished-bar",
+            Self::Material => "material",
         }
     }
 }
@@ -180,6 +185,19 @@ const FINISHED_BAR: Tip = Tip {
            and tolerance, buy the bar at that size: there is less to rough away and that \
            diameter needs no finishing pass. Otherwise leave it off, and the planner takes \
            the next standard size of EN 10060 and turns the outside.",
+};
+
+const MATERIAL: Tip = Tip {
+    title: "Material",
+    standard: "ISO 513",
+    summary: "What the part is made of. It sets the cutting speed, the feed and how deep \
+              each roughing pass may cut, and so the passes and the cycle time.",
+    more: "Each material belongs to a group of ISO 513 (P steel, M stainless, K cast iron, \
+           N non-ferrous, S heat-resistant, H hardened), shown by its colour. Soft, free \
+           cutting materials such as aluminium take a higher speed and deeper cuts than \
+           steel; stainless and titanium need slower, lighter ones. The cutting force, and \
+           with it the spindle power, comes from the material's specific cutting force \
+           (Kienzle kc1.1, mc).",
 };
 
 /// What a part of a drawing stands for; each front end gives it its theme colour.

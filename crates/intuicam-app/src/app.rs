@@ -638,10 +638,12 @@ impl IntuiCamApp {
         });
         ui.separator();
 
+        let r = ui.label("Material");
+        let name = r.id;
+        self.tips.attach(r, TipId::Material);
         let s = &mut self.settings;
         let before = s.material.id.clone();
-        let name = ui.label("Material").id;
-        egui::ComboBox::from_id_salt("material")
+        let r = egui::ComboBox::from_id_salt("material")
             .selected_text(s.material.name.clone())
             .width(200.0)
             .show_ui(ui, |ui| {
@@ -655,6 +657,8 @@ impl IntuiCamApp {
             })
             .response
             .labelled_by(name);
+        self.tips.attach(r, TipId::Material);
+        let s = &mut self.settings;
         if s.material.id != before {
             self.material_note = None;
         }
