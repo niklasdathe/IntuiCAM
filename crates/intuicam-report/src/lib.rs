@@ -342,12 +342,13 @@ fn geometry_item(c: &GeometryCheck) -> Item {
         method.push_str("; ");
         method.push_str(why);
     }
-    if !t.modifiers.is_empty() {
-        let names: Vec<String> = t
-            .modifiers
-            .iter()
-            .map(|m| m.to_lowercase().replace('_', " "))
-            .collect();
+    let words = |m: &String| m.to_lowercase().replace('_', " ");
+    let mut names: Vec<String> = t.modifiers.iter().map(words).collect();
+    for d in &t.datum_modifiers {
+        let of_datum = |m| format!("{} ({})", words(m), d.datum);
+        names.extend(d.modifiers.iter().map(of_datum));
+    }
+    if !names.is_empty() {
         method.push_str(&format!("; modifiers of the model: {}", names.join(", ")));
     }
     Item {

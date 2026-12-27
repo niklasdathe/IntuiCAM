@@ -2038,6 +2038,9 @@ msgstr "einer Fläche, die im Teil nicht gefunden wurde"
 msgid "a rounded face"
 msgstr "einer Rundung"
 
+msgid "an edge, an axis or a thread of the model, not on a face"
+msgstr "einer Kante, einer Achse oder einem Gewinde des Modells, nicht an einer Fläche"
+
 msgid "an end face"
 msgstr "einer Stirnfläche"
 

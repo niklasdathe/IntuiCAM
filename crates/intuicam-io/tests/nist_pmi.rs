@@ -405,3 +405,79 @@ fn run_out_roundness_and_concentricity_read_as_drawn() {
         }
     }
 }
+
+// Reference: the drawings nist_ctc_05_asme1_rd.pdf (view 1: concentricity .030 A on the hub
+// Ø12 in; view 2: total run-out .002 A on the Ø10 in bore, whose radii are those of the
+// STEP file's own `CYLINDRICAL_SURFACE`s) and nist_ftc_10_asme1_rb.pdf (view D: positions
+// 0.8 on the threads M3, which the file gives as curves, not faces). The hub has no seam in
+// the file and gets one when read (#647).
+#[test]
+fn tolerances_find_the_faces_they_name() {
+    let Some(dir) = nist_dir() else { return };
+    let read = |file: &str| {
+        intuicam_io::read_model(file, &std::fs::read(dir.join(file)).unwrap()).expect("read")
+    };
+    let files = [
+        read("nist_ctc_05_asme1_ap242-e1.stp"),
+        read("nist_stc_10_asme1_ap242-e2.stp"),
+        read("nist_ftc_10_asme1_ap242-e2.stp"),
+    ];
+    for t in files.iter().flat_map(|m| &m.gdt.tolerances) {
+        assert_eq!(t.faces.is_empty(), t.face_indices.is_empty(), "{t:?}");
+        assert!(t.face_indices.len() >= t.faces.len(), "{t:?}");
+    }
+    let radius = |kind: G, value: f64| {
+        let mut all = files[0].gdt.tolerances.iter();
+        let t = all.find(|t| t.characteristic == kind && (t.value - value * 25.4).abs() < 1e-6);
+        let on = t.expect("tolerance").face_indices[0];
+        let face = files[0].faces.iter().find(|f| f.face_index == on);
+        match face.expect("face").surface {
+            ExactSurface::Cylinder { radius, .. } => radius,
+            ref other => panic!("{other:?}"),
+        }
+    };
+    assert!((radius(G::Concentricity, 0.030) - 6.0 * 25.4).abs() < 1e-6);
+    assert!((radius(G::TotalRunout, 0.002) - 5.0 * 25.4).abs() < 1e-6);
+    let threads: Vec<_> = files[2]
+        .gdt
+        .tolerances
+        .iter()
+        .filter(|t| t.characteristic == G::Position && t.faces.is_empty())
+        .map(|t| t.datums.join(" "))
+        .collect();
+    assert_eq!(threads, ["D E B", "D F B", "D G B"]);
+}
+
+// Reference: nist_ftc_10_asme1_rb.pdf, view B: position Ø0.8 to D and the common datum
+// EⓂ-FⓂ-GⓂ, position Ø1Ⓜ to A, B and C.
+#[test]
+fn modifiers_stay_with_the_tolerance_or_their_datum() {
+    let Some(dir) = nist_dir() else { return };
+    let file = "nist_ftc_10_asme1_ap242-e2.stp";
+    let m = intuicam_io::read_model(file, &std::fs::read(dir.join(file)).unwrap()).expect("read");
+    let position = |value: f64, datums: &str| {
+        let mut all = m.gdt.tolerances.iter();
+        all.find(|t| t.value == value && t.datums.join(" ") == datums)
+            .expect("tolerance")
+    };
+    const MAXIMUM: &str = "MAXIMUM_MATERIAL_REQUIREMENT";
+    let t = position(0.8, "D E-F-G");
+    assert!(t.modifiers.is_empty(), "{t:?}");
+    let of: Vec<_> = t
+        .datum_modifiers
+        .iter()
+        .map(|d| (d.datum.as_str(), d.modifiers.join(" ")))
+        .collect();
+    assert_eq!(of, ["E", "F", "G"].map(|l| (l, MAXIMUM.to_string())));
+    let t = m
+        .gdt
+        .tolerances
+        .iter()
+        .find(|t| t.characteristic == G::Position && t.value == 1.0 && !t.modifiers.is_empty())
+        .expect("tolerance");
+    assert_eq!(
+        (t.modifiers.join(" ").as_str(), t.datums.join(" ").as_str()),
+        (MAXIMUM, "A B C")
+    );
+    assert!(t.datum_modifiers.is_empty(), "{t:?}");
+}

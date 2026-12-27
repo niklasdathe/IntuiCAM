@@ -400,7 +400,11 @@ pub fn evaluate(
     spec.tolerances
         .iter()
         .map(|t| {
-            let on = cylinders(&t.face_indices, section, planned);
+            let on = if t.faces.is_empty() {
+                Err("an edge, an axis or a thread of the model, not on a face")
+            } else {
+                cylinders(&t.face_indices, section, planned)
+            };
             let place = on.as_ref().ok().and_then(|c| c.first());
             let mut check = GeometryCheck {
                 on: place.map(|c| [c.front, c.back, c.radius]),
@@ -471,7 +475,7 @@ fn judge(
             "MAXIMUM_MATERIAL_REQUIREMENT" | "LEAST_MATERIAL_REQUIREMENT"
         )
     };
-    if let Some(other) = t.modifiers.iter().find(|m| !material(m)) {
+    if let Some(other) = t.all_modifiers().find(|m| !material(m)) {
         return Err(format!(
             "the modifier {} is not evaluated",
             other.to_lowercase().replace('_', " ")
@@ -535,7 +539,7 @@ fn judge(
     let needs_form = !matches!(t.characteristic, G::Coaxiality | G::Concentricity);
     let compares_radii = matches!(t.characteristic, G::TotalRunout | G::Cylindricity);
     check.decision = if low.v - low.u > t.value {
-        if t.modifiers.is_empty() {
+        if t.all_modifiers().next().is_none() {
             Decision::NonConform
         } else {
             check.note = Some("the material requirement may allow more".into());

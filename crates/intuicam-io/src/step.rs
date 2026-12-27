@@ -1064,7 +1064,10 @@ const LINK_TOL: f64 = 1e-7;
 /// The solidcore reader does not keep the source entity id per B-rep face, so the face is
 /// found by geometry: the `VERTEX_POINT`s on its boundary loops must be the same point set
 /// as a face's of the B-rep (within [`LINK_TOL`]) and, for a `CYLINDRICAL_SURFACE`, the
-/// radius must be the same. More than one partner is possible: the two halves of a
+/// radius must be the same. A face bounded by whole circles, such as a cylinder without a
+/// seam, gets a seam and more vertices from the reader; where no face has the same points,
+/// one that has them all and else only points the file does not know is the partner (#647).
+/// More than one partner is possible: the two halves of a
 /// cylinder split along two seams have the same four vertices.
 ///
 /// `scale` is the solid's length unit in mm ([`length_factor`]): the reader gives the
@@ -1082,6 +1085,8 @@ fn link_faces(
             && a.iter().all(|p| b.iter().any(|q| near(p, q)))
             && b.iter().all(|q| a.iter().any(|p| near(p, q)))
     };
+    // every vertex of the file, collected when a face needs it
+    let mut known: Option<Vec<[f64; 3]>> = None;
     let mut out = Vec::new();
     for &id in wanted {
         if out.iter().any(|l: &(u64, Vec<usize>)| l.0 == id) {
@@ -1090,20 +1095,36 @@ fn link_faces(
         let (pts, radius) = crate::pmi::face_vertices(ex, id);
         let pts: Vec<[f64; 3]> = pts.iter().map(|p| p.map(|v| v * scale)).collect();
         let radius = radius.map(|r| r * scale);
-        let hits: Vec<usize> = brep
-            .faces
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| {
-                let radius_ok = match (radius, &f.surface) {
-                    (Some(r), Surface::Cylinder { radius, .. }) => (r - radius).abs() <= LINK_TOL,
-                    (Some(_), _) => false,
-                    _ => true,
-                };
-                radius_ok && same(&pts, &face_vertex_points(brep, f))
-            })
-            .map(|(i, _)| i)
-            .collect();
+        let faces_with = |fits: &dyn Fn(&[[f64; 3]]) -> bool| -> Vec<usize> {
+            brep.faces
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| {
+                    let radius_ok = match (radius, &f.surface) {
+                        (Some(r), Surface::Cylinder { radius, .. }) => {
+                            (r - radius).abs() <= LINK_TOL
+                        }
+                        (Some(_), _) => false,
+                        _ => true,
+                    };
+                    radius_ok && fits(&face_vertex_points(brep, f))
+                })
+                .map(|(i, _)| i)
+                .collect()
+        };
+        let mut hits = faces_with(&|q| same(&pts, q));
+        if hits.is_empty() && !pts.is_empty() {
+            let known = known.get_or_insert_with(|| {
+                let points = crate::pmi::vertex_points(ex).into_iter();
+                points.map(|p| p.map(|v| v * scale)).collect()
+            });
+            hits = faces_with(&|q| {
+                pts.iter().all(|p| q.iter().any(|x| near(p, x)))
+                    && q.iter().all(|x| {
+                        pts.iter().any(|p| near(p, x)) || !known.iter().any(|k| near(k, x))
+                    })
+            });
+        }
         if !hits.is_empty() {
             out.push((id, hits));
         }
