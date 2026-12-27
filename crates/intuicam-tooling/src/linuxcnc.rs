@@ -15,7 +15,9 @@
 use intuicam_geom::lathe::Zr;
 use serde::{Deserialize, Serialize};
 
-use crate::machine::{AxisLimits, Chuck, MachineDynamics, MachineProfile, ToolChanger, Travel};
+use crate::machine::{
+    AxisLimits, Chuck, MachineDynamics, MachineProfile, SpindleEnvelope, ToolChanger, Travel,
+};
 
 /// Exact millimetre-per-inch conversion factor (ISO 31-1 / NIST SP 811).
 pub const MM_PER_INCH: f64 = 25.4;
@@ -332,7 +334,7 @@ impl LinuxCncIni {
     ///
     /// Populates exact soft limits (`Travel::from_limits`), rapid and feed rates
     /// (converted from units/sec to mm/min), tool-change position, and spindle speed.
-    /// Parameters not present in a LinuxCNC `.ini` file (spindle power, chuck grip
+    /// Parameters not present in a LinuxCNC `.ini` file (spindle power and torque, chuck grip
     /// range, turret station count) take conservative bench-lathe defaults.
     ///
     /// # Errors
@@ -416,7 +418,12 @@ impl LinuxCncIni {
             chuck_max_rpm: None,
             tool_change_position,
             turret_envelope: None,
-            spindle_envelope: None,
+            // assumed: a four-pole induction motor (1440 rpm on 50 Hz) straight on the spindle
+            spindle_envelope: SpindleEnvelope::from_base_rpm(
+                1.5,
+                1440.0,
+                MachineProfile::DRIVE_EFFICIENCY,
+            ),
             dynamics,
             post: "linuxcnc".into(),
             coolant: false,

@@ -86,11 +86,9 @@ impl Overload {
 
 /// The spindle's net torque at `rpm` over the largest it has at any lower speed. Above its
 /// base speed a spindle gives constant power, so its torque rises as a cut slows it down
-/// (closed form, M = P/ω). 1 for a machine whose torque curve is not known.
+/// (closed form, M = P/ω).
 fn torque_reserve(machine: &MachineProfile, rpm: f64) -> f64 {
-    machine
-        .spindle_envelope
-        .map_or(1.0, |e| (e.base_rpm / rpm.max(1e-9)).min(1.0))
+    (machine.spindle_envelope.base_rpm / rpm.max(1e-9)).min(1.0)
 }
 
 /// The feed moves of `trace`, a run of `program`, whose cutting power is above the net

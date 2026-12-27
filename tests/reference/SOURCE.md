@@ -563,7 +563,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at 24404ab on
   LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), feed override 100 (`--feed-override 100`) (feed moves capped at the axes' 50 mm/s, so not valid for timing; issue #376), 2026-12-24
   (recorded again after tall shoulders were faced first, issue #536; the collar shaft once more
-  at sim ee5822b on 2026-12-26, after the remark on IT6 joined its header, issue #641),
+  at sim ee5822b on 2026-12-26, after the remark on IT6 joined its header, issue #641, and at sim 7a0ab93
+  on 2026-12-27, after every machine got a torque curve (issue #728)),
   saved by the live tests `collar_shaft_runs_live` and `fillet_head_runs_live` with
   `INTUICAM_KEEP_C4_TRACES=<dir>` (gzip level 9).
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
@@ -582,7 +583,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   --lathe-sim <sim> --out <dir>` (its `program.ngc`, `tool.tbl`, `trace.csv`, then
   `gzip -9 -n`), `niklasdathe/linuxcnc-lathe-sim` at ee5822b on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-26, recorded again after
-  threads were cut to the middle of their tolerance (issue #640) with an infeed of 27° (#642). A run of 61.3 s.
+  threads were cut to the middle of their tolerance (issue #640) with an infeed of 27° (#642), and at sim 7a0ab93
+  on 2026-12-27, after every machine got a torque curve (issue #728). A run of 61.7 s.
 - **Licence:** LinuxCNC is GPL-2.0; the trace is program *output* for our input. The
   program is IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the sleeve or the post changes its program (the test says so).
@@ -614,11 +616,13 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   --trace <part>.csv` (the runs last longer than the runner's default limit of 30 s, #490)
   of `niklasdathe/linuxcnc-lathe-sim` at 24404ab on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-24, recorded again after
-  tall shoulders were faced first, issue #536 (then `gzip -9 -n`). Runs of 145.2 s and 72.5 s.
+  tall shoulders were faced first, issue #536 (then `gzip -9 -n`). and with
+  `recessed_disc` at sim 7a0ab93 on 2026-12-27, after every machine got a torque curve (issue #728).
+  Runs of 151.1 s and 85.0 s.
 - **`recessed_disc`** (issue #571): the same for a disc with a ring recess in its face, cut
   with a 3 mm face grooving tool as T10. Its tool table comes from the program, so the
   simulator needs no tool of its own for it. Recorded 2026-12-25 with linuxcnc-lathe-sim at
-  a4ebe6d on the same LinuxCNC; a run of 78.6 s.
+  a4ebe6d on the same LinuxCNC, last at 7a0ab93; a run of 96.1 s.
 - **`thin_pin`** (issue #578): the same for a pin Ø3 × 30 turned in sections out of Ø10 bar.
   Recorded 2026-12-25 in the same way with linuxcnc-lathe-sim at ee5822b; a run of 124.0 s.
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The

@@ -293,7 +293,7 @@ pub fn recommend(req: &CuttingRequest<'_>) -> CuttingData {
         }
         cutting_power_kw(effective_vc, ap, feed, kc)
     };
-    // stay within the spindle torque-speed envelope (or 80 % of rated power when absent)
+    // stay within the spindle torque-speed envelope
     let limit = req.machine.available_power_kw(rpm_at_d);
     let mut p = power(ap, feed);
     let mut guard = 0;
@@ -378,7 +378,11 @@ mod tests {
         let mc = MachineProfile::intui_lathe();
         let mut strong = mc.clone();
         strong.spindle_power_kw = 1000.0;
-        strong.spindle_envelope = None;
+        strong.spindle_envelope = crate::machine::SpindleEnvelope {
+            base_rpm: 1.0,
+            max_torque_nm: 1e9,
+            efficiency: 0.8,
+        };
         let lib = ToolLibrary::builtin()
             .into_iter()
             .find(|l| {
@@ -498,9 +502,7 @@ mod tests {
         let t = lib.get("od-rough").unwrap();
         let mut mc = MachineProfile::bench_linuxcnc();
         mc.spindle_power_kw = 1.5;
-        mc.spindle_envelope = Some(crate::machine::SpindleEnvelope::from_base_rpm(
-            1.5, 1440.0, 0.8,
-        ));
+        mc.spindle_envelope = crate::machine::SpindleEnvelope::from_base_rpm(1.5, 1440.0, 0.8);
 
         let small_d = recommend(&CuttingRequest {
             class: OperationClass::Roughing,
