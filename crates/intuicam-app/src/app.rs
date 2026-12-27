@@ -798,13 +798,9 @@ impl IntuiCamApp {
             });
         });
         let mut wanted = s.tailstock.wanted();
-        ui.checkbox(&mut wanted, "Tailstock centre for slender parts")
-            .on_hover_text(
-                "When the part stands too far out of the chuck, drill a centre hole \
-                 (ISO 6411 form A) into its front face and hold it in a tailstock centre \
-                 while turning. The hole stays in the part; the program stops for you to run \
-                 the centre in and to back it off",
-            );
+        let r = ui.checkbox(&mut wanted, "Tailstock centre for slender parts");
+        self.tips.attach(r, TipId::Tailstock);
+        let s = &mut self.settings;
         if wanted != s.tailstock.wanted() {
             s.tailstock = if wanted {
                 TailstockUse::Auto
