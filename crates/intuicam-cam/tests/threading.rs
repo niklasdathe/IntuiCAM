@@ -340,6 +340,25 @@ mod planned {
         );
     }
 
+    // Reference: DIN 76-1 as quoted in the makers' tables, undercut of M20x2: floor d − 3.0
+    // (Ø17), which is the collar shaft's groove (values from memory, unverified). Its Ø12 bore
+    // is the tap drill of M14 too, but of whole millimetres and without a groove.
+    #[test]
+    fn a_run_out_groove_behind_a_nominal_size_is_probably_a_thread() {
+        let machine = MachineProfile::generic_fanuc();
+        let a = analyze(
+            &collar_shaft_mesh(),
+            &machine.chuck,
+            &AnalysisOptions::default(),
+        )
+        .unwrap();
+        let got: Vec<String> = intuicam_cam::thread::likely(&a.features)
+            .iter()
+            .map(|(t, _, _)| t.to_string())
+            .collect();
+        assert_eq!(got, ["M20x2-6g"]);
+    }
+
     #[test]
     fn suggestions_are_the_iso_261_threads_of_each_cylinder() {
         // ISO 261: Ø20 coarse 2.5, fine 2 / 1.5 / 1; Ø30 coarse 3.5, fine 3 / 2 / 1.5 / 1;

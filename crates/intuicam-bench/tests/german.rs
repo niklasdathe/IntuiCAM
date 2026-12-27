@@ -98,6 +98,10 @@ fn every_tool_and_machine_has_a_german_name() {
                 depth: 3.0,
                 diameter: 24.0,
             },
+            MissingTool::RoundGrooving {
+                radius: 2.0,
+                depth: 2.0,
+            },
         ] {
             let with = l.with_missing(missing);
             names.extend(with.tools.iter().map(|t| t.name.clone()));

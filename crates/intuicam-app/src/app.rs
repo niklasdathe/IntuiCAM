@@ -180,6 +180,10 @@ pub struct IntuiCamApp {
     round_radius: f64,
     /// The thread chosen for the picked cylinder, before it is added.
     thread_choice: Option<intuicam_tooling::MetricThread>,
+    /// Cylinders asked about that get no thread: inside or outside, and their radius.
+    no_thread: Vec<(bool, f64)>,
+    /// Ask which threads the part has: not for a project or a sample that has its threads.
+    ask_threads: bool,
     view2: View2,
     material: MaterialCache,
     /// What the part's file says about its material, and whether the user should check it;
@@ -282,6 +286,8 @@ impl IntuiCamApp {
             chamfer_size: 0.5,
             round_radius: 0.5,
             thread_choice: None,
+            no_thread: Vec::new(),
+            ask_threads: true,
             view2: View2::default(),
             material: MaterialCache::default(),
             material_note: None,
@@ -463,6 +469,8 @@ impl IntuiCamApp {
                 self.hovered = None;
                 self.selected = None;
                 self.thread_choice = None;
+                self.no_thread.clear();
+                self.ask_threads = self.settings.threads.is_empty();
                 self.view2.fitted = false;
                 self.setup2 = false;
                 self.plan_key = None;
@@ -634,8 +642,6 @@ impl IntuiCamApp {
     }
 
     fn settings_panel(&mut self, ui: &mut Ui) {
-        let analysed = !self.job.is_pending();
-        let length = self.job.analysis().ok().map(|a| a.profile.length);
         ui.heading("Job");
         ui.label(RichText::new(self.job.part_name()).strong());
         ui.horizontal(|ui| {
@@ -689,6 +695,20 @@ impl IntuiCamApp {
                 ui.weak(note);
             }
         }
+        quality_choice(ui, &mut s.quality);
+        ui.separator();
+        self.threads_section(ui);
+        ui.separator();
+        // open or closed as it was left, also after a restart (egui keeps it)
+        egui::CollapsingHeader::new("Expert").show(ui, |ui| self.expert_settings(ui));
+    }
+
+    /// What has a good value by itself: the machine and its tools, exact roughness and
+    /// tolerance, setups, edges, fits and the program's form (#674).
+    fn expert_settings(&mut self, ui: &mut Ui) {
+        let analysed = !self.job.is_pending();
+        let length = self.job.analysis().ok().map(|a| a.profile.length);
+        let s = &mut self.settings;
         let name = ui.label("Machine").id;
         egui::ComboBox::from_id_salt("machine")
             .selected_text(s.machine.name.clone())
@@ -890,8 +910,6 @@ impl IntuiCamApp {
         ui.checkbox(&mut s.part_off_separately, "Measure, then part off")
             .on_hover_text(hover);
         ui.separator();
-        self.threads_section(ui);
-        ui.separator();
         self.edges_section(ui);
         ui.separator();
         self.fits_section(ui);
@@ -942,12 +960,19 @@ impl IntuiCamApp {
     /// Threads to cut: those chosen, and the ISO 261 threads that fit the part's
     /// cylinders to add (`intuicam_cam::thread::suggest`).
     fn threads_section(&mut self, ui: &mut Ui) {
-        ui.label("Threads (ISO 965-1)");
+        ui.label("Threads")
+            .on_hover_text("ISO metric threads, designated as in ISO 965-1");
         let offers = self
             .job
             .analysis()
             .map(|a| intuicam_cam::thread::suggest(&a.features))
             .unwrap_or_default();
+        let likely = self
+            .job
+            .analysis()
+            .map(|a| intuicam_cam::thread::likely(&a.features))
+            .unwrap_or_default();
+        self.ask_for_threads(ui, &likely);
         let threads = &mut self.settings.threads;
         let mut remove = None;
         for (i, t) in threads.iter().enumerate() {
@@ -964,10 +989,12 @@ impl IntuiCamApp {
         if threads.is_empty() {
             ui.label(RichText::new("or click a cylinder in the Part view").weak());
         }
-        let open: Vec<_> = offers
+        let mut open: Vec<_> = offers
             .into_iter()
             .filter(|(t, _)| threads.iter().all(|r| r.thread != *t))
             .collect();
+        // the one it probably is first, the others as they were
+        open.sort_by_key(|(t, _)| likely.iter().all(|(l, _, _)| l != t));
         if open.is_empty() {
             if threads.is_empty() {
                 ui.label(RichText::new("no cylinder of a standard size").weak());
@@ -1005,6 +1032,65 @@ impl IntuiCamApp {
             })
             .response
             .accessible_name("Add a thread");
+    }
+
+    /// Asks once about each thread the part probably has (#675): a STEP file seldom says.
+    fn ask_for_threads(
+        &mut self,
+        ui: &mut Ui,
+        likely: &[(
+            intuicam_tooling::MetricThread,
+            intuicam_cam::thread::Placement,
+            intuicam_cam::thread::Sign,
+        )],
+    ) {
+        use intuicam_cam::thread::{place, Sign};
+        if !self.ask_threads {
+            return;
+        }
+        let Ok(features) = self.job.analysis().map(|a| a.features.clone()) else {
+            return;
+        };
+        for (t, p, sign) in likely {
+            // answered already: no thread wanted, or one is on this cylinder
+            let here = |q: &intuicam_cam::thread::Placement| {
+                (q.model_radius - p.model_radius).abs() < 1e-3 && (q.back - p.back).abs() < 1e-3
+            };
+            let threads = &mut self.settings.threads;
+            let carried = threads.iter().any(|r| {
+                r.thread.internal == t.internal && place(r, &features).is_ok_and(|q| here(&q))
+            });
+            if carried || self.no_thread.contains(&(t.internal, p.model_radius)) {
+                continue;
+            }
+            let d = 2.0 * p.model_radius;
+            let what = match (sign, t.internal) {
+                (Sign::RunOutGroove, false) => format!("Ø{d:.1} with a run-out groove"),
+                (Sign::RunOutGroove, true) => format!("Ø{d:.1} bore with a run-out groove"),
+                (Sign::TapDrill, _) => format!("Ø{d:.1} bore, a tap drill size"),
+            };
+            let name = t.designation();
+            ui.colored_label(th(ui).ui.warning.c(), format!("{what}: thread {name}?"));
+            ui.horizontal(|ui| {
+                if ui
+                    .button("Yes")
+                    .on_hover_text(format!("Cut {name}"))
+                    .clicked()
+                {
+                    threads.push(ThreadRequest {
+                        thread: *t,
+                        length: None,
+                    });
+                }
+                if ui
+                    .button("No")
+                    .on_hover_text("Leave it plain. For another thread pick it from the list")
+                    .clicked()
+                {
+                    self.no_thread.push((t.internal, p.model_radius));
+                }
+            });
+        }
     }
 
     /// The edge finish: the ISO 13715 break on every sharp edge (on by default, with
@@ -1371,7 +1457,12 @@ impl IntuiCamApp {
                     op.kind.label(),
                     if op.edited { " (edited)" } else { "" },
                     op.tool_number,
-                    op.tool_name,
+                    self.settings
+                        .tools
+                        .tools
+                        .iter()
+                        .find(|t| t.id == op.tool_id)
+                        .map_or_else(|| op.tool_name.clone(), plain_tool),
                     op.time_s
                 );
                 let r = ui.selectable_label(self.selected == Some(i), text);
@@ -1386,7 +1477,8 @@ impl IntuiCamApp {
                     }
                 }
                 r.on_hover_text(format!(
-                    "{}\nvc {:.0} m/min · f {:.3} mm/rev · ap {:.2} mm\nISO 14649: {}",
+                    "{}\n{}\nvc {:.0} m/min · f {:.3} mm/rev · ap {:.2} mm\nISO 14649: {}",
+                    op.tool_name,
                     op.reason,
                     op.cutting.cutting_speed,
                     op.cutting.feed_per_rev,
@@ -1469,7 +1561,7 @@ impl IntuiCamApp {
             if ui
                 .button(format!("Add a {t} to this job"))
                 .on_hover_text(
-                    "The plan then finishes the bore. Get this tool before you run the program.",
+                    "The plan then cuts what is left out. Get this tool before you run the program.",
                 )
                 .clicked()
             {
@@ -1483,210 +1575,200 @@ impl IntuiCamApp {
     /// `settings.op2_overrides` for the second setup), planned like any other settings
     /// edit.
     fn edit_section(&mut self, ui: &mut Ui, plan: &intuicam_cam::Plan) {
-        egui::CollapsingHeader::new("Edit")
-            .default_open(true)
-            .show(ui, |ui| {
-                // plan-wide: radial allowance roughing leaves for the finishing cut
-                let ov = if self.setup2 {
-                    &mut self.settings.op2_overrides
-                } else {
-                    &mut self.settings.overrides
-                };
-                let r = ui
-                    .horizontal(|ui| {
-                        let name = ui.label("Finishing allowance").id;
+        egui::CollapsingHeader::new("Edit").show(ui, |ui| {
+            // plan-wide: radial allowance roughing leaves for the finishing cut
+            let ov = if self.setup2 {
+                &mut self.settings.op2_overrides
+            } else {
+                &mut self.settings.overrides
+            };
+            let r = ui
+                .horizontal(|ui| {
+                    let name = ui.label("Finishing allowance").id;
+                    opt_drag(
+                        ui,
+                        name,
+                        &mut ov.finish_allowance,
+                        0.2,
+                        0.0..=3.0,
+                        0.01,
+                        " mm",
+                    );
+                })
+                .response;
+            self.tips.attach(r, TipId::FinishingAllowance);
+            let Some(op) = self.selected.and_then(|i| plan.operations.get(i)) else {
+                ui.weak("Select an operation to edit it.");
+                return;
+            };
+            let kind = op.kind;
+            ui.label(RichText::new(kind.label()).strong());
+            if kind == OperationKind::BackTurning {
+                ui.weak(format!(
+                    "T{} {} (left-hand automatic tool · vc {:.0} m/min · fn {:.3} mm/rev)",
+                    op.tool_number, op.tool_name, op.cutting.cutting_speed, op.cutting.feed_per_rev,
+                ));
+                ui.weak(
+                    "Back turning is planned automatically; tool and cutting-data overrides \
+                         are not yet supported.",
+                );
+                return;
+            }
+            let tools = &self.settings.tools;
+            let fits_kind = |t: &intuicam_tooling::Tool| match kind {
+                OperationKind::Facing
+                | OperationKind::FinishFacing
+                | OperationKind::RoughTurning
+                | OperationKind::FinishTurning => !t.is_internal() && t.category() == "turning",
+                OperationKind::Grooving => !t.is_internal() && t.category() == "grooving",
+                OperationKind::FaceGrooving => t.category() == "face grooving",
+                OperationKind::Threading => !t.is_internal() && t.category() == "threading",
+                OperationKind::PartingOff => t.category() == "parting",
+                OperationKind::Drilling => t.category() == "drill",
+                OperationKind::CentreDrilling => t.category() == "centre drill",
+                OperationKind::RoughBoring | OperationKind::FinishBoring => {
+                    t.category() == "boring"
+                }
+                OperationKind::RestBoring | OperationKind::BackTurning => false,
+            };
+            let edits = if self.setup2 {
+                &self.settings.op2_overrides
+            } else {
+                &self.settings.overrides
+            };
+            let current = edits.for_kind(kind).cloned().unwrap_or(OperationOverride {
+                kind,
+                ..OperationOverride::default()
+            });
+            let mut o = current.clone();
+            ui.checkbox(&mut o.enabled, "Enabled")
+                .on_hover_text("Off leaves the operation out; the simulation reports what stays");
+            ui.add_enabled_ui(o.enabled, |ui| {
+                ui.horizontal(|ui| {
+                    let name = ui.label("Tool").id;
+                    let shown = o.tool_id.clone().unwrap_or_else(|| op.tool_id.clone());
+                    let tool = tools
+                        .tools
+                        .iter()
+                        .find(|t| t.id == shown)
+                        .map_or(shown.to_string(), |t| format!("T{} {}", t.number, t.name));
+                    egui::ComboBox::from_id_salt("op_tool")
+                        .selected_text(tool)
+                        .width(150.0)
+                        .show_ui(ui, |ui| {
+                            for t in tools.tools.iter().filter(|t| fits_kind(t)) {
+                                let chosen = shown == t.id;
+                                if ui
+                                    .selectable_label(chosen, format!("T{} {}", t.number, t.name))
+                                    .clicked()
+                                {
+                                    o.tool_id = Some(t.id.clone());
+                                }
+                            }
+                        })
+                        .response
+                        .labelled_by(name);
+                    if ui
+                        .add_enabled(o.tool_id.is_some(), egui::Button::new("reset"))
+                        .clicked()
+                    {
+                        o.tool_id = None;
+                    }
+                });
+                let c = &op.cutting;
+                ui.horizontal(|ui| {
+                    let name = ui.label("Cutting speed").on_hover_text("vc").id;
+                    opt_drag(
+                        ui,
+                        name,
+                        &mut o.cutting_speed,
+                        c.cutting_speed,
+                        1.0..=600.0,
+                        1.0,
+                        " m/min",
+                    );
+                });
+                if kind != OperationKind::Threading {
+                    ui.horizontal(|ui| {
+                        let name = ui.label("Feed").on_hover_text("fn").id;
                         opt_drag(
                             ui,
                             name,
-                            &mut ov.finish_allowance,
-                            0.2,
-                            0.0..=3.0,
-                            0.01,
+                            &mut o.feed_per_rev,
+                            c.feed_per_rev,
+                            0.01..=1.5,
+                            0.005,
+                            " mm/rev",
+                        );
+                    });
+                }
+                if matches!(
+                    kind,
+                    OperationKind::Facing
+                        | OperationKind::RoughTurning
+                        | OperationKind::RoughBoring
+                ) {
+                    ui.horizontal(|ui| {
+                        let name = ui.label("Depth of cut").on_hover_text("ap").id;
+                        opt_drag(
+                            ui,
+                            name,
+                            &mut o.depth_of_cut,
+                            c.depth_of_cut,
+                            0.05..=10.0,
+                            0.05,
                             " mm",
                         );
-                    })
-                    .response;
-                self.tips.attach(r, TipId::FinishingAllowance);
-                let Some(op) = self.selected.and_then(|i| plan.operations.get(i)) else {
-                    ui.weak("Select an operation to edit it.");
-                    return;
-                };
-                let kind = op.kind;
-                ui.label(RichText::new(kind.label()).strong());
-                if kind == OperationKind::BackTurning {
-                    ui.weak(format!(
-                        "T{} {} (left-hand automatic tool · vc {:.0} m/min · fn {:.3} mm/rev)",
-                        op.tool_number,
-                        op.tool_name,
-                        op.cutting.cutting_speed,
-                        op.cutting.feed_per_rev,
-                    ));
-                    ui.weak(
-                        "Back turning is planned automatically; tool and cutting-data overrides \
-                         are not yet supported.",
-                    );
-                    return;
-                }
-                let tools = &self.settings.tools;
-                let fits_kind = |t: &intuicam_tooling::Tool| match kind {
-                    OperationKind::Facing
-                    | OperationKind::FinishFacing
-                    | OperationKind::RoughTurning
-                    | OperationKind::FinishTurning => !t.is_internal() && t.category() == "turning",
-                    OperationKind::Grooving => !t.is_internal() && t.category() == "grooving",
-                    OperationKind::FaceGrooving => t.category() == "face grooving",
-                    OperationKind::Threading => !t.is_internal() && t.category() == "threading",
-                    OperationKind::PartingOff => t.category() == "parting",
-                    OperationKind::Drilling => t.category() == "drill",
-                    OperationKind::CentreDrilling => t.category() == "centre drill",
-                    OperationKind::RoughBoring | OperationKind::FinishBoring => {
-                        t.category() == "boring"
-                    }
-                    OperationKind::RestBoring | OperationKind::BackTurning => false,
-                };
-                let edits = if self.setup2 {
-                    &self.settings.op2_overrides
-                } else {
-                    &self.settings.overrides
-                };
-                let current = edits.for_kind(kind).cloned().unwrap_or(OperationOverride {
-                    kind,
-                    ..OperationOverride::default()
-                });
-                let mut o = current.clone();
-                ui.checkbox(&mut o.enabled, "Enabled").on_hover_text(
-                    "Off leaves the operation out; the simulation reports what stays",
-                );
-                ui.add_enabled_ui(o.enabled, |ui| {
-                    ui.horizontal(|ui| {
-                        let name = ui.label("Tool").id;
-                        let shown = o.tool_id.clone().unwrap_or_else(|| op.tool_id.clone());
-                        let tool = tools
-                            .tools
-                            .iter()
-                            .find(|t| t.id == shown)
-                            .map_or(shown.to_string(), |t| format!("T{} {}", t.number, t.name));
-                        egui::ComboBox::from_id_salt("op_tool")
-                            .selected_text(tool)
-                            .width(150.0)
-                            .show_ui(ui, |ui| {
-                                for t in tools.tools.iter().filter(|t| fits_kind(t)) {
-                                    let chosen = shown == t.id;
-                                    if ui
-                                        .selectable_label(
-                                            chosen,
-                                            format!("T{} {}", t.number, t.name),
-                                        )
-                                        .clicked()
-                                    {
-                                        o.tool_id = Some(t.id.clone());
-                                    }
-                                }
-                            })
-                            .response
-                            .labelled_by(name);
-                        if ui
-                            .add_enabled(o.tool_id.is_some(), egui::Button::new("reset"))
-                            .clicked()
-                        {
-                            o.tool_id = None;
-                        }
                     });
-                    let c = &op.cutting;
-                    ui.horizontal(|ui| {
-                        let name = ui.label("vc").id;
-                        opt_drag(
-                            ui,
-                            name,
-                            &mut o.cutting_speed,
-                            c.cutting_speed,
-                            1.0..=600.0,
-                            1.0,
-                            " m/min",
-                        );
-                    });
-                    if kind != OperationKind::Threading {
-                        ui.horizontal(|ui| {
-                            let name = ui.label("fn").id;
-                            opt_drag(
-                                ui,
-                                name,
-                                &mut o.feed_per_rev,
-                                c.feed_per_rev,
-                                0.01..=1.5,
-                                0.005,
-                                " mm/rev",
-                            );
-                        });
-                    }
-                    if matches!(
-                        kind,
-                        OperationKind::Facing
-                            | OperationKind::RoughTurning
-                            | OperationKind::RoughBoring
-                    ) {
-                        ui.horizontal(|ui| {
-                            let name = ui.label("ap").id;
-                            opt_drag(
-                                ui,
-                                name,
-                                &mut o.depth_of_cut,
-                                c.depth_of_cut,
-                                0.05..=10.0,
-                                0.05,
-                                " mm",
-                            );
-                        });
-                    }
-                });
-                if kind == OperationKind::RoughTurning && op.roughing.is_some() {
-                    // plan-wide: the direction the passes of the main roughing run in
-                    let roughing = if self.setup2 {
-                        &mut self.settings.op2_overrides.roughing
-                    } else {
-                        &mut self.settings.overrides.roughing
-                    };
-                    let shown = roughing.or(op.roughing).unwrap_or_default();
-                    let tips = &mut self.tips;
-                    ui.add_enabled_ui(o.enabled, |ui| {
-                        let r = ui
-                            .horizontal(|ui| {
-                                let name = ui.label("Strategy").id;
-                                egui::ComboBox::from_id_salt("rough_strategy")
-                                    .selected_text(shown.label())
-                                    .width(170.0)
-                                    .show_ui(ui, |ui| {
-                                        for s in RoughingStrategy::ALL {
-                                            if ui.selectable_label(shown == s, s.label()).clicked()
-                                            {
-                                                *roughing =
-                                                    (s != RoughingStrategy::default()).then_some(s);
-                                            }
-                                        }
-                                    })
-                                    .response
-                                    .labelled_by(name);
-                            })
-                            .response;
-                        tips.attach(r, TipId::RoughingStrategy);
-                    });
-                }
-                if o != current {
-                    let list = if self.setup2 {
-                        &mut self.settings.op2_overrides.operations
-                    } else {
-                        &mut self.settings.overrides.operations
-                    };
-                    let blank = OperationOverride {
-                        kind,
-                        ..OperationOverride::default()
-                    };
-                    list.retain(|x| x.kind != kind);
-                    if o != blank {
-                        list.push(o);
-                    }
                 }
             });
+            if kind == OperationKind::RoughTurning && op.roughing.is_some() {
+                // plan-wide: the direction the passes of the main roughing run in
+                let roughing = if self.setup2 {
+                    &mut self.settings.op2_overrides.roughing
+                } else {
+                    &mut self.settings.overrides.roughing
+                };
+                let shown = roughing.or(op.roughing).unwrap_or_default();
+                let tips = &mut self.tips;
+                ui.add_enabled_ui(o.enabled, |ui| {
+                    let r = ui
+                        .horizontal(|ui| {
+                            let name = ui.label("Strategy").id;
+                            egui::ComboBox::from_id_salt("rough_strategy")
+                                .selected_text(shown.label())
+                                .width(170.0)
+                                .show_ui(ui, |ui| {
+                                    for s in RoughingStrategy::ALL {
+                                        if ui.selectable_label(shown == s, s.label()).clicked() {
+                                            *roughing =
+                                                (s != RoughingStrategy::default()).then_some(s);
+                                        }
+                                    }
+                                })
+                                .response
+                                .labelled_by(name);
+                        })
+                        .response;
+                    tips.attach(r, TipId::RoughingStrategy);
+                });
+            }
+            if o != current {
+                let list = if self.setup2 {
+                    &mut self.settings.op2_overrides.operations
+                } else {
+                    &mut self.settings.overrides.operations
+                };
+                let blank = OperationOverride {
+                    kind,
+                    ..OperationOverride::default()
+                };
+                list.retain(|x| x.kind != kind);
+                if o != blank {
+                    list.push(o);
+                }
+            }
+        });
     }
 
     fn request_export(&mut self) {
@@ -3433,6 +3515,61 @@ fn run_offset(_path: &str) -> Option<intuicam_geom::lathe::Zr> {
     None
 }
 
+/// How finely the part is finished: roughness and general tolerance in one step (#674).
+/// Normal is what most drawings ask, Ra 1.6 and ISO 2768-m; the other two are one class of
+/// ISO 2768-1 and one roughness grade (N8, N6 of ISO 1302:2002) away.
+fn quality_choice(ui: &mut Ui, quality: &mut intuicam_tooling::Quality) {
+    const CHOICES: [(&str, f64, GeneralTolerance); 3] = [
+        ("Fast", 3.2, GeneralTolerance::Coarse),
+        ("Normal", 1.6, GeneralTolerance::Medium),
+        ("Fine", 0.8, GeneralTolerance::Fine),
+    ];
+    ui.label("Quality");
+    ui.horizontal(|ui| {
+        let mut own = true;
+        for (name, ra, class) in CHOICES {
+            let chosen = (quality.roughness_ra_um - ra).abs() < 1e-9
+                && quality.general_tolerance == class
+                && quality.tolerance_mm.is_none();
+            own &= !chosen;
+            let about = format!("Roughness Ra {ra} µm, general tolerance {class:?} (ISO 2768-1)");
+            if ui
+                .selectable_label(chosen, name)
+                .on_hover_text(about)
+                .clicked()
+            {
+                quality.roughness_ra_um = ra;
+                quality.general_tolerance = class;
+                quality.tolerance_mm = None;
+            }
+        }
+        if own {
+            ui.weak("own values, see Expert");
+        }
+    });
+}
+
+/// A tool named by what it does; its holder's code is in the tip.
+fn plain_tool(tool: &intuicam_tooling::Tool) -> String {
+    let name = match tool.category() {
+        "turning" => "Turning tool",
+        "boring" => "Boring bar",
+        "grooving" => "Grooving tool",
+        "face grooving" => "Face grooving tool",
+        "parting" => "Parting tool",
+        "threading" => "Threading tool",
+        "centre drill" => "Centre drill",
+        _ if tool.kind.is_spotting_drill() => "Spotting drill",
+        _ => {
+            return match tool.kind.hole_diameter() {
+                Some(d) => format!("Drill {d} mm"),
+                None => tool.name.clone(),
+            }
+        }
+    };
+    name.to_string()
+}
+
 /// The findings as the planner words them, with standard, clause and numbers.
 fn details(
     ui: &mut Ui,
@@ -3687,6 +3824,14 @@ mod tests {
             .build_eframe(|cc| IntuiCamApp::new(cc));
         open_first_sample(&mut app);
         app.check_accessibility();
+        // closed at first: a part needs none of it
+        assert!(app
+            .query_by_role_and_label(Role::ComboBox, "Machine")
+            .is_none());
+        for closed in ["Expert", "Edit"] {
+            app.get_by_label(closed).click();
+            app.run_steps(20);
+        }
         for (role, name) in [
             (Role::ComboBox, "Material"),
             (Role::ComboBox, "Machine"),
@@ -3723,7 +3868,7 @@ mod tests {
             app.state_mut().selected = Some(i);
             app.run_steps(3);
             app.get_by_role_and_label(Role::ComboBox, "Tool");
-            app.get_by_role_and_label(Role::SpinButton, "vc");
+            app.get_by_role_and_label(Role::SpinButton, "Cutting speed");
             app.check_accessibility();
         }
         app.state_mut().selected = None;

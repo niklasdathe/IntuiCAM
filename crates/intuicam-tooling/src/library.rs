@@ -28,7 +28,18 @@ pub enum MissingTool {
         /// Outside diameter (mm) of the groove its support must fit.
         diameter: f64,
     },
+    /// A grooving blade whose end is a half circle, for a groove with a round floor (#710).
+    RoundGrooving {
+        /// Radius of its end (mm), half its width.
+        radius: f64,
+        /// Depth it must reach (mm).
+        depth: f64,
+    },
 }
+
+/// End radii (mm) of full-radius grooving blades asked for: inserts 2 to 6 mm wide, as the
+/// makers list them (from memory, **unverified**).
+pub const ROUND_BLADE_RADII: [f64; 5] = [1.0, 1.5, 2.0, 2.5, 3.0];
 
 /// Insert widths (mm) asked for: the usual sizes a small spindle can plunge at full width.
 const FACE_WIDTHS: [f64; 5] = [1.0, 1.5, 2.0, 2.5, 3.0];
@@ -59,6 +70,10 @@ impl std::fmt::Display for MissingTool {
             } => write!(
                 f,
                 "{width:.1} mm face grooving tool, {depth:.1} mm deep at Ø{diameter:.1}"
+            ),
+            Self::RoundGrooving { radius, depth } => write!(
+                f,
+                "full-radius grooving blade R{radius:.1}, {depth:.1} mm deep"
             ),
         }
     }
@@ -199,6 +214,9 @@ impl ToolLibrary {
         {
             return self.with_face_tool(width, depth, diameter);
         }
+        if let MissingTool::RoundGrooving { radius, depth } = tool {
+            return self.with_round_blade(radius, depth);
+        }
         let Some(like) = self.drills().pop() else {
             return self.clone();
         };
@@ -231,6 +249,29 @@ impl ToolLibrary {
             out.tools.push(Tool {
                 id: format!("face-groove-{width:.1}-{diameter:.1}"),
                 name: format!("Face grooving {width:.1} mm at diameter {diameter:.1}, to get"),
+                number: 1 + self.tools.iter().map(|t| t.number).max().unwrap_or(0),
+                kind,
+            });
+        }
+        out
+    }
+
+    /// This library with a full-radius grooving blade added. Unchanged when it has one of that
+    /// size.
+    fn with_round_blade(&self, radius: f64, max_depth: f64) -> Self {
+        let kind = ToolKind::Grooving {
+            width: 2.0 * radius,
+            corner_radius: radius,
+            max_depth,
+            internal: false,
+            min_bore_diameter: 0.0,
+            body: None,
+        };
+        let mut out = self.clone();
+        if !self.tools.iter().any(|t| t.kind == kind) {
+            out.tools.push(Tool {
+                id: format!("round-groove-{radius:.1}"),
+                name: format!("Full-radius grooving R{radius:.1}, to get"),
                 number: 1 + self.tools.iter().map(|t| t.number).max().unwrap_or(0),
                 kind,
             });
