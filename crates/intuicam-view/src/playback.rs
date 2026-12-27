@@ -327,6 +327,14 @@ pub fn clock(t: f64) -> String {
     format!("{m:.0}:{:04.1}", t - 60.0 * m)
 }
 
+/// A length of time as `1:44`, to the second.
+#[must_use]
+pub fn minutes(t: f64) -> String {
+    let s = t.max(0.0).round();
+    let m = (s / 60.0).floor();
+    format!("{m:.0}:{:02.0}", s - 60.0 * m)
+}
+
 /// The transport bar: buttons, speed, time readout and the time bar with operation
 /// spans and markers. Dragging or clicking the bar seeks. `view_3d` names the view the
 /// switch shows; returns the action a button asked for (seeks are applied directly).
@@ -613,5 +621,7 @@ mod tests {
     fn clock_reads_minutes_and_seconds() {
         assert_eq!(clock(0.0), "0:00.0");
         assert_eq!(clock(125.74), "2:05.7");
+        assert_eq!(minutes(103.9), "1:44");
+        assert_eq!(minutes(59.7), "1:00");
     }
 }

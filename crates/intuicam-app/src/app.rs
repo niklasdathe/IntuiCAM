@@ -1363,7 +1363,19 @@ impl IntuiCamApp {
             ui.separator();
             self.edit_section(ui, &plan);
             ui.separator();
-            ui.label(format!("Cycle time {:.0} s", plan.cycle_time_s));
+            // one time everywhere: the program's, as on the time bar (#677)
+            match self.program_time() {
+                Some(t) => ui
+                    .label(format!("Cycle time {}", playback_view::minutes(t)))
+                    .on_hover_text(
+                        "The whole program, tool changes and waiting for the spindle included",
+                    ),
+                None => ui
+                    .label(format!("Cycle time about {}", playback_view::minutes(plan.cycle_time_s)))
+                    .on_hover_text(
+                        "Estimated from the plan. Open Toolpaths for the time of the program",
+                    ),
+            };
             let v = &plan.verification;
             ui.label(format!(
                 "Simulation: {}, material left {:.3} mm²",
@@ -2620,21 +2632,33 @@ impl IntuiCamApp {
         }
     }
 
+    /// Whether the playback is that of the program shown now, planned or recorded.
+    fn playback_is_current(&mut self) -> bool {
+        let Some(pb) = &self.playback else {
+            return false;
+        };
+        let current = if self.job.has_second_setup() {
+            self.job.setup_program(if self.setup2 { 2 } else { 1 })
+        } else {
+            self.job.program()
+        };
+        pb.key.0 == self.setup2
+            && pb.key.2.as_deref() == self.recorded.as_ref().map(|r| r.name.as_str())
+            && current.is_ok_and(|p| p.text == pb.key.1)
+    }
+
+    /// The running time (s) of the shown program, once its playback is made.
+    fn program_time(&mut self) -> Option<f64> {
+        let planned = self.recorded.is_none() && self.playback_is_current();
+        let pb = self.playback.as_ref().filter(|_| planned)?;
+        Some(pb.timeline.total_s())
+    }
+
     /// Makes the playback of the shown program anew when the program changed.
     fn refresh_playback(&mut self, plan: &intuicam_cam::Plan, theme: &intuicam_theme::Theme) {
         // A running frame needs neither an owned program nor a copy of every finding.
-        if let Some(pb) = &self.playback {
-            let current = if self.job.has_second_setup() {
-                self.job.setup_program(if self.setup2 { 2 } else { 1 })
-            } else {
-                self.job.program()
-            };
-            if pb.key.0 == self.setup2
-                && pb.key.2.as_deref() == self.recorded.as_ref().map(|r| r.name.as_str())
-                && current.is_ok_and(|p| p.text == pb.key.1)
-            {
-                return;
-            }
+        if self.playback_is_current() {
+            return;
         }
         let (program, readback) = self.shown_program();
         match program {

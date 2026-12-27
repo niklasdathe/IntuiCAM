@@ -295,11 +295,26 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
             }
             painter.add(Shape::line(outline, Stroke::new(1.5, tv.insert.c())));
         }
-        painter.text(
-            rect.left_top() + Vec2::new(10.0, 8.0),
-            Align2::LEFT_TOP,
+        // one line, cut short with "…" in front of the time on the right (#683)
+        let time = scene.playback.as_ref().and_then(|f| f.readout.first());
+        let time = time.map_or(0.0, |line| {
+            let font = FontId::monospace(13.0);
+            painter
+                .layout_no_wrap(line.clone(), font, tv.caption.c())
+                .size()
+                .x
+                + 20.0
+        });
+        let mut title = egui::text::LayoutJob::simple_singleline(
             format!("{}: {}", scene.language.say(op.kind.label()), op.tool_name),
             FontId::proportional(15.0),
+            tv.caption.c(),
+        );
+        title.wrap = egui::text::TextWrapping::truncate_at_width(title_width(rect.width(), time));
+        let title = painter.layout_job(title);
+        painter.galley(
+            rect.left_top() + Vec2::new(10.0, 8.0),
+            title,
             tv.caption.c(),
         );
     }
@@ -325,6 +340,12 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
         FontId::proportional(12.0),
         tv.hint.c(),
     );
+}
+
+/// Room (points) for the picture's title beside the `time` readout, of this width with its
+/// margins, in a picture `width` wide.
+fn title_width(width: f32, time: f32) -> f32 {
+    (width - 20.0 - time).max(40.0)
 }
 
 /// The tool's reference point a fraction `t` of the way along a path, by length.
