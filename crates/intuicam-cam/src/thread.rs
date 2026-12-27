@@ -315,7 +315,8 @@ pub fn likely(features: &[Feature]) -> Vec<(MetricThread, Placement, Sign)> {
                     && f.z_back < p.front - NEAR
                     && f.d_front < t.diameter + 2.0 * t.pitch
             });
-        if thin {
+        // nor does a thread hold on less than three turns (rule of thumb, no outside reference)
+        if thin || p.front - p.back < 3.0 * t.pitch {
             continue;
         }
         let drilled = t.internal
@@ -624,6 +625,11 @@ mod tests {
             ..cylinder(6.8, 0.0, -20.0)
         };
         assert!(likely(&[cylinder(9.0, 0.0, -20.0), sleeve]).is_empty());
+        let short = Feature {
+            side: Side::Inner,
+            ..cylinder(6.8, 0.0, -3.0)
+        };
+        assert!(likely(&[short]).is_empty());
         for plain in [5.0, 9.0, 12.0, 14.0, 24.05] {
             assert_eq!(thread_in(plain), None, "{plain}");
         }
