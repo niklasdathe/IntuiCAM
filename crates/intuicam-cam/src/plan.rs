@@ -4224,6 +4224,9 @@ fn plan_setup_with_relief(
             reason.push_str("; ");
             reason.push_str(&n);
         }
+        if let Some(remark) = th.restriction() {
+            warnings.push(Finding::info(format!("{th}: {remark} (ISO 261)")));
+        }
         if let Some(a) = aside {
             reason.push_str("; ");
             reason.push_str(&a);
@@ -4883,6 +4886,54 @@ fn plan_setup_with_relief(
                 "the drills leave {:.2} × {:.2} mm of material in the bore at z {:.2}…{:.2}, \
                  Ø{:.3}…Ø{:.3} (a drill's point cone or an unbroken edge): no boring bar \
                  follows them",
+                at.width(),
+                at.height(),
+                at.max().x,
+                at.min().x,
+                2.0 * at.min().y,
+                2.0 * at.max().y
+            )));
+        }
+    }
+    // bored: what the bar leaves where it cannot reach, such as the edge a through bore ends
+    // with, but for the corners its nose rounds
+    if !bore_reported && bar_follows {
+        let z_bottom = profile.inner.iter().map(|p| p.z).fold(0.0, f64::min);
+        let r_max = profile.inner.iter().map(|p| p.r).fold(0.0, f64::max);
+        let cavity = MultiPolygon(vec![crate::config::rect(z_bottom, 0.0, 0.0, r_max)]);
+        let keep = wp.keep_after_turning();
+        // the wall runs from the front to the back: the part lies to its right
+        let corners: Vec<Zr> = profile
+            .inner
+            .windows(3)
+            .filter(|w| (w[1] - w[0]).cross(w[2] - w[1]) > 1e-9)
+            .map(|w| w[1])
+            .collect();
+        for left in standing.intersection(&cavity).difference(&keep).0 {
+            let Some(at) = left.bounding_rect() else {
+                continue;
+            };
+            let holds = |q: &Zr| {
+                (at.min().x - 1e-2..=at.max().x + 1e-2).contains(&q.z)
+                    && (at.min().y - 1e-2..=at.max().y + 1e-2).contains(&q.r)
+            };
+            let grooved = inner_grooves
+                .iter()
+                .any(|&(b, f)| at.min().x < f - MODEL_TOL && at.max().x > b + MODEL_TOL);
+            let later = setup_opts
+                .next_setup_from
+                .is_some_and(|z| at.max().x <= z + 1e-9);
+            if grooved || later || corners.iter().any(holds) {
+                continue;
+            }
+            let thick = crate::simulate::leftover_depth(&MultiPolygon(vec![left]), &keep);
+            if thick <= crate::back::MIN_DEPTH {
+                continue;
+            }
+            warnings.push(Finding::incomplete(format!(
+                "a little material stays in the bore where the boring bar does not reach: \
+                 {:.2} × {:.2} mm at z {:.2}…{:.2}, Ø{:.3}…Ø{:.3}; take it off by hand or in a \
+                 second setup",
                 at.width(),
                 at.height(),
                 at.max().x,

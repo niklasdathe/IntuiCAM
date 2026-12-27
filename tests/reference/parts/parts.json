@@ -65,7 +65,8 @@
     "faces": 7
    },
    "expect": {
-    "outcome": "made"
+    "outcome": "partly",
+    "why": "the 0.09 mm chamfer at the rear end stays"
    }
   },
   {
@@ -669,7 +670,8 @@
     "faces": 4
    },
    "expect": {
-    "outcome": "made"
+    "outcome": "partly",
+    "why": "the rounded rear end keeps a neck until it is cut off"
    }
   },
   {

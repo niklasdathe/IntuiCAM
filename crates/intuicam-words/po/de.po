@@ -7,6 +7,9 @@ msgstr ""
 
 # crates/intuicam-cam/src/back.rs
 
+msgid "a little material stays in the bore where the boring bar does not reach: {} × {} mm at z {}…{}, Ø{}…Ø{}; take it off by hand or in a second setup"
+msgstr "in der Bohrung bleibt ein wenig Material stehen, wo die Bohrstange nicht hinkommt: {} × {} mm bei z {}…{}, Ø{}…Ø{}; von Hand oder in einer zweiten Aufspannung entfernen"
+
 msgid "a little material stays where the turning tools do not reach: {}; take it off by hand or in a second setup"
 msgstr "Wo die Drehwerkzeuge nicht hinkommen, bleibt ein wenig Werkstoff stehen: {}; er ist von Hand oder in einer zweiten Aufspannung zu entfernen"
 
@@ -866,6 +869,18 @@ msgstr "{t}: das Teil hat keine Bohrung Ø{} (Kerndurchmesser) für das Gewinde"
 
 msgid "{t}: the part has no Ø{} cylinder to thread"
 msgstr "{t}: das Teil hat keinen Zylinder Ø{} für das Gewinde"
+
+msgid "{th}: {remark} (ISO 261)"
+msgstr "{th}: {remark} (ISO 261)"
+
+msgid "for spark plugs only"
+msgstr "nur für Zündkerzen"
+
+msgid "for the lock nuts of rolling bearings only"
+msgstr "nur für Wellenmuttern von Wälzlagern"
+
+msgid "pitch 3 is to be avoided on this size"
+msgstr "Steigung 3 ist bei dieser Größe zu vermeiden"
 
 msgid "no thread undercut: the full thread ends {} mm before the end of its cylinder (DIN 76-1 run-out)"
 msgstr "kein Gewindefreistich: das volle Gewinde endet {} mm vor dem Ende seines Zylinders (Auslauf nach DIN 76-1)"

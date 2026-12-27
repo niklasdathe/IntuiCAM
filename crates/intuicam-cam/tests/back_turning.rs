@@ -365,3 +365,66 @@ fn a_sliver_on_a_steep_rear_edge_is_named() {
         plan.warnings
     );
 }
+
+// Reference: geometry. What a parting blade leaves of a rear chamfer c × 45° is c²/2 at most,
+// 0.004 mm² for the 0.09 mm of a clockwork pin (part 10008 of the bench's real parts).
+#[test]
+fn a_tiny_rear_chamfer_left_uncut_is_named() {
+    let p = Zr::new;
+    let c = 0.09;
+    let prof = TurnProfile {
+        outer: vec![p(0.0, 10.0), p(c - 20.0, 10.0), p(-20.0, 10.0 - c)],
+        length: 20.0,
+        max_radius: 10.0,
+        ..shaft(15.0)
+    };
+    let plan = plan_profile(&prof, &ToolLibrary::default_lathe(), 0.0);
+    let left = plan.verification.leftover_area;
+    assert!(left > 0.001 && left < c * c / 2.0 + 0.001, "{left}");
+    let named = plan.warnings.iter().find(|w| {
+        w.severity == Severity::Incomplete && w.message.contains("a little material stays")
+    });
+    assert!(named.is_some(), "{:#?}", plan.warnings);
+}
+
+// Reference: geometry. A boring bar enters from the front, so the chamfer c × 45° that a through
+// bore ends with at the back stays: c²/2 = 0.045 mm² for 0.3 mm (part 10099 of the bench's real
+// parts). A bore without it leaves nothing to name.
+#[test]
+fn a_chamfer_at_the_back_of_a_bore_is_named() {
+    let p = Zr::new;
+    let named = |c: f64| {
+        let mut inner = vec![p(0.0, 11.0), p(c - 20.0, 11.0)];
+        if c > 0.0 {
+            inner.push(p(-20.0, 11.0 + c));
+        }
+        let prof = TurnProfile {
+            outer: vec![p(0.0, 16.0), p(-20.0, 16.0)],
+            inner,
+            length: 20.0,
+            max_radius: 16.0,
+            through_bore: true,
+            ..shaft(15.0)
+        };
+        let plan = plan_profile(&prof, &ToolLibrary::default_lathe(), 0.0);
+        let said: Vec<String> = plan
+            .warnings
+            .iter()
+            .filter(|w| w.contains("stays in the bore"))
+            .map(|w| w.message.clone())
+            .collect();
+        (said, plan.verification.leftover_depth)
+    };
+    let (said, thick) = named(0.3);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("0.30 × 0.30 mm at z -19.70…-20.00"),
+        "{said:?}"
+    );
+    // no thicker than the whole triangle, c/(1 + √2)
+    assert!(
+        thick > 0.01 && thick < 0.3 / (1.0 + 2f64.sqrt()) + 1e-6,
+        "{thick}"
+    );
+    assert!(named(0.0).0.is_empty());
+}
