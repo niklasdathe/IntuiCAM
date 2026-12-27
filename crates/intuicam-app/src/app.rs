@@ -2328,11 +2328,16 @@ impl IntuiCamApp {
                         .on_hover_text(
                             "Pause where the checks found a problem (red marks on the time bar)",
                         );
-                    if problems > 0 {
-                        ui.colored_label(
-                            th(ui).ui.error.c(),
-                            format!("{problems} problem(s) marked on the time bar"),
-                        );
+                    let marked = pb.markers.iter().zip(&pb.problem);
+                    let first = marked.filter(|(_, p)| **p).map(|(m, _)| m);
+                    if let Some(m) = first.min_by(|a, b| a.t_s.total_cmp(&b.t_s)) {
+                        // in the colour of the first; its words, and the others' number
+                        let more = match problems {
+                            1 => String::new(),
+                            n => format!(" (+{} on the time bar)", n - 1),
+                        };
+                        let words = egui::RichText::new(format!("{}{more}", m.label));
+                        ui.add(egui::Label::new(words.color(m.color)).truncate());
                     }
                     if pb.timeline.operator_s > 0.0 {
                         ui.label(format!(
@@ -2646,6 +2651,7 @@ impl IntuiCamApp {
                     &self.job.settings.tools,
                     self.setup2,
                     readback.as_ref(),
+                    self.job.settings.post.deviation(),
                     theme,
                     self.recorded.as_ref(),
                 ) {

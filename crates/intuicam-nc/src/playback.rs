@@ -704,8 +704,9 @@ impl LocatedKind {
         Self::IntoChuck,
     ];
 
-    /// How deep `v` found this, mm, if it did.
-    fn found_in(self, v: &Verification) -> Option<f64> {
+    /// How deep `v` found this, mm, if it is deeper than the readback accepts: a cut, a
+    /// rapid or a holder within the post's `deviation` is a quality matter there.
+    fn found_in(self, v: &Verification, deviation: f64) -> Option<f64> {
         let (area, least_area, depth) = match self {
             Self::Gouge => (v.gouge_area, 1e-4, v.gouge_depth),
             Self::RapidThroughMaterial => (v.rapid_collision_area, 1e-6, v.rapid_collision_depth),
@@ -714,15 +715,19 @@ impl LocatedKind {
             }
             Self::IntoChuck => (v.fixture_collision_area, 1e-6, v.fixture_collision_depth),
         };
-        (area > least_area && depth > COLLISION_DEPTH).then_some(depth)
+        let accepted = match self {
+            Self::IntoChuck => COLLISION_DEPTH,
+            _ => COLLISION_DEPTH + deviation,
+        };
+        (area > least_area && depth > accepted).then_some(depth)
     }
 
     /// Whether [`Timeline::locate`] has anything to find in a program whose simulation
     /// gave `v` ([`crate::CheckReport::verification`]): it simulates the whole program
-    /// again to know.
+    /// again to know. `deviation` as for [`crate::check()`].
     #[must_use]
-    pub fn any_in(v: &Verification) -> bool {
-        Self::ALL.iter().any(|k| k.found_in(v).is_some())
+    pub fn any_in(v: &Verification, deviation: f64) -> bool {
+        Self::ALL.iter().any(|k| k.found_in(v, deviation).is_some())
     }
 
     /// A short description.
@@ -812,22 +817,23 @@ impl Timeline {
     /// Where the critical findings of the readback simulation ([`crate::check`]: a gouge,
     /// a rapid or a holder through material, a tool in the chuck) first happen: the same
     /// simulation run on the program cut short after `k` items, `k` found by bisection
-    /// (each measure only grows with `k`). The thresholds are the readback's.
+    /// (each measure only grows with `k`). The thresholds are the readback's, with the
+    /// post's `deviation` as for [`crate::check()`].
     #[must_use]
-    pub fn locate(&self, plan: &Plan, table: &[ToolTableEntry]) -> Vec<Located> {
+    pub fn locate(&self, plan: &Plan, table: &[ToolTableEntry], deviation: f64) -> Vec<Located> {
         let n = self.items.len();
         let run = |k: usize| plan.simulate_material(&self.cuts_until(plan, table, k)).0;
         let whole = run(n);
         let mut out = Vec::new();
         for kind in LocatedKind::ALL {
-            let Some(depth_mm) = kind.found_in(&whole) else {
+            let Some(depth_mm) = kind.found_in(&whole, deviation) else {
                 continue;
             };
             // smallest k with the finding: it happens in item k − 1
             let (mut lo, mut hi) = (0, n);
             while hi - lo > 1 {
                 let mid = (lo + hi) / 2;
-                if kind.found_in(&run(mid)).is_some() {
+                if kind.found_in(&run(mid), deviation).is_some() {
                     hi = mid;
                 } else {
                     lo = mid;
@@ -909,6 +915,27 @@ mod tests {
     use crate::read::{read, Dialect};
     use crate::timing::estimate_cycle_time;
     use intuicam_tooling::MachineDynamics;
+
+    // Regression (#662), no outside reference: what the readback accepts as the post's
+    // tolerance (a quality finding) is no problem on the time bar either; into the chuck
+    // nothing is accepted.
+    #[test]
+    fn a_cut_within_the_post_tolerance_is_no_problem() {
+        let v = |depth: f64| Verification {
+            gouge_area: 0.0095,
+            gouge_depth: depth,
+            ..Verification::default()
+        };
+        assert!(LocatedKind::any_in(&v(0.0016), 0.0));
+        assert!(!LocatedKind::any_in(&v(0.0016), 0.0035));
+        assert!(LocatedKind::any_in(&v(0.0050), 0.0035));
+        let chuck = Verification {
+            fixture_collision_area: 0.0095,
+            fixture_collision_depth: 0.0016,
+            ..Verification::default()
+        };
+        assert!(LocatedKind::any_in(&chuck, 0.0035));
+    }
 
     fn machine() -> MachineProfile {
         let mut m = MachineProfile::bench_linuxcnc();
