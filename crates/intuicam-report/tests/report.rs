@@ -519,6 +519,19 @@ fn geometrical_tolerances_of_the_model_are_reported() {
 fn lengths_between_scanned_faces_are_judged() {
     let text = include_str!("../../../tests/reference/scan/collar_shaft_faces_profile.json");
     let mut scan = MeasuredProfile::from_json(text).unwrap();
+    // the two ends, the collar and the groove as made; the chamfers are no faces (#718)
+    let made = [
+        (0.0, 15.0),
+        (15.0, 9.9965),
+        (9.9965, 8.485),
+        (8.485, 10.006),
+        (10.006, 0.0),
+    ];
+    assert_eq!(scan.faces.len(), made.len());
+    for (f, (before, after)) in scan.faces.iter().zip(made) {
+        let off = (f.r_before - before).abs().max((f.r_after - after).abs());
+        assert!(off < 0.004, "{f:?}"); // the run-out put in
+    }
     let mut job = collar_shaft();
     let r = Report::new(&mut job, &scan, Header::default(), &[]).unwrap();
     let lengths: Vec<_> = (r.items.iter())
