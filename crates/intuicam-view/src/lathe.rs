@@ -108,14 +108,32 @@ pub struct Scene<'a> {
     pub playback: Option<PlaybackFrame>,
 }
 
+/// Height (points) kept free for the hint below the drawing: none in a picture too low for
+/// both, which then has no hint.
+fn hint_height(picture: f32) -> f32 {
+    if picture < 160.0 {
+        0.0
+    } else {
+        24.0
+    }
+}
+
 fn fit(view: &mut View2, plan: &Plan, rect: Rect) {
     let w = &plan.workpiece;
-    let z0 = (w.stock_back() - 8.0).min(w.chuck_face - 12.0);
-    let z1 = w.stock_front + 12.0;
-    let (r0, r1) = (-3.0, w.stock_radius + 12.0);
-    view.scale =
-        (f64::from(rect.width()) / (z1 - z0)).min(f64::from(rect.height()) / (r1 - r0)) * 0.95;
-    view.centre = Zr::new((z0 + z1) / 2.0, (r0 + r1) / 2.0);
+    let z = [
+        (w.stock_back() - 8.0).min(w.chuck_face - 12.0),
+        w.stock_front + 12.0,
+    ];
+    fit_span(view, z, [-3.0, w.stock_radius + 12.0], rect.size());
+}
+
+/// Shows `z` by `r` (mm) in a picture of `size` (points), above the hint where there is one
+/// (#614).
+fn fit_span(view: &mut View2, [z0, z1]: [f64; 2], [r0, r1]: [f64; 2], size: Vec2) {
+    let hint = f64::from(hint_height(size.y));
+    let height = f64::from(size.y) - hint;
+    view.scale = (f64::from(size.x) / (z1 - z0)).min(height / (r1 - r0)) * 0.95;
+    view.centre = Zr::new((z0 + z1) / 2.0, (r0 + r1) / 2.0 - 0.5 * hint / view.scale);
     view.fitted = true;
 }
 
@@ -250,6 +268,34 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
         4.0,
     ));
 
+    let draw_tool = |outline: &[Zr], holder: &[Vec<Zr>], p: Zr, axial: bool| {
+        for part in holder {
+            if axial {
+                for [a, b] in holder_display_edges(part, true) {
+                    painter.line_segment([to(a + p), to(b + p)], Stroke::new(1.2, tv.holder.c()));
+                }
+            } else {
+                let mut pts: Vec<Pos2> = part.iter().map(|q| to(*q + p)).collect();
+                if let Some(f) = pts.first().copied() {
+                    pts.push(f);
+                }
+                painter.add(Shape::line(pts, Stroke::new(1.2, tv.holder.c())));
+            }
+        }
+        let mut outline: Vec<Pos2> = outline.iter().map(|q| to(*q + p)).collect();
+        if let Some(f) = outline.first().copied() {
+            outline.push(f);
+        }
+        painter.add(Shape::line(outline, Stroke::new(1.5, tv.insert.c())));
+    };
+
+    // before its first operation a program may pull the bar out against a stop, which is no
+    // operation's tool (#620)
+    let stop = plan.bar_stop.as_ref().filter(|_| shown.is_none());
+    if let (Some(f), Some(b)) = (&scene.playback, stop) {
+        draw_tool(&b.outline(), &b.holder(), f.tool_at, false);
+    }
+
     // the chosen operation's path, the tool on it, the tailstock centre that holds the work
     if let Some(op) = shown.and_then(|k| plan.operations.get(k)) {
         for part in &op.centre {
@@ -272,34 +318,32 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
             None => point_along(&op.path, scene.scrub),
         };
         if let Some(p) = tool {
-            for part in &op.holder {
-                if matches!(
-                    op.kind,
-                    OperationKind::Drilling | OperationKind::CentreDrilling
-                ) {
-                    for [a, b] in holder_display_edges(part, true) {
-                        painter
-                            .line_segment([to(a + p), to(b + p)], Stroke::new(1.2, tv.holder.c()));
-                    }
-                } else {
-                    let mut pts: Vec<Pos2> = part.iter().map(|q| to(*q + p)).collect();
-                    if let Some(f) = pts.first().copied() {
-                        pts.push(f);
-                    }
-                    painter.add(Shape::line(pts, Stroke::new(1.2, tv.holder.c())));
-                }
-            }
-            let mut outline: Vec<Pos2> = op.outline.iter().map(|q| to(*q + p)).collect();
-            if let Some(f) = outline.first().copied() {
-                outline.push(f);
-            }
-            painter.add(Shape::line(outline, Stroke::new(1.5, tv.insert.c())));
+            let axial = matches!(
+                op.kind,
+                OperationKind::Drilling | OperationKind::CentreDrilling
+            );
+            draw_tool(&op.outline, &op.holder, p, axial);
         }
-        painter.text(
-            rect.left_top() + Vec2::new(10.0, 8.0),
-            Align2::LEFT_TOP,
+        // one line, cut short with "…" in front of the time on the right (#683)
+        let time = scene.playback.as_ref().and_then(|f| f.readout.first());
+        let time = time.map_or(0.0, |line| {
+            let font = FontId::monospace(13.0);
+            painter
+                .layout_no_wrap(line.clone(), font, tv.caption.c())
+                .size()
+                .x
+                + 20.0
+        });
+        let mut title = egui::text::LayoutJob::simple_singleline(
             format!("{}: {}", scene.language.say(op.kind.label()), op.tool_name),
             FontId::proportional(15.0),
+            tv.caption.c(),
+        );
+        title.wrap = egui::text::TextWrapping::truncate_at_width(title_width(rect.width(), time));
+        let title = painter.layout_job(title);
+        painter.galley(
+            rect.left_top() + Vec2::new(10.0, 8.0),
+            title,
             tv.caption.c(),
         );
     }
@@ -316,15 +360,23 @@ pub fn show(ui: &mut Ui, view: &mut View2, cache: &mut MaterialCache, scene: &Sc
             y += 17.0;
         }
     }
-    painter.text(
-        rect.left_bottom() + Vec2::new(10.0, -8.0),
-        Align2::LEFT_BOTTOM,
-        scene
-            .language
-            .say("+Z to the right, +X up   (drag: pan, scroll: zoom, double-click: fit)"),
-        FontId::proportional(12.0),
-        tv.hint.c(),
-    );
+    if hint_height(rect.height()) > 0.0 {
+        painter.text(
+            rect.left_bottom() + Vec2::new(10.0, -8.0),
+            Align2::LEFT_BOTTOM,
+            scene
+                .language
+                .say("+Z to the right, +X up   (drag: pan, scroll: zoom, double-click: fit)"),
+            FontId::proportional(12.0),
+            tv.hint.c(),
+        );
+    }
+}
+
+/// Room (points) for the picture's title beside the `time` readout, of this width with its
+/// margins, in a picture `width` wide.
+fn title_width(width: f32, time: f32) -> f32 {
+    (width - 20.0 - time).max(40.0)
 }
 
 /// The tool's reference point a fraction `t` of the way along a path, by length.
@@ -367,6 +419,23 @@ mod tests {
             assert!(edges.contains(&reflected));
         }
         assert_eq!(holder_display_edges(&part, false).len(), 4);
+    }
+
+    // Reference: closed form. The spindle axis, 3 mm above the drawing's lower edge, lies above
+    // the 24 points of the hint, whose text is 12 points high (#614).
+    #[test]
+    fn a_fitted_drawing_ends_above_the_hint() {
+        for (width, height) in [(1600.0, 170.0), (700.0, 170.0), (700.0, 900.0)] {
+            let mut view = View2::default();
+            let size = Vec2::new(width, height);
+            fit_span(&mut view, [-90.0, 12.0], [-3.0, 37.0], size);
+            let axis = f64::from(height) / 2.0 + view.centre.r * view.scale;
+            assert!(
+                axis < f64::from(height) - 24.0,
+                "{width} × {height}: {axis}"
+            );
+        }
+        assert_eq!(hint_height(120.0), 0.0);
     }
 
     // Reference: arc length along a polyline (closed form): an L of legs 6 and 4 is 10

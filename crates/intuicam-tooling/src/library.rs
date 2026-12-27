@@ -89,7 +89,46 @@ pub struct ToolLibrary {
     pub stations: Vec<StationAssignment>,
 }
 
+/// Two centre drills to DIN 333 form A, numbered from `number`, for tailstock support (#332):
+/// 2.5 with a shank Ø6.3, 45 mm long, and for small ends (#456) 1.6 with a shank Ø4, 35.5 mm
+/// long (Hoffmann Group article 111000); 20 and 15 mm out of the chuck are estimates.
+fn centre_drills(number: u32, chuck: &str, holder: &DrillHolder) -> [Tool; 2] {
+    [(number, 3, 6.3, 20.0), (number + 1, 1, 4.0, 15.0)].map(
+        |(number, size, shank_diameter, stickout)| {
+            let hole = crate::CentreHole::sizes()[size];
+            Tool {
+                id: format!("centre-drill-a{}", hole.pilot_diameter),
+                name: format!("Centre drill DIN 333 A{} ({chuck})", hole.pilot_diameter),
+                number,
+                kind: ToolKind::CentreDrill {
+                    hole,
+                    shank_diameter,
+                    stickout,
+                    holder: Some(holder.clone()),
+                },
+            }
+        },
+    )
+}
+
 impl ToolLibrary {
+    /// Whether it has a left-hand outside turning tool (ISO 5608 position 5, `L`), which
+    /// turns towards the tailstock behind a shoulder.
+    #[must_use]
+    pub fn turns_back(&self) -> bool {
+        self.tools.iter().any(|t| {
+            matches!(&t.kind, ToolKind::Turning { internal: false, holder, .. }
+                if crate::iso::HolderSpec::parse(holder).is_ok_and(|h| h.hand == crate::iso::Hand::Left))
+        })
+    }
+
+    /// Whether it has a centre drill, without which no tailstock centre can hold the part.
+    #[must_use]
+    pub fn drills_centres(&self) -> bool {
+        let mut kinds = self.tools.iter().map(|t| &t.kind);
+        kinds.any(|k| matches!(k, ToolKind::CentreDrill { .. }))
+    }
+
     /// The tool with `id`.
     #[must_use]
     pub fn get(&self, id: &str) -> Option<&Tool> {
@@ -665,7 +704,7 @@ impl ToolLibrary {
                 holder: Some(DrillHolder::er_collet_turret(collet)),
             },
         };
-        Self {
+        let mut library = Self {
             stations: Vec::new(),
             id: "generic-25mm".into(),
             name: "Generic 25 mm turret tools".into(),
@@ -780,7 +819,10 @@ impl ToolLibrary {
                 drill(11, 14.0, 180.0, ErColletSize::Er25),
                 drill(12, 20.0, 210.0, ErColletSize::Er32),
             ],
-        }
+        };
+        let holder = DrillHolder::er_collet_turret(ErColletSize::Er16);
+        library.tools.extend(centre_drills(15, "ER16", &holder));
+        library
     }
 
     /// The owner's caliper measurements of the real Paulimot holders (2026-12-12, the
@@ -951,23 +993,11 @@ impl ToolLibrary {
                 holder: Some(holder),
             },
         });
-        // DIN 333 form A: 2.5 with a shank Ø6.3, 45 mm long, and 1.6 with a shank Ø4,
-        // 35.5 mm long (Hoffmann Group article 111000); 20 and 15 mm out of the chuck are
-        // estimates. For tailstock support (#332), the small one for small ends (#456).
-        for (number, size, shank_diameter, stickout) in [(17, 3, 6.3, 20.0), (18, 1, 4.0, 15.0)] {
-            let hole = crate::CentreHole::sizes()[size];
-            tools.push(Tool {
-                id: format!("centre-drill-a{}", hole.pilot_diameter),
-                name: format!("Centre drill DIN 333 A{} (MK2 chuck)", hole.pilot_diameter),
-                number,
-                kind: ToolKind::CentreDrill {
-                    hole,
-                    shank_diameter,
-                    stickout,
-                    holder: Some(DrillHolder::mk2_chuck_13mm()),
-                },
-            });
-        }
+        tools.extend(centre_drills(
+            17,
+            "MK2 chuck",
+            &DrillHolder::mk2_chuck_13mm(),
+        ));
         Self {
             stations: Vec::new(),
             id: "paulimot-12mm-drills".into(),

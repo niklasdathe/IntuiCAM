@@ -2,15 +2,15 @@
 
 use std::collections::BTreeSet;
 
-use intuicam_cam::{MultiSetupPlan, OperationKind, Severity};
+use intuicam_cam::{DimensionOptions, MultiSetupPlan, OperationKind, Severity};
 use intuicam_geom::lathe::Zr;
 use intuicam_geom::mesh::revolve;
 use intuicam_geom::{DVec3, Frame};
 use intuicam_io::tool_model::{tool_solids, tool_step, MAX_FIT};
 use intuicam_project::{Job, Settings, ThreadRequest};
 use intuicam_tooling::{
-    DrillHolder, DrillHolderKind, ErNutType, MachineProfile, MetricThread, TailstockUse, ToolKind,
-    ToolLibrary,
+    builtin_material, DrillHolder, DrillHolderKind, ErNutType, MachineProfile, MetricThread,
+    TailstockUse, ToolKind, ToolLibrary,
 };
 
 /// A part turned from `outer` (steps `(z_end, r)` from the front) with a through bore of
@@ -485,4 +485,106 @@ fn the_second_setup_asks_for_its_tool_in_a_shared_station() {
         .position(|l| l.contains("STATION 6 MUST HOLD T14"))
         .expect("asks for T14");
     assert!(ask < first_motion && lines[ask..first_motion].contains(&"M00"));
+}
+
+/// Reference: closed form. Three pitches of run-in in front of a thread at `z = −c` start at
+/// `3·P − c`: for M12 (P = 1.75) behind a counterbore deeper than 3 mm that is less than half
+/// the insert's width (`T8`: 1.08 mm) in front of the face, or inside the part. The tool may
+/// cross the wall only in front of the face, so nothing is hit and the thread is cut (#681).
+#[test]
+fn a_thread_behind_a_counterbore_is_entered_along_the_axis() {
+    let blind = |cb: f64, depth: f64, undercut: bool, drills: bool| {
+        let r = 5.1;
+        let mut section = vec![
+            (0.0, cb / 2.0),
+            (0.0, 12.0),
+            (-36.0, 12.0),
+            (-36.0, 0.0),
+            (-20.0 - r / 59f64.to_radians().tan(), 0.0),
+            (-20.0, r),
+        ];
+        if undercut {
+            section.extend([(-20.0, 6.2), (-16.0, 6.2), (-16.0, r)]);
+        }
+        section.extend([(-depth, r), (-depth, cb / 2.0)]);
+        let section: Vec<Zr> = section.iter().map(|&(z, r)| Zr::new(z, r)).collect();
+        let mut j = job(&section, Some(("M12-6H", true)), false);
+        j.settings.material = builtin_material("cuzn39pb3").unwrap();
+        if !drills {
+            let tools = &mut j.settings.tools.tools;
+            tools.retain(|t| !matches!(t.kind, ToolKind::Drill { .. }));
+        }
+        let p = j.plan().unwrap().clone();
+        (p, j.dimensions(DimensionOptions::default()).unwrap())
+    };
+    for (cb, depth, undercut) in [
+        (15.0, 3.0, false),
+        (15.0, 5.0, false),
+        (13.0, 5.0, false),
+        (15.0, 9.0, false),
+        (15.0, 5.0, true),
+    ] {
+        let (p, report) = blind(cb, depth, undercut, true);
+        let critical: Vec<&str> = p
+            .warnings
+            .iter()
+            .filter(|w| w.is_critical())
+            .map(|w| w.message.as_str())
+            .collect();
+        assert!(critical.is_empty(), "Ø{cb} × {depth}: {critical:?}");
+        let mut ops = p.operations.iter();
+        let op = ops.find(|o| o.kind == OperationKind::Threading).unwrap();
+        // across the wall (Ø10.2 to Ø24) only in front of the face
+        let mut at = op.path.start;
+        for m in &op.path.moves {
+            assert!(at.r.max(m.to.r) < 7.5 || at.z.min(m.to.z) > 1.08, "{at:?}");
+            at = m.to;
+        }
+        let cycle = op.thread.unwrap();
+        assert!((cycle.z_start - (3.0 * 1.75 - depth)).abs() < 1e-9);
+        // the shoulder is gauged beside the thread, whose groove (D/2 = 6 at its root) is
+        // wider than the drawn bore: its depth is the drawing's (#695)
+        let label = format!("shoulder at {depth:.3} mm");
+        let shoulder = report.checks.iter().find(|c| c.label == label);
+        assert_eq!(shoulder.is_some(), cb > 14.0, "Ø{cb} × {depth}");
+        if let Some(c) = shoulder {
+            let (lo, hi) = (c.measured_min_mm.unwrap(), c.measured_max_mm.unwrap());
+            assert!(
+                (lo - depth).abs() < 0.01 && (hi - depth).abs() < 0.01,
+                "{c:?}"
+            );
+        }
+    }
+    // without a drill the bar is solid: neither the undercut nor the thread is cut into it
+    let (p, _) = blind(15.0, 5.0, true, false);
+    assert!(p.warnings.iter().all(|w| !w.is_critical()));
+    assert!(p.operations.iter().all(|o| !o.internal));
+}
+
+/// Reference: closed form. T1 trails at 180° − 93° − 55° = 32° (ISO 5608). A waist of radius
+/// 7.5 that starts falling at 36.87° is steeper than that at its beginning: a straight edge at
+/// 32° from there meets the arc again 9.74° further on and leaves `R·(1 − cos 4.87°)` =
+/// 0.027 mm between, all of it off the corners of what is left. A waist that starts at 26° is
+/// followed (#694).
+#[test]
+fn a_waist_steeper_than_the_trailing_edge_is_named() {
+    let named = |steepest: f64| {
+        let r = 7.5;
+        let bottom = 10.5 - r * (1.0 - steepest.to_radians().cos());
+        // a square shoulder in front, so the neutral T2 cannot finish instead
+        let mut section = vec![(0.0, 0.0), (0.0, 8.0), (-12.0, 8.0), (-12.0, 12.0)];
+        section.push((-18.0, 12.0));
+        for i in -24..=24 {
+            let t = (steepest * f64::from(-i) / 24.0).to_radians();
+            section.push((-27.0 + r * t.sin(), bottom + r * (1.0 - t.cos())));
+        }
+        section.extend([(-36.0, 12.0), (-42.0, 12.0), (-42.0, 0.0)]);
+        let section: Vec<Zr> = section.iter().map(|&(z, r)| Zr::new(z, r)).collect();
+        let mut j = job(&section, None, false);
+        let p = j.plan().unwrap();
+        let mut w = p.warnings.iter();
+        w.any(|w| w.severity == Severity::Incomplete && w.message.contains("behind a shoulder"))
+    };
+    assert!(named(36.87));
+    assert!(!named(26.0));
 }

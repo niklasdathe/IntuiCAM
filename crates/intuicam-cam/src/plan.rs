@@ -990,6 +990,10 @@ fn plan_at(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Result<Plan,
     Ok(plan)
 }
 
+/// Space (mm) between the finished front face and an inside threading insert that moves
+/// across it. Planning choice, no standard.
+const THREAD_ENTRY: f64 = 0.5;
+
 /// Farthest (mm) the bar is pulled out more than the part and its parting need.
 /// Planning choice, no standard.
 const MAX_PULL_OUT: u32 = 40;
@@ -1157,12 +1161,16 @@ fn lighter_in_the_chuck(free: Plan, req: &PlanRequest<'_>, setup_opts: &SetupPla
 }
 
 /// `first`, or where a cut bends its part too far, the first plan with lighter cuts on the
-/// outside ([`crate::slender`], made by `again`) that does not (#556).
+/// outside ([`crate::slender`], made by `again`) that does not (#556). The same for the wall
+/// over a bore from an earlier setup under a roughing pass (#690).
 fn with_lighter_cuts(first: Plan, again: impl Fn(LightCuts) -> Option<Plan>) -> Plan {
+    let wall = |f: &Finding| {
+        f.message.starts_with("wall ") && f.message.contains("too thin: the rough turning")
+    };
     let bends = |p: &Plan| {
         p.warnings
             .iter()
-            .any(|f| f.is_critical() && f.message.starts_with(SLENDER))
+            .any(|f| f.is_critical() && (f.message.starts_with(SLENDER) || wall(f)))
     };
     let critical = |p: &Plan| p.warnings.iter().filter(|w| w.is_critical()).count();
     if !bends(&first) {
@@ -1527,6 +1535,20 @@ fn plan_setup_with_relief(
                 && (t.thread.internal || crest < q.r)
             {
                 q.r = crest;
+            }
+        }
+        // behind an undercut a blind bore goes on at the model's diameter into the drill's
+        // cone: one drill makes both, so the cone starts at the crest too (#681)
+        if let (true, Some((_, end))) = (t.thread.internal, p.undercut) {
+            let cone = (1..side.len()).find(|&i| {
+                let narrows = side.get(i + 1).is_some_and(|n| n.r < side[i].r - 1e-3);
+                (side[i].z - end).abs() < 1e-3
+                    && (side[i].r - p.model_radius).abs() < 1e-3
+                    && side[i - 1].r > side[i].r
+                    && narrows
+            });
+            if let Some(i) = cone {
+                side[i].r = crest;
             }
         }
     }
@@ -3160,9 +3182,18 @@ fn plan_setup_with_relief(
     // envelope, clear the wall of every section it has to bore
     let mut bars: Vec<&Turning<'_>> = Vec::new();
     if let Some(r0) = bore_from {
+        // the floor of a groove is the grooving blade's work, not the bar's (#681)
+        let in_groove = |s: &crate::bore::BoreSection| {
+            req.features.iter().any(|f| {
+                f.kind == FeatureKind::Groove
+                    && f.side == Side::Inner
+                    && s.z_front <= f.z_front + 1e-3
+                    && s.z_back >= f.z_back - 1e-3
+            })
+        };
         let to_bore: Vec<_> = bore_sections(bore)
             .into_iter()
-            .filter(|s| s.radius > r0 + MODEL_TOL)
+            .filter(|s| s.radius > r0 + MODEL_TOL && !in_groove(s))
             .collect();
         let z_floor = bore_z_limit.unwrap_or(f64::NEG_INFINITY);
         let mut rejected = Vec::new();
@@ -3773,6 +3804,15 @@ fn plan_setup_with_relief(
         } else {
             f.d_front.max(f.d_back) / 2.0
         };
+        // in a solid bar the blade would run into the core (#681)
+        let solid = holes.is_empty() && wp.initial_stock.is_none();
+        if inside && solid && wp.stock_inner_radius < rim - MODEL_TOL {
+            warnings.push(Finding::incomplete(format!(
+                "the groove at z {:.2} is not cut: its bore is not machined",
+                f.z_front
+            )));
+            continue;
+        }
         // The plunges are found for a blade narrower than the groove by the model's
         // accuracy on each side, keeping that far from each wall: the walls of a meshed
         // groove lean by up to that much, and a blade of the width measured at the rim
@@ -4170,12 +4210,21 @@ fn plan_setup_with_relief(
         )
         .difference(&MultiPolygon(vec![zone.clone()]));
         let z_start = p.front + threading::RUN_IN_PITCHES * th.pitch;
+        // a thread deep in a bore has its run-in inside the part or just in front of it: the
+        // tool goes to the drive line clear of the front face, and in and out along it (#681)
+        let ahead = outline.iter().map(|q| -q.z).fold(0.0, f64::max) + THREAD_ENTRY;
         let path_of = |c: &ThreadCycle| {
-            // out of a bore along its axis before the retract away from the part
-            let mut path = c.path();
-            if th.internal {
-                path.rapid(Zr::new(c.z_start, path.end().r));
+            let cycle = c.path();
+            if !th.internal {
+                return cycle;
             }
+            let entry = c.z_start.max(ahead);
+            let mut path = Toolpath::new(Zr::new(entry, cycle.start.r));
+            if entry > c.z_start {
+                path.rapid(cycle.start);
+            }
+            path.append(&cycle);
+            path.rapid(Zr::new(entry, path.end().r));
             path
         };
         // where the run-out may end: the insert, body and all, must stay clear of the
@@ -5641,7 +5690,7 @@ fn bent_wall(
         .map(|(_, o)| (kienzle_force(material, &o.cutting), o))
         .filter(|(w, _)| *w > 0.0)
         .max_by(|a, b| a.0.total_cmp(&b.0))?;
-    wall_under_cut(material, wall, w, op)
+    wall_under_cut(material, wall, w, (op.kind, op.cutting.depth_of_cut))
 }
 
 /// [`bent_wall`] for the bores an earlier setup left in the bar ([`Workpiece::initial_stock`],
@@ -5671,9 +5720,80 @@ fn bent_carried_wall(
             let w = kienzle_force(material, &o.cutting);
             (w > 0.0).then_some((wall, w, o))
         })
-        .filter_map(|(wall, w, o)| Some((wall.0, wall_under_cut(material, wall, w, o)?)))
+        .filter_map(|(wall, w, o)| {
+            let cut = (o.kind, o.cutting.depth_of_cut);
+            Some((wall.0, wall_under_cut(material, wall, w, cut)?))
+        })
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, finding)| finding)
+}
+
+/// [`bent_carried_wall`] for roughing (#690): each pass against the wall it leaves over the
+/// bore at that moment, with the depth it really cuts there, which is less than the plan's
+/// where a pass before it took a part.
+fn bent_carried_wall_roughing(
+    material: &Material,
+    wp: &Workpiece,
+    operations: &[Operation],
+) -> Option<Finding> {
+    // step (mm) at which the wall is sampled, and the least depth (mm) that counts as a cut
+    const STEP: f64 = 0.5;
+    const TO_CUT: f64 = 0.01;
+    let stock = wp.initial_stock.as_ref()?;
+    // `(z, bore, outside)` of the bar over the earlier setup's bores
+    let mut bar: Vec<(f64, f64, f64)> = Vec::new();
+    let mut z = wp.chuck_face + 0.5 * STEP;
+    while z < wp.stock_front {
+        let rs = stock.iter().flat_map(|ring| section_crossings(ring, z));
+        let (ri, ro) = rs.fold((f64::INFINITY, 0.0_f64), |(a, b), r| (a.min(r), b.max(r)));
+        if ri > 1e-3 && ro > ri {
+            bar.push((z, ri, ro));
+        }
+        z += STEP;
+    }
+    let mut worst: Option<(f64, Finding)> = None;
+    for o in operations.iter().filter(|o| !o.internal) {
+        let rough = o.kind == OperationKind::RoughTurning;
+        let mut from = o.path.start;
+        for m in &o.path.moves {
+            let (a, b) = (from, m.to);
+            from = b;
+            if !m.kind.cuts() || (a.z - b.z).abs() < 1e-9 {
+                continue;
+            }
+            for (z, ri, top) in &mut bar {
+                let t = (*z - a.z) / (b.z - a.z);
+                if !(0.0..=1.0).contains(&t) {
+                    continue;
+                }
+                // the nose's lowest point
+                let r = a.r + t * (b.r - a.r) - o.nose_radius;
+                let ap = *top - r;
+                if ap < TO_CUT {
+                    continue;
+                }
+                *top = r;
+                // deeper than the passes: what they left at a shoulder their nose does not
+                // reach into. Its thrust runs along the wall (#465)
+                let shoulder = ap > o.cutting.depth_of_cut + 1e-6;
+                if !rough || r <= *ri || shoulder {
+                    continue;
+                }
+                let cut = CuttingData {
+                    depth_of_cut: ap,
+                    ..o.cutting
+                };
+                let w = kienzle_force(material, &cut);
+                let wall = (r - *ri, *z, r);
+                if worst.as_ref().is_none_or(|(t, _)| wall.0 < *t) {
+                    if let Some(f) = wall_under_cut(material, wall, w, (o.kind, ap)) {
+                        worst = Some((wall.0, f));
+                    }
+                }
+            }
+        }
+    }
+    worst.map(|(_, f)| f)
 }
 
 /// [`thinnest_wall`] between the finished outside and the bores of the bar as it comes into
@@ -5732,17 +5852,16 @@ fn thinnest_carried_wall(
     thinnest
 }
 
-/// The finding when the finishing cut `op`, pressing with the force `w` (N), bends a wall
+/// The finding when a cut of this kind and depth (mm), pressing with the force `w` (N), bends a wall
 /// `(t, z, r_outer)` beyond the strength of the material ([`wall_findings`]).
 fn wall_under_cut(
     material: &Material,
     (t, z, r_out): (f64, f64, f64),
     w: f64,
-    op: &Operation,
+    (kind, ap): (OperationKind, f64),
 ) -> Option<Finding> {
     let strength = material.yield_strength?;
     let nu = material.poisson_ratio.unwrap_or(0.3);
-    let ap = op.cutting.depth_of_cut;
     let sigma = intuicam_tooling::wall::wall_stress_under_cut(w, r_out - 0.5 * t, t, ap, nu);
     if sigma < strength {
         return None;
@@ -5754,7 +5873,7 @@ fn wall_under_cut(
          {strength:.0} N/mm²; this cut needs a wall of at least {t_min:.2} mm (plate on shell \
          model, unverified)",
         2.0 * r_out,
-        op.kind.label().to_lowercase(),
+        kind.label().to_lowercase(),
         material.id.to_uppercase()
     )))
 }
@@ -5769,7 +5888,7 @@ fn wall_under_cut(
 ///   heavier cut at a shoulder ([`Operation::peak_cuts`]) is left out: its thrust runs
 ///   along the wall, which carries it as compression instead of bending (#465). In a second
 ///   setup the wall over a bore of the first one counts too, where this setup finishes the
-///   outside (#637).
+///   outside (#637), and under each roughing pass (#690).
 /// - The jaws: a tube gripped on its outside is a ring under the jaws. The clamping
 ///   force VDI 3106 asks for with its safety factors, up to the most the chuck gives,
 ///   must not yield it (critical); the chuck's full static force yielding it is a
@@ -5793,6 +5912,7 @@ pub fn wall_findings(
     };
     out.extend(bent_wall(profile, material, operations));
     out.extend(bent_carried_wall(profile, material, wp, operations));
+    out.extend(bent_carried_wall_roughing(material, wp, operations));
     // a bore made in an earlier setup, under the jaws of this one
     out.extend(carried_wall_finding(
         wp, spec, jaw_width, clamping, material, strength,

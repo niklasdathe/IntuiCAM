@@ -730,9 +730,12 @@ impl IntuiCamApp {
         self.tips.attach(r, TipId::GeneralTolerance);
         ui.separator();
         ui.label("Setup");
+        // back turning only where the tools can do it (#691)
+        let turns_back = self.settings.tools.turns_back();
         let strategy_label = |st: SetupStrategy| match st {
             SetupStrategy::Auto => "Auto (two setups if needed)",
-            SetupStrategy::SingleSetup => "One setup (back turning)",
+            SetupStrategy::SingleSetup if turns_back => "One setup (back turning)",
+            SetupStrategy::SingleSetup => "One setup (no left-hand tool)",
             SetupStrategy::TwoSetup => "Two setups (G54 + G55)",
         };
         let r = ui.label("Setup strategy");
@@ -798,7 +801,12 @@ impl IntuiCamApp {
             });
         });
         let mut wanted = s.tailstock.wanted();
-        let r = ui.checkbox(&mut wanted, "Tailstock centre for slender parts");
+        // without a centre drill it would do nothing (#697); a tick can still be taken off
+        let r = ui.add_enabled(
+            wanted || s.tools.drills_centres(),
+            egui::Checkbox::new(&mut wanted, "Tailstock centre for slender parts"),
+        );
+        let r = r.on_disabled_hover_text("These tools have no centre drill (DIN 333) for it");
         self.tips.attach(r, TipId::Tailstock);
         let s = &mut self.settings;
         if wanted != s.tailstock.wanted() {
@@ -1330,6 +1338,12 @@ impl IntuiCamApp {
             {
                 self.selected = None;
             }
+            if let Some(b) = &plan.bar_stop {
+                ui.label(format!(
+                    "Pull the bar out to the stop\n   T{}  ·  {:.1} mm out of the jaws",
+                    b.stop.tool, b.stick_out
+                ));
+            }
             for (i, op) in plan.operations.iter().enumerate() {
                 let text = format!(
                     "{}. {}{}\n   T{} {}  ·  {:.0} s",
@@ -1363,7 +1377,19 @@ impl IntuiCamApp {
             ui.separator();
             self.edit_section(ui, &plan);
             ui.separator();
-            ui.label(format!("Cycle time {:.0} s", plan.cycle_time_s));
+            // one time everywhere: the program's, as on the time bar (#677)
+            match self.program_time() {
+                Some(t) => ui
+                    .label(format!("Cycle time {}", playback_view::minutes(t)))
+                    .on_hover_text(
+                        "The whole program, tool changes and waiting for the spindle included",
+                    ),
+                None => ui
+                    .label(format!("Cycle time about {}", playback_view::minutes(plan.cycle_time_s)))
+                    .on_hover_text(
+                        "Estimated from the plan. Open Toolpaths for the time of the program",
+                    ),
+            };
             let v = &plan.verification;
             ui.label(format!(
                 "Simulation: {}, material left {:.3} mm²",
@@ -2620,21 +2646,33 @@ impl IntuiCamApp {
         }
     }
 
+    /// Whether the playback is that of the program shown now, planned or recorded.
+    fn playback_is_current(&mut self) -> bool {
+        let Some(pb) = &self.playback else {
+            return false;
+        };
+        let current = if self.job.has_second_setup() {
+            self.job.setup_program(if self.setup2 { 2 } else { 1 })
+        } else {
+            self.job.program()
+        };
+        pb.key.0 == self.setup2
+            && pb.key.2.as_deref() == self.recorded.as_ref().map(|r| r.name.as_str())
+            && current.is_ok_and(|p| p.text == pb.key.1)
+    }
+
+    /// The running time (s) of the shown program, once its playback is made.
+    fn program_time(&mut self) -> Option<f64> {
+        let planned = self.recorded.is_none() && self.playback_is_current();
+        let pb = self.playback.as_ref().filter(|_| planned)?;
+        Some(pb.timeline.total_s())
+    }
+
     /// Makes the playback of the shown program anew when the program changed.
     fn refresh_playback(&mut self, plan: &intuicam_cam::Plan, theme: &intuicam_theme::Theme) {
         // A running frame needs neither an owned program nor a copy of every finding.
-        if let Some(pb) = &self.playback {
-            let current = if self.job.has_second_setup() {
-                self.job.setup_program(if self.setup2 { 2 } else { 1 })
-            } else {
-                self.job.program()
-            };
-            if pb.key.0 == self.setup2
-                && pb.key.2.as_deref() == self.recorded.as_ref().map(|r| r.name.as_str())
-                && current.is_ok_and(|p| p.text == pb.key.1)
-            {
-                return;
-            }
+        if self.playback_is_current() {
+            return;
         }
         let (program, readback) = self.shown_program();
         match program {

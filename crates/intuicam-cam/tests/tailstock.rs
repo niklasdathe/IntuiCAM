@@ -365,3 +365,28 @@ fn a_drum_turret_that_would_meet_the_centre_is_seen() {
         large.warnings
     );
 }
+
+/// Reference: DIN 333, the centre hole a 60° point needs. The default tools hold a pin
+/// Ø16 × 40 in front of Ø20 (140 mm long, 7:1) in one, as the Paulimot set with drills does
+/// (#697).
+#[test]
+fn the_default_lathe_tools_can_hold_work_in_a_centre() {
+    let pin = shaft(&[
+        (0.0, 0.0),
+        (0.0, 8.0),
+        (-40.0, 8.0),
+        (-40.0, 10.0),
+        (-140.0, 10.0),
+        (-140.0, 0.0),
+    ]);
+    let tools = ToolLibrary::default_lathe();
+    assert!(tools.drills_centres());
+    let p = plan_on(&MachineProfile::generic_fanuc(), &pin, &tools, true, &[]);
+    let kinds: Vec<OperationKind> = p.operations.iter().map(|o| o.kind).collect();
+    assert!(
+        kinds.contains(&OperationKind::CentreDrilling),
+        "{:?}",
+        p.warnings
+    );
+    assert_eq!(criticals(&p), Vec::<&str>::new());
+}

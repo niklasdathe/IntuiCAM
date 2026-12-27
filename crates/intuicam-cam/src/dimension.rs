@@ -567,6 +567,18 @@ pub fn verify_dimensions(
                     continue;
                 }
                 let inset = options.corner_inset_mm.min(0.25 * r_span);
+                // a thread that starts at the shoulder is cut wider than the model draws it:
+                // the face is gauged beside its groove (#695)
+                let (mut r_lo, mut r_hi) = (r_lo, r_hi);
+                for zone in thread_zones {
+                    let [z0, z1, r0, r1] = *zone;
+                    if z_nom > z0 + 1e-3 && z_nom < z1 - 1e-3 && r0 < r_hi && r1 > r_lo {
+                        match feat.side {
+                            Side::Inner => r_lo = r_lo.max(r1),
+                            Side::Outer => r_hi = r_hi.min(r0),
+                        }
+                    }
+                }
                 let g_lo = r_lo + inset;
                 let g_hi = r_hi - inset;
                 if g_hi - g_lo < MIN_GAUGE_SPAN {

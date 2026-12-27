@@ -29,7 +29,7 @@ use crate::ops::{self, CLEARANCE, RETRACT};
 use crate::path::Toolpath;
 use crate::plan::{constant_speed, protected_part, Operation, OperationKind, PlanRequest};
 use crate::shape::{cutting_outline, turning_outline};
-use crate::simulate::{depth_into, verify_with, Cut, Verification};
+use crate::simulate::{leftover_depth, verify_with, Cut, Verification};
 use crate::workpiece::Workpiece;
 
 /// Smallest leftover (mm²) worth a pass or a finding.
@@ -232,7 +232,8 @@ fn residuals(
             if !counts(&r) {
                 return None;
             }
-            r.depth = depth_into(&MultiPolygon(vec![poly.clone()]), &part);
+            // its corners alone may all touch the part (#694)
+            r.depth = leftover_depth(&MultiPolygon(vec![poly.clone()]), &part);
             (r.depth > MIN_DEPTH).then_some(r)
         })
         .collect();
