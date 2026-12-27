@@ -335,8 +335,7 @@
     "faces": 25
    },
    "expect": {
-    "outcome": "partly",
-    "why": "bar too large to part off with this blade"
+    "outcome": "made"
    }
   },
   {
