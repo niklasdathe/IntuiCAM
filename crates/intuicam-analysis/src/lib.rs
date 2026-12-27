@@ -175,7 +175,6 @@ pub struct PartAnalysis {
     pub warnings: Vec<String>,
     /// The exact section the profile was built from (pieces in setup coordinates, with the
     /// B-rep face each came from); `None` when the profile is the mesh slice.
-    #[serde(default)]
     pub exact: Option<ExactSection>,
 }
 

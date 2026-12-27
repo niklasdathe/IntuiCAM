@@ -522,7 +522,6 @@ pub struct FaceSurface {
     #[serde(skip)]
     cutters: Vec<usize>,
     /// The plan itself warns that this face can bend out of its fit.
-    #[serde(default)]
     pub bend_reported: bool,
     /// Why the face is not judged (uncut as the plan says, or a thread on it).
     pub excused: Option<String>,

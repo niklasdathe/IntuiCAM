@@ -15,7 +15,7 @@ use intuicam_cam::OperationKind;
 use intuicam_geom::Zr;
 use intuicam_project::hollow::{Bore, Inside};
 use intuicam_project::rework::{plan as plan_in, Clamping, Edit, End, Rework, ReworkError};
-use intuicam_project::scan::{MeasuredProfile, Sample};
+use intuicam_project::scan::{Axial, MeasuredProfile, Sample, Source};
 use intuicam_project::scan_part::{ScanPartError, ScannedPart};
 use intuicam_project::{FitRequest, Settings};
 use intuicam_tooling::thread::MetricThread;
@@ -54,14 +54,17 @@ fn profile(length: u32, r: impl Fn(f64) -> Option<f64>) -> MeasuredProfile {
         units: "mm".into(),
         axes: "ISO 841: z along spindle, r = radius".into(),
         calibration: "test".into(),
-        dz: Some(0.1),
+        dz: 0.1,
         samples,
         warnings: Vec::new(),
-        source: None,
-        u95_excludes: None,
+        source: Source::Sensor,
+        u95_excludes: Vec::new(),
         surface: None,
         faces: Vec::new(),
-        axial: None,
+        axial: Axial {
+            u_per_mm_um: 0.0,
+            excludes: Vec::new(),
+        },
     }
 }
 

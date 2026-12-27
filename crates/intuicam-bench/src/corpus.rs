@@ -162,10 +162,8 @@ pub struct ProfileResult {
     /// Listed failures that now pass: remove them from the manifest.
     pub fixed: Vec<KnownFailure>,
     /// Known gaps that parts still fall into.
-    #[serde(default)]
     pub gaps: Vec<GapResult>,
     /// Known gaps no part falls into any more: remove them from the manifest.
-    #[serde(default)]
     pub closed_gaps: Vec<KnownGap>,
 }
 

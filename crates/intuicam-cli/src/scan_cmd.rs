@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use intuicam_geom::lathe::Zr;
 use intuicam_project::gdt::GeometryCheck;
 use intuicam_project::scan::{
-    DiameterCheck, MeasuredProfile, ScanReport, Station, Use, LOOKS_LIKE_ANOTHER_PART,
+    DiameterCheck, MeasuredProfile, ScanReport, Source, Station, Use, LOOKS_LIKE_ANOTHER_PART,
 };
 use intuicam_project::scan_stops::{ScanStops, StopOptions};
 use intuicam_project::{Decision, Job};
@@ -115,10 +115,9 @@ pub fn text(r: &ScanReport) -> String {
     let _ = writeln!(
         s,
         "source    {}",
-        match r.source.as_deref() {
-            Some("sim") => "SIMULATED, not a measurement",
-            Some("sensor") => "scanner",
-            _ => "unknown: the file does not say whether it was simulated",
+        match r.source {
+            Source::Sim => "SIMULATED, not a measurement",
+            Source::Sensor => "scanner",
         }
     );
     let _ = writeln!(s, "compared  {}", r.count(Use::Compared));
@@ -316,10 +315,9 @@ pub fn svg(r: &ScanReport, outer: &[Zr]) -> String {
             "Measured"
         },
         decision_text(r.decision()),
-        match r.source.as_deref() {
-            Some("sim") => " (simulated scan, not a measurement)",
-            Some("sensor") => "",
-            _ => " (source of the scan unknown)",
+        match r.source {
+            Source::Sim => " (simulated scan, not a measurement)",
+            Source::Sensor => "",
         }
     );
     // planned part

@@ -245,12 +245,6 @@ fn a_roundover_asked_for_replaces_the_break_and_is_cut_as_an_arc() {
     // a project keeps the roundover
     let back = intuicam_project::Project::from_json(&j.to_project().to_json()).expect("project");
     assert_eq!(back.settings.edges, j.settings.edges);
-    // and an older project without roundovers still reads
-    let mut old: serde_json::Value = serde_json::from_str(&j.to_project().to_json()).unwrap();
-    let edges = old["settings"]["edges"].as_object_mut().expect("edges");
-    assert!(edges.remove("rounds").is_some());
-    let old = intuicam_project::Project::from_json(&old.to_string()).expect("old project");
-    assert!(old.settings.edges.rounds.is_empty());
 }
 
 // Reference: ISO 965-1 (M20x1.5-6g crest 19.732 to 19.968 mm, middle 19.850 mm) vs DIN EN ISO 286-2:2019-09

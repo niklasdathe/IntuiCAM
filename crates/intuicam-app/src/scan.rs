@@ -167,21 +167,12 @@ pub fn show(ui: &mut Ui, c: &Compared) {
     if let Some(open) = &v.not_checked {
         ui.label(RichText::new(open).weak());
     }
-    match r.source.as_deref() {
-        Some("sim") => {
-            ui.label(
-                RichText::new("Simulated scan, not a measurement of a real part")
-                    .strong()
-                    .color(t.ui.warning.c()),
-            );
-        }
-        Some("sensor") => {}
-        _ => {
-            ui.colored_label(
-                t.ui.warning.c(),
-                "The file does not say whether this scan is measured or simulated",
-            );
-        }
+    if r.simulated() {
+        ui.label(
+            RichText::new("Simulated scan, not a measurement of a real part")
+                .strong()
+                .color(t.ui.warning.c()),
+        );
     }
     for w in &r.warnings {
         ui.colored_label(t.ui.warning.c(), format!("Scanner: {w}"));

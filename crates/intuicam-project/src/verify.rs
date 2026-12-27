@@ -132,7 +132,7 @@ pub struct Stage {
 pub struct VerifyFinding {
     /// Setup index in multi-setup verification (`Some(1)` or `Some(2)`); `None` in
     /// single-setup verification or for part-wide findings.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub setup: Option<u8>,
     /// The stage that found it.
     pub stage: StageId,
@@ -179,7 +179,6 @@ pub struct RunInput<'a> {
 
 /// Thresholds.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
 pub struct VerifyOptions {
     /// Run check (C3).
     pub run: RunCheckOptions,
@@ -194,7 +193,7 @@ pub struct VerifyReport {
     pub verdict: Option<Verdict>,
     /// Number of setups verified (`Some(1)` or `Some(2)` from [`verify_multi_setup`];
     /// `None` from single-setup [`verify`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub setups: Option<u8>,
     /// Every stage that ran, in order.
     pub stages: Vec<Stage>,
@@ -212,7 +211,7 @@ pub struct VerifyReport {
     pub run_time_s: f64,
     /// Highest load on the spindle motor (% of its rated torque) the simulator estimated in
     /// a live run with the bar in the chuck; `None` where it estimates none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub spindle_load_peak_percent: Option<f64>,
     /// Deviation stations, for maps and renders.
     #[serde(skip)]

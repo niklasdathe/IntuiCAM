@@ -195,7 +195,6 @@ pub struct Operation {
     /// The tool's holder about the same point, in convex parts (ISO 5608 / ISO 5610
     /// body, see [`intuicam_tooling::HolderBody`]); empty where none is modelled
     /// (boring bars, blades, drills).
-    #[serde(default)]
     pub holder: Vec<Vec<Zr>>,
     /// Nose (corner) radius about the reference point (mm), 0 for drills.
     pub nose_radius: f64,
@@ -204,27 +203,22 @@ pub struct Operation {
     /// Machining time (s), without the tool change.
     pub time_s: f64,
     /// For threading: the cycle the path follows (a post may write it as a canned cycle).
-    #[serde(default)]
     pub thread: Option<ThreadCycle>,
     /// `true` when an override ([`PlanOverrides`]) changed this operation's tool or
     /// cutting data.
-    #[serde(default)]
     pub edited: bool,
     /// For the main external roughing: the direction its passes run in (STEP-NC writes
     /// it as the strategy's feed direction). `None` for every other operation.
-    #[serde(default)]
     pub roughing: Option<crate::overrides::RoughingStrategy>,
     /// The tailstock centre in the front face during this operation, in parts (part
     /// frame). Empty when the work is held in the chuck only.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub centre: Vec<Vec<Zr>>,
     /// Cuts of a finishing pass heavier than its depth of cut tells: into a shoulder the
     /// edge cuts the allowance over most of its height at once ([`crate::load`], #465).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peak_cuts: Vec<PeakCut>,
     /// The stretch `[front, back]` (z) this turning operation takes, when thin work is
     /// turned in sections ([`crate::sections`]). `None` when it takes the whole outside.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub section: Option<[f64; 2]>,
 }
 
@@ -244,63 +238,51 @@ pub struct Plan {
     pub cycle_time_s: f64,
     /// Boxes `[z0, z1, r0, r1]` threads cut into: the model draws a thread as its
     /// cylinder, so the simulation does not count them as part.
-    #[serde(default)]
     pub thread_zones: Vec<[f64; 4]>,
     /// Tools that share a turret station with another tool of the plan, each with that
     /// station: the program stops to change one for the other by hand
     /// ([`Plan::hand_changes`]).
-    #[serde(default)]
     pub shared_stations: Vec<StationAssignment>,
     /// Stations the setup before leaves with another tool than this one needs first, each
     /// with the tool it must hold: the program asks for it before its first move.
-    #[serde(default)]
     pub left_by_setup_before: Vec<StationAssignment>,
     /// Where the tailstock stands, on a machine where that is known
     /// ([`MachineProfile::tailstock`]).
-    #[serde(default)]
     pub tailstock: Option<TailstockPlace>,
     /// Set when the program begins with pulling the bar out against the machine's stop
     /// ([`Plan::pull_bar_to_stop`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub bar_stop: Option<crate::BarStopUse>,
     /// Things the user should look at, each with its weight: a critical one (a gouge, a
     /// rapid through material) keeps the program from being released as verified.
     pub warnings: Vec<Finding>,
     /// Bores the plan leaves as drilled (no boring operation follows), for judging them
     /// against the drilled-hole range ([`crate::apply_drilling_capability`]).
-    #[serde(default)]
     pub drilled_bores: Vec<crate::dimension::DrilledBore>,
     /// Set when the parting blade is too short and a web is left to be cut off by hand.
-    #[serde(default)]
     pub partial_parting: Option<PartialParting>,
     /// Threads (their designation, e.g. `M24-6g`) the plan does not cut because no
     /// 60° threading tool of the library fits their pitch (or enters the bore); each
     /// has its incomplete finding among the warnings (issue #256).
-    #[serde(default)]
     pub threads_without_tool: Vec<String>,
     /// Set when the part has a bore and no drill in the library opens it: the bore is
     /// left whole, so the edges of its mouth do not exist on the part made (issue #213).
-    #[serde(default)]
     pub bore_unmade: bool,
     /// The tool that would finish the bore, when the library has none: a drill for a bore
     /// left whole ([`Self::bore_unmade`]), or a spotting drill for the edge of a drilled one.
     /// [`intuicam_tooling::ToolLibrary::with_missing`] adds it to the job's tools.
-    #[serde(default)]
     pub missing_tool: Option<MissingTool>,
     /// Boxes `[z0, z1, r0, r1]` of grooves left uncut: external ones no blade in the
     /// library reaches from the higher rim before its holder head widens (issue #207),
     /// internal ones no internal blade fits; each has an Incomplete finding.
-    #[serde(default)]
     pub uncut_grooves: Vec<[f64; 4]>,
     /// Boxes `[z0, z1, r0, r1]` of outside grooves cut by a blade wider than the
     /// groove, within its width tolerance, widened by the excess at each wall: the
     /// simulation does not count those walls as part (#330).
-    #[serde(default)]
     pub groove_allowances: Vec<[f64; 4]>,
     /// Boxes `[z0, z1, r0, r1]` of the walls a drill takes back where it is larger than
     /// the hole it makes, within the hole's tolerance: the simulation does not count them
     /// as part (#527).
-    #[serde(default)]
     pub drill_allowances: Vec<[f64; 4]>,
 }
 

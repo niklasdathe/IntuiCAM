@@ -96,11 +96,8 @@ struct IniJson {
     z_min_mm: Option<f64>,
     z_max_mm: Option<f64>,
     traj_max_vel_mm_min: Option<f64>,
-    #[serde(default)]
     x_max_accel_mm_s2: Option<f64>,
-    #[serde(default)]
     z_max_accel_mm_s2: Option<f64>,
-    #[serde(default)]
     traj_max_accel_mm_s2: Option<f64>,
     max_rpm: Option<f64>,
     tool_change_position_zr_mm: Option<[f64; 2]>,
@@ -112,7 +109,6 @@ struct SimResult {
     timed_out: bool,
     soft_limit_error: bool,
     errors: Vec<String>,
-    #[serde(default)]
     messages: Vec<String>,
     m00_pauses: usize,
     tools_seen: Vec<u32>,
@@ -121,27 +117,17 @@ struct SimResult {
     observed_x_max_mm: Option<f64>,
     observed_z_min_mm: Option<f64>,
     observed_z_max_mm: Option<f64>,
-    #[serde(default)]
     motion_elapsed_s: Option<f64>,
-    #[serde(default)]
     #[allow(dead_code)]
     program_elapsed_s: Option<f64>,
-    #[serde(default)]
     peak_vel_mm_s: Option<f64>,
-    #[serde(default)]
     probe_tripped: bool,
-    #[serde(default)]
     probed_position_mm: Option<[f64; 2]>,
-    #[serde(default)]
     trace_rows: Option<usize>,
-    #[serde(default)]
     trace_dropped: Option<usize>,
-    #[serde(default)]
     trace_overruns: Option<usize>,
-    #[serde(default)]
     servo_period_s: Option<f64>,
     /// Least room between turret and tailstock, on a machine that has one.
-    #[serde(default)]
     tailstock_room_mm: Option<f64>,
 }
 

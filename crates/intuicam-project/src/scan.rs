@@ -50,10 +50,6 @@ pub const PROFILE_FORMAT: &str = "intuiscan-profile-v1";
 /// `ProfileOptions::shoulder_um`), above which it flags a transition itself.
 pub(crate) const STEP_MM: f64 = 0.020;
 
-/// Spacing (mm) taken when the file names none and has too few samples to show it:
-/// IntuiSCAN's default bin.
-const DEFAULT_DZ: f64 = 0.1;
-
 /// Why a file is not a profile this build can use.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ProfileError {
@@ -92,10 +88,9 @@ pub struct Sample {
     /// 0 for a reliable sample; every other value says why it is not.
     pub flags: u32,
     /// Angle (rad) of the centre of the section, `runout / 2` off the spindle axis.
-    #[serde(default)]
     pub ecc_phase: Option<f64>,
     /// The section's form, where the scanner saw it from enough angles.
-    #[serde(default, flatten, skip_serializing_if = "Option::is_none")]
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub form: Option<SectionForm>,
 }
 
@@ -115,6 +110,16 @@ pub struct SectionForm {
     pub theta_gap: f64,
 }
 
+/// Where a profile comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    /// Simulated frames or calibration: not a measurement.
+    Sim,
+    /// A real capture.
+    Sensor,
+}
+
 /// A `profile-v1.json` file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MeasuredProfile {
@@ -126,33 +131,24 @@ pub struct MeasuredProfile {
     pub axes: String,
     /// Identifier of the calibration used, `none` without one.
     pub calibration: String,
-    /// Axial spacing of the samples (mm), when the writer names it.
-    #[serde(default)]
-    pub dz: Option<f64>,
+    /// Axial spacing of the samples (mm).
+    pub dz: f64,
     /// The samples.
     pub samples: Vec<Sample>,
     /// What the scanner warns about.
-    #[serde(default)]
     pub warnings: Vec<String>,
-    /// Where the frames came from: `sim` (simulated, not a measurement) or `sensor`;
-    /// absent when unknown.
-    #[serde(default)]
-    pub source: Option<String>,
-    /// Known error sources that `u95_um` does not contain. Absent in older files, which
-    /// contain none of them ([`MeasuredProfile::excluded`]).
-    #[serde(default)]
-    pub u95_excludes: Option<Vec<String>>,
+    /// Where the frames came from.
+    pub source: Source,
+    /// Known error sources that `u95_um` does not contain.
+    pub u95_excludes: Vec<String>,
     /// What a contact measurement of this surface would read more, when the scanner was
     /// told its roughness. The samples do not contain it.
-    #[serde(default)]
     pub surface: Option<Surface>,
     /// The flat faces square to the spindle, and the ends of the part where the scan went on
-    /// past them. Absent in older files.
-    #[serde(default)]
+    /// past them.
     pub faces: Vec<Face>,
-    /// The uncertainty along Z that all faces share. Without it no length is judged.
-    #[serde(default)]
-    pub axial: Option<Axial>,
+    /// The uncertainty along Z that all faces share.
+    pub axial: Axial,
 }
 
 /// A flat face the scanner found.
@@ -174,7 +170,6 @@ pub struct Axial {
     /// Standard uncertainty (k = 1) of a length per millimetre of it (µm/mm).
     pub u_per_mm_um: f64,
     /// Error sources it leaves out.
-    #[serde(default)]
     pub excludes: Vec<String>,
 }
 
@@ -199,20 +194,13 @@ pub struct Surface {
     pub u_um: f64,
 }
 
-/// The error sources the format names for `u95_excludes`.
-const ERROR_SOURCES: [&str; 3] = ["guideway", "datum-drift", "surface"];
-
 impl MeasuredProfile {
     /// The error sources a comparison with it leaves out: those its uncertainty does not
     /// contain, less the surface when the file gives its offset (then [`compare`] applies
-    /// it); all the known ones when the file does
-    /// not say.
+    /// it).
     #[must_use]
     pub fn excluded(&self) -> Vec<String> {
-        let mut left_out = self
-            .u95_excludes
-            .clone()
-            .unwrap_or_else(|| ERROR_SOURCES.map(String::from).to_vec());
+        let mut left_out = self.u95_excludes.clone();
         if self.surface.is_some() {
             left_out.retain(|e| e != "surface");
         }
@@ -242,7 +230,12 @@ impl MeasuredProfile {
         if !p.axes.starts_with("ISO 841") {
             return Err(ProfileError::Axes(p.axes));
         }
-        let axial = p.axial.iter().map(|a| a.u_per_mm_um);
+        if !(p.dz.is_finite() && p.dz > 0.0) {
+            return Err(ProfileError::Json(
+                "the spacing dz of its samples must be above 0".into(),
+            ));
+        }
+        let axial = [p.axial.u_per_mm_um];
         let mut along = p.faces.iter().map(|f| f.u_um).chain(axial);
         if !along.all(|u| u.is_finite() && u >= 0.0) || !p.faces.iter().all(|f| f.z.is_finite()) {
             return Err(ProfileError::Json(
@@ -264,34 +257,7 @@ impl MeasuredProfile {
     /// different places can be compared with it.
     #[must_use]
     pub fn guideway_known(&self) -> bool {
-        self.u95_excludes
-            .as_ref()
-            .is_some_and(|e| !e.iter().any(|s| s == "guideway"))
-    }
-
-    /// The axial spacing of the samples (mm): the file's, else the smallest one found.
-    #[must_use]
-    pub fn spacing(&self) -> f64 {
-        if let Some(dz) = self.dz.filter(|d| d.is_finite() && *d > 0.0) {
-            return dz;
-        }
-        let mut z: Vec<f64> = self
-            .samples
-            .iter()
-            .filter_map(|s| s.z)
-            .filter(|z| z.is_finite())
-            .collect();
-        z.sort_by(f64::total_cmp);
-        let gap = z
-            .windows(2)
-            .map(|w| w[1] - w[0])
-            .filter(|d| *d > 1e-6)
-            .fold(f64::INFINITY, f64::min);
-        if gap.is_finite() {
-            gap
-        } else {
-            DEFAULT_DZ
-        }
+        !self.u95_excludes.iter().any(|s| s == "guideway")
     }
 }
 
@@ -330,10 +296,8 @@ pub struct Station {
     /// Run-out (mm).
     pub runout_mm: Option<f64>,
     /// Centre of the section, across the spindle axis (mm).
-    #[serde(default)]
     pub centre_mm: Option<[f64; 2]>,
     /// The section's form.
-    #[serde(default)]
     pub form: Option<SectionForm>,
     /// Whether it was compared.
     pub used: Use,
@@ -458,17 +422,15 @@ pub struct ScanReport {
     /// The outside diameters, front to back.
     pub diameters: Vec<DiameterCheck>,
     /// The model's geometrical tolerances, in its order.
-    #[serde(default)]
     pub geometry: Vec<GeometryCheck>,
     /// The model's datums.
-    #[serde(default)]
     pub datums: Vec<DatumPlace>,
     /// Bores and internal grooves of the part: out of the scanner's sight, not judged.
     pub inside_not_seen: usize,
     /// The scanner's own warnings.
     pub warnings: Vec<String>,
     /// [`MeasuredProfile::source`].
-    pub source: Option<String>,
+    pub source: Source,
     /// [`MeasuredProfile::excluded`]: the decisions do not allow for these.
     pub uncertainty_excludes: Vec<String>,
     /// The surface offset added to every diameter; its uncertainty is combined with each
@@ -476,25 +438,22 @@ pub struct ScanReport {
     pub surface: Option<Surface>,
     /// The planned part's outside faces the scan found: where the plan has them (mm), and what
     /// was found.
-    #[serde(default)]
     pub faces: Vec<(f64, Face)>,
     /// [`MeasuredProfile::axial`].
-    #[serde(default)]
-    pub axial: Option<Axial>,
+    pub axial: Axial,
 }
 
 impl ScanReport {
     /// The length between the faces the plan has at `z_front` and `z_back` (mm), where the
-    /// scan found both and states its uncertainty along the axis. The faces' own uncertainties
+    /// scan found both. The faces' own uncertainties
     /// and the scale of the Z axis over the length are independent (GUM, JCGM 100:2008,
     /// 5.1.2); an error of the work zero cancels (IntuiSCAN `docs/formats/edges-v1.md`, Faces).
     #[must_use]
     pub fn length(&self, z_front: f64, z_back: f64) -> Option<ScannedLength> {
-        let axial = self.axial.as_ref()?;
         let at = |z: f64| self.faces.iter().find(|(p, _)| (p - z).abs() < 1e-3);
         let (a, b) = (at(z_front)?.1, at(z_back)?.1);
         let length_mm = (a.z - b.z).abs();
-        let scale = axial.u_per_mm_um * length_mm;
+        let scale = self.axial.u_per_mm_um * length_mm;
         let u_um = 2.0 * (a.u_um.powi(2) + b.u_um.powi(2) + scale.powi(2)).sqrt();
         Some(ScannedLength {
             length_mm,
@@ -505,7 +464,7 @@ impl ScanReport {
     /// What the uncertainty of [`Self::length`] leaves out, in words.
     #[must_use]
     pub fn axial_excluded_text(&self) -> String {
-        let names = self.axial.iter().flat_map(|a| &a.excludes);
+        let names = self.axial.excludes.iter();
         let words: Vec<&str> = names
             .map(|e| match e.as_str() {
                 "beam-tilt" => "a beam out of square",
@@ -539,7 +498,7 @@ impl ScanReport {
     /// Whether the profile was simulated, and so says nothing about a real part.
     #[must_use]
     pub fn simulated(&self) -> bool {
-        self.source.as_deref() == Some("sim")
+        self.source == Source::Sim
     }
 
     /// Number of samples with this outcome.
@@ -900,7 +859,7 @@ pub fn compare(
     thread_zones: &[[f64; 4]],
     quality: Quality,
 ) -> ScanReport {
-    let dz = measured.spacing();
+    let dz = measured.dz;
     let mut stations: Vec<Station> = measured
         .samples
         .iter()
@@ -935,7 +894,7 @@ pub fn compare(
             })
             .count(),
         warnings: measured.warnings.clone(),
-        source: measured.source.clone(),
+        source: measured.source,
         uncertainty_excludes: measured.excluded(),
         faces: matched_faces(&measured.faces, planned),
         axial: measured.axial.clone(),

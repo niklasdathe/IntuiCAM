@@ -196,7 +196,6 @@ pub struct ExactFace {
     pub interior: Option<[f64; 3]>,
     /// The body (solid) of the file the face belongs to, 0 for the first; faces of
     /// different bodies that coincide are where the bodies touch.
-    #[serde(default)]
     pub body: usize,
 }
 
@@ -253,7 +252,6 @@ pub struct ExactSection {
     pub not_of_revolution: Vec<usize>,
     /// Where bodies touch: stretches of their faces' sections that lie on each other and
     /// are inside the bodies' union, so no piece.
-    #[serde(default)]
     pub contacts: Vec<SectionShape>,
 }
 
@@ -747,10 +745,8 @@ pub struct ToleranceCallout {
     pub nominal: f64,
     /// Fundamental deviation letter, upper case for holes, lower case for shafts
     /// (`H`, `h`, `js`); empty for a size with explicit limits only.
-    #[serde(default)]
     pub letter: String,
     /// Standard tolerance grade (IT number); 0 for a size with explicit limits only.
-    #[serde(default)]
     pub grade: u8,
     /// Lower and upper limit deviations (mm) the file gives (`tolerance_value`, or a
     /// limit dimension's limits less its nominal value), if any.
@@ -758,11 +754,9 @@ pub struct ToleranceCallout {
     /// STEP entity ids of the `ADVANCED_FACE`s the size is attached to (semantic PMI
     /// linkage, CAx-IF Recommended Practices for Representation and Presentation of PMI
     /// (AP242)); empty when the file does not say.
-    #[serde(default)]
     pub faces: Vec<u64>,
     /// `face_index` ([`ExactFace`]) of those of `faces` found in the body's B-rep, set
     /// by the STEP reader (numbered across the file's bodies); empty when not resolved.
-    #[serde(default)]
     pub face_indices: Vec<usize>,
 }
 
@@ -830,26 +824,19 @@ pub struct GeometricTolerance {
     /// Whether the file gives [`Self::value`] in metres although the shape is in a smaller
     /// unit. No drawing tolerances a millimetre part in metres; Open CASCADE writes the
     /// millimetre number with that unit, so the value is likely 1000 times too large.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unit_doubtful: bool,
     /// Whether the zone is a cylinder or circle (`Ø` before the value).
-    #[serde(default)]
     pub diametral: bool,
     /// The compartments of its datum system, primary first; a common datum is `A-B`.
-    #[serde(default)]
     pub datums: Vec<String>,
     /// Modifiers on the tolerance itself, as the file names them
     /// (`MAXIMUM_MATERIAL_REQUIREMENT`).
-    #[serde(default)]
     pub modifiers: Vec<String>,
     /// The datums that have modifiers of their own.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub datum_modifiers: Vec<DatumModifiers>,
     /// STEP ids of the `ADVANCED_FACE`s it applies to.
-    #[serde(default)]
     pub faces: Vec<u64>,
     /// `face_index` of those found in the model, as in [`ToleranceCallout`].
-    #[serde(default)]
     pub face_indices: Vec<usize>,
 }
 
@@ -877,10 +864,8 @@ pub struct DatumFeature {
     /// Its letter.
     pub letter: String,
     /// STEP ids of its `ADVANCED_FACE`s.
-    #[serde(default)]
     pub faces: Vec<u64>,
     /// `face_index` of those found in the model.
-    #[serde(default)]
     pub face_indices: Vec<usize>,
 }
 
@@ -888,10 +873,8 @@ pub struct DatumFeature {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct GeometricSpecification {
     /// The tolerances, in file order.
-    #[serde(default)]
     pub tolerances: Vec<GeometricTolerance>,
     /// The datum features.
-    #[serde(default)]
     pub datums: Vec<DatumFeature>,
 }
 

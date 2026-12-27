@@ -238,8 +238,9 @@ mod tests {
         let text = |s: &str| Piece::Text(s.into());
         let tolerance = |value: &str, modifiers: &str, datums: &str, of: &str| {
             let json = format!(
-                r#"{{"characteristic":"position","value":{value},"diametral":true,
-                "modifiers":[{modifiers}],"datums":[{datums}],"datum_modifiers":[{of}]}}"#
+                r#"{{"characteristic":"position","value":{value},"unit_doubtful":false,"diametral":true,
+                "modifiers":[{modifiers}],"datums":[{datums}],"datum_modifiers":[{of}],
+                "faces":[],"face_indices":[]}}"#
             );
             compartments(&serde_json::from_str(&json).unwrap())
         };

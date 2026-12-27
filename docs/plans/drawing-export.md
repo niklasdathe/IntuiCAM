@@ -157,7 +157,7 @@ edge condition present once; the drawn Ra agrees with what the plan can reach
 **D5. Export and front ends.** PDF (vector, PDF/A for release), DXF (ISO 13567 layer
 names) and SVG; CLI `intuicam drawing part.step --sheet A3 --pdf out.pdf`; an app
 Drawing tab beside Part and Operations, with live update as features and tolerances
-change; the drawing stored with the project (format bump, old formats still open).
+change; the drawing stored with the project (format bump).
 *Gate:* veraPDF passes; DXF re-read by an independent reader with identical entities;
 wasm and native produce the same SVG byte for byte; CLI and app renders reviewed.
 

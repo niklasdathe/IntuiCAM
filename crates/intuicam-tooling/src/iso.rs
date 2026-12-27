@@ -469,11 +469,9 @@ pub struct HolderSpec {
     pub entering_angle_deg: f64,
     /// The style is "for end cutting" (ISO 5608:2012 Table 3: C, F, K, U, W, Y): its
     /// cutting edge angle is taken from a feed along the shank, not across it.
-    #[serde(default)]
     pub end_cutting: bool,
     /// The style has a straight shank (ISO 5608:2012 Table 3: A, B, C, D, E, M, N, V);
     /// the others have an offset shank.
-    #[serde(default)]
     pub straight_shank: bool,
     /// Hand.
     pub hand: Hand,
@@ -481,7 +479,6 @@ pub struct HolderSpec {
     pub shank: Option<(f64, f64)>,
     /// Tool length `l1` (mm) from the letter in position 8 (Table 6); `None` for a dash
     /// (the dimensional standard gives one length only), `X` or a missing position.
-    #[serde(default)]
     pub length: Option<f64>,
 }
 

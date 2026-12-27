@@ -199,11 +199,10 @@ pub struct WorkholdingSpec {
     /// Radial offset from the gripping surface to the jaw assembly's centre of gravity (mm).
     pub jaw_cg_radial_offset_mm: f64,
     /// Surface the jaws grip.
-    #[serde(default)]
     pub gripped_surface: GrippedSurface,
     /// Measured jaw-to-workpiece friction coefficient `µ`, used in both directions and
     /// without a material correction; `None` uses [`JawType::friction`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub friction_coeff: Option<f64>,
 }
 
@@ -266,11 +265,9 @@ pub struct ClampingLoad {
     pub material_friction_factor: f64,
     /// Torque `M_da` of a tool drilling on the spindle axis (N·m); its thrust is part of
     /// `cutting_force_axial_n`.
-    #[serde(default)]
     pub drilling_torque_nm: f64,
     /// `true` when a tailstock centre or a steady rest supports the work during the cut:
     /// the jaws then hold it against slip only (VDI 3106:2004-04 clause 2, eq. 7).
-    #[serde(default)]
     pub supported: bool,
 }
 

@@ -262,7 +262,6 @@ pub struct Material {
     /// ISO 513 group.
     pub group: IsoGroup,
     /// VDI 3323 material group number (see [`MATERIAL_GROUPS`]), when it has one.
-    #[serde(default)]
     pub vdi3323: Option<u8>,
     /// Specific cutting force `kc1.1` for a 1 mm x 1 mm chip, N/mm².
     pub kc11: f64,
@@ -276,10 +275,10 @@ pub struct Material {
     /// `ReH` / `Rp0.2` of the delivery condition, or the minimum tensile strength `Rm`
     /// of a brittle material that has no yield point (grey cast iron). `None` where it
     /// is not known: the wall guard then does not check the material.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub yield_strength: Option<f64>,
     /// Poisson's ratio `ν`, where known (enters the shell length of the wall guard).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub poisson_ratio: Option<f64>,
 }
 

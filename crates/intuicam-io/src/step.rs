@@ -42,7 +42,6 @@ pub enum AnalyticFace {
         origin: [f64; 3],
         normal: [f64; 3],
         /// Positions of the `VERTEX_POINT`s on the face's boundary loops (world frame).
-        #[serde(default)]
         vertices: Vec<[f64; 3]>,
     },
     /// Cylindrical face (`CYLINDRICAL_SURFACE`).
@@ -53,7 +52,6 @@ pub enum AnalyticFace {
         radius: f64,
         axial_range: [f64; 2],
         /// Positions of the `VERTEX_POINT`s on the face's boundary loops (world frame).
-        #[serde(default)]
         vertices: Vec<[f64; 3]>,
     },
     /// Conical face (`CONICAL_SURFACE`).
@@ -65,7 +63,6 @@ pub enum AnalyticFace {
         half_angle_rad: f64,
         axial_range: [f64; 2],
         /// Positions of the `VERTEX_POINT`s on the face's boundary loops (world frame).
-        #[serde(default)]
         vertices: Vec<[f64; 3]>,
     },
     /// Spherical face (`SPHERICAL_SURFACE` / ball patch).
@@ -74,10 +71,8 @@ pub enum AnalyticFace {
         center: [f64; 3],
         radius: f64,
         /// Positions of the `VERTEX_POINT`s on the face's boundary loops (world frame).
-        #[serde(default)]
         vertices: Vec<[f64; 3]>,
         /// A point inside the face's boundary, on the face or a mesh chord off it (world frame).
-        #[serde(default)]
         interior: Option<[f64; 3]>,
     },
     /// Toroidal face (`TOROIDAL_SURFACE`).
@@ -88,10 +83,8 @@ pub enum AnalyticFace {
         major_radius: f64,
         minor_radius: f64,
         /// Positions of the `VERTEX_POINT`s on the face's boundary loops (world frame).
-        #[serde(default)]
         vertices: Vec<[f64; 3]>,
         /// A point inside the face's boundary, on the face or a mesh chord off it (world frame).
-        #[serde(default)]
         interior: Option<[f64; 3]>,
     },
     /// Surface of revolution (`SURFACE_OF_REVOLUTION`) whose swept curve is a line,
@@ -105,7 +98,6 @@ pub enum AnalyticFace {
         /// The swept curve over the span the face uses.
         generatrix: intuicam_geom::exact::Generatrix,
         /// Positions of the `VERTEX_POINT`s on the face's boundary loops (world frame).
-        #[serde(default)]
         vertices: Vec<[f64; 3]>,
     },
     /// Non-analytic / freeform surface (`B_SPLINE_SURFACE`, blend, sweep, a revolution of
@@ -123,14 +115,12 @@ pub struct Body {
     pub name: String,
     /// The STEP entity id of the solid item it was read from (`MANIFOLD_SOLID_BREP`, ...);
     /// the bodies placed from one item share it. 0 for a body not read from STEP.
-    #[serde(default)]
     pub item: u64,
     /// Triangle mesh in the file's world frame, in millimetres: the placements of the
     /// product structure (ISO 10303-44 assembly occurrences, ISO 10303-43 mapped items)
     /// are applied, and a body used `n` times is `n` bodies.
     pub mesh: TriMesh,
     /// Exact analytic faces from the STEP B-rep before tessellation.
-    #[serde(default)]
     pub analytic_faces: Vec<AnalyticFace>,
     /// `false` for a sheet (open shells only).
     pub solid: bool,

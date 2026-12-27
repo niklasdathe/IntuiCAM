@@ -100,8 +100,7 @@ def main(out):
         arts = [dict(id=f"pin{d:g}", kind="pin", diameter_mm=d, u_diameter_um=K.U_CERT_UM,
                      center_x_mm=0.0, certificate="simulated") for d in K.CAL_D]
         (work / "cal" / "artifacts.json").write_text(json.dumps(
-            {"format": "intuiscan-artifacts-v1", "artifacts": arts,
-             "captures": {a["id"]: a["id"] for a in arts}}))
+            {"format": "intuiscan-artifacts-v1", "artifacts": arts}))
         K.calibrate(work / "cal")
         print("calibrated", flush=True)
         parts = pool.map(stretch, jobs(), chunksize=1)
@@ -114,7 +113,7 @@ def main(out):
     cal = work / "cal" / "calib.json"
     C.cli("replay", work / "scan", "--out", work / "edges.csv", "--method", "fit",
           "--calib", cal)
-    C.cli("profile", work / "edges.csv", "--out", out, "--calib", cal, "--method", "fit",
+    C.cli("profile", work / "edges.csv", "--out", out, "--calib", cal,
           "--dz", C.DZ)
 
 

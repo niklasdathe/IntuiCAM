@@ -195,8 +195,8 @@ pub struct Report {
     pub items: Vec<Item>,
     /// The scan the diameters come from.
     pub scan: ScanReport,
-    /// Whether the data is simulated; `None` when the scanner's file does not say.
-    pub simulated: Option<bool>,
+    /// Whether the data is simulated.
+    pub simulated: bool,
     /// General tolerance (`ISO 2768-m`) for the notes.
     pub general_tolerance: String,
     #[serde(skip)]
@@ -305,9 +305,6 @@ fn item(c: &Characteristic, scan: &ScanReport) -> Item {
             }
         }
         (_, _, Side::Inner) => "not measured: the scanner sees the outside only".into(),
-        (_, Kind::Length, _) if scan.axial.is_none() => {
-            "not measured: the scan states no uncertainty along the axis".into()
-        }
         (_, Kind::Length, _) => "not measured: the scan does not show both faces".into(),
         _ => "not measured: no usable sample of the scan lies on it".into(),
     };
@@ -493,11 +490,7 @@ impl Report {
             apply(it, m)?;
         }
         let q = job.settings.quality;
-        let simulated = match measured.source.as_deref() {
-            _ if header.simulated => Some(true),
-            Some(s) => Some(s == "sim"),
-            None => None,
-        };
+        let simulated = header.simulated || scan.simulated();
         Ok(Self {
             part: job.part_name().to_string(),
             material: job.settings.material.name.clone(),

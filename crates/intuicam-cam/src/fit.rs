@@ -36,19 +36,16 @@ pub struct FitRequest {
     /// Nominal diameter (mm), in µm so that requests can be compared and hashed.
     pub diameter_um: u64,
     /// ISO 286 tolerance class; `None` for a zone given by explicit limits only.
-    #[serde(default)]
     pub class: Option<ToleranceClass>,
     /// Explicit lower and upper limit deviations (nm) when there is no class.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub limits_nm: Option<[i64; 2]>,
     /// B-rep faces (`face_index`) of the exact faces the file's PMI attaches the class to;
     /// empty: every cylinder of that diameter and side.
-    #[serde(default)]
     pub faces: Vec<usize>,
     /// The axial ranges `[z_back, z_front]` (µm, setup coordinates) of the section pieces
     /// of `faces`, once resolved ([`FitRequest::resolved`]); the class then applies to the
     /// cylinders inside them only.
-    #[serde(default)]
     pub on_um: Vec<[i64; 2]>,
 }
 
