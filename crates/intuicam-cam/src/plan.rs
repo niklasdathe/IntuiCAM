@@ -895,6 +895,10 @@ pub struct SetupPlanOptions {
     /// [`Self::initial_stock`] is a finished part that is changed in places (#411): outside
     /// turning keeps only what cuts it, and leaves its other surfaces alone.
     pub rework: bool,
+    /// The id of a second outside tool that takes what the finishing tool cannot reach, such
+    /// as the wall of a neck that faces the chuck (#703). The planner tries the neutral
+    /// tools itself; `None` leaves that material.
+    pub second_finisher: Option<String>,
 }
 
 impl Default for SetupPlanOptions {
@@ -912,6 +916,7 @@ impl Default for SetupPlanOptions {
             next_setup_from: None,
             tailstock: TailstockUse::Off,
             rework: false,
+            second_finisher: None,
         }
     }
 }
@@ -3594,6 +3599,81 @@ fn plan_setup_with_relief(
                 &outer_fits,
             ),
         );
+
+        // 5b. what that tool cannot reach, with the second one: levels down to the finishing
+        // allowance, then the contour from corner to corner where it still cuts, so that the
+        // two tools hand over where a step does not show (#703)
+        if let Some(second) = (setup_opts.second_finisher.as_deref())
+            .and_then(|id| external.iter().find(|t| t.tool.id == id))
+        {
+            let (tool, g) = (second.tool, &second.geometry);
+            let k = turning_outline(g);
+            let holder = tool.holder_parts();
+            let d = 2.0 * req.profile.max_radius;
+            let shome = Zr::new(home.z, wp.stock_radius + g.nose_radius + CLEARANCE);
+            let nose = g.nose_radius;
+
+            let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
+            let cs = ConfigSpace::with_holder(&turned_around(allowance), &k, &holder, nose);
+            let c = data_for(OperationKind::RoughTurning, tool, d);
+            let levels = ops::rough_pockets_with_holder(
+                &cs,
+                &k,
+                &holder,
+                &standing,
+                wp.stock_radius,
+                0.0,
+                wp.remnant_start(),
+                nose,
+                nose,
+                c.depth_of_cut,
+                c.feed_per_rev,
+            );
+            let to_turn = standing.difference(&turned_around(allowance));
+            let levels =
+                filter_rough_passes(&levels, 0.0, |p| crate::rework::cuts_any(&k, p, &to_turn));
+            let edges = cutting_outline(g);
+            if !levels.moves.is_empty() {
+                let (path, c) = guard(&edges, &c, &levels, Some((tool, &k)), &chip_log);
+                push(
+                    OperationKind::RoughTurning,
+                    tool,
+                    false,
+                    c,
+                    constant_speed(&c),
+                    path,
+                    k.clone(),
+                    nose,
+                    format!(
+                        "what the first tool cannot reach, passes of ≤ {:.2} mm",
+                        c.depth_of_cut
+                    ),
+                );
+            }
+
+            let cs = ConfigSpace::with_holder(&turned_around(0.0), &k, &holder, nose);
+            let c = data_for(OperationKind::FinishTurning, tool, d);
+            let path = ops::contour_chain(&cs, r_start, wp.remnant_start() + 1.0).and_then(|ch| {
+                let excess = remaining_excess().difference(&turned_around(0.0));
+                let feed = c.feed_per_rev;
+                crate::rework::contour_where_it_cuts(&cs, &ch, &k, &excess, feed, shome, true)
+            });
+            if let Some(mut path) = path {
+                slow_down_on_fits(&mut path, nose, false, &outer_marks);
+                let (path, c) = guard(&edges, &c, &path, Some((tool, &k)), &chip_log);
+                push(
+                    OperationKind::FinishTurning,
+                    tool,
+                    false,
+                    c,
+                    constant_speed(&c),
+                    path,
+                    k,
+                    nose,
+                    "neutral, for the walls the first tool cannot follow".to_string(),
+                );
+            }
+        }
     }
     // 6. finish boring
     // the bar for rest boring: among the bars that pass the minimum bore and clear every
