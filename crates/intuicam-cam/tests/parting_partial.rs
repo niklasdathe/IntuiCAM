@@ -207,6 +207,18 @@ fn bore_wall_beyond_reach_leaves_a_ring() {
     assert!(has(&p, Severity::Incomplete, "a ring from"));
 }
 
+// Reference: closed-form geometry: a bore turned to Ø22 (r 11) in a Ø40 bar. The blade's tip
+// stops at R - reach = 9.2, inside the bore's wall, so the part comes free; the ring that
+// the drill leaves below r 9.2 stands behind the cut and belongs to the bar.
+#[test]
+fn bored_wall_within_reach_is_parted_fully() {
+    let lib = bodiless(ToolLibrary::paulimot_12mm_with_drills());
+    let p = plan_part(15.0, 40.0, Some(11.0), &lib, &SetupPlanOptions::default());
+    assert!((lowest_r(&p) - 9.2).abs() < 1e-6, "{}", lowest_r(&p));
+    assert!(p.partial_parting.is_none(), "{:?}", p.partial_parting);
+    assert!(!has(&p, Severity::Incomplete, "PARTIAL PARTING"));
+}
+
 /// The Paulimot set plus a second, shorter parting blade (reach 6 mm), for overrides.
 fn lib_with_short_blade() -> ToolLibrary {
     let mut lib = bodiless(ToolLibrary::builtin().remove(0));

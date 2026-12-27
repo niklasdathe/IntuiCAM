@@ -4253,6 +4253,7 @@ fn plan_setup_with_relief(
     if !setup_opts.skip_parting {
         if let Some((tool, w, depth)) = parting {
             const RC: f64 = 0.1; // corner of the parting blade outline (shape::tool_outline)
+            const CONTACT: f64 = 0.05; // how far the tip has to stand inside the bore's wall
             let r_end = if let Some(r_open) = through_open_r {
                 r_open - 0.5
             } else if req.profile.through_bore && wp.stock_inner_radius > 0.5 {
@@ -4317,7 +4318,22 @@ fn plan_setup_with_relief(
             let inner_edge =
                 through_open_r.map_or(effective_inner_r, |r| (r - 0.5).max(effective_inner_r));
             let needed = (surface - inner_edge).max(0.0);
-            let is_partial = r_end - RC > inner_edge + 1e-6;
+            // A bore opened past the drill comes free as soon as the tip is inside its wall:
+            // the ring behind the cut then belongs to the bar, not to the part.
+            let comes_free = || {
+                let z = wp.parting_cut_z();
+                let r_tip = r_end - RC;
+                crate::simulate::remove(&wp.stock(), &cut_log.borrow())
+                    .intersection(&MultiPolygon(vec![crate::config::rect(
+                        z + 0.02,
+                        z + 0.5,
+                        -1.0,
+                        r_tip + CONTACT,
+                    )]))
+                    .unsigned_area()
+                    < 1e-6
+            };
+            let is_partial = r_end - RC > inner_edge + 1e-6 && !comes_free();
             if is_partial {
                 // the web ends where the tip stops; the reach, as the holder allows it,
                 // counts from the bar's surface beside the slot
