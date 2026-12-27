@@ -978,10 +978,81 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 .join("; "),
         ));
     }
+    let first = plan_at(req, setup_opts)?;
+    Ok(clear_of_the_jaws(first, req, setup_opts))
+}
+
+/// [`plan_setup`] with the bar standing out of the chuck as the stock says.
+fn plan_at(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Result<Plan, PlanError> {
     let first = plan_between(req, setup_opts)?;
     let mut plan = crate::neck::or_neutral(first, req, setup_opts, |o| plan_between(req, o));
     crate::centre::stand(&mut plan, req, setup_opts.tailstock);
     Ok(plan)
+}
+
+/// Farthest (mm) the bar is pulled out more than the part and its parting need.
+/// Planning choice, no standard.
+const MAX_PULL_OUT: u32 = 40;
+/// Space (mm) aimed at between the jaws and the tool that hit them: their shape is assumed
+/// on most chucks. Planning choice, no standard.
+const PAST_JAWS: f64 = 1.0;
+
+/// `first`, or where a tool beside the cutting one would hit the jaws, the plan with the
+/// bar as much further out as that tool needs, unless something else is then wrong (#686).
+/// In a second setup the part itself is clamped and stays where it is.
+fn clear_of_the_jaws(first: Plan, req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Plan {
+    // as `neighbour_findings` words it
+    let hits = |f: &[Finding]| {
+        f.iter()
+            .any(|f| f.is_critical() && f.message.contains("hits the chuck jaws"))
+    };
+    let held_part = setup_opts.initial_stock.is_some() || setup_opts.custom_chuck.is_some();
+    if held_part || setup_opts.rework || !hits(&first.warnings) {
+        return first;
+    }
+    let stations = crate::stations::plan_stations(&first.operations, req.tools, req.machine);
+    let hit_with = |out: f64| {
+        let mut wp = first.workpiece.clone();
+        wp.chuck_face -= out;
+        wp.place_chuck_at(&req.machine.chuck, wp.stock_radius);
+        hits(&crate::neighbours::neighbour_findings(
+            &first.operations,
+            req.tools,
+            req.machine,
+            &wp,
+            &stations,
+        ))
+    };
+    let Some(out) = (1..=MAX_PULL_OUT)
+        .map(f64::from)
+        .find(|out| !hit_with(*out))
+    else {
+        return first;
+    };
+    let out = out + PAST_JAWS;
+    let mut stock = req.stock.clone();
+    stock.chuck_face_z -= out;
+    stock.length += out;
+    let further = PlanRequest {
+        stock: &stock,
+        ..*req
+    };
+    let critical = |p: &Plan| p.warnings.iter().filter(|w| w.is_critical()).count();
+    match plan_at(&further, setup_opts) {
+        Ok(mut p) if !hits(&p.warnings) && critical(&p) < critical(&first) => {
+            let wp = &p.workpiece;
+            p.warnings.push(Finding::info(format!(
+                "the bar stands {:.1} mm out of the jaws, {out:.0} mm more than the part \
+                 needs, so that a tool beside the cutting one does not hit them; saw the bar \
+                 {:.1} mm long, not {:.1}",
+                wp.stock_front - wp.chuck_face,
+                wp.bar_length(),
+                req.stock.length
+            )));
+            p
+        }
+        _ => first,
+    }
 }
 
 /// [`plan_setup`] in the chuck, or between it and the tailstock centre when the work needs
@@ -2271,6 +2342,8 @@ fn plan_setup_with_relief(
     let mut bore_z_limit: Option<f64> = None; // axial limit when the drill stops short
     let mut holes: Vec<Hole> = Vec::new(); // drills actually run
     let mut drill_allowances: Vec<[f64; 4]> = Vec::new();
+    // a tube with the part's own bore keeps it as bought (#688)
+    let mut bore_kept = false;
     let mut bore_unmade = false;
     let mut missing_tool = None;
     let mut threads_without_tool: Vec<String> = Vec::new();
@@ -2284,12 +2357,20 @@ fn plan_setup_with_relief(
                 2.0 * tube_r,
                 2.0 * r_bore
             )));
-        } else if tube_admits_bar {
+        } else if tube_admits_bar || (tube_r - r_bore).abs() < MODEL_TOL {
+            bore_kept = (tube_r - r_bore).abs() < MODEL_TOL;
             // Hollow tube already admits a boring bar cleanly without pilot drilling.
             // Still bore whenever any stepped/larger bore section exceeds the tube ID.
             let max_bore_r = bore.inner.iter().map(|p| p.r).fold(r_bore, f64::max);
             if max_bore_r > tube_r + MODEL_TOL {
                 bore_from = Some(tube_r);
+            }
+            if bore_kept {
+                warnings.push(Finding::info(format!(
+                    "the tube already has the Ø{:.3} bore: it stays as bought, with the \
+                     tube's size and surface",
+                    2.0 * r_bore
+                )));
             }
         } else {
             let plain = bore_is_plain(bore);
@@ -3188,6 +3269,8 @@ fn plan_setup_with_relief(
                 .map(|c| ops::stop_at_far_wall(&ConfigSpace::new(&near, k), c))
         };
     let mut bore_finish = None;
+    // boring only what is wider than the bore that is there
+    let only_widens = wp.initial_stock.is_some() || bore_kept;
     if let Some((r0, (br_tool, gbr), (bf_tool, gbf))) = bar_pair {
         let d_bore = 2.0 * min_bore_radius(bore).unwrap_or(r0);
         let br_data = data_over(OperationKind::RoughBoring, br_tool, d_bore, false);
@@ -3229,7 +3312,7 @@ fn plan_setup_with_relief(
             r_stop.min(-0.3)
         };
         let chain = bore_chain(&cs, &kbr, b_allow, r_start, z_end, r_stop);
-        let rough_bore_path = if wp.initial_stock.is_some() {
+        let rough_bore_path = if only_widens {
             let mut full = rough_path.clone();
             if let Some(ref ch) = chain {
                 full.append(&ops::contour_pass(&cs, ch, br_data.feed_per_rev, bhome));
@@ -3307,7 +3390,7 @@ fn plan_setup_with_relief(
                     2.0 * r0
                 ),
             );
-        } else if wp.initial_stock.is_none() {
+        } else if !only_widens {
             let _ = data_for(OperationKind::RoughBoring, br_tool, d_bore);
         }
         bore_finish = Some((bf_tool, gbf, bf_data, r_start, z_end, r_stop, r0));
@@ -3421,7 +3504,7 @@ fn plan_setup_with_relief(
         if let Some(chain) = bore_chain(&cs, &k, 0.0, r_start, z_end, r_stop) {
             let bhome = Zr::new(home.z, -r0 + g.nose_radius + CLEARANCE);
             let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
-            let finish_bore_path = if wp.initial_stock.is_some() {
+            let finish_bore_path = if only_widens {
                 let excess = remaining_excess();
                 trim_bore_contour(
                     &cs,
@@ -3475,7 +3558,7 @@ fn plan_setup_with_relief(
                         &inner_fits,
                     ),
                 );
-            } else if wp.initial_stock.is_none() {
+            } else if !only_widens {
                 let d_bore = 2.0 * min_bore_radius(bore).unwrap_or(r0);
                 let _ = data_for(OperationKind::FinishBoring, tool, d_bore);
             }

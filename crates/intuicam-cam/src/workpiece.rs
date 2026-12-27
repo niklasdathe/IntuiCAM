@@ -135,6 +135,12 @@ impl Workpiece {
         self.chuck_face - self.grip_length.max(0.0)
     }
 
+    /// Length of the bar (mm), clamped end included.
+    #[must_use]
+    pub fn bar_length(&self) -> f64 {
+        self.stock_front - self.stock_back()
+    }
+
     /// Portion of the raw stock clamped behind the chuck jaw face (`z ∈ [stock_back, chuck_face]`).
     #[must_use]
     pub fn clamped_region(&self) -> MultiPolygon<f64> {

@@ -176,3 +176,52 @@ fn a_bar_with_the_finished_diameter_is_only_faced_chamfered_and_cut_off() {
         .iter()
         .any(|o| o.kind == OperationKind::PartingOff));
 }
+
+// Reference: closed form, nothing stands inside the part's bore when the tube has it
+// already, but the 0.2 mm × 45° of the broken edge (ISO 13715 −0.1 / −0.3): 0.02 mm².
+#[test]
+fn a_tube_with_the_finished_bore_is_only_broken_at_its_edge() {
+    let (r, bore, length, c) = (20.0, 15.0, 30.0, 0.2);
+    let mut s: Vec<Zr> = [
+        (0.0, bore + c),
+        (0.0, r),
+        (-length, r),
+        (-length, bore),
+        (-c, bore),
+    ]
+    .iter()
+    .map(|(z, r)| Zr::new(*z, *r))
+    .collect();
+    s.reverse();
+    let mesh = revolve(&s, 160, &Frame::from_z(DVec3::ZERO, DVec3::Z, DVec3::X));
+    let machine = MachineProfile::intui_lathe();
+    let mut opts = AnalysisOptions::default();
+    let probe = analyze(&mesh, &machine.chuck, &opts).expect("analysis");
+    let inner_diameter = 2.0 * probe.profile.inner.last().expect("bore").r;
+    opts.stock.form = intuicam_analysis::StockForm::Tube { inner_diameter };
+    opts.stock.finished_outside = true;
+    let a = analyze(&mesh, &machine.chuck, &opts).expect("analysis");
+    let p = plan(&PlanRequest {
+        profile: &a.profile,
+        features: &a.features,
+        stock: &a.stock,
+        material: &builtin_material("c45").unwrap(),
+        machine: &machine,
+        tools: &ToolLibrary::intui_standard(),
+        quality: Quality::default(),
+        fits: &[],
+        threads: &[],
+    })
+    .unwrap();
+    let inside: Vec<&Operation> = p.operations.iter().filter(|o| o.internal).collect();
+    assert_eq!(inside.len(), 1);
+    assert_eq!(inside[0].kind, OperationKind::FinishBoring);
+    for (_, m) in inside[0].path.segments() {
+        // behind the edge only the way out of the cut
+        let feeds = matches!(m.kind, MoveKind::Feed { .. });
+        assert!(!feeds || m.to.z > -2.5, "runs along the bore: {m:?}");
+    }
+    assert!(p.verification.leftover_area < 1e-2, "{:?}", p.verification);
+    assert!(p.verification.gouge_area < 1e-4, "{:?}", p.verification);
+    assert!(p.warnings.iter().any(|w| w.contains("it stays as bought")));
+}

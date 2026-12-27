@@ -400,6 +400,18 @@ msgstr "Abschnitt {}/{count} bis z {back}"
 msgid "{part}: thin work, finished before the bar behind it is turned; passes of ≤ {} mm"
 msgstr "{part}: dünnes Teil, fertig gedreht, bevor die Stange dahinter gedreht wird; Schnitte von ≤ {} mm"
 
+msgid "the bar stands {} mm out of the jaws, {out} mm more than the part needs, so that a tool beside the cutting one does not hit them; saw the bar {} mm long, not {}"
+msgstr "Die Stange steht {} mm aus den Backen, {out} mm mehr als das Teil braucht, damit ein Werkzeug neben dem schneidenden sie nicht trifft; die Stange {} mm lang sägen, nicht {}"
+
+msgid "the end behind z {} is left to setup 2, so that the part does not hang on its thin end while it is turned"
+msgstr "Das Ende hinter z {} bleibt der zweiten Aufspannung, damit das Teil beim Drehen nicht an seinem dünnen Ende hängt"
+
+msgid "the tube already has the Ø{} bore: it stays as bought, with the tube's size and surface"
+msgstr "Das Rohr hat schon die Bohrung Ø{}: Sie bleibt, wie sie gekauft ist, mit Maß und Oberfläche des Rohrs"
+
+msgid "the second setup does not reach the end of the part"
+msgstr "Die zweite Aufspannung erreicht das Ende des Teils nicht"
+
 msgid "thin part: the outside is turned with lighter cuts, roughing at most {} mm deep at {} mm/rev and finishing {} mm at {} mm/rev, so that it does not bend away from the tool"
 msgstr "Dünnes Teil: außen wird mit leichteren Schnitten gedreht, Schruppen höchstens {} mm tief mit {} mm/U und Schlichten {} mm mit {} mm/U, damit es sich nicht vom Werkzeug wegbiegt"
 

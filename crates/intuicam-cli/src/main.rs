@@ -260,7 +260,8 @@ struct PlanArgs {
     /// Raw stock cross-section form (`round`, `tube`, or `hex`).
     #[arg(long, value_enum, default_value_t = StockFormArg::Round)]
     stock_form: StockFormArg,
-    /// Inner bore diameter in mm when `--stock-form tube`.
+    /// Inner bore diameter in mm when `--stock-form tube`. Where it is the part's own bore,
+    /// that bore stays as bought and only its edges are broken.
     #[arg(long, value_name = "MM")]
     stock_inner_diameter: Option<f64>,
     /// Hexagon across-flats width SW in mm when `--stock-form hex`.
