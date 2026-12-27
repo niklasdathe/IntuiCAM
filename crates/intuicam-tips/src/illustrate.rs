@@ -67,6 +67,7 @@ pub fn illustrate(id: TipId, ctx: &Context) -> Illustration {
         TipId::TurnEndForEnd => end_for_end(ctx),
         TipId::BarDiameter => bar_diameter(ctx),
         TipId::FinishedBar => finished_bar(ctx),
+        TipId::Material => material(ctx),
     }
 }
 
@@ -529,5 +530,74 @@ fn finished_bar(ctx: &Context) -> Illustration {
         panels,
         legend: vec![(Role::Stock, "bar"), (Role::Part, "part")],
         note: "The example part analysed with and without a finished bar.".into(),
+    }
+}
+
+/// The materials the material tip compares, by built-in id and short name: aluminium and
+/// stainless steel, on the bar of [`GIVEN_BAR`] so that the roughing depths show.
+pub const MATERIALS: [(&str, &str); 2] =
+    [("en-aw-6082", "Aluminium"), ("x5crni18-10", "Stainless")];
+
+/// The roughing passes on the example part planned in each of [`MATERIALS`], with the
+/// cutting data and the cycle time the planner gives.
+fn material(ctx: &Context) -> Illustration {
+    let mut o = AnalysisOptions::default();
+    o.stock.diameter = Some(GIVEN_BAR);
+    let part = example::analysis_with(&ctx.inputs.machine, &o);
+    let mut panels = Vec::new();
+    for (id, name) in MATERIALS {
+        let Some(m) = intuicam_tooling::builtin_material(id) else {
+            continue;
+        };
+        let inputs = Inputs {
+            material: m,
+            ..ctx.inputs.clone()
+        };
+        let Ok(plan) = example::plan(&part, &inputs, PlanOverrides::default()) else {
+            continue;
+        };
+        let Some(rough) = first(&plan, OperationKind::RoughTurning) else {
+            continue;
+        };
+        let op = &plan.operations[rough];
+        let w = &plan.workpiece;
+        let back = -52.0;
+        let stock = polygon(&[
+            Zr::new(back, 0.0),
+            Zr::new(w.stock_front, 0.0),
+            Zr::new(w.stock_front, w.stock_radius),
+            Zr::new(back, w.stock_radius),
+        ]);
+        let mut items = vec![
+            Item::Region {
+                rings: rings(&MultiPolygon(vec![stock])),
+                role: Role::Stock,
+                outline: false,
+            },
+            part_item(&plan),
+        ];
+        items.extend(lines(feed_runs(&op.path, w.stock_radius), Role::Feed, 1.0));
+        let c = &op.cutting;
+        let time: f64 = plan.operations.iter().map(|o| o.time_s).sum();
+        panels.push(Panel {
+            caption: format!(
+                "{name}: {:.0} m/min, ap {}, {:.0} s",
+                c.cutting_speed,
+                mm(c.depth_of_cut),
+                time
+            ),
+            z: (back, w.stock_front + 1.5),
+            r: (0.0, w.stock_radius + 1.0),
+            exaggerate: 1.0,
+            items,
+        });
+    }
+    Illustration {
+        panels,
+        legend: vec![(Role::Feed, "roughing passes")],
+        note: format!(
+            "The example part from a Ø{GIVEN_BAR:.0} bar, planned in each material; \
+             the time is the whole program's."
+        ),
     }
 }

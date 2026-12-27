@@ -255,3 +255,34 @@ fn finished_bar_panels_keep_the_largest_diameter() {
     assert_eq!(ill.panels[0].caption, "Ø32 bar: the outside is turned");
     assert_eq!(ill.panels[1].caption, "Ø30 bright bar: kept as bought");
 }
+
+#[test]
+fn material_panels_show_the_group_cutting_data() {
+    // No outside reference yet: the roughing values per ISO 513 group in
+    // intuicam-tooling's cutting.rs (N 500 m/min ap 3.0, M 160 m/min ap 2.0) are typical
+    // carbide starting points without a cited table (issue to find one). Regression test.
+    let ill = drawing(TipId::Material);
+    assert!(ill.panels[0]
+        .caption
+        .starts_with("Aluminium: 500 m/min, ap 3.0 mm"));
+    assert!(ill.panels[1]
+        .caption
+        .starts_with("Stainless: 160 m/min, ap 2.0 mm"));
+    // Reference: passes = ⌈radial depth / ap⌉ (closed form), so the shallower cut takes
+    // more passes over the same bar.
+    let feeds = |p: &intuicam_tips::Panel| {
+        p.items
+            .iter()
+            .filter(|i| {
+                matches!(
+                    i,
+                    Item::Line {
+                        role: Role::Feed,
+                        ..
+                    }
+                )
+            })
+            .count()
+    };
+    assert!(feeds(&ill.panels[1]) > feeds(&ill.panels[0]));
+}
