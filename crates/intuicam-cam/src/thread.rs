@@ -394,7 +394,9 @@ impl ThreadCycle {
         if self.first_depth > 0.0 && self.degression > 0.0 {
             for n in 1u32.. {
                 let d = self.first_depth * f64::from(n).powf(1.0 / self.degression);
-                if d >= self.depth || n > 10_000 {
+                // a hair above it when the last pass of the degression is the full depth:
+                // rounding must not add a pass (#666)
+                if d >= self.depth - 1e-9 || n > 10_000 {
                     break;
                 }
                 out.push(d);
@@ -600,6 +602,8 @@ mod tests {
                 let (j, k) = (written('J'), written('K'));
                 assert!(j * f64::from(n).sqrt() >= k, "{n} passes to {depth}");
                 assert!(j * f64::from(n - 1).sqrt() < k, "{n} passes to {depth}");
+                // and the plan draws and times the same passes, spring pass included (#666)
+                assert_eq!(c.depths().len(), n as usize + 1, "{n} passes to {depth}");
             }
         }
     }
