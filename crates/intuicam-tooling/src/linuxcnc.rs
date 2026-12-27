@@ -400,6 +400,7 @@ impl LinuxCncIni {
             tailstock: None,
             bar_stop: None,
             scanner: false,
+            lid_ends_program: false,
             tool_changer: ToolChanger::default(),
             travel: Some(travel),
             chuck: Chuck {
