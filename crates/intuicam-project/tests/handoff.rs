@@ -93,3 +93,65 @@ fn the_manifest_blocks_what_the_release_gate_refuses() {
         g => panic!("{g:?}"),
     }
 }
+
+// Reference: closed form. A Ø32 bar for the 60 mm shaft: 1 mm to face off, 60 mm of part, the
+// parting cut and the room before the jaws stand out, and what stands out and the clamped end
+// make up the bar. That a program for the bar stop has no front end to touch is IntuiLATHE's
+// `docs` on its stop (#705).
+#[test]
+fn the_clamping_is_given_in_numbers() {
+    let mut j = job(Settings::default().machine, false);
+    j.settings.choose_machine(MachineProfile::intui_lathe());
+    let m = j.manifest("p.ngc").unwrap();
+    let c = m.setups[0].clamping.expect("numbers");
+    assert_eq!((c.diameter_mm, c.bore_mm), (32.0, 0.0));
+    assert!((c.stick_out_mm - (c.front_z_mm - c.jaw_face_z_mm)).abs() < 1e-9);
+    assert!(c.front_z_mm > 0.0 && c.jaw_face_z_mm < -60.0);
+    assert!(c.length_mm > c.stick_out_mm);
+    assert_eq!(c.stop, None);
+
+    j.settings.bar_stop = true;
+    let m = j.manifest("p.ngc").unwrap();
+    let c = m.setups[0].clamping.unwrap();
+    let stop = c.stop.expect("the stop");
+    assert_eq!(stop.tool, 9);
+    assert!(stop.loose_stick_out_mm < c.stick_out_mm);
+}
+
+// Reference: none outside, the instructions are our own (#701). With the Paulimot set the shaft
+// is only parted partway and its bore stays closed: the operator has work after the run.
+#[test]
+fn a_finding_says_what_to_do_and_when() {
+    let mut j = job(Settings::default().machine, false);
+    let m = j.manifest("p.ngc").unwrap();
+    let after: Vec<&str> = (m.setups[0].findings.iter())
+        .filter_map(|f| f.action.as_ref())
+        .filter(|a| a.when == intuicam_job::When::After)
+        .map(|a| a.text.as_str())
+        .collect();
+    assert!(after.contains(&"Saw the part off the bar where the web is left"));
+    assert!(after.contains(&"Make the bore on another machine"));
+    assert_eq!(intuicam_project::handoff::action("cycle time 3 s"), None);
+}
+
+// Reference: closed form, the sample shaft: its largest diameter is 30 mm, so setup 2 starts
+// from a part of Ø30, which stands out by what the jaws do not hold of it.
+#[test]
+fn the_second_setup_starts_from_the_part_not_the_bar() {
+    let step = include_bytes!("../../../assets/models/showcase_shaft.step");
+    let model = intuicam_io::read_model("shaft.step", step).unwrap();
+    let mut j = Job::new(intuicam_project::samples::showcase_shaft_settings());
+    j.set_part_with_faces("shaft", model.merged(), model.faces.clone());
+    let files = j.machine_files("shaft").unwrap();
+    let text = &files
+        .iter()
+        .find(|(f, _)| f.ends_with(".intuijob"))
+        .unwrap()
+        .1;
+    let m = Manifest::from_json(text).unwrap();
+    let [bar, part] = [0, 1].map(|i| m.setups[i].clamping.unwrap());
+    assert_eq!(bar.diameter_mm, 32.0);
+    assert!((part.diameter_mm - 30.0).abs() < 0.01, "{part:?}");
+    assert!(part.length_mm > 74.0 && part.length_mm < bar.length_mm);
+    assert!((part.stick_out_mm - (part.front_z_mm - part.jaw_face_z_mm)).abs() < 1e-9);
+}

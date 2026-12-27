@@ -9,7 +9,9 @@
 //! unattended.
 
 use intuicam_cam::{Finding, Plan, Severity};
-use intuicam_job::{Manifest, ProgramFile, Setup, Source, Step, Tool};
+use intuicam_job::{
+    Action, Clamping, Manifest, ProgramFile, Setup, Source, Step, Stop, Tailstock, Tool, When,
+};
 use intuicam_nc::CheckReport;
 use intuicam_post::{Dialect, Program};
 
@@ -36,7 +38,103 @@ fn findings(source: Source, fs: &[Finding]) -> impl Iterator<Item = intuicam_job
         source,
         severity: severity(f.severity),
         message: f.message.clone(),
+        action: action(&f.message),
     })
+}
+
+/// What the operator is to do about the finding that says `message`, and when; `None` where
+/// that is for the person at the CAM, or nothing is to be done.
+#[must_use]
+pub fn action(message: &str) -> Option<Action> {
+    let says = |part: &str| message.contains(part);
+    let (when, text) = if says("PARTIAL PARTING") {
+        (
+            When::After,
+            "Saw the part off the bar where the web is left",
+        )
+    } else if says("the part is not cut off") {
+        (When::After, "Saw the part off the bar")
+    } else if says("left as parted off") {
+        (
+            When::After,
+            "Break the sharp edges of the back face by hand",
+        )
+    } else if says("no drill in the library opens") {
+        (When::After, "Make the bore on another machine")
+    } else if says("the drills leave")
+        || says("take it off by hand")
+        || says("is to be taken off by hand")
+    {
+        (When::After, "Take off by hand what is left")
+    } else if says("break it by hand") {
+        (When::After, "Break the edge by hand")
+    } else if says("only under the best conditions") || says("take a spring pass and measure") {
+        (
+            When::After,
+            "Measure the diameter and correct the tool wear",
+        )
+    } else if says("finer than finish turning holds") {
+        (When::After, "Grind the diameter to size")
+    } else if says("jaw grip length") {
+        (
+            When::Before,
+            "Let more of the bar into the jaws if there is room",
+        )
+    } else if says("workholding: VDI 3106 asks for") {
+        (
+            When::Before,
+            "Clamp the bar firmly and stand clear at the first cuts",
+        )
+    } else if says("for the operator to change tools") {
+        (When::During, "Change the tool at each stop of the program")
+    } else if says("the program stops before operation") {
+        (
+            When::During,
+            "Change the tool of the shared station at the stop",
+        )
+    } else if says("the program begins with pulling the bar out to the stop") {
+        (
+            When::During,
+            "Pull the bar out to the stop at the first stop of the program",
+        )
+    } else if says("the tailstock is worked by hand") {
+        (
+            When::During,
+            "Bring the tailstock in and back at the stops of the program",
+        )
+    } else {
+        return None;
+    };
+    Some(Action {
+        when,
+        text: text.into(),
+    })
+}
+
+/// How the work of `plan` stands in the chuck when its program starts.
+#[must_use]
+pub fn clamping(plan: &Plan) -> Clamping {
+    let wp = &plan.workpiece;
+    // the part of setup 1 is no longer as thick as its bar was
+    let carried =
+        (wp.initial_stock.as_ref()).map(|m| m.iter().flatten().fold(0.0, |r: f64, p| r.max(p.r)));
+    Clamping {
+        diameter_mm: 2.0 * carried.unwrap_or(wp.stock_radius),
+        bore_mm: 2.0 * wp.stock_inner_radius,
+        length_mm: wp.bar_length(),
+        stick_out_mm: wp.stock_front - wp.chuck_face,
+        front_z_mm: wp.stock_front,
+        jaw_face_z_mm: wp.chuck_face,
+        stop: plan.bar_stop.as_ref().map(|b| Stop {
+            tool: b.stop.tool,
+            loose_stick_out_mm: b.loose_stick_out(),
+        }),
+        tailstock: plan.tailstock.map(|t| Tailstock {
+            reading_mm: t.reading,
+            quill_out_mm: t.quill_out,
+            supports: t.supports,
+        }),
+    }
 }
 
 /// One setup's entry: `program` as written to `file`, the plan it was posted from and
@@ -72,6 +170,7 @@ pub fn setup(
             },
         ),
         blank,
+        clamping: Some(clamping(plan)),
         tools: program
             .tools
             .iter()
@@ -129,7 +228,7 @@ impl Job {
                 Step::PartingOff => (part_off_file(file), PART_OFF_BLANK.to_string()),
                 Step::Whole | Step::Turning => (file.to_string(), bar_blank(&p.plan)),
             };
-            m.setups.push(Setup {
+            let mut entry = Setup {
                 step: p.step,
                 ..setup(
                     1,
@@ -141,7 +240,11 @@ impl Job {
                     blank,
                     self.settings.release_unverified,
                 )
-            });
+            };
+            if p.step == Step::PartingOff {
+                entry.clamping = None;
+            }
+            m.setups.push(entry);
         }
         m
     }

@@ -74,6 +74,27 @@ pub enum Source {
     Setup,
 }
 
+/// When something is to be done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum When {
+    /// Before the program starts.
+    Before,
+    /// While it runs, or at a stop of it.
+    During,
+    /// After it has ended.
+    After,
+}
+
+/// What the operator is to do about a finding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Action {
+    /// When.
+    pub when: When,
+    /// What, as an instruction for people.
+    pub text: String,
+}
+
 /// One finding.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {
@@ -83,6 +104,10 @@ pub struct Finding {
     pub severity: Severity,
     /// What it says, for people.
     pub message: String,
+    /// What to do about it, where the operator can do something (issue #701). Not in older
+    /// files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<Action>,
 }
 
 /// The program file a setup runs.
@@ -147,6 +172,53 @@ impl Step {
     }
 }
 
+/// How the work stands in the chuck when a program starts, in numbers (issue #705): lengths in
+/// mm, `z` in the program's coordinates (ISO 841, work zero on the finished front face).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Clamping {
+    /// Largest diameter of the work.
+    pub diameter_mm: f64,
+    /// Bore of a tube, 0 for a solid bar.
+    #[serde(default)]
+    pub bore_mm: f64,
+    /// Length of the work, clamped end included.
+    pub length_mm: f64,
+    /// How far it has to stand out of the jaws.
+    pub stick_out_mm: f64,
+    /// `z` of its raw front end.
+    pub front_z_mm: f64,
+    /// `z` of the jaws' face.
+    pub jaw_face_z_mm: f64,
+    /// The program begins by bringing in a stop to pull the bar out to: there is no front end
+    /// to touch before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<Stop>,
+    /// Where the tailstock has to stand, on a machine where that is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailstock: Option<Tailstock>,
+}
+
+/// The stop the bar is pulled out to.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Stop {
+    /// Its tool number.
+    pub tool: u32,
+    /// How far the bar may stand out of the jaws at most while the stop comes in.
+    pub loose_stick_out_mm: f64,
+}
+
+/// Where the tailstock stands.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Tailstock {
+    /// Reading on its scale.
+    pub reading_mm: f64,
+    /// How far the quill stands out.
+    pub quill_out_mm: f64,
+    /// Its centre holds the work: the program stops to bring it there. Else it stands there
+    /// from the start.
+    pub supports: bool,
+}
+
 /// One program and the clamping of the part it runs in.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Setup {
@@ -163,6 +235,10 @@ pub struct Setup {
     /// What the setup starts from, for people (`Ø30 × 60 mm bar`, the part of setup 1
     /// turned round).
     pub blank: String,
+    /// The same in numbers; not in older files, nor where the program takes over what another
+    /// left in the jaws.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clamping: Option<Clamping>,
     /// Tools in order of first use.
     pub tools: Vec<Tool>,
     /// Planned cycle time, s.

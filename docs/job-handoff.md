@@ -36,10 +36,11 @@ SHA-256 only, no CAM code, builds for wasm), which IntuiGUI depends on.
 | `setups[].work_offset` | `G54` … `G59` (ISO 6983-1) the program selects, or `null`. |
 | `setups[].program` | `file` (name beside the manifest), `sha256` (FIPS 180-4, lower-case hex of the file's bytes), `bytes`, `dialect`. |
 | `setups[].blank` | What the setup starts from, in words. |
+| `setups[].clamping` | The same in numbers (mm; `z` in program coordinates): `diameter_mm`, `bore_mm`, `length_mm`, `stick_out_mm`, `front_z_mm` (raw front end), `jaw_face_z_mm`; `stop` (`tool`, `loose_stick_out_mm`) when the program begins by pulling the bar out, `tailstock` (`reading_mm`, `quill_out_mm`, `supports`) where its place is known. Left out in older files and for the program that only parts off. |
 | `setups[].tools[]` | `number`, `name`, `nose_radius_mm` (ISO 13399 `RE`), LinuxCNC lathe `orientation`. |
 | `setups[].cycle_time_s` | Planned cycle time. |
 | `setups[].released_unverified` | Written although a finding is critical, because the user released it on purpose. |
-| `setups[].findings[]` | `source` (`plan`, `readback`, `setup`), `severity` (`info`, `quality`, `incomplete`, `critical`), `message`. |
+| `setups[].findings[]` | `source` (`plan`, `readback`, `setup`), `severity` (`info`, `quality`, `incomplete`, `critical`), `message`, and `action` where the operator can do something: `when` (`before`, `during`, `after` the run) and `text`. |
 
 ## Turn, scan, part off
 

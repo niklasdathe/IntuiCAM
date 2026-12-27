@@ -3100,3 +3100,45 @@ msgstr "den Maßstab der Z-Achse"
 
 msgid "the temperature of the part"
 msgstr "die Temperatur des Teils"
+
+msgid "Saw the part off the bar where the web is left"
+msgstr "Teil am verbliebenen Steg von der Stange absägen"
+
+msgid "Saw the part off the bar"
+msgstr "Teil von der Stange absägen"
+
+msgid "Break the sharp edges of the back face by hand"
+msgstr "Scharfe Kanten der Rückseite von Hand brechen"
+
+msgid "Make the bore on another machine"
+msgstr "Bohrung auf einer anderen Maschine herstellen"
+
+msgid "Take off by hand what is left"
+msgstr "Restliches Material von Hand abnehmen"
+
+msgid "Break the edge by hand"
+msgstr "Kante von Hand brechen"
+
+msgid "Measure the diameter and correct the tool wear"
+msgstr "Durchmesser messen und den Werkzeugverschleiß korrigieren"
+
+msgid "Let more of the bar into the jaws if there is room"
+msgstr "Stange tiefer in die Backen setzen, wenn Platz ist"
+
+msgid "Clamp the bar firmly and stand clear at the first cuts"
+msgstr "Stange fest spannen und bei den ersten Schnitten Abstand halten"
+
+msgid "Change the tool at each stop of the program"
+msgstr "Bei jedem Halt des Programms das Werkzeug wechseln"
+
+msgid "Change the tool of the shared station at the stop"
+msgstr "Beim Halt das Werkzeug des gemeinsamen Platzes wechseln"
+
+msgid "Pull the bar out to the stop at the first stop of the program"
+msgstr "Beim ersten Halt des Programms die Stange bis zum Anschlag herausziehen"
+
+msgid "Bring the tailstock in and back at the stops of the program"
+msgstr "Bei den Halten des Programms den Reitstock heran- und zurückfahren"
+
+msgid "Grind the diameter to size"
+msgstr "Durchmesser auf Maß schleifen"
