@@ -5458,8 +5458,6 @@ fn bent_wall(
     material: &Material,
     operations: &[Operation],
 ) -> Option<Finding> {
-    let strength = material.yield_strength?;
-    let nu = material.poisson_ratio.unwrap_or(0.3);
     let inner_kind = |k: OperationKind| {
         matches!(
             k,
@@ -5474,7 +5472,7 @@ fn bent_wall(
             .iter()
             .position(|o| (o.internal || inner_kind(o.kind)) == inner)
     };
-    let (t, z, r_out) = thinnest_wall(profile)?;
+    let wall = thinnest_wall(profile)?;
     let (first_inner, first_outer) = (first(true), first(false));
     let (w, op) = operations
         .iter()
@@ -5493,6 +5491,107 @@ fn bent_wall(
         .map(|(_, o)| (kienzle_force(material, &o.cutting), o))
         .filter(|(w, _)| *w > 0.0)
         .max_by(|a, b| a.0.total_cmp(&b.0))?;
+    wall_under_cut(material, wall, w, op)
+}
+
+/// [`bent_wall`] for the bores an earlier setup left in the bar ([`Workpiece::initial_stock`],
+/// #637): each finishing cut on the outside against the thinnest wall it finishes over them.
+fn bent_carried_wall(
+    profile: &TurnProfile,
+    material: &Material,
+    wp: &Workpiece,
+    operations: &[Operation],
+) -> Option<Finding> {
+    let stock = wp.initial_stock.as_ref()?;
+    operations
+        .iter()
+        .filter(|o| {
+            !o.internal
+                && matches!(
+                    o.kind,
+                    OperationKind::FinishTurning | OperationKind::BackTurning
+                )
+        })
+        .filter_map(|o| {
+            let cuts = o.path.moves.iter().filter(|m| m.kind.cuts());
+            let (lo, hi) = cuts.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), m| {
+                (lo.min(m.to.z), hi.max(m.to.z))
+            });
+            let wall = thinnest_carried_wall(profile, stock, lo, hi)?;
+            let w = kienzle_force(material, &o.cutting);
+            (w > 0.0).then_some((wall, w, o))
+        })
+        .filter_map(|(wall, w, o)| Some((wall.0, wall_under_cut(material, wall, w, o)?)))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, finding)| finding)
+}
+
+/// [`thinnest_wall`] between the finished outside and the bores of the bar as it comes into
+/// this setup, for `z` in `lo..hi` and only where this setup still has the outside to cut.
+fn thinnest_carried_wall(
+    profile: &TurnProfile,
+    stock: &[Vec<Zr>],
+    lo: f64,
+    hi: f64,
+) -> Option<(f64, f64, f64)> {
+    // what a finishing cut takes at least; the outside that an earlier setup finished has none
+    const TO_CUT: f64 = 0.01;
+    const EPS: f64 = 1e-6;
+    let mut zs: Vec<f64> = profile
+        .outer
+        .iter()
+        .chain(stock.iter().flatten())
+        .map(|p| p.z)
+        .filter(|z| *z > lo && *z < hi)
+        .chain([lo, hi])
+        .collect();
+    zs.sort_by(f64::total_cmp);
+    zs.dedup_by(|a, b| (*a - *b).abs() < 4.0 * EPS);
+    // bore and outside of the bar at `z`
+    let bar = |z: f64| {
+        let rs = stock.iter().flat_map(|ring| section_crossings(ring, z));
+        rs.fold(None, |span: Option<(f64, f64)>, r| {
+            Some(span.map_or((r, r), |(a, b)| (a.min(r), b.max(r))))
+        })
+    };
+    let mut thinnest: Option<(f64, f64, f64)> = None;
+    for w in zs.windows(2) {
+        let (a, b) = (w[0] + EPS, w[1] - EPS);
+        // straight between two corners
+        let (Some((ra, _)), Some((rb, _))) = (bar(a), bar(b)) else {
+            continue;
+        };
+        if (rb - ra).abs() > WALL_SLOPE * (b - a) {
+            continue;
+        }
+        for z in [a, 0.5 * (a + b), b] {
+            let (Some((ri, bar_r)), Some((ro, slope))) = (bar(z), radius_at(&profile.outer, z))
+            else {
+                continue;
+            };
+            if ri > 1e-3
+                && ro > ri
+                && slope <= WALL_SLOPE
+                && bar_r > ro + TO_CUT
+                && thinnest.is_none_or(|(t, ..)| ro - ri < t)
+            {
+                thinnest = Some((ro - ri, z, ro));
+            }
+        }
+    }
+    thinnest
+}
+
+/// The finding when the finishing cut `op`, pressing with the force `w` (N), bends a wall
+/// `(t, z, r_outer)` beyond the strength of the material ([`wall_findings`]).
+fn wall_under_cut(
+    material: &Material,
+    (t, z, r_out): (f64, f64, f64),
+    w: f64,
+    op: &Operation,
+) -> Option<Finding> {
+    let strength = material.yield_strength?;
+    let nu = material.poisson_ratio.unwrap_or(0.3);
     let ap = op.cutting.depth_of_cut;
     let sigma = intuicam_tooling::wall::wall_stress_under_cut(w, r_out - 0.5 * t, t, ap, nu);
     if sigma < strength {
@@ -5518,7 +5617,9 @@ fn bent_wall(
 ///   stress under it reaches the material's strength is critical (the wall yields or
 ///   breaks, the part cannot be made), with the thinnest wall that cut allows. The
 ///   heavier cut at a shoulder ([`Operation::peak_cuts`]) is left out: its thrust runs
-///   along the wall, which carries it as compression instead of bending (#465).
+///   along the wall, which carries it as compression instead of bending (#465). In a second
+///   setup the wall over a bore of the first one counts too, where this setup finishes the
+///   outside (#637).
 /// - The jaws: a tube gripped on its outside is a ring under the jaws. The clamping
 ///   force VDI 3106 asks for with its safety factors, up to the most the chuck gives,
 ///   must not yield it (critical); the chuck's full static force yielding it is a
@@ -5541,6 +5642,7 @@ pub fn wall_findings(
         return out;
     };
     out.extend(bent_wall(profile, material, operations));
+    out.extend(bent_carried_wall(profile, material, wp, operations));
     // a bore made in an earlier setup, under the jaws of this one
     out.extend(carried_wall_finding(
         wp, spec, jaw_width, clamping, material, strength,

@@ -1566,6 +1566,10 @@ mod tests {
     }
 
     fn cup_plan_in_jaws(rb: f64, tip: f64, jaw_width: Option<f64>) -> MultiSetupPlan {
+        cup_plan_deep(rb, 28.0, tip, jaw_width)
+    }
+
+    fn cup_plan_deep(rb: f64, deep: f64, tip: f64, jaw_width: Option<f64>) -> MultiSetupPlan {
         let p = Zr::new;
         let prof = TurnProfile {
             outer: vec![
@@ -1578,7 +1582,7 @@ mod tests {
                 p(-60.0, 12.0),
                 p(-60.0, 0.0),
             ],
-            inner: vec![p(0.0, rb), p(-28.0, rb), p(-28.0 - tip, 0.0)],
+            inner: vec![p(0.0, rb), p(-deep, rb), p(-deep - tip, 0.0)],
             length: 60.0,
             max_radius: 18.0,
             ..TurnProfile::default()
@@ -1688,6 +1692,31 @@ mod tests {
                 && wide[0].message.contains("jaws 35 mm wide)"),
             "{wide:?}"
         );
+    }
+
+    // Reference: the guard's own model (`intuicam_tooling::wall`, checked there against Roark
+    // and Timoshenko); how the planner applies it is a regression. The bore from setup 1 is
+    // 55 mm deep, and setup 2 finishes the Ø24 end behind the Ø36 collar over it: a 0.4 mm wall yields under that cut,
+    // at the thickness the finding asks for it does not (issue #637).
+    #[test]
+    fn the_cut_over_an_earlier_bore_must_not_bend_its_wall() {
+        let about = |wall: f64| -> Vec<Finding> {
+            let plan = cup_plan_deep(12.0 - wall, 55.0, 0.0, Some(16.0));
+            let second = plan.op2.expect("a second setup").plan;
+            let walls = second.warnings.into_iter();
+            walls.filter(|w| w.message.starts_with("wall ")).collect()
+        };
+        let thin = about(0.4);
+        assert_eq!(thin.len(), 1, "{thin:?}");
+        assert!(
+            thin[0].is_critical() && thin[0].message.contains("wall 0.40 mm thick"),
+            "{thin:?}"
+        );
+        let asked = thin[0].message.split("at least ").nth(1).unwrap();
+        let asked: f64 = asked.split(' ').next().unwrap().parse().unwrap();
+        assert!(asked > 0.4 && asked < 2.0, "{asked}");
+        assert!(about(asked + 0.05).is_empty());
+        assert_eq!(about(asked - 0.05).len(), 1);
     }
 
     // Reference: closed form. A 118° drill point (ISO 235 / DIN 338 type N) leaves the cone
