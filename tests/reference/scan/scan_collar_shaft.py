@@ -103,8 +103,7 @@ def main(out):
         arts = [dict(id=f"pin{d:g}", kind="pin", diameter_mm=d, u_diameter_um=K.U_CERT_UM,
                      center_x_mm=0.0, certificate="simulated") for d in K.CAL_D]
         (WORK / "cal" / "artifacts.json").write_text(json.dumps(
-            {"format": "intuiscan-artifacts-v1", "artifacts": arts,
-             "captures": {a["id"]: a["id"] for a in arts}}))
+            {"format": "intuiscan-artifacts-v1", "artifacts": arts}))
         K.calibrate(WORK / "cal")
         print("calibrated", flush=True)
         parts = pool.map(chunk, range(-(-FRAMES // CHUNK)), chunksize=1)
@@ -115,7 +114,7 @@ def main(out):
                     [a for p in parts for a in p[1]], meta)
     cal = WORK / "cal" / "calib.json"
     cli("replay", WORK / "scan", "--out", WORK / "edges.csv", "--method", "fit", "--calib", cal)
-    cli("profile", WORK / "edges.csv", "--out", out, "--calib", cal, "--method", "fit",
+    cli("profile", WORK / "edges.csv", "--out", out, "--calib", cal,
         "--dz", DZ, "--guideway", "10/300")  # as straight as the simulated slide
 
 

@@ -90,7 +90,6 @@ struct DrillShape {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ToolLibrary {
     /// Stable identifier (empty for libraries saved before it existed).
-    #[serde(default)]
     pub id: String,
     /// Display name.
     pub name: String,
@@ -100,7 +99,6 @@ pub struct ToolLibrary {
     /// Tools that share a station are swap parts: they share its holder, one is in it at
     /// a time and the operator changes them by hand. The first one listed is the one that
     /// normally stands there.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stations: Vec<StationAssignment>,
 }
 

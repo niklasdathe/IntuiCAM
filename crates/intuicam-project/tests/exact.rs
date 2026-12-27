@@ -213,10 +213,9 @@ fn turned_end_for_end_the_exact_section_stands_and_the_back_bore_is_named_once()
 }
 
 // Reference: no outside reference for the file format itself (our own JSON); a regression
-// test that exact faces and PMI callouts survive a round trip and that a format-1 project,
-// written before they existed (literal below), still opens.
+// test that exact faces and PMI callouts survive a round trip.
 #[test]
-fn project_keeps_exact_faces_and_callouts_and_opens_the_old_format() {
+fn project_keeps_exact_faces_and_callouts() {
     let mut j = step_job("collar_shaft_fits_occt.step");
     j.set_callouts(vec![ToleranceCallout {
         size: "diameter".into(),
@@ -235,15 +234,6 @@ fn project_keeps_exact_faces_and_callouts_and_opens_the_old_format() {
     let k = Job::from_project(back);
     assert_eq!(k.exact_faces(), j.exact_faces());
     assert_eq!(k.callouts(), j.callouts());
-
-    let old = r#"{"format":1,"part_name":"tri","part":{"positions":[[0.0,0.0,0.0],[1.0,0.0,0.0],[0.0,1.0,0.0]],"triangles":[[0,1,2]]}}"#;
-    let o = Project::from_json(old).unwrap();
-    assert_eq!(o.format, 1);
-    assert!(o.exact_faces.is_empty() && o.callouts.is_empty());
-    assert_eq!(o.settings, Settings::default());
-    let k = Job::from_project(o);
-    assert_eq!(k.part().unwrap().positions.len(), 3);
-    assert!(k.exact_faces().is_empty());
 }
 
 // Reference: regression, mesh-only path: without faces the analysis is exactly `analyze`

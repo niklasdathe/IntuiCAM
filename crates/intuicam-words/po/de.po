@@ -2588,9 +2588,6 @@ msgstr "von Hand gemessen: Merkmal {0} ist ein Gewinde: \"gauge_passed\" und die
 msgid "optical scan, {} sections over {} % of the length"
 msgstr "optischer Scan, {} Schnitte über {} % der Länge"
 
-msgid "not measured: the scan states no uncertainty along the axis"
-msgstr "nicht gemessen: der Scan nennt keine Unsicherheit entlang der Achse"
-
 msgid "not measured: the scanner sees the outside only"
 msgstr "nicht gemessen: der Scanner sieht nur die Außenseite"
 
@@ -2793,9 +2790,6 @@ msgstr "Was diesen Bericht einschränkt"
 
 msgid "The scan is simulated. The results describe a simulated part and show what the report looks like; they say nothing about a real one."
 msgstr "Der Scan ist simuliert. Die Ergebnisse beschreiben ein simuliertes Teil und zeigen, wie der Bericht aussieht; über ein echtes sagen sie nichts."
-
-msgid "The scanner's file does not say whether its frames were measured or simulated."
-msgstr "Die Datei des Scanners sagt nicht, ob ihre Bilder gemessen oder simuliert sind."
 
 msgid "The uncertainty of the scan leaves out: {}. Decisions within a few µm of a limit are less certain than stated, so the uncertainty does not yet meet ISO 14253-1."
 msgstr "Die Unsicherheit des Scans enthält nicht: {}. Entscheidungen, die wenige µm an einer Grenze liegen, sind weniger sicher als angegeben, die Unsicherheit erfüllt ISO 14253-1 also noch nicht."

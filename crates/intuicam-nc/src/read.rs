@@ -159,7 +159,6 @@ pub struct Motion {
     /// `true` for a `G53` move: the radius of `to` is a machine coordinate, which no work
     /// zero or tool offset shifts. It is the part's radius too when `X` 0 is on the
     /// spindle axis for the tool (ISO 841), which is how it is drawn and timed.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub machine_x: bool,
 }
 
@@ -193,13 +192,12 @@ pub struct NcProgram {
     /// Program stops.
     pub stops: Vec<Stop>,
     /// Dwells.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dwells: Vec<Dwell>,
     /// Every tool the program selects, with its line: the control refuses one that its
     /// tool table lacks (LinuxCNC: "Requested tool not found in the tool table").
     pub selected_tools: Vec<(usize, u32)>,
     /// Active work coordinate system (`54`..=`59` for `G54`..`G59`), if explicitly set.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub work_offset: Option<u32>,
     /// The largest path tolerance in force for any motion, mm (LinuxCNC path control
     /// mode, modal group 13): `G61` (exact path) is `0`, `G64 P<p>` is `p`. `None` when
@@ -207,7 +205,7 @@ pub struct NcProgram {
     /// without `P`) or `G64` without `P`, where the trajectory planner rounds corners as
     /// far as velocity and acceleration need (about 25 µm at finishing feeds, #228).
     /// The readback itself assumes the exact path. Always `None` for Fanuc.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub path_tolerance_mm: Option<f64>,
 }
 

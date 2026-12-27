@@ -50,11 +50,8 @@ pub struct TailstockPlace {
 }
 
 /// What to do with the tailstock.
-///
-/// Written as `false`, `true` or the reading on the scale, so that files from before there
-/// was a position still load.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-#[serde(from = "Written", into = "Written")]
+#[serde(rename_all = "snake_case")]
 pub enum TailstockUse {
     /// Not used: it stands parked.
     #[default]
@@ -71,33 +68,6 @@ impl TailstockUse {
     #[must_use]
     pub fn wanted(self) -> bool {
         self != Self::Off
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(untagged)]
-enum Written {
-    Used(bool),
-    At(f64),
-}
-
-impl From<Written> for TailstockUse {
-    fn from(w: Written) -> Self {
-        match w {
-            Written::Used(false) => Self::Off,
-            Written::Used(true) => Self::Auto,
-            Written::At(mm) => Self::At(mm),
-        }
-    }
-}
-
-impl From<TailstockUse> for Written {
-    fn from(u: TailstockUse) -> Self {
-        match u {
-            TailstockUse::Off => Self::Used(false),
-            TailstockUse::Auto => Self::Used(true),
-            TailstockUse::At(mm) => Self::At(mm),
-        }
     }
 }
 

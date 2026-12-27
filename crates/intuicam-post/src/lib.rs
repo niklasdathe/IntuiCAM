@@ -97,22 +97,20 @@ pub struct PostOptions {
     /// cycle is the planned one: LinuxCNC's G76 makes exactly the planned passes
     /// (`intuicam-cam/tests/threading.rs`). Fanuc's G76 counts its passes differently
     /// and is not written.
-    #[serde(default)]
     pub linuxcnc_g76: bool,
     /// Largest distance (mm) between a written arc and the planned feed moves it
     /// replaces; 0 writes every move as a line. The default, 3 µm, takes in the 2 µm
     /// chord of meshed STEP surfaces and the 0.5 µm tool polygons of the planner.
-    #[serde(default = "default_arc_tolerance")]
     pub arc_tolerance: f64,
     /// Optional work coordinate system (`G54`..`G59`) emitted right after the modal
     /// safety preamble (used for multi-setup `G54`/`G55` programs). `None` leaves
     /// single-setup programs unchanged.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub work_offset: Option<intuicam_cam::WorkOffset>,
     /// What the program starts from, written in the header in place of the bar
     /// (`Bar D38.`): a later setup's blank, such as the part of setup 1 turned end for
     /// end in soft jaws (issue #273). `None` names the bar.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub blank: Option<String>,
 }
 
@@ -166,7 +164,7 @@ pub struct ToolEntry {
     /// Tool name.
     pub name: String,
     /// The turret station it stands in, for a tool no tool set places: the bar stop.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub station: Option<u32>,
 }
 

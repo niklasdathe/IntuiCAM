@@ -26,11 +26,9 @@ pub struct TurnProfile {
     /// Blind bore that opens at the back (chuck side), front to back like the others: from
     /// its bottom to its mouth on the back face. This setup cannot reach it: it is the
     /// [`Self::inner`] of the part turned end for end. Empty when there is none.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub back_inner: Vec<Zr>,
     /// Ring-shaped recesses open to the front, each from its inner to its outer edge
     /// (`r` rising). [`Self::outer`] has one radius per `z` and runs over them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub face_recesses: Vec<Vec<Zr>>,
     /// Part length (mm).
     pub length: f64,

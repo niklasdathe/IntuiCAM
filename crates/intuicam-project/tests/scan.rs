@@ -12,7 +12,9 @@
 use intuicam_analysis::TurnProfile;
 use intuicam_cam::samples::collar_shaft_mesh;
 use intuicam_geom::Zr;
-use intuicam_project::scan::{compare, MeasuredProfile, ProfileError, Sample, Surface, Use};
+use intuicam_project::scan::{
+    compare, Axial, MeasuredProfile, ProfileError, Sample, Source, Surface, Use,
+};
 use intuicam_project::{
     Decision, FitRequest, Job, Project, Settings, ThreadRequest, ToleranceSource,
 };
@@ -45,37 +47,66 @@ fn profile(samples: Vec<Sample>) -> MeasuredProfile {
         format: "intuiscan-profile-v1".into(),
         units: "mm".into(),
         axes: "ISO 841: z along spindle, r = radius".into(),
-        source: None,
+        source: Source::Sensor,
         calibration: "test".into(),
-        dz: Some(0.1),
+        dz: 0.1,
         samples,
         warnings: Vec::new(),
-        u95_excludes: None,
+        u95_excludes: Vec::new(),
         surface: None,
         faces: Vec::new(),
-        axial: None,
+        axial: Axial {
+            u_per_mm_um: 0.0,
+            excludes: Vec::new(),
+        },
     }
 }
 
-// Reference: edges-v1.md: `source` absent is unknown, not real; files without
-// `u95_excludes` contain none of the known error sources.
+// Reference: edges-v1.md, `source` and `u95_excludes`.
 #[test]
 fn a_profile_says_what_it_is_and_what_its_uncertainty_leaves_out() {
     let mut p = profile(vec![sample(-10.0, 19.993, 2.0)]);
     let r = collar_shaft().compare_scan(&p).unwrap();
-    assert_eq!((r.source.as_deref(), r.simulated()), (None, false));
-    assert_eq!(
-        r.uncertainty_excludes,
-        ["guideway", "datum-drift", "surface"]
-    );
-    p.source = Some("sim".into());
-    p.u95_excludes = Some(vec!["surface".into()]);
+    assert!(!r.simulated() && r.uncertainty_excludes.is_empty());
+    p.source = Source::Sim;
+    p.u95_excludes = vec!["surface".into()];
     let text = serde_json::to_string(&p).unwrap();
     let r = collar_shaft()
         .compare_scan(&MeasuredProfile::from_json(&text).unwrap())
         .unwrap();
     assert!(r.simulated());
     assert_eq!(r.uncertainty_excludes, ["surface"]);
+}
+
+// Reference: edges-v1.md names these keys for every `intuiscan-profile-v1` file. Without one
+// of them the scan would be judged on something nobody measured, so it is refused by name.
+#[test]
+fn a_profile_that_leaves_something_out_is_refused() {
+    let good = serde_json::to_value(profile(vec![sample(-10.0, 19.993, 2.0)])).unwrap();
+    assert!(MeasuredProfile::from_json(&good.to_string()).is_ok());
+    for key in [
+        "units",
+        "axes",
+        "calibration",
+        "dz",
+        "source",
+        "u95_excludes",
+        "samples",
+        "faces",
+        "axial",
+        "warnings",
+    ] {
+        let mut bad = good.clone();
+        bad.as_object_mut().unwrap().remove(key).unwrap();
+        let e = MeasuredProfile::from_json(&bad.to_string()).unwrap_err();
+        assert!(e.to_string().contains(&format!("`{key}`")), "{key}: {e}");
+    }
+    for (key, value) in [("source", "photo".into()), ("dz", 0.0.into())] {
+        let mut bad = good.clone();
+        bad[key] = value;
+        let e = MeasuredProfile::from_json(&bad.to_string()).unwrap_err();
+        assert!(e.to_string().contains(key), "{e}");
+    }
 }
 
 // Reference: edges-v1.md `surface` (add the offset to the diameter; u_um is k = 1) and GUM

@@ -30,7 +30,6 @@ pub struct HolderBody {
     /// Head length `l2`: from the cutting corner to where the head meets the plain shank.
     pub l2: f64,
     /// Where the numbers come from, and which of them are unverified.
-    #[serde(default)]
     pub source: String,
     /// The measured plan view of the whole holder, when known: rows `[s, c_lo, c_hi]`
     /// (mm) about the insert's nose centre, `s` along the shank from the tip end, `c`
@@ -39,13 +38,11 @@ pub struct HolderBody {
     /// for a boring bar `s` runs along the axis (`z`) and `c` is `−r`. When given, it
     /// replaces the box head and shank built from `b`, `f`, `l1` and `l2`, which then
     /// only describe the holder.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plan: Vec<[f64; 3]>,
     /// `true` for a bar of round section (a boring bar `A08H`, a collar on it): across the
     /// spindle axis each row's `[c_lo, c_hi]` is then the diameter of a circle, not the
     /// side of a rectangle of height `h`. Ignored for external tools, whose projection is
     /// the plan whatever the section.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub round: bool,
 }
 

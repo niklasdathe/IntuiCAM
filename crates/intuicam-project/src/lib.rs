@@ -58,12 +58,12 @@ use intuicam_tooling::{
 use serde::{Deserialize, Serialize};
 pub use solved::{Results, SolvedJob, SolvedProgram};
 
-/// Version of the project file format written by this build.
-pub const FORMAT_VERSION: u32 = 2;
+/// Version of the project file format this build writes, and the only one it reads.
+pub const FORMAT_VERSION: u32 = 3;
 
 /// Everything a part is planned with.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(deny_unknown_fields)]
 pub struct Settings {
     /// Workpiece material.
     pub material: Material,
@@ -87,7 +87,7 @@ pub struct Settings {
     /// (ISO 13715); on by default.
     pub edges: EdgeFinish,
     /// Edits of the planner's choices: operations left out, other tools, other cutting
-    /// data. Absent in project files written before they existed.
+    /// data.
     pub overrides: PlanOverrides,
     /// Edits of the second setup's operations (`G55`, part flipped) in
     /// [`Job::multi_setup_plan`]; [`Settings::overrides`] applies to the first.
@@ -99,29 +99,26 @@ pub struct Settings {
     pub release_unverified: bool,
     /// When no parting blade reaches the centre (or the drilled bore wall), plunge with
     /// the longest-reaching blade only as deep as it reaches and leave a web to be cut
-    /// off by hand (the plan carries an incomplete finding). On by default; old project
-    /// files without the field load with it on.
+    /// off by hand (the plan carries an incomplete finding). On by default.
     pub partial_parting: bool,
     /// Write the parting cut of a part made in one setup as a program of its own, so that
-    /// the part can be scanned while its bar still holds it ([`part_off`]). Off by default
-    /// and in old project files. [`Job::plan`] and [`Job::program`] stay the whole job;
+    /// the part can be scanned while its bar still holds it ([`part_off`]). Off by
+    /// default. [`Job::plan`] and [`Job::program`] stay the whole job;
     /// [`Job::step_programs`], [`Job::manifest`] and [`Job::machine_files`] follow it.
     pub part_off_separately: bool,
     /// Whether the job plans one setup (using back turning behind shoulders) or two
     /// setups (`G54` + flipped `G55`). [`SetupStrategy::Auto`] (the default) uses two
-    /// setups when a rear shoulder blocks right-hand turning; old project files without
-    /// the field load with [`SetupStrategy::Auto`].
+    /// setups when a rear shoulder blocks right-hand turning.
     pub setup_strategy: SetupStrategy,
     /// Hold a part too slender for the chuck alone in a tailstock centre as well, which
     /// drills a centre hole into its front face ([`SetupPlanOptions::tailstock`]). Off by
-    /// default and in old project files; those that had it on load as
-    /// [`TailstockUse::Auto`]. On a machine whose tailstock is known it can also name the
+    /// default. On a machine whose tailstock is known it can also name the
     /// place it stands at.
     pub tailstock: TailstockUse,
     /// Begin the program with the turret bringing the machine's bar stop to where the bar's
     /// front has to be, so that the operator pulls the bar out against it
     /// ([`Plan::pull_bar_to_stop`]). For the first setup, on a machine that has a stop
-    /// ([`MachineProfile::bar_stop`]). Off by default and in old project files.
+    /// ([`MachineProfile::bar_stop`]). Off by default.
     pub bar_stop: bool,
 }
 
@@ -1210,27 +1207,22 @@ impl Job {
 /// A saved job: the settings and the part's mesh (so a project opens without the CAD
 /// file it was made from).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Project {
     /// File format version ([`FORMAT_VERSION`]).
     pub format: u32,
     /// The part's name (its file name, usually).
-    #[serde(default)]
     pub part_name: String,
     /// The part, in its model coordinates (mm).
-    #[serde(default)]
     pub part: Option<TriMesh>,
     /// The settings.
-    #[serde(default)]
     pub settings: Settings,
-    /// The part's exact analytic faces (format 2; absent in format 1 files).
-    #[serde(default)]
+    /// The part's exact analytic faces.
     pub exact_faces: Vec<ExactFace>,
-    /// ISO 286 callouts from the model's PMI (format 2; absent in format 1 files). Not yet
+    /// ISO 286 callouts from the model's PMI. Not yet
     /// linked to faces.
-    #[serde(default)]
     pub callouts: Vec<ToleranceCallout>,
     /// Geometrical tolerances and datums from the model's PMI.
-    #[serde(default, skip_serializing_if = "GeometricSpecification::is_empty")]
     pub gdt: GeometricSpecification,
 }
 
@@ -1240,9 +1232,9 @@ pub enum ProjectError {
     /// Not a project file.
     #[error("not an IntuiCAM project: {0}")]
     Json(#[from] serde_json::Error),
-    /// Written by a newer IntuiCAM.
-    #[error("the project was written by a newer IntuiCAM (format {0}, this build reads up to {FORMAT_VERSION})")]
-    TooNew(u32),
+    /// Written in another format than [`FORMAT_VERSION`].
+    #[error("the project was written by another version of IntuiCAM (format {0}, this one reads format {FORMAT_VERSION}): make it again from the CAD file")]
+    Format(u32),
 }
 
 impl Project {
@@ -1258,11 +1250,16 @@ impl Project {
     ///
     /// [`ProjectError`].
     pub fn from_json(text: &str) -> Result<Self, ProjectError> {
-        let p: Self = serde_json::from_str(text)?;
-        if p.format > FORMAT_VERSION {
-            return Err(ProjectError::TooNew(p.format));
+        // the format first: another one may have other fields
+        #[derive(Deserialize)]
+        struct Head {
+            format: u32,
         }
-        Ok(p)
+        let head: Head = serde_json::from_str(text)?;
+        if head.format != FORMAT_VERSION {
+            return Err(ProjectError::Format(head.format));
+        }
+        Ok(serde_json::from_str(text)?)
     }
 }
 

@@ -14,7 +14,7 @@ use intuicam_geom::exact::{
     DatumFeature, GeometricCharacteristic as G, GeometricSpecification, GeometricTolerance,
 };
 use intuicam_project::gdt::GeometryCheck;
-use intuicam_project::scan::{MeasuredProfile, Sample, SectionForm};
+use intuicam_project::scan::{Axial, MeasuredProfile, Sample, SectionForm, Source};
 use intuicam_project::{Decision, Job, Settings};
 
 const SIMULATED: &str = include_str!("../../../tests/reference/scan/collar_shaft_gdt_profile.json");
@@ -99,14 +99,17 @@ fn scan(gap: f64, front: impl Fn(f64) -> (f64, [f64; 2], f64)) -> MeasuredProfil
         .collect();
     MeasuredProfile {
         faces: Vec::new(),
-        axial: None,
+        axial: Axial {
+            u_per_mm_um: 0.0,
+            excludes: Vec::new(),
+        },
         format: "intuiscan-profile-v1".into(),
         units: "mm".into(),
         axes: "ISO 841: z along spindle, r = radius".into(),
-        source: None,
+        source: Source::Sensor,
         calibration: "test".into(),
-        dz: Some(2.0),
-        u95_excludes: Some(Vec::new()),
+        dz: 2.0,
+        u95_excludes: Vec::new(),
         surface: None,
         samples,
         warnings: Vec::new(),
@@ -202,12 +205,10 @@ fn a_taper_breaks_total_but_not_circular_run_out() {
     }
     // with an unknown Z slide the radii of different places prove nothing
     let mut m = m;
-    for excludes in [None, Some(vec!["guideway".to_owned()])] {
-        m.u95_excludes = excludes;
-        for limit in [0.005, 0.02] {
-            let c = judge(G::TotalRunout, limit, &m, |_, _| ());
-            assert_eq!(c.decision, Decision::Indeterminate, "{c:?}");
-        }
+    m.u95_excludes = vec!["guideway".to_owned()];
+    for limit in [0.005, 0.02] {
+        let c = judge(G::TotalRunout, limit, &m, |_, _| ());
+        assert_eq!(c.decision, Decision::Indeterminate, "{c:?}");
     }
 }
 

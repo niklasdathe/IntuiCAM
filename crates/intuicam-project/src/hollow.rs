@@ -38,7 +38,6 @@ pub struct Bore {
     /// Front end (mm), 0 on the front face.
     pub z_front: f64,
     /// Back end (mm), a drill's point included; `None` when it runs out at the back.
-    #[serde(default)]
     pub z_back: Option<f64>,
 }
 

@@ -74,7 +74,6 @@ pub enum Edit {
         /// The thread, such as `M20x1.5-6g`.
         thread: MetricThread,
         /// Its usable length from the front end (mm); `None`: as far as the insert gets.
-        #[serde(default)]
         length: Option<f64>,
     },
     /// Cut a new groove into a diameter.
@@ -94,7 +93,6 @@ pub enum Edit {
         /// Width along z and height in radius (mm).
         width: f64,
         /// Which of its two edges.
-        #[serde(default)]
         end: End,
     },
     /// Round an edge of a diameter with a quarter circle (`R1`, ISO 129-1), the size it has
@@ -105,7 +103,6 @@ pub enum Edit {
         /// Its radius (mm).
         radius: f64,
         /// Which of its two edges.
-        #[serde(default)]
         end: End,
     },
     /// Leave a fillet where a diameter turned smaller meets the shoulder behind it. Turning

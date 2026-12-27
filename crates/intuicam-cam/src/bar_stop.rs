@@ -34,7 +34,7 @@ pub struct BarStopUse {
     /// chuck or another tool of the program goes there.
     pub take_out: bool,
     /// The tool that goes into the station instead, with its name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub put_in: Option<(u32, String)>,
 }
 

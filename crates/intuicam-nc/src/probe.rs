@@ -189,10 +189,9 @@ pub struct ProbeWorld {
     /// Contact targets in machine coordinates.
     pub surfaces: Vec<ProbeSurface>,
     /// Effective probe tip/stylus radius (mm, added outward to every surface).
-    #[serde(default)]
     pub stylus_radius: f64,
     /// Optional safe stopping overtravel allowance (mm) before probe damage occurs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub max_overtravel_mm: Option<f64>,
 }
 

@@ -109,7 +109,7 @@ pub struct OrderStep {
     pub tool: String,
     /// The z-range it cuts `(back, front)` (mm); `None` when not known, which is then
     /// taken to meet every other range.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub z: Option<(f64, f64)>,
 }
 

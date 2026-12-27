@@ -31,7 +31,6 @@ const SIZE_TOL: f64 = 1e-4;
 
 /// User choices for the stock.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct StockOptions {
     /// Cross-sectional form of the raw bar (solid round bar, hollow tube, or hex bar).
     pub form: StockForm,
@@ -126,7 +125,6 @@ impl Default for StockOptions {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StockSpec {
     /// Cross-sectional form of the stock.
-    #[serde(default)]
     pub form: StockForm,
     /// Outer (or hex circumscribed) bar diameter (mm).
     pub diameter: f64,

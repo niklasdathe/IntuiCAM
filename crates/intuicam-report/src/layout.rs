@@ -220,7 +220,7 @@ impl<'a> Book<'a> {
         let mut p = Page::new(self.fonts, SHEET.0, SHEET.1);
         self.y = TOP;
         let banner = self.say("SIMULATED DATA. No part was measured for this report.");
-        if self.r.simulated == Some(true) {
+        if self.r.simulated {
             p.rect(LEFT, TOP, WIDTH, 7.0, colour(Decision::NonConform));
             p.text(
                 LEFT + 0.5 * WIDTH,
@@ -959,13 +959,8 @@ impl<'a> Book<'a> {
         self.paragraph("Drawing: ISO 128-2, 128-3 and 129-1, lettered to ISO 3098 type B, vertical. Numbers in circles, measured values and marks are additional information (ISO 129-1 §5.10).", true);
 
         self.heading("What limits this report");
-        if r.simulated == Some(true) {
+        if r.simulated {
             self.paragraph("The scan is simulated. The results describe a simulated part and show what the report looks like; they say nothing about a real one.", true);
-        } else if r.simulated.is_none() {
-            self.paragraph(
-                "The scanner's file does not say whether its frames were measured or simulated.",
-                true,
-            );
         }
         if !r.scan.uncertainty_excludes.is_empty() {
             self.paragraph(&format!("The uncertainty of the scan leaves out: {}. Decisions within a few µm of a limit are less certain than stated, so the uncertainty does not yet meet ISO 14253-1.", r.scan.excluded_text()), true);

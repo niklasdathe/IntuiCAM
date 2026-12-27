@@ -121,7 +121,7 @@ jobs:
             id=${f%.json}
             "$SOLIDCRAFT_CLI" run "$f" --params-file "measurements/$f" --save "../../../out/$id.sc" --out "../../../out/$id.step" --quiet
             "$SOLIDCRAFT_CLI" snapshot --in "../../../out/$id.sc" --out "../../../out/$id.png" --width 600 --height 420 \
-              --camera '{"target":[0,20,-6],"yaw":-0.8,"pitch":0.6,"distance":75}' --no-grid || true
+              --camera '{"target":[0,20,-6],"yaw":-0.8,"pitch":0.6,"distance":75}' --no-grid
           done
       - name: The committed B-rep tool models (step/, drawn by the app) are SolidCraft's current output
         run: SOLIDCRAFT_OUT=$PWD/out cargo test --workspace --test solidcraft_step --locked

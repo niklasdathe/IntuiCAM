@@ -96,7 +96,6 @@ pub struct ScannedFeature {
     /// Depth of a groove under its lower rim (mm), else 0.
     pub depth: f64,
     /// Radius of an arc in the meridian (mm), a fillet or a rounded edge; else 0.
-    #[serde(default)]
     pub radius: f64,
     /// The measurement; `None` for a shape estimated from transition samples.
     pub measured: Option<Measured>,
@@ -155,12 +154,11 @@ pub struct ScannedPart {
     /// Stretches the scan says nothing about, `[z_front, z_back]`.
     pub unknown: Vec<[f64; 2]>,
     /// Stretches that are not round, front to back.
-    #[serde(default)]
     pub not_round: Vec<NotRound>,
     /// Back end of the scan (mm).
     pub z_back: f64,
     /// [`MeasuredProfile::source`].
-    pub source: Option<String>,
+    pub source: crate::scan::Source,
     /// Identifier of the scanner's calibration.
     pub calibration: String,
 }
@@ -502,7 +500,7 @@ impl ScannedPart {
     ///
     /// [`ScanPartError::NothingSeen`] when no surface has enough reliable samples.
     pub fn from_profile(profile: &MeasuredProfile) -> Result<Self, ScanPartError> {
-        let dz = profile.spacing();
+        let dz = profile.dz;
         let (offset, u_offset) = profile.surface.map_or((0.0, 0.0), |s| {
             (s.contact_minus_optical_um * 1e-3, s.u_um * 1e-3)
         });
@@ -604,7 +602,7 @@ impl ScannedPart {
             unknown,
             not_round,
             z_back,
-            source: profile.source.clone(),
+            source: profile.source,
             calibration: profile.calibration.clone(),
         })
     }
@@ -612,7 +610,7 @@ impl ScannedPart {
     /// Whether the scan was simulated, and so says nothing about a real part.
     #[must_use]
     pub fn simulated(&self) -> bool {
-        self.source.as_deref() == Some("sim")
+        self.source == crate::scan::Source::Sim
     }
 
     /// Radius of the contour at `z`; the larger one at a shoulder.

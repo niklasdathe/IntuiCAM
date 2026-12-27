@@ -28,7 +28,7 @@ pub enum ToolKind {
         min_bore_diameter: f64,
         /// The holder's body as measured, when known; otherwise it is derived from the
         /// ISO 5608 code ([`HolderBody::from_code`]).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         body: Option<HolderBody>,
     },
     /// Grooving tool with a flat-bottomed insert.
@@ -42,10 +42,9 @@ pub enum ToolKind {
         /// `true` for internal grooving.
         internal: bool,
         /// Smallest bore the bar enters (mm, diameter); ignored for external tools.
-        #[serde(default)]
         min_bore_diameter: f64,
         /// The holder's body as measured, when known (no ISO code describes it).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         body: Option<HolderBody>,
     },
     /// Grooving tool with a flat-bottomed insert that plunges into the end face, along
@@ -71,7 +70,7 @@ pub enum ToolKind {
         /// Largest radius the blade reaches through (mm).
         max_depth: f64,
         /// The holder's body as measured, when known (no ISO code describes it).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         body: Option<HolderBody>,
     },
     /// Single-point threading tool.
@@ -85,10 +84,9 @@ pub enum ToolKind {
         /// `true` for internal threads.
         internal: bool,
         /// Smallest bore the bar enters (mm, diameter); ignored for external tools.
-        #[serde(default)]
         min_bore_diameter: f64,
         /// The holder's body as measured, when known (no ISO code describes it).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         body: Option<HolderBody>,
     },
     /// Twist drill on the spindle axis.
@@ -100,11 +98,10 @@ pub enum ToolKind {
         /// Usable flute length (mm).
         flute_length: f64,
         /// Chuck, collet holder, or Morse taper mounting the drill.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         holder: Option<DrillHolder>,
         /// What the drill is made of, which decides the hole tolerance it holds
         /// ([`crate::DrillMaterial::achievable_it_grade`]); HSS when a library leaves it out.
-        #[serde(default)]
         material: crate::DrillMaterial,
     },
     /// Centre drill (ISO 866, DIN 333 form A): pilot and 60° cone in one tool.
@@ -116,7 +113,7 @@ pub enum ToolKind {
         /// Length out of its holder (mm).
         stickout: f64,
         /// Chuck or collet holder.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         holder: Option<DrillHolder>,
     },
 }

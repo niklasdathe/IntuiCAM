@@ -40,7 +40,6 @@ pub struct CycleTimeReport {
     /// Total slide motion duration across all segments (s).
     pub motion_s: f64,
     /// Total of the programmed dwells (`G4`), s.
-    #[serde(default)]
     pub dwell_s: f64,
     /// Time feed moves stand still waiting for the spindle to reach speed, when
     /// `spindle_accel_rpm_s` is known (s). As in LinuxCNC (`spindle.N.at-speed`), a feed
@@ -52,7 +51,6 @@ pub struct CycleTimeReport {
     pub tool_change_s: f64,
     /// Changes by hand of tools that share a turret station
     /// ([`MachineProfile::HAND_CHANGE_S`] each), s.
-    #[serde(default)]
     pub hand_change_s: f64,
     /// Grand total of the times above (s).
     pub total_s: f64,

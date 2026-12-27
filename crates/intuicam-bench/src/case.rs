@@ -74,7 +74,7 @@ pub struct CaseReport {
     /// Cycle time (s), when a plan was made.
     pub cycle_time_s: Option<f64>,
     /// The surface left on every face and the loads per tool, from the posted program.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub process: Option<crate::process::ProcessReport>,
     /// Every check.
     pub checks: Vec<CheckResult>,

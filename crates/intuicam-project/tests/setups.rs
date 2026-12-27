@@ -14,7 +14,6 @@ use intuicam_geom::Frame;
 use intuicam_project::samples::showcase_shaft_settings;
 use intuicam_project::{
     FitRequest, Job, MultiSetupOptions, Project, Settings, SetupStrategy, WorkOffset,
-    FORMAT_VERSION,
 };
 
 /// Ø20 × 15, Ø36 collar over z ∈ [-35, -15], Ø24 × 15 behind it: the collar's back
@@ -321,12 +320,9 @@ fn two_setup_strategy_forces_second_setup_without_rear_step() {
     assert!(!plain.has_second_setup());
 }
 
-// Reference: serde default deserialization and FORMAT_VERSION backward compatibility
-// (no outside standard; regression test for issue #390).
+// Reference: none outside; regression test for issue #390.
 #[test]
-fn setup_strategy_round_trips_and_legacy_projects_default_to_auto() {
-    assert_eq!(FORMAT_VERSION, 2);
-
+fn setup_strategy_round_trips() {
     for strategy in [
         SetupStrategy::Auto,
         SetupStrategy::SingleSetup,
@@ -338,22 +334,6 @@ fn setup_strategy_round_trips_and_legacy_projects_default_to_auto() {
         let loaded = Project::from_json(&json).unwrap();
         assert_eq!(loaded.settings.setup_strategy, strategy);
     }
-
-    // Legacy project JSON without `setup_strategy` loads as `SetupStrategy::Auto`.
-    let bare = Project::from_json(r#"{"format":1}"#).unwrap();
-    assert_eq!(bare.settings.setup_strategy, SetupStrategy::Auto);
-
-    let mut job = double_ended_shaft();
-    job.settings.setup_strategy = SetupStrategy::SingleSetup;
-    let json = job.to_project().to_json();
-    let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
-    assert!(v["settings"]
-        .as_object_mut()
-        .unwrap()
-        .remove("setup_strategy")
-        .is_some());
-    let legacy = Project::from_json(&v.to_string()).unwrap();
-    assert_eq!(legacy.settings.setup_strategy, SetupStrategy::Auto);
 
     let showcase_path = format!(
         "{}/../../assets/models/showcase_shaft.intuicam",

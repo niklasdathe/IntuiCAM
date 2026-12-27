@@ -148,11 +148,9 @@ fn turret_and_slides_stay_clear_of_the_tailstock_on_the_solids() {
         eprintln!("skipped: set LINUXCNC_LATHE_SIM_DIR");
         return;
     };
-    let Some(m) = ExportedMachine::from_sim(std::path::Path::new(&sim), "intui-lathe").unwrap()
-    else {
-        eprintln!("skipped: this checkout has no meshes of the Intui lathe");
-        return;
-    };
+    let m = ExportedMachine::from_sim(std::path::Path::new(&sim), "intui-lathe")
+        .unwrap()
+        .expect("the simulator has the Intui lathe's model");
     // the last three are held in the chuck alone, the tailstock left standing near or parked
     let cases = [
         (10.0, 90.0, TailstockUse::Auto),

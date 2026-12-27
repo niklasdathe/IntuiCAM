@@ -256,20 +256,16 @@ impl LinuxCncIni {
     }
 
     /// Looks up a numeric axis parameter, checking `[AXIS_<letter>]` first, then the
-    /// mapped `[JOINT_<n>]` (LinuxCNC 2.8+), then legacy LinuxCNC 2.7 `[AXIS_<n>]`.
-    fn axis_f64(&self, axis: char, legacy_idx: usize, key: &str) -> Result<Option<f64>, IniError> {
+    /// mapped `[JOINT_<n>]`.
+    fn axis_f64(&self, axis: char, key: &str) -> Result<Option<f64>, IniError> {
         let axis_sec = format!("AXIS_{}", axis.to_ascii_uppercase());
         if let Some(v) = self.get_f64(&axis_sec, key)? {
             return Ok(Some(v));
         }
-        if let Some(j) = self.joint_for_axis(axis) {
-            let joint_sec = format!("JOINT_{j}");
-            if let Some(v) = self.get_f64(&joint_sec, key)? {
-                return Ok(Some(v));
-            }
+        match self.joint_for_axis(axis) {
+            Some(j) => self.get_f64(&format!("JOINT_{j}"), key),
+            None => Ok(None),
         }
-        let legacy_sec = format!("AXIS_{legacy_idx}");
-        self.get_f64(&legacy_sec, key)
     }
 
     /// Machine-coordinate soft limits (mm) for `X` (radial) and `Z` (axial).
@@ -280,23 +276,23 @@ impl LinuxCncIni {
     /// or [`IniError::InvalidValue`] if a limit is not a valid number.
     pub fn axis_limits_mm(&self) -> Result<(AxisLimits, AxisLimits), IniError> {
         let scale = self.linear_unit_mm()?;
-        let read_pair = |axis: char, legacy: usize| -> Result<AxisLimits, IniError> {
+        let read_pair = |axis: char| -> Result<AxisLimits, IniError> {
             let sec = format!("AXIS_{axis}");
-            let min =
-                self.axis_f64(axis, legacy, "MIN_LIMIT")?
-                    .ok_or_else(|| IniError::MissingKey {
-                        section: sec.clone(),
-                        key: "MIN_LIMIT".into(),
-                    })?;
-            let max =
-                self.axis_f64(axis, legacy, "MAX_LIMIT")?
-                    .ok_or_else(|| IniError::MissingKey {
-                        section: sec,
-                        key: "MAX_LIMIT".into(),
-                    })?;
+            let min = self
+                .axis_f64(axis, "MIN_LIMIT")?
+                .ok_or_else(|| IniError::MissingKey {
+                    section: sec.clone(),
+                    key: "MIN_LIMIT".into(),
+                })?;
+            let max = self
+                .axis_f64(axis, "MAX_LIMIT")?
+                .ok_or_else(|| IniError::MissingKey {
+                    section: sec,
+                    key: "MAX_LIMIT".into(),
+                })?;
             Ok(AxisLimits::new(min * scale, max * scale))
         };
-        Ok((read_pair('X', 0)?, read_pair('Z', 2)?))
+        Ok((read_pair('X')?, read_pair('Z')?))
     }
 
     /// Machine-coordinate tool-change position `(z, x_radial)` in mm from
@@ -349,10 +345,10 @@ impl LinuxCncIni {
 
         // LinuxCNC velocities are in machine units per second; IntuiCAM uses mm/min.
         let vx = self
-            .axis_f64('X', 0, "MAX_VELOCITY")?
+            .axis_f64('X', "MAX_VELOCITY")?
             .map(|v| v * scale * 60.0);
         let vz = self
-            .axis_f64('Z', 2, "MAX_VELOCITY")?
+            .axis_f64('Z', "MAX_VELOCITY")?
             .map(|v| v * scale * 60.0);
         let traj_v = self
             .get_f64("TRAJ", "MAX_LINEAR_VELOCITY")?
@@ -438,11 +434,11 @@ impl LinuxCncIni {
             .or(self.get_f64("TRAJ", "MAX_VELOCITY")?)
             .map(|v| v * scale);
         let vx = self
-            .axis_f64('X', 0, "MAX_VELOCITY")?
+            .axis_f64('X', "MAX_VELOCITY")?
             .map(|v| v * scale)
             .or(traj_v);
         let vz = self
-            .axis_f64('Z', 2, "MAX_VELOCITY")?
+            .axis_f64('Z', "MAX_VELOCITY")?
             .map(|v| v * scale)
             .or(traj_v);
 
@@ -451,11 +447,11 @@ impl LinuxCncIni {
             .or(self.get_f64("TRAJ", "MAX_ACCELERATION")?)
             .map(|a| a * scale);
         let ax = self
-            .axis_f64('X', 0, "MAX_ACCELERATION")?
+            .axis_f64('X', "MAX_ACCELERATION")?
             .map(|a| a * scale)
             .or(traj_a);
         let az = self
-            .axis_f64('Z', 2, "MAX_ACCELERATION")?
+            .axis_f64('Z', "MAX_ACCELERATION")?
             .map(|a| a * scale)
             .or(traj_a);
 

@@ -10,7 +10,7 @@
 use std::process::Command;
 
 use intuicam_cam::samples::{collar_shaft_mesh, threaded_sleeve_mesh};
-use intuicam_project::scan::{MeasuredProfile, Sample};
+use intuicam_project::scan::{MeasuredProfile, Sample, Source};
 use intuicam_project::{Decision, FitRequest, Job, Settings, ThreadRequest};
 use intuicam_report::{HandMeasurement, Header, Kind, Report, ReportError};
 use intuicam_tooling::MetricThread;
@@ -52,7 +52,7 @@ fn hand(characteristic: usize, nominal: f64, readings: &[f64]) -> HandMeasuremen
 /// A scan of the collar shaft in the middle of every tolerance.
 fn good_scan() -> MeasuredProfile {
     let mut p = MeasuredProfile::from_json(SIMULATED).unwrap();
-    p.source = Some("capture".into());
+    p.source = Source::Sensor;
     p.samples = (0..600)
         .map(|i| {
             let z = -0.1 * f64::from(i) - 0.05;
@@ -74,7 +74,7 @@ fn good_scan() -> MeasuredProfile {
             }
         })
         .collect();
-    p.dz = Some(0.1);
+    p.dz = 0.1;
     p
 }
 
@@ -107,14 +107,8 @@ fn every_characteristic_is_listed_and_none_is_claimed_unmeasured() {
         assert_eq!(i.value.is_some(), i.decision != Unmeasured, "{i:?}");
     }
     assert_eq!(r.decision(), NonConform);
-    // the file says that it was simulated; one that does not is not taken for a measurement
-    assert_eq!(r.simulated, Some(true));
-    let unknown = MeasuredProfile {
-        source: None,
-        ..scan
-    };
-    let r = Report::new(&mut collar_shaft(), &unknown, Header::default(), &[]).unwrap();
-    assert_eq!(r.simulated, None);
+    // the file says that it was simulated
+    assert!(r.simulated);
 }
 
 #[test]
@@ -402,9 +396,9 @@ fn simulated_data_is_marked() {
             .unwrap()
             .simulated
     };
-    assert_eq!(simulated(&scan), Some(false));
-    scan.source = Some("sim".into());
-    assert_eq!(simulated(&scan), Some(true));
+    assert!(!simulated(&scan));
+    scan.source = Source::Sim;
+    assert!(simulated(&scan));
 }
 
 // Regression test: many sizes, an empty scan and long texts neither panic nor lose a line.
@@ -518,7 +512,7 @@ fn geometrical_tolerances_of_the_model_are_reported() {
 #[test]
 fn lengths_between_scanned_faces_are_judged() {
     let text = include_str!("../../../tests/reference/scan/collar_shaft_faces_profile.json");
-    let mut scan = MeasuredProfile::from_json(text).unwrap();
+    let scan = MeasuredProfile::from_json(text).unwrap();
     let mut job = collar_shaft();
     let r = Report::new(&mut job, &scan, Header::default(), &[]).unwrap();
     let lengths: Vec<_> = (r.items.iter())
@@ -546,13 +540,4 @@ fn lengths_between_scanned_faces_are_judged() {
             assert!(is.method.contains("a beam out of square"), "{}", is.method);
         }
     }
-
-    // a file from before does not say how well it knows Z
-    scan.axial = None;
-    let r = Report::new(&mut job, &scan, Header::default(), &[]).unwrap();
-    let mut lengths = r
-        .items
-        .iter()
-        .filter(|i| i.kind == intuicam_report::Kind::Length);
-    assert!(lengths.all(|i| i.decision == Decision::Unmeasured));
 }
