@@ -26,7 +26,7 @@ use intuicam_tooling::{Chuck, StationAssignment, TailstockUse};
 use serde::{Deserialize, Serialize};
 
 use crate::config::rect;
-use crate::finding::Finding;
+use crate::finding::{Finding, Severity};
 use crate::fit::FitRequest;
 use crate::plan::{plan_setup, Plan, PlanError, PlanRequest, SetupPlanOptions};
 use crate::thread::{place, run_in_blocked, ThreadRequest};
@@ -905,6 +905,81 @@ pub fn plan_multi_setup_finished(
         });
     }
 
+    let first = two_setups(req, opts, op1, op2, edges, false)?;
+    if !hangs_on_its_tip(req.profile) {
+        return Ok(first);
+    }
+    // setup 2 turns that end anyway: leaving it to it keeps the part held by thick bar
+    let worst = |m: &MultiSetupPlan| {
+        let of = |s: Severity| m.warnings.iter().filter(|f| f.severity == s).count();
+        [of(Severity::Critical), of(Severity::Incomplete)]
+    };
+    Ok(match two_setups(req, opts, op1, op2, edges, true) {
+        Ok(left)
+            if worst(&left) < worst(&first)
+                || (worst(&left) == worst(&first)
+                    && left.total_cycle_time_s < first.total_cycle_time_s) =>
+        {
+            left
+        }
+        _ => first,
+    })
+}
+
+/// Below this share of the diameter in front of it, the end of a part is too thin to hold
+/// the part while that is turned. Planning choice, no standard.
+const THIN_END: f64 = 0.5;
+
+/// The outside of `p` that falls towards the back face: the front end of its widest place.
+fn falling_end(p: &TurnProfile) -> Option<usize> {
+    let mut at = p.outer.iter().rposition(|q| q.r > 1e-9)?;
+    while at > 0 && p.outer[at - 1].r >= p.outer[at].r - 1e-9 {
+        at -= 1;
+    }
+    Some(at)
+}
+
+/// Whether the back end of a solid part narrows so much that the part would hang on it
+/// ([`THIN_END`], #687).
+fn hangs_on_its_tip(p: &TurnProfile) -> bool {
+    let back = p.outer.iter().rev().find(|q| q.r > 1e-9).map(|q| q.r);
+    let wide = falling_end(p).map(|i| p.outer[i].r);
+    !p.through_bore && back.zip(wide).is_some_and(|(b, w)| b < THIN_END * w)
+}
+
+/// `p` for a first setup that leaves the end that narrows towards the back face to the
+/// second: from its widest place on it stays a cylinder. `None` when that place lies in
+/// front of `reach`, up to which the second setup turns.
+fn with_the_end_left(p: &TurnProfile, reach: f64) -> Option<TurnProfile> {
+    let at = falling_end(p)?;
+    let from = p.outer[at];
+    if from.z > reach {
+        return None;
+    }
+    let mut out = p.clone();
+    let to_axis = p.outer.last().is_some_and(|q| q.r <= 1e-9);
+    out.outer.truncate(at + 1);
+    out.outer.push(Zr::new(-p.length, from.r));
+    if to_axis {
+        out.outer.push(Zr::new(-p.length, 0.0));
+    }
+    Some(out)
+}
+
+/// [`plan_multi_setup_finished`] in two setups. With `leave_end`, the first leaves the end
+/// that narrows towards the back face to the second ([`with_the_end_left`]), where that
+/// one reaches it and no thread or fit of the first is on it; an error otherwise.
+#[allow(clippy::too_many_lines)] // one linear recipe reads best in one place
+fn two_setups(
+    req: &PlanRequest<'_>,
+    opts: &MultiSetupOptions,
+    op1: &crate::PlanOverrides,
+    op2: &crate::PlanOverrides,
+    edges: Option<&EdgeFinish>,
+    leave_end: bool,
+) -> Result<MultiSetupPlan, PlanError> {
+    let mut warnings = Vec::new();
+
     // 0. Re-orient the part, recognize Op2 features and select Op2's soft-jaw datum
     // transfer first: where Op2's jaws end decides what Op1 can leave to Op2.
     let part_l = req.profile.length;
@@ -966,13 +1041,35 @@ pub fn plan_multi_setup_finished(
         .map(|(f1, _)| f1.clone())
         .collect();
     let op2_fits: Vec<FitRequest> = op2_fits.into_iter().filter(in_op2).collect();
+    let end_left = if leave_end {
+        let p = with_the_end_left(req.profile, op2_reach_z1);
+        let p = p.map(|p| (recognize_features(&p), p));
+        let same = |(features, _): &(Vec<Feature>, TurnProfile)| {
+            let cylinders = |f: &FitRequest, on: &[Feature]| f.cylinders(on).len();
+            op1_threads.iter().all(|t| place(t, features).is_ok())
+                && op1_fits
+                    .iter()
+                    .all(|f| cylinders(f, features) == cylinders(f, req.features))
+        };
+        let p = p.filter(same).ok_or_else(|| {
+            PlanError::Setting("the second setup does not reach the end of the part".into())
+        })?;
+        Some(p)
+    } else {
+        None
+    };
+    let (op1_features, op1_profile) = end_left
+        .as_ref()
+        .map_or((req.features, req.profile), |(f, p)| (f.as_slice(), p));
     let op1_req = PlanRequest {
+        profile: op1_profile,
+        features: op1_features,
         stock: &op1_stock,
         threads: &op1_threads,
         fits: &op1_fits,
         ..*req
     };
-    let op1_plan = plan_setup(
+    let mut op1_plan = plan_setup(
         &op1_req,
         &SetupPlanOptions {
             skip_parting: false,
@@ -986,6 +1083,13 @@ pub fn plan_multi_setup_finished(
             ..SetupPlanOptions::default()
         },
     )?;
+    if let Some(from) = falling_end(req.profile).filter(|_| leave_end) {
+        op1_plan.warnings.push(Finding::info(format!(
+            "the end behind z {:.2} is left to setup 2, so that the part does not hang on its \
+             thin end while it is turned",
+            req.profile.outer[from].z
+        )));
+    }
     let wh1 = opts
         .workholding
         .unwrap_or_else(|| req.machine.chuck.workholding_or_default());
@@ -1287,6 +1391,68 @@ mod tests {
             assert!(setup.clamping.holding_ratio >= 1.0, "{:?}", setup.clamping);
             assert_ne!(setup.clamping_verdict(), ClampingVerdict::Unsafe);
         }
+    }
+
+    // Reference: closed form. A lathe centre: shaft Ø12 × 32, collar Ø18 × 3.5, Ø16 and a
+    // 60° cone down to Ø0.2 at the chuck end. Held by that tip, a cut of any force F far
+    // out bends it with 32·F·l/(π·d³), 90³ = 729 000 times as much as the Ø18 of the
+    // collar. So setup 1 cuts nothing behind the collar below Ø18 but the parting groove
+    // (#687), and setup 2 makes the cone.
+    #[test]
+    fn a_cone_at_the_chuck_end_is_left_to_setup_2() {
+        let p = Zr::new;
+        let length = 60.0;
+        let cone = 7.9 / 30f64.to_radians().tan();
+        let prof = TurnProfile {
+            face_recesses: Vec::new(),
+            outer: vec![
+                p(0.0, 6.0),
+                p(-32.0, 6.0),
+                p(-32.0, 9.0),
+                p(-35.5, 9.0),
+                p(-35.5, 8.0),
+                p(cone - length, 8.0),
+                p(-length, 0.1),
+            ],
+            inner: Vec::new(),
+            length,
+            max_radius: 9.0,
+            through_bore: false,
+            back_inner: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let machine = MachineProfile::intui_lathe();
+        let options = intuicam_analysis::StockOptions {
+            diameter: Some(20.0),
+            ..Default::default()
+        };
+        let req = PlanRequest {
+            profile: &prof,
+            features: &recognize_features(&prof),
+            stock: &intuicam_analysis::size_stock(&prof, &machine.chuck, &options),
+            material: &builtin_material("42crmo4").unwrap(),
+            machine: &machine,
+            tools: &ToolLibrary::intui_standard(),
+            quality: Quality::default(),
+            threads: &[],
+            fits: &[],
+        };
+        let two = MultiSetupOptions {
+            strategy: SetupStrategy::TwoSetup,
+            ..Default::default()
+        };
+        let m = plan_multi_setup(&req, &two).unwrap();
+        for o in &m.op1.plan.operations {
+            let low = o.path.moves.iter().filter(|v| v.to.z < -35.5);
+            let low = low.map(|v| v.to.r).fold(f64::INFINITY, f64::min);
+            let parting = o.kind == OperationKind::PartingOff;
+            // the reference point is the nose's centre
+            assert!(parting || low >= 9.0, "{:?} down to {low}", o.kind);
+        }
+        assert!(m.warnings.iter().any(|f| f.contains("left to setup 2")));
+        assert!(m.warnings.iter().all(|f| !f.is_critical()));
+        assert!(m.final_gouge_area < 1e-4, "{}", m.final_gouge_area);
+        assert!(m.final_leftover_area < 0.5, "{}", m.final_leftover_area);
     }
 
     // Reference: closed form. The shaft's section is analytic (Ø20 × 15, Ø36 × 20, Ø24 ×
