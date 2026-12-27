@@ -605,13 +605,13 @@ fn a_thread_behind_a_counterbore_is_entered_along_the_axis() {
 /// 7.5 that starts falling at 36.87° is steeper than that at its beginning: a straight edge at
 /// 32° from there meets the arc again 9.74° further on and leaves `R·(1 − cos 4.87°)` =
 /// 0.027 mm between, all of it off the corners of what is left. A waist that starts at 26° is
-/// followed (#694).
+/// followed (#694). With the neutral T2 (62.5° both ways) in the set nothing is left (#703).
 #[test]
 fn a_waist_steeper_than_the_trailing_edge_is_named() {
-    let named = |steepest: f64| {
+    let named = |steepest: f64, neutral: bool| {
         let r = 7.5;
         let bottom = 10.5 - r * (1.0 - steepest.to_radians().cos());
-        // a square shoulder in front, so the neutral T2 cannot finish instead
+        // a square shoulder in front, so the neutral T2 cannot finish alone
         let mut section = vec![(0.0, 0.0), (0.0, 8.0), (-12.0, 8.0), (-12.0, 12.0)];
         section.push((-18.0, 12.0));
         for i in -24..=24 {
@@ -621,12 +621,15 @@ fn a_waist_steeper_than_the_trailing_edge_is_named() {
         section.extend([(-36.0, 12.0), (-42.0, 12.0), (-42.0, 0.0)]);
         let section: Vec<Zr> = section.iter().map(|&(z, r)| Zr::new(z, r)).collect();
         let mut j = job(&section, None, false);
+        let tools = &mut j.settings.tools.tools;
+        tools.retain(|t| neutral || t.id != "is-neutral");
         let p = j.plan().unwrap();
         let mut w = p.warnings.iter();
         w.any(|w| w.severity == Severity::Incomplete && w.message.contains("behind a shoulder"))
     };
-    assert!(named(36.87));
-    assert!(!named(26.0));
+    assert!(named(36.87, false));
+    assert!(!named(26.0, false));
+    assert!(!named(36.87, true));
 }
 
 /// Reference: as `the_drill_chuck_beside_the_thread_tool_must_not_reach_the_jaws`, with a chuck so

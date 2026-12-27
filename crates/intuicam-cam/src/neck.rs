@@ -83,7 +83,13 @@ pub(crate) fn finished_neutral(
                 second_finisher: Some(id.into()),
                 ..opts.clone()
             };
-            plan(&with).ok().filter(|p| !left(p))
+            // back turning is another way, weighed against a second setup elsewhere
+            let took_part = |p: &Plan| {
+                let mut ops = p.operations.iter();
+                ops.any(|o| o.tool_id == id)
+                    && (p.operations.iter()).all(|o| o.kind != OperationKind::BackTurning)
+            };
+            plan(&with).ok().filter(|p| !left(p) && took_part(p))
         })
     })
 }
