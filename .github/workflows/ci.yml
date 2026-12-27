@@ -304,6 +304,8 @@ jobs:
         with:
           path: target/real-parts
           key: real-parts-${{ hashFiles('tests/reference/parts/parts.json') }}
+          # files kept from an older manifest still count: the script checks each SHA-256
+          restore-keys: real-parts-
       - name: Real parts (not in the repository) and published orders of work
         # A part that fares other than tests/reference/parts/parts.json records fails the job.
         run: |
