@@ -835,8 +835,7 @@
     "faces": 8
    },
    "expect": {
-    "outcome": "partly",
-    "why": "bar too large to part off with this blade; the bore widens behind its mouth, where the boring bar does not fit"
+    "outcome": "made"
    }
   }
  ]

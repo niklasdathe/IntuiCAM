@@ -248,8 +248,10 @@ fn with_wide_drill_chuck() -> ToolLibrary {
 /// an M2 thread 15 mm in front of the jaws, a 34 mm wide ER20 chuck of T6 beside it overlaps
 /// the Ø100 chuck by 306 mm³. The same part standing further out is free, and so is the 28 mm
 /// chuck of the set: 0.5 mm are left even at 5 mm from the jaws (`turret/reach.json`).
+/// So the planner lets the bar stand further out for the wide chuck, and only for it (#686).
 #[test]
 fn the_drill_chuck_beside_the_thread_tool_must_not_reach_the_jaws() {
+    // the critical findings, and whether the bar is pulled out
     let hits = |tools: ToolLibrary, len: f64| {
         let mut j = job(
             &part(&[(-4.0, 1.0), (-9.0, 3.0), (-len, 8.0)], 0.0),
@@ -258,20 +260,22 @@ fn the_drill_chuck_beside_the_thread_tool_must_not_reach_the_jaws() {
         );
         j.settings.tools = tools;
         let p = j.plan().unwrap().clone();
-        p.warnings
+        let critical = p
+            .warnings
             .iter()
             .filter(|w| w.severity == Severity::Critical)
             .map(|w| w.message.clone())
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        let out = p
+            .warnings
+            .iter()
+            .any(|w| w.message.contains("more than the part needs"));
+        (critical, out)
     };
-    let near = hits(with_wide_drill_chuck(), 12.0);
-    assert_eq!(near.len(), 1, "{near:?}");
-    assert!(near[0].contains("T6") && near[0].contains("chuck jaws"));
-    assert_eq!(hits(with_wide_drill_chuck(), 36.0), Vec::<String>::new());
-    assert_eq!(
-        hits(ToolLibrary::intui_standard(), 12.0),
-        Vec::<String>::new()
-    );
+    let none = Vec::<String>::new;
+    assert_eq!(hits(with_wide_drill_chuck(), 12.0), (none(), true));
+    assert_eq!(hits(with_wide_drill_chuck(), 36.0), (none(), false));
+    assert_eq!(hits(ToolLibrary::intui_standard(), 12.0), (none(), false));
 }
 
 /// Reference: closed form, a bar of width `w` in a bore `D1` can move `D1 − w` across it.

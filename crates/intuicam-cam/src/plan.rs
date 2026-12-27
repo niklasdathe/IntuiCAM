@@ -1001,9 +1001,10 @@ const PAST_JAWS: f64 = 1.0;
 /// bar as much further out as that tool needs, unless something else is then wrong (#686).
 /// In a second setup the part itself is clamped and stays where it is.
 fn clear_of_the_jaws(first: Plan, req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Plan {
+    // as `neighbour_findings` words it
     let hits = |f: &[Finding]| {
         f.iter()
-            .any(|f| f.is_critical() && f.message.contains(crate::neighbours::HITS_JAWS))
+            .any(|f| f.is_critical() && f.message.contains("hits the chuck jaws"))
     };
     let held_part = setup_opts.initial_stock.is_some() || setup_opts.custom_chuck.is_some();
     if held_part || setup_opts.rework || !hits(&first.warnings) {
