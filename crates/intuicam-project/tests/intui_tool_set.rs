@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use intuicam_cam::{MultiSetupPlan, OperationKind, Severity};
+use intuicam_cam::{DimensionOptions, MultiSetupPlan, OperationKind, Severity};
 use intuicam_geom::lathe::Zr;
 use intuicam_geom::mesh::revolve;
 use intuicam_geom::{DVec3, Frame};
@@ -514,7 +514,8 @@ fn a_thread_behind_a_counterbore_is_entered_along_the_axis() {
             let tools = &mut j.settings.tools.tools;
             tools.retain(|t| !matches!(t.kind, ToolKind::Drill { .. }));
         }
-        j.plan().unwrap().clone()
+        let p = j.plan().unwrap().clone();
+        (p, j.dimensions(DimensionOptions::default()).unwrap())
     };
     for (cb, depth, undercut) in [
         (15.0, 3.0, false),
@@ -523,7 +524,7 @@ fn a_thread_behind_a_counterbore_is_entered_along_the_axis() {
         (15.0, 9.0, false),
         (15.0, 5.0, true),
     ] {
-        let p = blind(cb, depth, undercut, true);
+        let (p, report) = blind(cb, depth, undercut, true);
         let critical: Vec<&str> = p
             .warnings
             .iter()
@@ -541,9 +542,21 @@ fn a_thread_behind_a_counterbore_is_entered_along_the_axis() {
         }
         let cycle = op.thread.unwrap();
         assert!((cycle.z_start - (3.0 * 1.75 - depth)).abs() < 1e-9);
+        // the shoulder is gauged beside the thread, whose groove (D/2 = 6 at its root) is
+        // wider than the drawn bore: its depth is the drawing's (#695)
+        let label = format!("shoulder at {depth:.3} mm");
+        let shoulder = report.checks.iter().find(|c| c.label == label);
+        assert_eq!(shoulder.is_some(), cb > 14.0, "Ø{cb} × {depth}");
+        if let Some(c) = shoulder {
+            let (lo, hi) = (c.measured_min_mm.unwrap(), c.measured_max_mm.unwrap());
+            assert!(
+                (lo - depth).abs() < 0.01 && (hi - depth).abs() < 0.01,
+                "{c:?}"
+            );
+        }
     }
     // without a drill the bar is solid: neither the undercut nor the thread is cut into it
-    let p = blind(15.0, 5.0, true, false);
+    let (p, _) = blind(15.0, 5.0, true, false);
     assert!(p.warnings.iter().all(|w| !w.is_critical()));
     assert!(p.operations.iter().all(|o| !o.internal));
 }
