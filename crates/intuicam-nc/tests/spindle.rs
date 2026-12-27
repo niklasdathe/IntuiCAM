@@ -140,7 +140,8 @@ fn a_cut_beyond_the_spindle_is_reported_with_its_power() {
     assert_eq!(f[0].severity, Severity::Quality);
     // within its power
     let (f, load) = check(500.0, 0.9);
-    assert!(f.is_empty() && load.worst_ratio == 0.0, "{f:#?}");
+    assert!(f.is_empty(), "{f:#?}");
+    assert!((load.worst_ratio / 0.9 - 1.0).abs() < 0.05, "{load:?}");
     // twice the power at 1000 rpm, on a spindle with constant power above 400 rpm: it has
     // 1000/400 of that torque there, so the cut needs 0.8 of the largest torque and only
     // slows the spindle down

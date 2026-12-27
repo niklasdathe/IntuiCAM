@@ -524,9 +524,9 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 
 - **What:** the program IntuiCAM posts for the C2 shaft on the Intui lathe (tool library
   `paulimot-12mm`, no edge break) with two last rapids added by hand: to machine Z 120, then
-  across to machine X −35, where the X slide's sheet runs into the parked tailstock
-  (`(EXPECT)`), and the 1 kHz trace of its run. Replayed by
-  `a_crash_into_the_tailstock_of_the_intui_lathe_is_refused` in
+  across to machine X −35 beside the parked tailstock (`(EXPECT)`): the lathe of 24 December
+  touched it there, the one of 27 December passes it closer than the 1 mm margin, and the 1 kHz trace of its run. Replayed by
+  `a_rapid_close_to_the_tailstock_of_the_intui_lathe_is_reported` in
   `crates/intuicam-cli/tests/verify.rs`.
 - **Source:** `intuicam verify c2_shaft.stl --machine intui-lathe --edge-break 0 --program …
   --linuxcnc … --lathe-sim …` on `niklasdathe/linuxcnc-lathe-sim` at sim PR 53, LinuxCNC

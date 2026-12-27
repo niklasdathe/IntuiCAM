@@ -93,6 +93,26 @@ pub fn real_insert(outline: &[Zr], nose_radius: f64) -> Vec<Zr> {
     out
 }
 
+/// Directions (degrees from `+z` towards `+r`) of the two real cutting edges of the insert
+/// whose planner's outline is `outline`, counter-clockwise: for an outside right-hand tool
+/// the edge that leads along `z`, `180° − κr`, then the one that trails, `κr'`
+/// ([`CuttingGeometry::lead_direction_deg`], [`CuttingGeometry::trail_direction_deg`]).
+/// `None` for an outline that is not a turning or threading insert's.
+#[must_use]
+pub fn edge_directions(outline: &[Zr], nose_radius: f64) -> Option<[f64; 2]> {
+    let real = real_insert(outline, nose_radius);
+    if real.len() != outline.len() + 2 {
+        return None;
+    }
+    // the ends of the nose arc, then of the trailing and of the leading edge
+    let n = real.len();
+    let direction = |from: Zr, to: Zr| (to.r - from.r).atan2(to.z - from.z).to_degrees();
+    Some([
+        direction(real[0], real[n - 1]),
+        direction(real[n - 3], real[n - 2]),
+    ])
+}
+
 fn insert_outline(g: &CuttingGeometry, clearance_deg: f64) -> Vec<Zr> {
     let rn = g.nose_radius.max(0.0);
     let lead = g.lead_direction_deg() + clearance_deg;
