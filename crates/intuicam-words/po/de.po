@@ -1369,6 +1369,9 @@ msgstr "das Programm endet in einer Bedingung, und ein neuer Start kommt nicht d
 msgid "G20 or G21 changed the units with a tool offset in use, and LinuxCNC does not convert the offset for this code"
 msgstr "G20 oder G21 hat die Einheit bei aktivem Werkzeugversatz gewechselt, und LinuxCNC rechnet den Versatz für diesen Code nicht um"
 
+msgid "M66 is read only as M66 E0 L0"
+msgstr "M66 wird nur als M66 E0 L0 gelesen"
+
 msgid "O words are read only as a Fanuc program number"
 msgstr "O-Wörter werden nur als Fanuc-Programmnummer gelesen"
 

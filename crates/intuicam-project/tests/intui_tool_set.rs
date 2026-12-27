@@ -416,11 +416,12 @@ fn a_bore_drawn_at_the_tap_drill_size_is_drilled_and_threaded() {
 /// A sleeve whose stepped bore takes two drills of station 6 stops for the change by hand.
 ///
 /// Reference: IntuiLATHE `mechanics/params/tools.yaml` (T6 and its swap parts
-/// share station 6); ISO 6983-1 `M05` spindle stop, `M00` program stop. The time is the
+/// share station 6); ISO 6983-1 `M05` spindle stop, `M00` program stop, `M02` end of
+/// program: an open lid ends any program here (linuxcnc-lathe-sim #92). The time is the
 /// closed form: a change by hand each ([`MachineProfile::HAND_CHANGE_S`], assumed) on top
 /// of the same program with every tool in a station of its own.
 #[test]
-fn drills_that_share_a_station_stop_the_program() {
+fn drills_that_share_a_station_end_the_program_for_the_lid() {
     let section = [
         (0.0, 5.1),
         (0.0, 11.0),
@@ -446,10 +447,11 @@ fn drills_that_share_a_station_stop_the_program() {
     assert!(shared.iter().all(|f| f.severity == Severity::Info));
     let text = j.program().unwrap().text.clone();
     let lines: Vec<&str> = text.lines().collect();
-    // one stop to check what stands in the station at the start, one for each change
+    // one stop to check what stands in the station at the start, one end for each change
+    let count = |what: &str| lines.iter().filter(|l| **l == what).count();
     assert_eq!(
-        lines.iter().filter(|l| **l == "M00").count(),
-        1 + changes.len(),
+        (count("M00"), count("M02")),
+        (1, 1 + changes.len()),
         "{text}"
     );
     let first_motion = lines.iter().position(|l| l.starts_with("G00")).unwrap();
@@ -458,12 +460,14 @@ fn drills_that_share_a_station_stop_the_program() {
         assert_eq!(c.pocket, 6);
         let called = format!("T{} M06 G43", c.into);
         let at = lines.iter().position(|l| *l == called).unwrap();
-        assert_eq!(lines[at - 1], "M00");
+        let end = lines[..at].iter().rposition(|l| *l == "M02").unwrap();
         let out = format!("TAKE OUT T{} ", c.out);
         let into = format!("PUT IN T{} ", c.into);
-        let stop = lines[..at].iter().rposition(|l| *l == "M05").unwrap();
+        let stop = lines[..end].iter().rposition(|l| *l == "M05").unwrap();
         assert!(lines[stop - 1].starts_with("G00 G53 X"), "{text}");
-        let said = lines[stop..at].join(" ");
+        // the next start goes out again before the turret turns
+        assert!(lines[end..at].contains(&lines[stop - 1]), "{text}");
+        let said = lines[stop..end].join(" ");
         assert!(said.contains(&out) && said.contains(&into), "{said}");
     }
 

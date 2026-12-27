@@ -262,13 +262,10 @@ fn run_live(
             );
         }
         cmd.args(load_args(settings, wp, feed_override, has_load));
-        // a program that ends for the lid is started again (issue #704)
+        // a program that ends for the lid is started again (issues #704 and #722)
         let dialect = intuicam_nc::Dialect::LinuxCnc;
-        let again = intuicam_nc::read(&program.text, dialect).map_or(0, |p| {
-            let ends = |s: &&intuicam_nc::Stop| s.kind == intuicam_nc::StopKind::StartAgain;
-            p.stops.iter().filter(ends).count()
-        });
-        cmd.args(["--starts", &(1 + again).to_string()]);
+        let starts = intuicam_nc::read(&program.text, dialect).map_or(1, |p| p.starts());
+        cmd.args(["--starts", &starts.to_string()]);
         let o = cmd
             .args([
                 "--feed-override",

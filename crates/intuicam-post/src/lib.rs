@@ -331,6 +331,9 @@ struct Writer<'a> {
     pos: Option<Zr>,
     motion: Option<u8>,
     feed: Option<f64>,
+    /// How often the program has ended so far for the lid to be opened; `None` where it waits
+    /// at `M00` instead.
+    ended: Option<u32>,
 }
 
 /// Longest comment text on one line. LinuxCNC refuses any block longer than 255
@@ -400,6 +403,43 @@ impl Writer<'_> {
                 self.out.push_str(&format!("({part})\n"));
             }
         }
+    }
+
+    /// Stops for the operator to do `what`, reaching into the machine: at `M00` (ISO 6983-1), or
+    /// by ending the program ([`ask_where`]). What follows is then for the next start, which
+    /// knows neither the modal words nor the tool.
+    fn stop_for(&mut self, what: &[String]) {
+        let Some(k) = self.ended else {
+            for (i, text) in what.iter().enumerate() {
+                let last = i + 1 == what.len();
+                self.comment(&format!(
+                    "{text}{}",
+                    if last { ", THEN CYCLE START" } else { "" }
+                ));
+            }
+            self.line("M00");
+            return;
+        };
+        // the step counts only once the slides stand: LinuxCNC reads ahead of them, and stops
+        // that for M66 (G-code reference, "M66 Wait on Input")
+        self.line("M66 E0 L0");
+        self.line(&format!("#<_intuicam_step> = {}", k + 1));
+        self.line(&format!("#<_intuicam_program> = {PROGRAM_KEY}"));
+        self.line("#<_intuicam_tool> = #5400");
+        self.line("#<_intuicam_x> = #5420");
+        self.line("#<_intuicam_z> = #5422");
+        for text in what {
+            self.message(text);
+        }
+        self.message(&format!(
+            "SHUT THE LID, THEN START THIS PROGRAM AGAIN. TO BEGIN A NEW PART INSTEAD, FIRST MOVE Z \
+             {NEW_PART} MM TOWARDS THE TAILSTOCK"
+        ));
+        self.line("M02");
+        self.line(&format!("O{} endif", SECTION + k));
+        self.line(&format!("O{} if [#<step> EQ {}]", SECTION + k + 1, k + 1));
+        self.ended = Some(k + 1);
+        (self.motion, self.feed, self.pos) = (None, None, None);
     }
 
     /// Rapid (`g` 0) or feed (`g` 1) to programmed point `p`, writing only what
@@ -557,6 +597,7 @@ pub fn post_with_notes(
         pos: None,
         motion: None,
         feed: None,
+        ended: (dialect == Dialect::LinuxCnc && machine.lid_ends_program).then_some(0),
     };
     let mut tools: Vec<ToolEntry> = Vec::new();
     w.out.push_str("%\n");
@@ -613,16 +654,24 @@ pub fn post_with_notes(
         w.line("M00");
     }
 
-    let hand_changes = plan.hand_changes();
     let stop = plan.bar_stop.as_ref();
     let mut check = plan.check_at_start();
     // the bar stop has its station first; its other tool goes in once the bar is clamped
     check.retain(|a| stop.is_none_or(|b| b.stop.station != a.pocket));
-    if let Some(b) = stop.filter(|_| dialect == Dialect::LinuxCnc) {
-        ask_where(&mut w, b, plan.workpiece.stock_radius);
-    }
     // where the tailstock has to stand before the first move, on a machine that knows it
     let slid = plan.tailstock.zip(machine.tailstock.as_ref());
+    let asks = asks_before(plan, machine, slid);
+    let ends = asks[..plan.operations.len()]
+        .iter()
+        .filter(|a| !a.is_empty())
+        .count()
+        + stop.map_or(0, |b| 1 + usize::from(b.take_out));
+    if ends == 0 {
+        w.ended = None;
+    }
+    if w.ended.is_some() {
+        ask_where(&mut w, ends + 1);
+    }
     if let Some((place, t)) = slid {
         if place.supports || place.reading < t.parked {
             let at = if place.supports {
@@ -669,7 +718,6 @@ pub fn post_with_notes(
         w.line("M00");
     }
     let mut current_tool: Option<u32> = None;
-    let mut centre_in = false;
     let mut clear: Option<f64> = None;
     // X alone, outwards, to where the tools clear everything; `None` where that place is
     // not known
@@ -697,29 +745,16 @@ pub fn post_with_notes(
         clear = leave(&mut w);
         w.pos = None;
         if b.take_out {
-            let (station, stop) = (b.stop.station, &b.stop);
-            let put_in = b.put_in.as_ref().map_or(String::new(), |(n, name)| {
-                format!(", PUT IN T{n} {name} BY HAND")
-            });
-            let what = format!(
-                "STATION {station}: TAKE OUT T{} {}{put_in}",
-                stop.tool, stop.name
-            );
-            match dialect {
-                Dialect::Fanuc => {
-                    w.comment(&format!("{what}, THEN CYCLE START"));
-                    w.line("M00");
-                }
-                Dialect::LinuxCnc => {
-                    w.message(&format!(
-                        "{what}, SHUT THE LID, THEN START THIS PROGRAM AGAIN"
-                    ));
-                    w.line("M02");
-                    w.line("O300 endif");
-                    // the last run begins here, wherever the slides stand
-                    clear = None;
-                    w.motion = None;
-                }
+            let mut what = vec![format!(
+                "STATION {}: TAKE OUT T{} {}",
+                b.stop.station, b.stop.tool, b.stop.name
+            )];
+            if let Some((n, name)) = &b.put_in {
+                what.push(format!("PUT IN T{n} {name} BY HAND"));
+            }
+            w.stop_for(&what);
+            if w.ended.is_some() {
+                clear = None;
             }
         }
     }
@@ -734,16 +769,6 @@ pub fn post_with_notes(
                 name: op.tool_name.clone(),
                 station: None,
             });
-        }
-        if centre_in == op.centre.is_empty() {
-            // no standard code moves a tailstock: stop for the operator (ISO 6983-1 M05,
-            // M00)
-            centre_in = !centre_in;
-            // the turret stands in the tailstock's way after the centre hole is drilled
-            clear = leave(&mut w);
-            w.line("M05");
-            tailstock_stop(&mut w, centre_in, slid);
-            w.line("M00");
         }
         w.comment(&format!(
             "OP{} {} - {} - {}",
@@ -760,42 +785,30 @@ pub fn post_with_notes(
                 format_number(op.nose_radius, 3),
                 o
             ));
+        }
+        if !asks[i].is_empty() {
+            // the turret or toolpost goes out of the operator's way first, as for a change
+            clear = clear.or_else(|| leave(&mut w));
+            w.line("M05");
+            w.stop_for(&asks[i]);
+            if w.ended.is_some() {
+                clear = None;
+                current_tool = None;
+            }
+        }
+        if current_tool != Some(op.tool_number) {
             // clear the turret or toolpost before the change: X alone, outwards, in machine
             // coordinates, so that no tool's offset shifts it (LinuxCNC G-code reference,
             // "G53 Move in Machine Coordinates")
             clear = clear.or_else(|| leave(&mut w));
-            if !machine.tool_changer.automatic() {
-                // a toolpost changed by hand: stop the spindle and the program for the
-                // operator (ISO 6983-1 M05, M00); the next block starts it again
-                w.line("M05");
-                w.comment(&format!(
-                    "LOAD T{} {} BY HAND, THEN CYCLE START",
-                    op.tool_number, op.tool_name
-                ));
-                w.line("M00");
-            }
-            if let Some(c) = hand_changes.iter().find(|c| c.before == i) {
-                // the turret station holds another tool of this program: the same stop
-                let name = |n| {
-                    let o = plan.operations.iter().find(|o| o.tool_number == n);
-                    o.map_or("", |o| o.tool_name.as_str())
-                };
-                w.line("M05");
-                w.comment(&format!(
-                    "STATION {}: TAKE OUT T{} {}",
-                    c.pocket,
-                    c.out,
-                    name(c.out)
-                ));
-                w.comment(&format!(
-                    "PUT IN T{} {} BY HAND, THEN CYCLE START",
-                    c.into, op.tool_name
-                ));
-                w.line("M00");
-            }
             match dialect {
                 Dialect::Fanuc => w.line(&format!("T{0:02}{0:02}", op.tool_number)),
                 Dialect::LinuxCnc => w.line(&format!("T{} M06 G43", op.tool_number)),
+            }
+            if current_tool.is_none() && w.ended.is_some() {
+                // from here on a start goes from the beginning again. LinuxCNC reads on only
+                // once the tool is in
+                w.line("#<_intuicam_step> = 0");
             }
             current_tool = Some(op.tool_number);
             w.pos = None; // a new tool: write both axes
@@ -891,80 +904,147 @@ pub fn post_with_notes(
             w.line("M09");
         }
     }
-    if centre_in {
-        // nothing backed it off: the work is taken out by hand
+    let last = &asks[plan.operations.len()];
+    if !last.is_empty() {
+        // nothing backed the centre off: the work is taken out by hand
         leave(&mut w);
-        w.line("M05");
-        tailstock_stop(&mut w, false, slid);
-        w.line("M00");
     }
-    w.line("M05");
+    if let Some(k) = w.ended {
+        w.line(&format!("O{} endif", SECTION + k));
+        w.line("M05");
+        // nothing follows, so the program need not go on after it
+        for text in last {
+            w.message(text);
+        }
+    } else {
+        if !last.is_empty() {
+            w.line("M05");
+            w.stop_for(last);
+        }
+        w.line("M05");
+    }
     w.line(match dialect {
         Dialect::Fanuc => "M30",
         Dialect::LinuxCnc => "M02",
     });
     w.out.push_str("%\n");
+    let key = fnv1a(&w.out).to_string();
     Program {
         dialect,
-        text: w.out,
+        text: w.out.replace(PROGRAM_KEY, &key),
         tools,
     }
 }
 
-/// How far (mm) the slide may stand from where the stop was brought and still count as pushed
-/// away: nearer than the place the stop backs off to.
-const PUSHED: f64 = MachineProfile::BAR_STOP_BACK_OFF - 1.0;
+/// How far (mm) the slides may stand from where the last start left them and still count as
+/// standing there: nearer than the place the bar stop backs off to.
+const SAME_PLACE: f64 = MachineProfile::BAR_STOP_BACK_OFF - 1.0;
+
+/// How far (mm) the operator moves `Z` for the program to begin again: well past [`SAME_PLACE`].
+const NEW_PART: u32 = 10;
 
 /// How far (mm) the operator may push the slide along `Z` with the bar. Assumed, no outside
 /// reference: a twentieth of a millimetre is less than the allowance for facing.
 const PUSH_ALLOWED: f64 = 0.05;
 
-/// The program asks where the machine stands, for LinuxCNC: `#<place>` is 1 with the stop at
-/// the bar, 2 with it back at the tool change place to be taken out, 0 otherwise. What follows
-/// is for 0, up to the end of [`pull_bar`].
-///
-/// On a lathe whose drives lose their mains with the lid open, opening it ends any program
-/// (issue #704), so the program holds no stop for it: it ends, and is started again.
-/// LinuxCNC documentation, "O Codes" and "Numbered Parameters": `#5400` is the tool, `#5420`
-/// and `#5422` the place in the program's coordinates, `X` as a radius.
-fn ask_where(w: &mut Writer<'_>, b: &BarStopUse, stock_radius: f64) {
-    let d = w.opts.decimals;
-    let off = b.at.z + MachineProfile::BAR_STOP_BACK_OFF;
-    w.comment(&format!(
-        "THIS PROGRAM IS STARTED {}: IT ENDS WHERE THE LID HAS TO BE OPENED, AND GOES ON \
-         FROM THERE AT THE NEXT START",
-        if b.take_out { "THREE TIMES" } else { "TWICE" }
-    ));
-    w.line("#<place> = 0");
-    w.line(&format!("O100 if [#5400 EQ {}]", b.stop.tool));
-    w.line("G43");
-    w.line(&format!(
-        "#<pushed> = [#5422 - [{}]]",
-        format_number(b.at.z, d)
-    ));
-    w.line(&format!(
-        "O110 if [[ABS[#5420 - {}] LT 1] AND [ABS[#<pushed>] LT {PUSHED}]]",
-        format_number(b.at.r, d)
-    ));
-    w.line("#<place> = 1");
-    w.line("O110 endif");
-    if b.take_out {
-        w.line(&format!(
-            "O120 if [[#5420 GT {}] AND [ABS[#5422 - [{}]] LT 1]]",
-            format_number(stock_radius + 1.0, d),
-            format_number(off, d)
-        ));
-        w.line("#<place> = 2");
-        w.line("O120 endif");
-    }
-    w.line("O100 endif");
-    w.line("O200 if [#<place> EQ 0]");
+/// The O number of the part of the program that runs at the first start; the next ones follow.
+const SECTION: u32 = 100;
+
+/// Stands for the program's own number until its text is complete.
+const PROGRAM_KEY: &str = "PROGRAM_KEY";
+
+/// The FNV-1a hash (32 bit) of `text`, by which a program knows its own steps from another's.
+/// Reference: IETF draft-eastlake-fnv, offset basis and prime for 32 bits.
+fn fnv1a(text: &str) -> u32 {
+    let step = |h: u32, b: u8| (h ^ u32::from(b)).wrapping_mul(0x0100_0193);
+    text.bytes().fold(0x811c_9dc5, step)
 }
 
-/// Brings the bar stop in and lets the operator pull the bar out against it: at a program stop,
-/// or for LinuxCNC at the end of the program's first run ([`ask_where`]), whose second run
-/// begins here and compares where the stop stands. The slides move as rapids: the spindle
-/// stands, so a feed per revolution would not move.
+/// The program asks where it goes on, for LinuxCNC: `#<step>` is how many of its `starts` are
+/// behind it, and each part of it runs at one of them.
+///
+/// Where an open lid ends any program ([`MachineProfile::lid_ends_program`], issues #704 and
+/// #722), the program holds no stop at which the lid is opened: it ends, and is started again.
+/// At its end it writes down the step, its own number, the tool and the place
+/// ([`Writer::stop_for`]). It goes on only if all four still hold, else it begins anew: after
+/// another program, with another tool, or once the slides were moved.
+/// LinuxCNC documentation, "O Codes", "Named Parameters" (names with a `_` are global and
+/// outlast the program) and "Numbered Parameters": `#5400` is the tool, `#5420` and `#5422` the
+/// place in the program's coordinates, `X` as a radius.
+fn ask_where(w: &mut Writer<'_>, starts: usize) {
+    let times = match starts {
+        2 => "TWICE".to_string(),
+        n => format!("{n} TIMES"),
+    };
+    w.comment(&format!(
+        "THIS PROGRAM IS STARTED {times}: IT ENDS WHERE THE LID HAS TO BE OPENED, AND GOES ON \
+         FROM THERE AT THE NEXT START"
+    ));
+    w.line("#<step> = 0");
+    w.line("O1 if [EXISTS[#<_intuicam_step>]]");
+    w.line("G43");
+    w.line(&format!(
+        "O2 if [[#<_intuicam_program> EQ {PROGRAM_KEY}] AND [#<_intuicam_tool> EQ #5400]]"
+    ));
+    w.line(&format!(
+        "O3 if [[ABS[#5420 - #<_intuicam_x>] LT 1] AND [ABS[#5422 - #<_intuicam_z>] LT {SAME_PLACE}]]"
+    ));
+    w.line("#<step> = #<_intuicam_step>");
+    w.line("O3 endif");
+    w.line("O2 endif");
+    w.line("O1 endif");
+    w.line(&format!("O{SECTION} if [#<step> EQ 0]"));
+}
+
+/// What the operator has to do inside the machine before each operation, and after the last:
+/// the centre run in or backed off, and the tools changed by hand. No standard code does any of
+/// it.
+fn asks_before(
+    plan: &Plan,
+    machine: &MachineProfile,
+    slid: Option<(TailstockPlace, &Tailstock)>,
+) -> Vec<Vec<String>> {
+    let ops = &plan.operations;
+    let hand_changes = plan.hand_changes();
+    let mut centre_in = false;
+    let mut out = Vec::with_capacity(ops.len() + 1);
+    for (i, op) in ops.iter().enumerate() {
+        let mut asks = Vec::new();
+        if centre_in == op.centre.is_empty() {
+            centre_in = !centre_in;
+            asks.extend(move_tailstock(centre_in, slid));
+        }
+        let called = i == 0 || ops[i - 1].tool_number != op.tool_number;
+        if called && !machine.tool_changer.automatic() {
+            asks.push(format!("LOAD T{} {} BY HAND", op.tool_number, op.tool_name));
+        }
+        if let Some(c) = hand_changes.iter().find(|c| c.before == i) {
+            // the turret station holds another tool of this program
+            let name = |n| {
+                let o = ops.iter().find(|o| o.tool_number == n);
+                o.map_or("", |o| o.tool_name.as_str())
+            };
+            asks.push(format!(
+                "STATION {}: TAKE OUT T{} {}",
+                c.pocket,
+                c.out,
+                name(c.out)
+            ));
+            asks.push(format!("PUT IN T{} {} BY HAND", c.into, op.tool_name));
+        }
+        out.push(asks);
+    }
+    out.push(if centre_in {
+        move_tailstock(false, slid)
+    } else {
+        Vec::new()
+    });
+    out
+}
+
+/// Brings the bar stop in and lets the operator pull the bar out against it. Where the program
+/// ends for that, its next start compares where the stop stands. The slides move as rapids: the
+/// spindle stands, so a feed per revolution would not move.
 fn pull_bar(w: &mut Writer<'_>, b: &BarStopUse) {
     w.comment(&format!("BAR STOP - T{} {}", b.stop.tool, b.stop.name));
     w.line("M05");
@@ -974,64 +1054,52 @@ fn pull_bar(w: &mut Writer<'_>, b: &BarStopUse) {
     });
     let d = w.opts.decimals;
     let off = format_number(b.at.z + MachineProfile::BAR_STOP_BACK_OFF, d);
+    let at = format_number(b.at.z, d);
     w.line(&format!("G00 Z{off}"));
     w.line(&format!("X{}", format_number(2.0 * b.at.r, d)));
-    w.line(&format!("Z{}", format_number(b.at.z, d)));
+    w.line(&format!("Z{at}"));
     let stick_out = format_number(b.stick_out, 1);
-    let what = format!(
+    w.stop_for(&[format!(
         "PULL THE BAR OUT UNTIL IT JUST TOUCHES THE STOP, THEN CLAMP THE CHUCK. IT THEN STANDS {} \
-         MM OUT OF THE JAWS. TAKE THE CHUCK KEY OUT, SHUT THE LID, THEN",
+         MM OUT OF THE JAWS. TAKE THE CHUCK KEY OUT",
         stick_out.trim_end_matches('.')
-    );
-    match w.dialect {
-        Dialect::Fanuc => {
-            w.comment(&format!("{what} CYCLE START"));
-            w.line("M00");
-        }
-        Dialect::LinuxCnc => {
-            w.message(&format!("{what} START THIS PROGRAM AGAIN"));
-            w.line("M02");
-            w.line("O200 endif");
-            if b.take_out {
-                w.line("O300 if [#<place> EQ 1]");
-            }
-            w.line(&format!("O310 if [ABS[#<pushed>] GT {PUSH_ALLOWED}]"));
-            w.line(
-                "(ABORT, THE STOP WAS PUSHED %.2f#<pushed> MM ALONG Z, SO THE BAR IS NOT IN ITS \
-                 PLACE. MOVE Z 10 MM TOWARDS THE TAILSTOCK AND START AGAIN)",
-            );
-            w.line("O310 endif");
-        }
+    )]);
+    if w.ended.is_some() {
+        w.line(&format!("#<pushed> = [#5422 - [{at}]]"));
+        w.line(&format!("O4 if [ABS[#<pushed>] GT {PUSH_ALLOWED}]"));
+        w.line(&format!(
+            "(ABORT, THE STOP WAS PUSHED %.2f#<pushed> MM ALONG Z, SO THE BAR IS NOT IN ITS \
+             PLACE. MOVE Z {NEW_PART} MM TOWARDS THE TAILSTOCK AND START AGAIN)"
+        ));
+        w.line("O4 endif");
     }
     w.line(&format!("G00 Z{off}"));
     w.motion = Some(0);
 }
 
-/// What the operator does with the tailstock at a stop: its place on the scale where that
-/// is known.
-fn tailstock_stop(w: &mut Writer<'_>, run_in: bool, slid: Option<(TailstockPlace, &Tailstock)>) {
-    match (run_in, slid) {
-        (true, Some((place, _))) => {
-            w.comment(&format!(
+/// What the operator does with the tailstock: its place on the scale where that is known.
+fn move_tailstock(run_in: bool, slid: Option<(TailstockPlace, &Tailstock)>) -> Vec<String> {
+    let centre = if run_in {
+        "RUN THE TAILSTOCK CENTRE INTO THE CENTRE HOLE"
+    } else {
+        "BACK THE TAILSTOCK CENTRE OFF CLEAR OF THE PART"
+    };
+    let slide = slid.map(|(place, t)| {
+        if run_in {
+            format!(
                 "SLIDE THE TAILSTOCK TO {} ON ITS SCALE AND CLAMP IT",
                 format_number(place.reading, 1)
-            ));
-            w.comment("RUN THE TAILSTOCK CENTRE INTO THE CENTRE HOLE, THEN CYCLE START");
-        }
-        (true, None) => {
-            w.comment("RUN THE TAILSTOCK CENTRE INTO THE CENTRE HOLE, THEN CYCLE START");
-        }
-        (false, Some((_, t))) => {
-            w.comment("BACK THE TAILSTOCK CENTRE OFF CLEAR OF THE PART");
-            w.comment(&format!(
-                "SLIDE THE TAILSTOCK BACK TO {} ON ITS SCALE, THEN CYCLE START",
+            )
+        } else {
+            format!(
+                "SLIDE THE TAILSTOCK BACK TO {} ON ITS SCALE",
                 format_number(t.parked, 1)
-            ));
+            )
         }
-        (false, None) => {
-            w.comment("BACK THE TAILSTOCK CENTRE OFF CLEAR OF THE PART, THEN CYCLE START");
-        }
-    }
+    });
+    let mut out: Vec<String> = slide.into_iter().collect();
+    out.insert(if run_in { out.len() } else { 0 }, centre.into());
+    out
 }
 
 /// What a posted program tells the operator to do with the tailstock at a stop.
@@ -1046,7 +1114,8 @@ pub struct TailstockOrder {
 }
 
 /// The tailstock orders in `program`, in program order: the words this crate posts in the
-/// comments in front of a program stop (ISO 6983-1 M00). A stop without them changes nothing.
+/// comments in front of a program stop or end (ISO 6983-1 M00, M02, M30). One without them
+/// changes nothing.
 #[must_use]
 pub fn tailstock_orders(program: &str) -> Vec<TailstockOrder> {
     let mut out = Vec::new();
@@ -1082,9 +1151,9 @@ pub fn tailstock_orders(program: &str) -> Vec<TailstockOrder> {
         }
         let stops = code.split('M').skip(1).any(|rest| {
             let end = rest
-                .find(|c: char| !c.is_ascii_digit() && c != '.')
+                .find(|c: char| !c.is_ascii_digit())
                 .unwrap_or(rest.len());
-            rest[..end].parse() == Ok(0.0)
+            matches!(rest[..end].parse(), Ok(0_u32 | 2 | 30))
         });
         if stops {
             out.extend(told.take().map(|(reading, centre_in)| TailstockOrder {

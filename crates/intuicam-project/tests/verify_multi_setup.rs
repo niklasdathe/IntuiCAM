@@ -681,12 +681,14 @@ fn a_shaft_turned_in_a_tailstock_centre_verifies() {
         .find("BACK THE TAILSTOCK CENTRE OFF")
         .expect("back off");
     assert!(run_in < back_off);
+    // between M05 and M00 there is nothing but what the operator has to do; a tool that is
+    // changed by hand at the same time is asked for at the same stop
     for at in [run_in, back_off] {
-        let before = prog.text[..at]
-            .rfind("M5")
-            .max(prog.text[..at].rfind("M05"));
-        let after = prog.text[at..].find("M0").unwrap();
-        assert!(before.is_some_and(|b| at - b < 60) && after < 90);
+        let code = |l: &&str| !l.starts_with('(');
+        let begin = prog.text[..at].rfind('\n').unwrap() + 1;
+        let before = prog.text[..begin].lines().rfind(code);
+        let after = prog.text[begin..].lines().find(code);
+        assert_eq!((before, after), (Some("M05"), Some("M00")));
     }
 
     let plan = job.plan().unwrap().clone();
