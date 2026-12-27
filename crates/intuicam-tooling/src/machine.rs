@@ -1189,19 +1189,14 @@ mod tests {
 
     // Reference: n = 1000·vc / (π·D) (Sandvik formula sheet): 200 m/min on Ø50 is
     // 1273.24 rpm.
-    // No outside reference: a regression test of the stored form. A profile saved
-    // before the tool changer existed (with `turret_stations`) still opens, with the
-    // standard turret; every changer survives a JSON round trip.
+    // No outside reference: a regression test of the stored form. Every changer survives a
+    // JSON round trip, and a machine without one is refused.
     #[test]
-    fn tool_changer_is_stored_and_old_profiles_open() {
+    fn the_tool_changer_is_stored() {
         let mut v = serde_json::to_value(MachineProfile::bench_linuxcnc()).unwrap();
-        let o = v.as_object_mut().unwrap();
-        o.remove("tool_changer");
-        o.remove("travel");
-        o.insert("turret_stations".into(), 8.into());
-        let old: MachineProfile = serde_json::from_value(v).unwrap();
-        assert_eq!(old.tool_changer, ToolChanger::default());
-        assert_eq!(old.travel, None);
+        v.as_object_mut().unwrap().remove("tool_changer");
+        let e = serde_json::from_value::<MachineProfile>(v).unwrap_err();
+        assert!(e.to_string().contains("`tool_changer`"), "{e}");
         for m in MachineProfile::builtin() {
             let back: MachineProfile =
                 serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();

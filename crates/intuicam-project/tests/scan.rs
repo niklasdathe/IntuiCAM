@@ -101,11 +101,14 @@ fn a_profile_that_leaves_something_out_is_refused() {
         let e = MeasuredProfile::from_json(&bad.to_string()).unwrap_err();
         assert!(e.to_string().contains(&format!("`{key}`")), "{key}: {e}");
     }
-    for (key, value) in [("source", "photo".into()), ("dz", 0.0.into())] {
+    for (key, value, says) in [
+        ("source", "photo".into(), "`photo`"),
+        ("dz", serde_json::Value::from(0.0), "dz"),
+    ] {
         let mut bad = good.clone();
         bad[key] = value;
         let e = MeasuredProfile::from_json(&bad.to_string()).unwrap_err();
-        assert!(e.to_string().contains(key), "{e}");
+        assert!(e.to_string().contains(says), "{e}");
     }
 }
 
@@ -114,6 +117,9 @@ fn a_profile_that_leaves_something_out_is_refused() {
 #[test]
 fn the_surface_offset_moves_the_size_and_widens_its_uncertainty() {
     let mut p = profile(vec![sample(-10.0, 19.994, 3.0)]);
+    p.u95_excludes = ["guideway", "datum-drift", "surface"]
+        .map(Into::into)
+        .into();
     let bare = collar_shaft().compare_scan(&p).unwrap();
     assert_eq!(bare.diameters[0].decision, Decision::Conform);
     p.surface = Some(Surface {
@@ -199,19 +205,28 @@ fn a_simulated_scan_shows_the_errors_put_into_the_part() {
     assert_eq!(r.inside_not_seen, 1);
 }
 
-// Reference: the example of docs/formats/edges-v1.md, which has only the required fields.
+// Reference: the example of docs/formats/edges-v1.md, which has every required field.
 #[test]
 fn the_example_of_the_format_reads() {
     let text = r#"{
-      "format": "intuiscan-profile-v1",
-      "units": "mm",
-      "axes": "ISO 841: z along spindle, r = radius",
-      "calibration": "<calib id>",
-      "samples": [
-        {"z": -12.30, "r_mean": 9.9985, "r_min": 9.9960, "r_max": 10.0011,
-         "runout": 0.0051, "n": 412, "u95_um": 2.1, "flags": 0}
-      ]
-    }"#;
+  "format": "intuiscan-profile-v1",
+  "units": "mm",
+  "axes": "ISO 841: z along spindle, r = radius",
+  "calibration": "<calib id>",
+  "method": "fit",
+  "dz": 0.2,
+  "source": "sensor",
+  "u95_excludes": ["guideway", "datum-drift", "surface"],
+  "samples": [
+    {"z": -12.30, "r_mean": 9.9985, "r_min": 9.9960, "r_max": 10.0011,
+     "runout": 0.0051, "n": 412, "u95_um": 2.1, "flags": 0,
+     "datum": "centerline", "ecc_phase": 1.78}
+  ],
+  "shoulders": [],
+  "faces": [],
+  "axial": {"slice_mm": 0.2, "u_per_mm_um": 0.0, "excludes": ["beam-tilt", "z-scale"]},
+  "warnings": []
+}"#;
     let p = MeasuredProfile::from_json(text).unwrap();
     let r = collar_shaft().compare_scan(&p).unwrap();
     let s = r.stations[0];

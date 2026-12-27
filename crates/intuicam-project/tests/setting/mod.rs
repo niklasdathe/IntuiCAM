@@ -183,7 +183,9 @@ impl Bar {
             .collect();
         let text = serde_json::json!({"format": "intuiscan-profile-v1", "units": "mm",
             "axes": "ISO 841: z along spindle, r = radius", "calibration": "test", "source": "sim",
-            "dz": dz, "samples": samples});
+            "dz": dz, "u95_excludes": ["guideway", "datum-drift", "surface"], "samples": samples,
+            "faces": [], "axial": {"slice_mm": dz, "u_per_mm_um": 0.0, "excludes": []},
+            "warnings": []});
         MeasuredProfile::from_json(&text.to_string()).unwrap()
     }
 }

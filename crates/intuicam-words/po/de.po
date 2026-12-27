@@ -2019,10 +2019,13 @@ msgstr "Kanten: {}"
 msgid "not an IntuiCAM project: {0}"
 msgstr "kein IntuiCAM-Projekt: {0}"
 
-msgid "the project was written by a newer IntuiCAM (format {0}, this build reads up to {FORMAT_VERSION})"
-msgstr "das Projekt stammt aus einem neueren IntuiCAM (Format {0}, diese Version liest bis {FORMAT_VERSION})"
+msgid "the project was written by another version of IntuiCAM (format {0}, this one reads format {FORMAT_VERSION}): make it again from the CAD file"
+msgstr "das Projekt stammt aus einer anderen Version von IntuiCAM (Format {0}, diese liest Format {FORMAT_VERSION}): Bitte aus der CAD-Datei neu anlegen"
 
 # crates/intuicam-project/src/scan.rs
+
+msgid "the spacing dz of its samples must be above 0"
+msgstr "der Abstand dz der Messpunkte muss über 0 liegen"
 
 msgid "part of {}"
 msgstr "ein Teil von {}"

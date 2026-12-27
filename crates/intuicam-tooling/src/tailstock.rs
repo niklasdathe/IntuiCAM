@@ -234,22 +234,18 @@ mod tests {
         assert!(t.holding(189.0, &hole, jaws).is_err());
     }
 
-    // Reference: none outside; regression test of the file format: projects saved before
-    // the position existed hold `true` or `false`.
+    // No outside reference: a regression test of the stored form.
     #[test]
-    fn an_old_choice_still_loads() {
+    fn the_choice_is_stored_by_name() {
         for (text, u) in [
-            ("false", TailstockUse::Off),
-            ("true", TailstockUse::Auto),
-            ("236.0", TailstockUse::At(236.0)),
+            ("\"off\"", TailstockUse::Off),
+            ("\"auto\"", TailstockUse::Auto),
+            ("{\"at\":236.0}", TailstockUse::At(236.0)),
         ] {
             assert_eq!(serde_json::from_str::<TailstockUse>(text).unwrap(), u);
             assert_eq!(serde_json::to_string(&u).unwrap(), text);
         }
-        assert_eq!(
-            serde_json::from_str::<TailstockUse>("236").unwrap(),
-            TailstockUse::At(236.0)
-        );
+        assert!(serde_json::from_str::<TailstockUse>("true").is_err());
         assert_eq!("236".parse(), Ok(TailstockUse::At(236.0)));
         assert_eq!("auto".parse(), Ok(TailstockUse::Auto));
         assert!("behind".parse::<TailstockUse>().is_err());

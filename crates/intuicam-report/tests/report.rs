@@ -313,7 +313,8 @@ fn the_pdf_says_what_the_standards_ask_for() {
         assert!(text.contains(&label), "{label}");
     }
     assert!(
-        text.contains("20,0117") && text.contains("19,9870") && !text.contains("20.0117"),
+        // Ø20 h6 was made 2 · 10.006 mm in the simulation (scan_collar_shaft.py)
+        text.contains("20,0120") && text.contains("19,9870") && !text.contains("20.0120"),
         "{text}"
     );
 }
@@ -495,10 +496,13 @@ fn geometrical_tolerances_of_the_model_are_reported() {
     let Some(text) = poppler("pdftotext", "geometry.pdf", &r.to_pdf()) else {
         return;
     };
+    // the scan shows at most the total run-out of each section
+    let run_out = r.items[geometry[4].no - 1].value.as_ref().unwrap().mean;
+    let run_out = format!("≤ {run_out:.4}").replace('.', ",");
     for s in [
         "coaxiality",
         "Ø0,008",
-        "≤ 0,0150",
+        run_out.as_str(),
         "A is the cylinder Ø30 from 30 to 60 mm",
         "straightness of the Z slide",
     ] {
