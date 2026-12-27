@@ -81,11 +81,14 @@ msgstr "{group} würde bei {} mit {} dagegenfahren"
 msgid "the centre hole {} for the tailstock centre stays in the front face; the model does not have it, so check that the drawing allows it"
 msgstr "Das Zentrierloch {} für die Reitstockspitze bleibt in der Stirnfläche; im Modell steht es nicht, also prüfen, ob die Zeichnung es erlaubt"
 
-msgid "{} is cut with the tailstock centre backed off, which would be in its way: the slender part is not held there"
-msgstr "{} läuft mit zurückgezogener Reitstockspitze, weil sie im Weg wäre: das schlanke Teil ist dabei nicht gestützt"
+msgid "{name} is cut with the tailstock centre backed off, which would be in its way: pushed with {push} N the part gives way, and the diameter comes out up to {larger} mm larger, less than half its {limit} mm tolerance"
+msgstr "{name} läuft mit zurückgezogener Reitstockspitze, weil sie im Weg wäre: mit {push} N weicht das Teil aus, und der Durchmesser wird bis zu {larger} mm größer, weniger als die Hälfte seiner Toleranz von {limit} mm"
 
-msgid " and "
-msgstr " und "
+msgid "{name} is cut with the tailstock centre backed off, which would be in its way: pushed with {push} N the part gives way, and the diameter comes out up to {larger} mm larger, of a tolerance of {limit} mm; measure it and cut again at the same setting, or let the part stand out less"
+msgstr "{name} läuft mit zurückgezogener Reitstockspitze, weil sie im Weg wäre: mit {push} N weicht das Teil aus, und der Durchmesser wird bis zu {larger} mm größer, bei einer Toleranz von {limit} mm; messen und mit gleicher Einstellung nachschneiden, oder das Teil kürzer ausspannen"
+
+msgid "{name} is cut with the tailstock centre backed off, which would be in its way: the slender part is not held there"
+msgstr "{name} läuft mit zurückgezogener Reitstockspitze, weil sie im Weg wäre: das schlanke Teil ist dabei nicht gestützt"
 
 msgid "the tailstock is worked by hand: the program stops to run its centre in and to back it off; tools, holders and the simplified model of the slides are checked against the centre, the tailstock's own body is not"
 msgstr "Der Reitstock wird von Hand bedient: das Programm hält an, um die Spitze anzulegen und zurückzuziehen; Werkzeuge, Halter und das vereinfachte Modell der Schlitten sind gegen die Spitze geprüft, der Körper des Reitstocks nicht"

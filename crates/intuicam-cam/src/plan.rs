@@ -5411,18 +5411,10 @@ pub fn clamping_check(
             )),
             _ => None,
         };
-        let blade = match tool {
-            Some(
-                ToolKind::Grooving { width, .. }
-                | ToolKind::FaceGrooving { width, .. }
-                | ToolKind::Parting { width, .. },
-            ) => Some(*width),
-            _ => None,
-        };
+        let blade = tool.and_then(blade_width);
         let f_c = match (&op.thread, blade) {
             (Some(cycle), _) => thread_force(material, cycle),
-            // fed radially, the whole edge cuts chips as thick as the feed
-            (None, Some(width)) => width * chip_force(material, op.cutting.feed_per_rev),
+            (None, Some(width)) => plunging_force(material, width, op),
             (None, None) => kienzle_force(material, &op.cutting),
         };
         if f_c <= 0.0 && drill.is_none() {
@@ -5726,17 +5718,82 @@ fn held_drill_feed(
 /// `a` to `b` removes `A(b) − A(a)` with chips `(b − a)·sin 30°` thick on the flanks.
 /// `w = P/4` is the root flat of the basic external profile, the wider of the two.
 fn thread_force(material: &Material, cycle: &crate::thread::ThreadCycle) -> f64 {
-    let area = |d: f64| 0.25 * cycle.pitch * d + d * d / 3.0_f64.sqrt();
+    thread_forces(material, cycle).fold(0.0, f64::max)
+}
+
+/// [`thread_force`] of the last pass that cuts.
+fn last_thread_force(material: &Material, cycle: &crate::thread::ThreadCycle) -> f64 {
+    thread_forces(material, cycle).last().unwrap_or(0.0)
+}
+
+/// The Kienzle force (N) of every pass of a thread that cuts.
+fn thread_forces(
+    material: &Material,
+    cycle: &crate::thread::ThreadCycle,
+) -> impl Iterator<Item = f64> {
+    let width = 0.25 * cycle.pitch;
+    let area = move |d: f64| width * d + d * d / 3.0_f64.sqrt();
     let mut from = 0.0_f64;
-    let mut peak = 0.0_f64;
+    let mut forces = Vec::new();
     for to in cycle.depths() {
         if to > from + 1e-9 {
             let kc = material.specific_cutting_force((0.5 * (to - from)).max(0.02));
-            peak = peak.max(kc * (area(to) - area(from)));
+            forces.push(kc * (area(to) - area(from)));
             from = to;
         }
     }
-    peak
+    forces.into_iter()
+}
+
+/// The width of a grooving or parting blade; `None` for other tools.
+fn blade_width(kind: &ToolKind) -> Option<f64> {
+    match kind {
+        ToolKind::Grooving { width, .. }
+        | ToolKind::FaceGrooving { width, .. }
+        | ToolKind::Parting { width, .. } => Some(*width),
+        _ => None,
+    }
+}
+
+/// Cutting force (N) of a blade fed radially: the whole edge cuts chips as thick as the feed.
+fn plunging_force(material: &Material, width: f64, op: &Operation) -> f64 {
+    width * chip_force(material, op.cutting.feed_per_rev)
+}
+
+/// How much larger (mm) the diameter comes out that `op`, a groove or an outside thread,
+/// cuts on work held in the chuck alone, because the tool pushes the work away; with the
+/// push (N).
+///
+/// The passive force ([`PASSIVE`], for a blade [`in_plane_ratio`] where it is more) bends the
+/// part and the bar behind it as a cantilever, `2·δ` on the diameter. A thread takes its size
+/// from its last cutting pass. A blade that stays a turn on the floor takes some of it away
+/// again, which is left out: the figure is the upper end.
+pub(crate) fn unsupported_growth(
+    wp: &Workpiece,
+    material: &Material,
+    tools: &ToolLibrary,
+    op: &Operation,
+) -> Option<(f64, f64)> {
+    let blade = tools.get(&op.tool_id).and_then(|t| blade_width(&t.kind));
+    let push = match (&op.thread, blade) {
+        (Some(cycle), _) => PASSIVE * last_thread_force(material, cycle),
+        (None, Some(width)) => {
+            in_plane_ratio(op.cutting.feed_per_rev).max(PASSIVE)
+                * plunging_force(material, width, op)
+        }
+        (None, None) => return None,
+    };
+    let front = (op.path.segments().filter(|(_, m)| m.kind.cuts()))
+        .map(|(from, m)| (from.z.max(m.to.z) + blade.unwrap_or(0.0) / 2.0).min(0.0))
+        .fold(f64::NEG_INFINITY, f64::max);
+    let reach = -wp.chuck_face;
+    if !front.is_finite() || reach <= 1e-6 {
+        return None;
+    }
+    let (e, _) = youngs_modulus(material);
+    let beam = Beam::sample(reach, e, 800, |x| part_diameters(wp, wp.chuck_face + x));
+    let bend = beam.deflection_at(push, front - wp.chuck_face, Support::ChuckOnly);
+    Some((push, 2.0 * bend))
 }
 
 /// Kienzle cutting force `F_c = kc(h)·ap·f` (N) of an operation, as

@@ -7,6 +7,7 @@
 # Everything after the picture's name goes to the app. The safety notice opens first:
 #   CLICKS="876,1206 1800,1276" ticks its box and continues (positions at SCALE=2)
 #   CLICKS="876,1206 1800,1276 1814,258" also switches the toolpaths to 3D
+# SCROLL="2400,1500" scrolls the panel under that point to its end before the picture.
 # START: seconds before the first click, WAIT: seconds after each click.
 # Debian/Ubuntu packages: xvfb xdotool imagemagick mesa-vulkan-drivers libegl1
 #   libgl1-mesa-dri libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
@@ -40,4 +41,9 @@ for click in ${CLICKS:-}; do
     xdotool mousemove --window "$window" "${click%,*}" "${click#*,}" click 1
     sleep "${WAIT:-5}"
 done
+if [ -n "${SCROLL:-}" ]; then
+    xdotool mousemove --window "$window" "${SCROLL%,*}" "${SCROLL#*,}"
+    xdotool click --repeat 40 --delay 30 5
+    sleep 2
+fi
 import -window "$window" "$out"
