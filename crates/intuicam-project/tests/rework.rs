@@ -60,6 +60,8 @@ fn profile(length: u32, r: impl Fn(f64) -> Option<f64>) -> MeasuredProfile {
         source: None,
         u95_excludes: None,
         surface: None,
+        faces: Vec::new(),
+        axial: None,
     }
 }
 

@@ -274,6 +274,9 @@ fn item(c: &Characteristic, scan: &ScanReport) -> Item {
             })
         })
         .flatten();
+    let length = (kind == Kind::Length && c.side == Side::Outer)
+        .then(|| scan.length(c.z_front, c.z_back))
+        .flatten();
     let value = checked.and_then(|d| {
         Some(Value {
             mean: d.mean_mm?,
@@ -281,6 +284,11 @@ fn item(c: &Characteristic, scan: &ScanReport) -> Item {
             uncertainty: d.uncertainty_mm?,
         })
     });
+    let value = value.or(length.map(|l| Value {
+        mean: l.length_mm,
+        range: None,
+        uncertainty: l.uncertainty_mm,
+    }));
     let method = match (checked, kind, c.side) {
         (Some(d), ..) if d.compared > 0 => format!(
             "optical scan, {} sections over {:.0} % of the length",
@@ -288,10 +296,19 @@ fn item(c: &Characteristic, scan: &ScanReport) -> Item {
             // rounded down: 99.6 % is not all of it
             (d.covered * 100.0 + 1e-6).floor()
         ),
-        (_, Kind::Length, _) => {
-            "not measured: the scan states no uncertainty along the axis".into()
+        (_, Kind::Length, _) if length.is_some() => {
+            let left_out = scan.axial_excluded_text();
+            if left_out.is_empty() {
+                "optical scan, between two faces".into()
+            } else {
+                format!("optical scan, between two faces; U leaves out {left_out}")
+            }
         }
         (_, _, Side::Inner) => "not measured: the scanner sees the outside only".into(),
+        (_, Kind::Length, _) if scan.axial.is_none() => {
+            "not measured: the scan states no uncertainty along the axis".into()
+        }
+        (_, Kind::Length, _) => "not measured: the scan does not show both faces".into(),
         _ => "not measured: no usable sample of the scan lies on it".into(),
     };
     let datum = scan.datums.iter().find(|d| {
@@ -315,10 +332,11 @@ fn item(c: &Characteristic, scan: &ScanReport) -> Item {
         limits: [Some(c.zone.lower_limit()), Some(c.zone.upper_limit())],
         nominal: c.zone.nominal_mm,
         at: Some([c.z_front, c.z_back]),
-        decision: value
-            .as_ref()
-            .and(checked)
-            .map_or(Decision::Unmeasured, |d| d.decision),
+        decision: match (&value, checked, length) {
+            (Some(_), Some(d), _) => d.decision,
+            (_, _, Some(l)) => c.zone.evaluate(l.length_mm, l.length_mm, l.uncertainty_mm),
+            _ => Decision::Unmeasured,
+        },
         value,
         method,
         geometry: None,

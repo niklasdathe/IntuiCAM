@@ -98,6 +98,8 @@ fn scan(gap: f64, front: impl Fn(f64) -> (f64, [f64; 2], f64)) -> MeasuredProfil
         })
         .collect();
     MeasuredProfile {
+        faces: Vec::new(),
+        axial: None,
         format: "intuiscan-profile-v1".into(),
         units: "mm".into(),
         axes: "ISO 841: z along spindle, r = radius".into(),

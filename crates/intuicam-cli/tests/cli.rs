@@ -22,12 +22,23 @@ fn out_dir() -> PathBuf {
 }
 
 // Reference: the seller's table of set 2133 lists no drill and a parting tool for small
-// bars, so by default the Ø12 bore is not opened and the Ø32 bar is only parted partway.
+// bars, so on the lathe planned with it the Ø12 bore is not opened. The Intui lathe, the default,
+// comes with its own set, whose Ø10.2 drill and boring bar open it (IntuiLATHE
+// `mechanics/params/tools.yaml`).
 #[test]
-fn the_first_tool_library_is_the_default() {
+fn a_machine_is_planned_with_its_own_tools() {
     let step = root().join("assets/models/collar_shaft.step");
     let out = Command::new(env!("CARGO_BIN_EXE_intuicam"))
         .args(["plan", step.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(stdout.contains("T7  is-bore"), "{stdout}");
+    assert!(!stdout.contains("no drill in the library"), "{stdout}");
+    let out = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+        .args(["plan", step.to_str().unwrap()])
+        .args(["--machine", "modulathe-v2"])
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);

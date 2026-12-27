@@ -1162,15 +1162,20 @@ fn lighter_in_the_chuck(free: Plan, req: &PlanRequest<'_>, setup_opts: &SetupPla
 
 /// `first`, or where a cut bends its part too far, the first plan with lighter cuts on the
 /// outside ([`crate::slender`], made by `again`) that does not (#556). The same for the wall
-/// over a bore from an earlier setup under a roughing pass (#690).
+/// over a bore from an earlier setup under a roughing pass (#690), and where the part would slip
+/// or tip in the jaws even without safety factors ([`workholding_findings`], #672).
 fn with_lighter_cuts(first: Plan, again: impl Fn(LightCuts) -> Option<Plan>) -> Plan {
     let wall = |f: &Finding| {
         f.message.starts_with("wall ") && f.message.contains("too thin: the rough turning")
     };
+    let slips = |p: &Plan| {
+        (p.warnings.iter())
+            .any(|f| f.is_critical() && f.message.starts_with("workholding: the part slips"))
+    };
     let bends = |p: &Plan| {
-        p.warnings
-            .iter()
-            .any(|f| f.is_critical() && (f.message.starts_with(SLENDER) || wall(f)))
+        slips(p)
+            || (p.warnings.iter())
+                .any(|f| f.is_critical() && (f.message.starts_with(SLENDER) || wall(f)))
     };
     let critical = |p: &Plan| p.warnings.iter().filter(|w| w.is_critical()).count();
     if !bends(&first) {
@@ -1181,12 +1186,25 @@ fn with_lighter_cuts(first: Plan, again: impl Fn(LightCuts) -> Option<Plan>) -> 
             continue;
         };
         if !bends(&light) && critical(&light) < critical(&first) {
-            light.warnings.push(Finding::info(format!(
-                "thin part: the outside is turned with lighter cuts, roughing at most {} mm deep \
-                 at {} mm/rev and finishing {} mm at {} mm/rev, so that it does not bend away \
-                 from the tool",
-                cuts.rough.0, cuts.rough.1, cuts.finish.0, cuts.finish.1
-            )));
+            light.warnings.push(Finding::info(if slips(&first) {
+                format!(
+                    "workholding: the outside is turned with lighter cuts, roughing at most {} mm \
+                     deep at {} mm/rev and finishing {} mm at {} mm/rev, so that the jaws hold \
+                     the part ({:.0} s longer)",
+                    cuts.rough.0,
+                    cuts.rough.1,
+                    cuts.finish.0,
+                    cuts.finish.1,
+                    (light.cycle_time_s - first.cycle_time_s).max(0.0)
+                )
+            } else {
+                format!(
+                    "thin part: the outside is turned with lighter cuts, roughing at most {} mm \
+                     deep at {} mm/rev and finishing {} mm at {} mm/rev, so that it does not \
+                     bend away from the tool",
+                    cuts.rough.0, cuts.rough.1, cuts.finish.0, cuts.finish.1
+                )
+            }));
             return light;
         }
     }

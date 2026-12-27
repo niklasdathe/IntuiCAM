@@ -1156,6 +1156,34 @@ fn contact_low(h: &[(f64, usize)], feed: f64) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
+/// The longest stretch of a face's samples no drill cut last, without what the nose of the tool
+/// next to a drilled stretch runs out over (`nose`, mm): what `Ra` is taken over (#636). A
+/// drill's own surface comes from its margins, and the step between the two is no roughness.
+fn turned_stretch(drilled: &[bool], nose: impl Fn(usize) -> f64) -> std::ops::Range<usize> {
+    let mut best = 0..0;
+    let mut start = 0;
+    for end in 0..=drilled.len() {
+        if end < drilled.len() && !drilled[end] {
+            continue;
+        }
+        if start < end {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let run_out = |at: usize| (nose(at) / SAMPLE).ceil() as usize;
+            let from = start + if start > 0 { run_out(start) } else { 0 };
+            let to = if end < drilled.len() {
+                end.saturating_sub(run_out(end - 1))
+            } else {
+                end
+            };
+            if to.saturating_sub(from) > best.len() {
+                best = from..to;
+            }
+        }
+        start = end + 1;
+    }
+    best
+}
+
 fn measure(
     part: &GeneratedPart,
     plan: &Plan,
@@ -1231,9 +1259,15 @@ fn measure(
         .collect();
     #[allow(clippy::cast_precision_loss)]
     let covered = cut.len() as f64 / h.len() as f64;
-    // the program line that cut most of the face
+    let tool_at = |i: usize| (h[i].1 != usize::MAX).then(|| &tools[steps[h[i].1].tool]);
+    let drilled: Vec<bool> = (0..h.len())
+        .map(|i| tool_at(i).is_some_and(|t| t.kind == OperationKind::Drilling))
+        .collect();
+    let turned = &h[turned_stretch(&drilled, |i| tool_at(i).map_or(0.0, |t| t.nose_radius))];
+    // the program line that cut most of what the finish is judged on
     let mut by_line: BTreeMap<usize, (usize, usize)> = Default::default();
-    for (_, k) in h.iter().filter(|x| x.1 != usize::MAX) {
+    let of = if turned.is_empty() { &h } else { turned };
+    for (_, k) in of.iter().filter(|x| x.1 != usize::MAX) {
         by_line.entry(steps[*k].line).or_insert((0, *k)).0 += 1;
     }
     let by_step: BTreeSet<usize> = h.iter().map(|x| x.1).filter(|k| *k != usize::MAX).collect();
@@ -1243,10 +1277,8 @@ fn measure(
         _ => 0.0,
     });
     let kind = owner.map(|s| tools[s.tool].kind);
-    // a drill's surface comes from its margins, not from feed marks
-    let judged = covered >= 1.0
-        && kind != Some(OperationKind::Drilling)
-        && t1 - t0 >= MIN_MARKS * feed.max(SAMPLE);
+    #[allow(clippy::cast_precision_loss)]
+    let judged = covered >= 1.0 && turned.len() as f64 * SAMPLE >= MIN_MARKS * feed.max(SAMPLE);
     #[allow(clippy::cast_precision_loss)]
     let mean = if cut.is_empty() {
         CEILING
@@ -1282,7 +1314,7 @@ fn measure(
         contact_low: contact_low(&h, feed),
         limits,
         tolerance,
-        ra_um: judged.then(|| mean_deviation_um(&cut)),
+        ra_um: judged.then(|| mean_deviation_um(&turned.iter().map(|x| x.0).collect::<Vec<_>>())),
         deflection: 0.0,
         cutters: by_step.into_iter().collect(),
         bend_reported: false,
@@ -1686,6 +1718,33 @@ mod tests {
         assert!(h.iter().all(|x| *x > -1e-9));
         let ra = mean_deviation_um(&h);
         assert!((ra - 1.604).abs() < 0.01 * 1.604, "Ra {ra}");
+    }
+
+    // Reference: closed form. A face whose first 2 mm a drill left 0.05 mm deeper: over all of
+    // it the step alone counts as Ra of some 10 µm, over the bored rest the sine's 2A/π does
+    // (#636).
+    #[test]
+    fn the_step_to_a_drilled_stretch_is_no_roughness() {
+        let n = (10.0 / SAMPLE).round() as usize;
+        let edge = (2.0 / SAMPLE).round() as usize;
+        let drilled: Vec<bool> = (0..n).map(|i| i < edge).collect();
+        let h: Vec<f64> = (0..n)
+            .map(|i| {
+                let x = i as f64 * SAMPLE;
+                if drilled[i] {
+                    -0.05
+                } else {
+                    0.001 * (TAU * 5.0 * x).sin()
+                }
+            })
+            .collect();
+        assert!(mean_deviation_um(&h) > 5.0);
+        let part = turned_stretch(&drilled, |_| 0.4);
+        assert_eq!(part, edge + (0.4 / SAMPLE).ceil() as usize..n);
+        assert!((mean_deviation_um(&h[part]) - 2.0 / PI).abs() < 0.02);
+        // a face without a drill counts whole, one all drilled not at all
+        assert_eq!(turned_stretch(&[false; 9], |_| 0.4), 0..9);
+        assert!(turned_stretch(&[true; 9], |_| 0.4).is_empty());
     }
 
     // Reference: closed form, the mean deviation of a sine of amplitude A over whole

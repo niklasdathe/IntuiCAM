@@ -60,7 +60,7 @@ linuxcnc-lathe-sim, with the slides in the start pose
 
 ![The ModuLathe v2 assembly as a native B-rep in the start pose](docs/images/modulathe-v2-assembly.png)
 
-**Two sample parts that use every feature.** The app opens with them (Sample 1, Sample 2):
+**Two sample parts that use every feature.** The app offers them until a part is open (Sample 1, Sample 2):
 each a STEP file whose ISO 286 class comes in as semantic PMI, set up as a user would set
 it up (`intuicam_project::samples`; saved as `.intuicam` projects next to the STEP files).
 The **shaft** is made in two setups: a stepped blind bore (Ø12 then Ø8.5 drill), Ø20 k5
