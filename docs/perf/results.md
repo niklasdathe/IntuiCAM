@@ -15,7 +15,7 @@ python3 scripts/perf_charts.py run.json docs/perf/img
 
 **Machine.** Shared cloud VM, Intel Xeon @ 2.30 GHz, pinned to one CPU (`taskset -c 1`),
 Linux 6.18, no frequency governor exposed; rustc 1.97.0, release profile (thin LTO),
-commit `23301a66` plus the instrumentation of this change. 3 warm-up passes, 30
+commit `99b94534` plus the instrumentation of this change. 3 warm-up passes, 30
 measured passes per case (22, 14 and 10 for the three slowest cases, capped at 90 s
 per case), rounds interleaved in shuffled order. Noise was low: `IQR / median`
 1.2–4.8 % across all 19 cases. Absolute numbers are indicative for this VM only;

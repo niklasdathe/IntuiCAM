@@ -464,7 +464,7 @@ pub fn simulate_trace(
 mod tests {
     use super::*;
 
-    // Reference: linuxcnc-lathe-sim e83179d, `configs/intui_lathe/machine.inc` (jaw face at
+    // Reference: linuxcnc-lathe-sim 6cf154d, `configs/intui_lathe/machine.inc` (jaw face at
     // Z -100) and `configs/modulathe_v2` (Z -40), the machines the traces come from.
     #[test]
     fn every_simulated_machine_has_its_own_jaw_face() {
@@ -475,7 +475,7 @@ mod tests {
 
     // Reference: none outside; the header and values are the first rows of the sim's
     // recorded trace `tests/reference/linuxcnc/01_facing_and_od_turn_g64p0.001.trace.csv.gz`
-    // (sim commit e7f80b1). Regression test of the reader.
+    // (sim commit 4f4ffe7). Regression test of the reader.
     const HEAD: &str = "sample,t_s,x_mm,z_mm,spindle_revs,spindle_deg,spindle_rpm,vel_mm_s,tool,line,motion_type,in_position\n";
 
     // Reference: closed form. A move along Z whose planner speed ramps 0 → 5 → 0 mm/s

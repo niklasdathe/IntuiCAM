@@ -7,7 +7,7 @@
     "governor": "not readable (no cpufreq)",
     "os": "linux 6.18.44-fc-v1607",
     "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
-    "commit": "23301a662566",
+    "commit": "99b94534e0c7",
     "profile": "release",
     "started_utc_unix": 1797078879
   },
