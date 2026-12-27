@@ -262,6 +262,9 @@ mod tests {
             let o = tool_outline(t).unwrap();
             let n = o.len();
             assert!(polygon_area(&o) > 0.0, "{} not CCW", t.id);
+            if matches!(t.kind, ToolKind::CentreDrill { .. }) {
+                continue; // a pilot in front of a cone: not convex by its form (DIN 333)
+            }
             for i in 0..n {
                 let (a, b, c) = (o[i], o[(i + 1) % n], o[(i + 2) % n]);
                 assert!((b - a).cross(c - b) >= -1e-9, "{} not convex at {i}", t.id);
