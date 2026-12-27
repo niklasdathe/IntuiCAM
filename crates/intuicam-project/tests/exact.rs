@@ -3,12 +3,14 @@
 //! Parts are Open CASCADE-written STEP files under `tests/reference/step/` (see its
 //! SOURCE.md and `*_section_occt.json`, the section Open CASCADE reports for them).
 
+use geo::Contains;
 use intuicam_analysis::TurnProfile;
 use intuicam_cam::{MoveKind, OperationKind};
 use intuicam_geom::exact::{SectionShape, ToleranceCallout, MERIDIAN_CHORD};
 use intuicam_geom::lathe::{revolved_volume, Zr};
 use intuicam_nc::{read, Dialect, MotionKind};
 use intuicam_project::{Job, Project, Settings, FORMAT_VERSION};
+use intuicam_tooling::MissingTool;
 
 fn step_job(file: &str) -> Job {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/step");
@@ -597,4 +599,54 @@ fn a_round_groove_is_left_for_its_form_not_for_the_reach() {
         said.iter().all(|m| m.contains("its floor is round")),
         "{said:?}"
     );
+}
+
+/// Reference: closed form: a blade that ends in a half circle R2 plunges into the half-round
+/// groove R2 of `write_round_grooves.py` (floor r 8 on Ø20) and leaves nothing, in one
+/// plunge. The undercut groove, wider inside than at its mouth, is for no blade (#710).
+#[test]
+fn a_full_radius_blade_makes_the_half_round_groove() {
+    let mut j = step_job("round_grooves_occt.step");
+    let blade = j.plan().unwrap().missing_tool.expect("a tool to get");
+    let MissingTool::RoundGrooving { radius, depth } = blade else {
+        panic!("{blade}");
+    };
+    assert_eq!(radius, 2.0);
+    assert!((depth - 2.0).abs() < 0.01, "{depth}");
+    j.settings.tools = j.settings.tools.with_missing(blade);
+    let plan = j.plan().unwrap();
+    assert_eq!(plan.missing_tool, None);
+    let grooving: Vec<_> = (plan.operations.iter())
+        .filter(|o| o.tool_id == "round-groove-2.0")
+        .collect();
+    assert_eq!(grooving.len(), 1);
+    assert!(
+        grooving[0].reason.contains("1 plunge"),
+        "{}",
+        grooving[0].reason
+    );
+    let left = (plan.warnings.iter()).filter(|w| w.message.contains("is left uncut"));
+    assert_eq!(left.count(), 1, "{:?}", plan.warnings);
+    assert!(
+        !plan.warnings.iter().any(|w| w.is_critical()),
+        "{:?}",
+        plan.warnings
+    );
+    // nothing of it stands: a strip from its floor to the bar's surface, over its middle half
+    let z = if has(&j.analysis().unwrap().profile.outer, -20.0, 10.0, 1e-6) {
+        -27.0
+    } else {
+        -17.0
+    };
+    let plan = j.plan().unwrap();
+    let (_, material) = plan.simulate_material(&plan.cuts());
+    let stands = |z: f64, r: f64| material.contains(&geo::Point::new(z, r));
+    for (dz, floor) in [
+        (0.0, 8.0),
+        (1.0, 10.0 - 3.0_f64.sqrt()),
+        (-1.0, 10.0 - 3.0_f64.sqrt()),
+    ] {
+        assert!(!stands(z + dz, floor + 0.05), "{dz}");
+        assert!(stands(z + dz, floor - 0.005), "{dz}");
+    }
 }
