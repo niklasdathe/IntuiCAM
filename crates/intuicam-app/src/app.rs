@@ -730,9 +730,12 @@ impl IntuiCamApp {
         self.tips.attach(r, TipId::GeneralTolerance);
         ui.separator();
         ui.label("Setup");
+        // back turning only where the tools can do it (#691)
+        let turns_back = self.settings.tools.turns_back();
         let strategy_label = |st: SetupStrategy| match st {
             SetupStrategy::Auto => "Auto (two setups if needed)",
-            SetupStrategy::SingleSetup => "One setup (back turning)",
+            SetupStrategy::SingleSetup if turns_back => "One setup (back turning)",
+            SetupStrategy::SingleSetup => "One setup (no left-hand tool)",
             SetupStrategy::TwoSetup => "Two setups (G54 + G55)",
         };
         let r = ui.label("Setup strategy");
@@ -798,7 +801,12 @@ impl IntuiCamApp {
             });
         });
         let mut wanted = s.tailstock.wanted();
-        let r = ui.checkbox(&mut wanted, "Tailstock centre for slender parts");
+        // without a centre drill it would do nothing (#697); a tick can still be taken off
+        let r = ui.add_enabled(
+            wanted || s.tools.drills_centres(),
+            egui::Checkbox::new(&mut wanted, "Tailstock centre for slender parts"),
+        );
+        let r = r.on_disabled_hover_text("These tools have no centre drill (DIN 333) for it");
         self.tips.attach(r, TipId::Tailstock);
         let s = &mut self.settings;
         if wanted != s.tailstock.wanted() {
