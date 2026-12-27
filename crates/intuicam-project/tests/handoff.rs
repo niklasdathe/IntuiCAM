@@ -103,7 +103,7 @@ fn the_clamping_is_given_in_numbers() {
     let mut j = job(Settings::default().machine, false);
     j.settings.choose_machine(MachineProfile::intui_lathe());
     let m = j.manifest("p.ngc").unwrap();
-    let c = m.setups[0].clamping.expect("numbers");
+    let c = m.setups[0].clamping;
     assert_eq!((c.diameter_mm, c.bore_mm), (32.0, 0.0));
     assert!((c.stick_out_mm - (c.front_z_mm - c.jaw_face_z_mm)).abs() < 1e-9);
     assert!(c.front_z_mm > 0.0 && c.jaw_face_z_mm < -60.0);
@@ -112,7 +112,7 @@ fn the_clamping_is_given_in_numbers() {
 
     j.settings.bar_stop = true;
     let m = j.manifest("p.ngc").unwrap();
-    let c = m.setups[0].clamping.unwrap();
+    let c = m.setups[0].clamping;
     let stop = c.stop.expect("the stop");
     assert_eq!(stop.tool, 9);
     assert!(stop.loose_stick_out_mm < c.stick_out_mm);
@@ -149,9 +149,52 @@ fn the_second_setup_starts_from_the_part_not_the_bar() {
         .unwrap()
         .1;
     let m = Manifest::from_json(text).unwrap();
-    let [bar, part] = [0, 1].map(|i| m.setups[i].clamping.unwrap());
+    let [bar, part] = [0, 1].map(|i| m.setups[i].clamping);
     assert_eq!(bar.diameter_mm, 32.0);
     assert!((part.diameter_mm - 30.0).abs() < 0.01, "{part:?}");
     assert!(part.length_mm > 74.0 && part.length_mm < bar.length_mm);
     assert!((part.stick_out_mm - (part.front_z_mm - part.jaw_face_z_mm)).abs() < 1e-9);
+}
+
+// Reference: IntuiCAM's own playback of the plan, whose material the readback tests hold
+// against LinuxCNC's runs: the job file alone gives the same part. The width of the parting
+// blade is the caliper's (`assets/tools/solidcraft/measurements`, 3.5 mm), the bar closed form.
+#[test]
+fn the_job_file_shows_the_part_as_it_is_cut() {
+    use geo::{Area, BooleanOps, LineString, MultiPolygon, Polygon};
+    use intuicam_nc::playback::{MaterialRun, Timeline, ToolShape};
+
+    let mut j = job(Settings::default().machine, false);
+    let m = Manifest::from_json(&j.manifest("p.ngc").unwrap().to_json()).unwrap();
+    let s = &m.setups[0];
+    let c = s.clamping;
+    let region = |outlines: &[intuicam_job::Outline]| {
+        let polygon = |o: &intuicam_job::Outline| Polygon::new(LineString::from(o.clone()), vec![]);
+        MultiPolygon::new(outlines.iter().map(polygon).collect())
+    };
+    let bar = region(&s.work_mm);
+    assert!((bar.unsigned_area() - c.length_mm * c.diameter_mm / 2.0).abs() < 1e-3);
+
+    let blade = &s.tools.iter().find(|t| t.number == 7).unwrap().outline_mm;
+    let z = blade.iter().map(|p| p[0]);
+    let width = z.clone().fold(f64::MIN, f64::max) - z.fold(f64::MAX, f64::min);
+    assert!((width - 3.5).abs() < 1e-3, "{width}");
+
+    let program = j.program().unwrap().clone();
+    let read = intuicam_nc::read(&program.text, intuicam_nc::Dialect::LinuxCnc).unwrap();
+    let timeline = Timeline::from_program(&read, &j.settings.machine);
+    let tools = s.tools.iter().map(|t| ToolShape {
+        number: t.number,
+        outline: t.outline_mm.iter().map(|p| Zr::new(p[0], p[1])).collect(),
+        offset: Zr::new(0.0, 0.0),
+    });
+    let mut from_file = MaterialRun::new(bar, tools.collect());
+    let table = intuicam_project::verify::tool_table(&program);
+    let mut planned = MaterialRun::from_plan(j.plan().unwrap(), &table);
+    for part in [0.3, 0.7, 1.0] {
+        let t = part * timeline.total_s();
+        let (a, b) = (from_file.at(&timeline, t), planned.at(&timeline, t));
+        let off = a.xor(&b).unsigned_area();
+        assert!(off < 0.05, "{off} mm² at {part}");
+    }
 }

@@ -277,10 +277,11 @@ fn settings(a: &ReworkArgs) -> Result<Settings, String> {
             .ok_or_else(|| format!("unknown material '{id}' (see `intuicam materials`)"))?;
     }
     if let Some(id) = &a.machine {
-        s.machine = MachineProfile::builtin()
+        let machine = MachineProfile::builtin()
             .into_iter()
             .find(|m| &m.id == id)
             .ok_or_else(|| format!("unknown machine '{id}' (see `intuicam machines`)"))?;
+        s.choose_machine(machine);
     }
     if let Some(id) = &a.tools {
         s.tools = ToolLibrary::builtin_by_id(id)

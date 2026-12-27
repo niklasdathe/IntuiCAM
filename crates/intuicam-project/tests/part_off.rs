@@ -173,8 +173,7 @@ fn a_blade_that_shares_its_station_is_asked_for() {
 }
 
 // Reference: docs/job-handoff.md, and RFC 8259 for the file. The programs are named in the
-// order they run, each with the digest of its own text; a reader from before finds the
-// fields it knows.
+// order they run, each with the digest of its own text.
 #[test]
 fn the_job_file_names_both_programs_in_order() {
     let mut j = job(collar_shaft_mesh(), Settings::default());
@@ -197,9 +196,9 @@ fn the_job_file_names_both_programs_in_order() {
     assert_eq!(name(m.parted_off_by(turn)).as_deref(), Some(cut));
     assert!(m.runs_after(turn).is_none() && m.parted_off_by(cut).is_none());
 
-    // one program: the file is as it was before there were steps
+    // one program: all of it
     j.settings.part_off_separately = false;
     let one = j.manifest("shaft.ngc").unwrap();
-    assert!(!one.to_json().contains("\"step\""));
+    assert_eq!(one.setups[0].step, Step::Whole);
     assert_eq!(Manifest::from_json(&one.to_json()).unwrap(), one);
 }

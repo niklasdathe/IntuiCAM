@@ -27,17 +27,18 @@ SHA-256 only, no CAM code, builds for wasm), which IntuiGUI depends on.
 
 | Field | Meaning |
 |---|---|
-| `format`, `version` | `"intuicam-job"`, `1`. A reader refuses newer versions: a newer writer may add a reason to block that an older reader would miss. |
+| `format`, `version` | `"intuicam-job"`, `2`. The version changes with every change of the format, and a reader takes only its own: after a move to another version the job is posted again. |
 | `generator`, `part`, `machine`, `material` | For people and for matching the machine. |
 | `findings` | Findings about the job as a whole (clamping, the turn-round between setups). They gate every setup. |
 | `setups[]` | The programs in the order they run: one per clamping, or two where parting off is a program of its own. |
 | `setups[].number` | `1` for the first clamping, `2` after the part is turned round. |
-| `setups[].step` | `turning` or `parting_off` where a clamping has two programs; left out when the program is all of it. |
+| `setups[].step` | `turning` or `parting_off` where a clamping has two programs; `whole` when the program is all of it. |
 | `setups[].work_offset` | `G54` … `G59` (ISO 6983-1) the program selects, or `null`. |
 | `setups[].program` | `file` (name beside the manifest), `sha256` (FIPS 180-4, lower-case hex of the file's bytes), `bytes`, `dialect`. |
 | `setups[].blank` | What the setup starts from, in words. |
-| `setups[].clamping` | The same in numbers (mm; `z` in program coordinates): `diameter_mm`, `bore_mm`, `length_mm`, `stick_out_mm`, `front_z_mm` (raw front end), `jaw_face_z_mm`; `stop` (`tool`, `loose_stick_out_mm`) when the program begins by pulling the bar out, `tailstock` (`reading_mm`, `quill_out_mm`, `supports`) where its place is known. Left out in older files and for the program that only parts off. |
-| `setups[].tools[]` | `number`, `name`, `nose_radius_mm` (ISO 13399 `RE`), LinuxCNC lathe `orientation`. |
+| `setups[].clamping` | The same in numbers (mm; `z` in program coordinates): `diameter_mm`, `bore_mm`, `length_mm`, `stick_out_mm`, `front_z_mm` (raw front end), `jaw_face_z_mm`; `stop` (`tool`, `loose_stick_out_mm`) when the program begins by pulling the bar out, `tailstock` (`reading_mm`, `quill_out_mm`, `supports`) where its place is known. |
+| `setups[].work_mm` | The work as the program finds it (bar, part turned round, part left on its bar), clamped end included: one outline `[[z, r], …]` for each piece, `r` a radius, in program coordinates. |
+| `setups[].tools[]` | `number`, `name`, `nose_radius_mm` (ISO 13399 `RE`), LinuxCNC lathe `orientation`, and `outline_mm`: what of the tool cuts, `[[z, r], …]` about the programmed point. With `work_mm` a screen can show the part as it is cut. |
 | `setups[].cycle_time_s` | Planned cycle time. |
 | `setups[].released_unverified` | Written although a finding is critical, because the user released it on purpose. |
 | `setups[].findings[]` | `source` (`plan`, `readback`, `setup`), `severity` (`info`, `quality`, `incomplete`, `critical`), `message`, and `action` where the operator can do something: `when` (`before`, `during`, `after` the run) and `text`. |

@@ -1,8 +1,8 @@
 //! The job manifest: hashing, the gate and the file format.
 
 use intuicam_job::{
-    sha256_hex, Block, Finding, Gate, Manifest, ManifestError, ProgramFile, Setup, Severity,
-    Source, Step, Tool, VERSION,
+    sha256_hex, Block, Clamping, Finding, Gate, Manifest, ManifestError, ProgramFile, Setup,
+    Severity, Source, Step, Tool, VERSION,
 };
 
 // Reference: FIPS 180-2 Appendix B.1 and B.2 (NIST's SHA-256 examples, repeated in the
@@ -33,12 +33,23 @@ fn setup(findings: Vec<Finding>) -> Setup {
         work_offset: Some("G54".into()),
         program: ProgramFile::new("test.ngc", PROGRAM, "linuxcnc"),
         blank: "bar".into(),
-        clamping: None,
+        clamping: Clamping {
+            diameter_mm: 20.0,
+            bore_mm: 0.0,
+            length_mm: 50.0,
+            stick_out_mm: 30.0,
+            front_z_mm: 1.0,
+            jaw_face_z_mm: -29.0,
+            stop: None,
+            tailstock: None,
+        },
+        work_mm: vec![vec![[-49.0, 0.0], [1.0, 0.0], [1.0, 10.0], [-49.0, 10.0]]],
         tools: vec![Tool {
             number: 1,
             name: "SCLCR 1212H09".into(),
             nose_radius_mm: 0.4,
             orientation: 3,
+            outline_mm: vec![[0.0, 0.0], [3.0, 1.0], [1.0, 3.0]],
         }],
         cycle_time_s: 12.0,
         released_unverified: false,
@@ -102,14 +113,16 @@ fn round_trip_and_version_check() {
     assert!(m.gate("test.ngc", PROGRAM).unwrap().is_clear());
     assert!(m.gate("other.ngc", PROGRAM).is_none());
 
-    let newer = text.replace(
-        &format!("\"version\": {VERSION}"),
-        &format!("\"version\": {}", VERSION + 1),
-    );
-    assert!(matches!(
-        Manifest::from_json(&newer),
-        Err(ManifestError::Newer { .. })
-    ));
+    for other in [VERSION - 1, VERSION + 1] {
+        let other = text.replace(
+            &format!("\"version\": {VERSION}"),
+            &format!("\"version\": {other}"),
+        );
+        assert!(matches!(
+            Manifest::from_json(&other),
+            Err(ManifestError::Version { .. })
+        ));
+    }
     let other = text.replace("intuicam-job", "something-else");
     assert!(matches!(
         Manifest::from_json(&other),
@@ -119,16 +132,4 @@ fn round_trip_and_version_check() {
         Manifest::from_json("{"),
         Err(ManifestError::Json(_))
     ));
-}
-
-// Reference: none outside, the format is our own (docs/job-handoff.md): a file from before the
-// fields for the clamping and for what to do still reads, and a file without them is written as
-// it was.
-#[test]
-fn files_from_before_the_clamping_numbers_still_read() {
-    let mut m = Manifest::new("IntuiCAM 0.1.0", "p", "m", "s");
-    m.setups.push(setup(vec![finding(Severity::Quality)]));
-    let text = m.to_json();
-    assert!(!text.contains("clamping") && !text.contains("action"));
-    assert_eq!(Manifest::from_json(&text).unwrap(), m);
 }

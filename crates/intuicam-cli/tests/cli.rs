@@ -923,4 +923,17 @@ fn a_scanned_part_is_not_changed_before_its_bore_is_stated() {
     assert!(ok, "{said}");
     let text = std::fs::read_to_string(&program).unwrap();
     assert!(text.contains("bore D10 through as stated"), "{text}");
+    // Reference: the seller's table of set 2133, whose T2 is this holder: on the lathe with
+    // that set the part is not cut with the Intui lathe's tools (#721)
+    let (ok, said) = run(&[
+        "--bore",
+        "d10",
+        "--shoulder",
+        "5=0.1",
+        "--machine",
+        "modulathe-v2",
+    ]);
+    assert!(ok, "{said}");
+    let text = std::fs::read_to_string(&program).unwrap();
+    assert!(text.contains("T2 SDJCR1212-07 right"), "{text}");
 }
