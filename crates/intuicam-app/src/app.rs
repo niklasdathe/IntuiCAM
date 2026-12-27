@@ -954,13 +954,14 @@ impl IntuiCamApp {
                         format!("on Ø{d:.1}")
                     };
                     let label = format!(
-                        "{}  {place}{}",
+                        "{}  {place}{}{}",
                         t.designation(),
                         if p.undercut.is_some() {
                             ", into the groove"
                         } else {
                             ""
-                        }
+                        },
+                        thread_remark(&t)
                     );
                     if ui.selectable_label(false, label).clicked() {
                         threads.push(ThreadRequest {
@@ -2131,13 +2132,14 @@ impl IntuiCamApp {
             .selected_text(RichText::new(choice.designation()).monospace())
             .show_ui(ui, |ui| {
                 for t in &offers {
-                    let label = if intuicam_tooling::thread::coarse_pitch(t.diameter)
+                    let pitch = if intuicam_tooling::thread::coarse_pitch(t.diameter)
                         .is_some_and(|p| (p - t.pitch).abs() < 1e-9)
                     {
-                        format!("{}  coarse", t.designation())
+                        "coarse"
                     } else {
-                        format!("{}  fine", t.designation())
+                        "fine"
                     };
+                    let label = format!("{}  {pitch}{}", t.designation(), thread_remark(t));
                     ui.selectable_value(&mut choice, *t, RichText::new(label).monospace());
                 }
             })
@@ -2844,6 +2846,11 @@ impl IntuiCamApp {
             });
         });
     }
+}
+
+/// What ISO 261 says of a thread size it restricts, to follow its name in a list.
+fn thread_remark(t: &intuicam_tooling::MetricThread) -> String {
+    t.restriction().map_or(String::new(), |r| format!(", {r}"))
 }
 
 impl eframe::App for IntuiCamApp {
