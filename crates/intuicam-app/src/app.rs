@@ -735,8 +735,11 @@ impl IntuiCamApp {
             SetupStrategy::SingleSetup => "One setup (back turning)",
             SetupStrategy::TwoSetup => "Two setups (G54 + G55)",
         };
-        let name = ui.label("Setup strategy").id;
-        egui::ComboBox::from_id_salt("setup_strategy")
+        let r = ui.label("Setup strategy");
+        let name = r.id;
+        self.tips.attach(r, TipId::SetupStrategy);
+        let s = &mut self.settings;
+        let r = egui::ComboBox::from_id_salt("setup_strategy")
             .selected_text(strategy_label(s.setup_strategy))
             .width(220.0)
             .show_ui(ui, |ui| {
@@ -749,12 +752,9 @@ impl IntuiCamApp {
                 }
             })
             .response
-            .labelled_by(name)
-            .on_hover_text(
-                "Auto: two setups when a rear shoulder blocks right-hand turning. \
-                 One setup: keeps one setup and uses a left-hand tool (back turning). \
-                 Two setups: always plans G54 + flipped G55.",
-            );
+            .labelled_by(name);
+        self.tips.attach(r, TipId::SetupStrategy);
+        let s = &mut self.settings;
         // not before the part's length is known: its chamfers are mirrored with it
         let r = ui.add_enabled(
             analysed,

@@ -41,17 +41,20 @@ pub enum TipId {
     FinishedBar,
     /// The workpiece material.
     Material,
+    /// One setup or two (turned end for end, G54 then G55).
+    SetupStrategy,
 }
 
 impl TipId {
     /// Every tip, in the order of the app's panels.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::SurfaceRoughness,
         Self::GeneralTolerance,
         Self::TurnEndForEnd,
         Self::BarDiameter,
         Self::FinishedBar,
         Self::Material,
+        Self::SetupStrategy,
         Self::FinishingAllowance,
         Self::RoughingStrategy,
     ];
@@ -68,6 +71,7 @@ impl TipId {
             Self::BarDiameter => &BAR_DIAMETER,
             Self::FinishedBar => &FINISHED_BAR,
             Self::Material => &MATERIAL,
+            Self::SetupStrategy => &SETUP_STRATEGY,
         }
     }
 
@@ -83,6 +87,7 @@ impl TipId {
             Self::BarDiameter => "bar-diameter",
             Self::FinishedBar => "finished-bar",
             Self::Material => "material",
+            Self::SetupStrategy => "setup-strategy",
         }
     }
 }
@@ -198,6 +203,19 @@ const MATERIAL: Tip = Tip {
            steel; stainless and titanium need slower, lighter ones. The cutting force, and \
            with it the spindle power, comes from the material's specific cutting force \
            (Kienzle kc1.1, mc).",
+};
+
+const SETUP_STRATEGY: Tip = Tip {
+    title: "Setup strategy",
+    standard: "ISO 6983",
+    summary: "Whether the part is turned in one setup or in two: parted off, turned end \
+              for end and clamped again, with its own work offset (G54, then G55).",
+    more: "A shoulder that faces the chuck, such as the back of a collar, cannot be reached \
+           well from the front. Auto plans a second setup only for such shoulders. One \
+           setup keeps the part in the chuck and turns what the tools can reach from the \
+           front, which is quicker and keeps every diameter on one axis. Two setups turn \
+           the back from its own front: the part is gripped on a finished diameter, so its \
+           two ends can be off-centre by the run-out of the jaws.",
 };
 
 /// What a part of a drawing stands for; each front end gives it its theme colour.
