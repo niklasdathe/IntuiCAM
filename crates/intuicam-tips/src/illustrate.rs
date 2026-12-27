@@ -68,6 +68,7 @@ pub fn illustrate(id: TipId, ctx: &Context) -> Illustration {
         TipId::BarDiameter => bar_diameter(ctx),
         TipId::FinishedBar => finished_bar(ctx),
         TipId::Material => material(ctx),
+        TipId::SetupStrategy => setup_strategy(ctx),
     }
 }
 
@@ -599,5 +600,127 @@ fn material(ctx: &Context) -> Illustration {
             "The example part from a Ø{GIVEN_BAR:.0} bar, planned in each material; \
              the time is the whole program's."
         ),
+    }
+}
+
+/// The example part planned in one setup and in two, from the multi-setup planner: the
+/// finishing pass of the only setup, and of the second setup turned end for end.
+fn setup_strategy(ctx: &Context) -> Illustration {
+    use intuicam_cam::multi_setup::{plan_multi_setup, MultiSetupOptions, SetupStrategy};
+    let i = &ctx.inputs;
+    let a = &ctx.part;
+    let req = intuicam_cam::PlanRequest {
+        profile: &a.profile,
+        features: &a.features,
+        stock: &a.stock,
+        material: &i.material,
+        machine: &i.machine,
+        tools: &i.tools,
+        quality: i.quality,
+        threads: &[],
+        fits: &[],
+    };
+    let mut panels = Vec::new();
+    for strategy in [SetupStrategy::SingleSetup, SetupStrategy::TwoSetup] {
+        let Ok(m) = plan_multi_setup(
+            &req,
+            &MultiSetupOptions {
+                strategy,
+                ..MultiSetupOptions::default()
+            },
+        ) else {
+            continue;
+        };
+        let (setup, caption) = match &m.op2 {
+            Some(op2) => (
+                op2,
+                format!("Two setups, G55 shown: {:.0} s", m.total_cycle_time_s),
+            ),
+            None => (
+                &m.op1,
+                format!("One setup: {:.0} s, shoulder left", m.total_cycle_time_s),
+            ),
+        };
+        panels.push(setup_plan_panel(&setup.plan, caption));
+    }
+    Illustration {
+        panels,
+        legend: vec![
+            (Role::Stock, "material at the start"),
+            (Role::Leftover, "left by the setup"),
+            (Role::Finish, "finishing pass"),
+            (Role::Chuck, "chuck jaws"),
+        ],
+        note: "The example part planned both ways; the time is the program's, without \
+               the time to turn the part round."
+            .into(),
+    }
+}
+
+/// The material a setup starts from, the part, its finishing pass and the jaws.
+fn setup_plan_panel(plan: &Plan, caption: String) -> Panel {
+    use geo::BooleanOps;
+    let w = &plan.workpiece;
+    let jaw = 8.0;
+    let back = w.chuck_face - 10.0;
+    let r = w.stock_radius;
+    // the jaws close on the part where it reaches into them, on the bar otherwise
+    let grip = w
+        .section
+        .iter()
+        .filter(|p| p.z <= w.chuck_face + 1e-6)
+        .map(|p| p.r)
+        .fold(0.0_f64, f64::max);
+    let grip = if grip > 0.0 { grip.min(r) } else { r };
+    // the bar behind the part stays in the chuck and is not drawn as left over
+    let front_of_back = w.section.iter().map(|p| p.z).fold(f64::INFINITY, f64::min) - 0.1;
+    let left = plan
+        .operations
+        .len()
+        .checked_sub(1)
+        .map(|k| material_after(plan, k).difference(&MultiPolygon(vec![polygon(&w.section)])));
+    let mut items = vec![
+        Item::Region {
+            rings: rings(&w.stock()),
+            role: Role::Stock,
+            outline: false,
+        },
+        part_item(plan),
+    ];
+    if let Some(left) = left {
+        // what the setup leaves outside the part, beyond the parting cut's slivers
+        let big = MultiPolygon(
+            left.0
+                .into_iter()
+                .filter(|p| {
+                    geo::Area::unsigned_area(p) > 0.5
+                        && p.exterior().0.iter().all(|c| c.x >= front_of_back - 1e-6)
+                })
+                .collect(),
+        );
+        items.push(Item::Region {
+            rings: rings(&big),
+            role: Role::Leftover,
+            outline: false,
+        });
+    }
+    if let Some(k) = first(plan, OperationKind::FinishTurning) {
+        items.extend(lines(
+            feed_runs(&plan.operations[k].path, r),
+            Role::Finish,
+            1.5,
+        ));
+    }
+    items.push(Item::Region {
+        rings: vec![band(back, w.chuck_face, grip, grip + jaw)],
+        role: Role::Chuck,
+        outline: false,
+    });
+    Panel {
+        caption,
+        z: (back, w.stock_front + 1.5),
+        r: (0.0, r + jaw + 1.0),
+        exaggerate: 1.0,
+        items,
     }
 }

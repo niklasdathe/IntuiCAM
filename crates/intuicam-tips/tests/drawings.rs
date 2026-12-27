@@ -286,3 +286,38 @@ fn material_panels_show_the_group_cutting_data() {
     };
     assert!(feeds(&ill.panels[1]) > feeds(&ill.panels[0]));
 }
+
+#[test]
+fn one_setup_leaves_the_shoulder_at_the_trailing_edge_angle() {
+    // Reference: ISO 3002-1 tool angles. The default profiling tool is a VBMT (εr 35°,
+    // ISO 1832 letter V) in a 93° holder (κr 93°), so its trailing edge stands at
+    // κr' = 180° − κr − εr = 52° to the axis and cannot cut a shoulder that faces the
+    // chuck: one setup leaves a wedge behind the collar, sloped near 52° (the nose
+    // radius rounds its corner). The second setup turns that shoulder from its front.
+    let ill = drawing(TipId::SetupStrategy);
+    let left = |p: &intuicam_tips::Panel| -> Vec<Vec<Zr>> {
+        p.items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Region {
+                    rings,
+                    role: Role::Leftover,
+                    ..
+                } => Some(rings.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    };
+    let one = left(&ill.panels[0]);
+    assert_eq!(one.len(), 1, "one wedge: {one:?}");
+    let w = &one[0];
+    let low = w.iter().min_by(|a, b| a.z.total_cmp(&b.z)).unwrap();
+    let high = w.iter().max_by(|a, b| a.r.total_cmp(&b.r)).unwrap();
+    let slope = ((high.r - low.r) / (high.z - low.z)).atan().to_degrees();
+    assert!(
+        (slope - 52.0).abs() < 8.0,
+        "{slope}° from {low:?} to {high:?}"
+    );
+    assert!(left(&ill.panels[1]).is_empty());
+}
