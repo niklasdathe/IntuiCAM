@@ -230,7 +230,7 @@ fn by_hand(body: &str) -> Result<ByHand, ReadError> {
 
 /// Bodies LinuxCNC runs, each with what is new in it. My own programs, after the examples in
 /// LinuxCNC's documentation of each code.
-const RUNS: [(&str, &str); 34] = [
+const RUNS: [(&str, &str); 36] = [
     ("G43 H", "G0 X20 Z0\nG43 H2\nX22\nG43 H0\nZ1\nT2 M6 G43\nX20 Z5\nG43 H3 X5\nG49\nX7 Z7"),
     ("G91", "G0 X20 Z5\nG91\nG1 Z-10\nX2 Z-1\nG0 X4\nG90 X10\nG91 G3 X10 Z-5 K-5"),
     ("G20", "G0 X20 Z5\nG20\nG1 Z-0.5 F4\nX1\nG2 X1.5 Z-0.75 I0.25\nG21\nG1 X40"),
@@ -256,6 +256,8 @@ const RUNS: [(&str, &str); 34] = [
     ("equal within 1e-6", "G0 X[1 EQ 1.0000005] Z[1 EQ 1.00001]\nX[1 NE 1.0000005] Z[1 GE 1.0000005]\nX[1.0000005 GT 1] Z[1 LE 0.9999995]"),
     ("parameters", "#31=3\n#32=[#31+1]\nG0 X#32\n#31=9 Z#31\n#33=31\nX##33"),
     ("names", "#<wide>=4\n#<_deep>=6\nG0 X#<Wi de> Z#<_deep>\nX[EXISTS[#<wide>]] Z[EXISTS[#<no>]]"),
+    ("tool and place", "G0 X[#5400+4] Z1\nT2 M6 G43\nG0 X20 Z5\nG0 X[#5420] Z[#5422+1]\nX[#5400]"),
+    ("place in inches", "G0 X20 Z5\nG20\nG0 X[#5420+1] Z[#5422+1]"),
     ("subroutine", "o100 sub\nG0 X#1 Z#2\n#1=50\no100 endsub\n#1=9 #2=8\no100 call [1] [2]\no100 call [3]\no100 call\nX#1"),
     ("return", "o<f> sub\no1 if [#1 GT 2]\no<f> return [#1*2]\no1 endif\no<f> endsub [7]\no<f> call [3]\nG0 X#<_value>\no<f> call [1]\nX#<_value> Z#<_value_returned>"),
     ("recursion", "o<f> sub\no1 if [#1 GT 0]\nG0 X#1\no<f> call [#1-1]\nZ#1\no1 endif\no<f> endsub\no<f> call [4]"),

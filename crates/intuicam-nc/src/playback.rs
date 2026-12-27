@@ -33,7 +33,7 @@ use intuicam_tooling::{MachineProfile, ToolChanger, ToolStationMap};
 use serde::{Deserialize, Serialize};
 
 use crate::check::{arc_points, reference, ToolTableEntry};
-use crate::read::{MotionKind, NcProgram};
+use crate::read::{MotionKind, NcProgram, StopKind};
 use crate::timing::{walk, SegmentPath, Step, WaitKind};
 use crate::trace::{MachineTrace, TraceSample};
 
@@ -137,8 +137,8 @@ pub struct StopMark {
     pub line: usize,
     /// When it is reached, s.
     pub t_s: f64,
-    /// `M1` (optional stop).
-    pub optional: bool,
+    /// What it stops for.
+    pub kind: StopKind,
 }
 
 /// A read-back program as a function of time.
@@ -269,7 +269,7 @@ impl Timeline {
             .map(|s| StopMark {
                 line: s.line,
                 t_s: start_of_motion(s.after_motions),
-                optional: s.optional,
+                kind: s.kind,
             })
             .collect();
         Timeline {

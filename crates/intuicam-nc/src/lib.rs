@@ -49,7 +49,7 @@ pub use probe::{
     evaluate_repeatability, simulate_probe, ProbeError, ProbeKind, ProbePerformance, ProbeState,
     ProbeStepResult, ProbeSurface, ProbeWorld, ToolSetterProbe, WorkpieceOdProbe, WorkpieceZProbe,
 };
-pub use read::{read, Dialect, FeedMode, Motion, MotionKind, NcProgram, ReadError};
+pub use read::{read, Dialect, FeedMode, Motion, MotionKind, NcProgram, ReadError, Stop, StopKind};
 pub use spindle::{spindle_load, SpindleLoad};
 pub use timing::{
     css_linear_time, estimate_cycle_time, estimate_cycle_time_at, trapezoidal_time,
