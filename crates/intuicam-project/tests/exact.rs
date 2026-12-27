@@ -581,3 +581,20 @@ fn an_undercut_groove_leaves_the_rest_of_the_section_exact() {
     assert!((floor(-27.0) - 8.0).abs() < MERIDIAN_CHORD * 2.0);
     assert!((floor(-36.0) - 7.0).abs() < MERIDIAN_CHORD * 2.0);
 }
+
+/// Reference: closed form: a square blade w wide in a round groove of radius R touches it
+/// R - √(R² - w²/4) above the floor's middle: 0.27 mm for the 2 mm blade of the set on R2,
+/// more than the 0.1 mm of ISO 2768-m. The plan says that, not that the blade is too short.
+#[test]
+fn a_round_groove_is_left_for_its_form_not_for_the_reach() {
+    let mut j = step_job("round_grooves_occt.step");
+    let plan = j.plan().unwrap();
+    let said: Vec<&str> = (plan.warnings.iter().map(|w| w.message.as_str()))
+        .filter(|m| m.contains("is left uncut"))
+        .collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(
+        said.iter().all(|m| m.contains("its floor is round")),
+        "{said:?}"
+    );
+}

@@ -3782,6 +3782,28 @@ fn plan_setup_with_relief(
         let wide_enough = |(_, w, _, _, internal): &&(&Tool, f64, f64, f64, bool)| {
             *internal == inside && *w <= width + tol
         };
+        let down_to_the_floor = |w: f64, rc: f64, parts: &[Vec<Zr>]| {
+            let floor = f.d_front.min(f.d_back) / 2.0 - f.depth;
+            let top = f.d_front.max(f.d_back) / 2.0;
+            let w_plan = w.min(width - 2.0 * MODEL_TOL);
+            let shift = (w - w_plan) / 2.0;
+            let k_plan: Vec<Zr> = blade_outline(w_plan, rc, top - floor + 5.0)
+                .into_iter()
+                .map(|q| Zr::new(q.z + shift, q.r))
+                .collect();
+            let cs = ConfigSpace::with_axial_holder(&wp.protected(0.0), &k_plan, parts);
+            let r_top = top + rc + CLEARANCE;
+            ops::groove_positions(f.z_back + MODEL_TOL, f.z_front - MODEL_TOL, w_plan, rc)
+                .into_iter()
+                .map(|z| z - shift)
+                .all(|z| {
+                    cs.free_intervals_at_z(z, r_top - 1000.0, r_top)
+                        .first()
+                        .is_some_and(|&(lo, hi)| {
+                            hi >= r_top - 1e-9 && lo <= floor + rc + MODEL_TOL + 1e-3
+                        })
+                })
+        };
         // A blade whose holder is modelled is held to that body instead: every plunge
         // must reach the floor with the holder clear of the part beside the slot. A
         // head that widens only away from its corner (the measured QA1212R-03) then
@@ -3801,29 +3823,7 @@ fn plan_setup_with_relief(
             if parts.is_empty() {
                 return max_depth >= reach_needed - 1e-9;
             }
-            if max_depth < f.depth - 1e-9 {
-                return false;
-            }
-            let floor = f.d_front.min(f.d_back) / 2.0 - f.depth;
-            let top = f.d_front.max(f.d_back) / 2.0;
-            let w_plan = w.min(width - 2.0 * MODEL_TOL);
-            let shift = (w - w_plan) / 2.0;
-            let k_plan: Vec<Zr> = blade_outline(w_plan, rc, top - floor + 5.0)
-                .into_iter()
-                .map(|q| Zr::new(q.z + shift, q.r))
-                .collect();
-            let cs = ConfigSpace::with_axial_holder(&wp.protected(0.0), &k_plan, &parts);
-            let r_top = top + rc + CLEARANCE;
-            ops::groove_positions(f.z_back + MODEL_TOL, f.z_front - MODEL_TOL, w_plan, rc)
-                .into_iter()
-                .map(|z| z - shift)
-                .all(|z| {
-                    cs.free_intervals_at_z(z, r_top - 1000.0, r_top)
-                        .first()
-                        .is_some_and(|&(lo, hi)| {
-                            hi >= r_top - 1e-9 && lo <= floor + rc + MODEL_TOL + 1e-3
-                        })
-                })
+            max_depth >= f.depth - 1e-9 && down_to_the_floor(w, rc, &parts)
         };
         let Some(&(tool, w, rc, _, _)) = blades
             .iter()
@@ -3844,6 +3844,19 @@ fn plan_setup_with_relief(
                 Some(reach) if !inside => {
                     let floor = f.d_front.min(f.d_back) / 2.0 - f.depth;
                     uncut_grooves.push([f.z_back, f.z_front, floor, f.d_front.max(f.d_back) / 2.0]);
+                    // no blade gets down even without its holder: its corners are in the way
+                    let form = reach >= reach_needed - 1e-9
+                        && (blades.iter().filter(wide_enough))
+                            .all(|b| !down_to_the_floor(b.1, b.2, &[]));
+                    if form {
+                        warnings.push(Finding::incomplete(format!(
+                            "the {width:.2} mm groove at z {:.2} is left uncut: its floor is \
+                             round or narrower than its mouth, and the corners of every blade \
+                             that fits would cut into the part; it needs a form tool",
+                            f.z_front
+                        )));
+                        continue;
+                    }
                     warnings.push(Finding::incomplete(format!(
                         "the {width:.2} mm groove at z {:.2} is left uncut: its floor lies \
                          {reach_needed:.2} mm below the higher rim, and the longest blade \

@@ -601,6 +601,9 @@ msgstr "{}: die Bohrung wird nicht fertig ausgedreht, ihre Toleranz wird also ni
 msgid "the {width} mm groove at z {} is left uncut: it lies behind z {}, under the jaws of this setup ({left} mm² stays in it)"
 msgstr "der {width} mm breite Einstich bei z {} bleibt ungeschnitten: er liegt hinter z {}, unter den Backen dieser Aufspannung ({left} mm² bleiben darin)"
 
+msgid "the {width} mm groove at z {} is left uncut: its floor is round or narrower than its mouth, and the corners of every blade that fits would cut into the part; it needs a form tool"
+msgstr "der {width} mm breite Einstich bei z {} bleibt ungeschnitten: sein Grund ist rund oder schmaler als seine Öffnung, und die Ecken jeder passenden Klinge würden in das Teil schneiden; er braucht einen Formstahl"
+
 msgid "the {width} mm groove at z {} is left uncut: its floor lies {reach_needed} mm below the higher rim, and the longest blade that fits reaches {reach} mm before its holder widens"
 msgstr "der {width} mm breite Einstich bei z {} bleibt ungeschnitten: sein Grund liegt {reach_needed} mm unter dem höheren Rand, und die längste passende Klinge reicht {reach} mm, bevor ihr Halter breiter wird"
 
