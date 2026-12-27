@@ -242,6 +242,95 @@ pub fn suggest(features: &[Feature]) -> Vec<(MetricThread, Placement)> {
     out
 }
 
+/// Whether a drill of diameter `d` is the one for a core hole of `D − P`: that size, or a
+/// tenth of a millimetre next to it.
+fn is_tap_drill(d: f64, core: f64) -> bool {
+    let off = (d - core).abs();
+    let tenth = (10.0 * d - (10.0 * d).round()).abs() < 10.0 * NEAR;
+    off <= NEAR || (tenth && off <= 0.05 + NEAR)
+}
+
+/// Why a cylinder looks like it is to be threaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sign {
+    /// A groove behind it that is as deep and as wide as a thread needs to run out.
+    RunOutGroove,
+    /// The bore has the size of a tap drill, or the thread's own minor diameter.
+    TapDrill,
+}
+
+/// The threads a part probably has, one for each cylinder that shows a [`Sign`] of one, best
+/// guess only (#675). STEP files seldom carry threads, so a front end asks about these.
+///
+/// - Outside a cylinder of a nominal diameter with a thread undercut behind it. The pitch is
+///   the largest of ISO 261 whose root (`d3`, ISO 68-1) the undercut's floor clears, provided
+///   the floor is no more than `2·P` smaller than the thread and the groove is `P` to `5·P`
+///   wide. DIN 76-1 makes undercuts about `1.45·P` to `1.6·P` deep in diameter and `2·P` to
+///   `3.5·P` wide (from memory, **unverified**), a recess for a retaining ring is narrower or
+///   shallower than that for every pitch of its diameter.
+/// - Inside a bore of the tap drill size of a coarse thread, `D − P` or the next tenth of a
+///   millimetre (ISO 2306: 6.8 for M8, 10.2 for M12), or of its minor diameter `D1`. A bore of whole
+///   millimetres is more often a plain one, and needs a thread undercut as well.
+#[must_use]
+pub fn likely(features: &[Feature]) -> Vec<(MetricThread, Placement, Sign)> {
+    use intuicam_tooling::thread::coarse_pitch;
+    let has_groove = |t: &MetricThread, p: &Placement| {
+        let Some((front, back)) = p.undercut else {
+            return false;
+        };
+        let side = if t.internal { Side::Inner } else { Side::Outer };
+        let depth = features
+            .iter()
+            .find(|f| {
+                f.kind == FeatureKind::Groove && f.side == side && (f.z_front - front).abs() < NEAR
+            })
+            .map_or(f64::INFINITY, |g| g.depth);
+        2.0 * depth <= 2.0 * t.pitch + NEAR
+            && (t.pitch - NEAR..=5.0 * t.pitch + NEAR).contains(&(front - back))
+    };
+    let mut out: Vec<(MetricThread, Placement, Sign)> = Vec::new();
+    // coarse first and then by falling pitch: the first that fits a cylinder is the largest
+    for (t, p) in suggest(features) {
+        let taken = |(o, q, _): &(MetricThread, Placement, Sign)| {
+            o.internal == t.internal
+                && (q.model_radius - p.model_radius).abs() < NEAR
+                && (q.back - p.back).abs() < NEAR
+        };
+        if out.iter().any(taken) {
+            continue;
+        }
+        let d = 2.0 * p.model_radius;
+        // a bore drawn at the thread's major diameter looks like any other
+        // and nobody chooses the sizes ISO 261 advises against or keeps for one use
+        if (t.internal && d > t.diameter - NEAR) || t.restriction().is_some() {
+            continue;
+        }
+        // a wall of a pitch has to stay around the thread (no outside reference): a Ø7.8
+        // bore through a Ø9 sleeve is no M9
+        let thin = t.internal
+            && features.iter().any(|f| {
+                f.side == Side::Outer
+                    && f.kind == FeatureKind::Diameter
+                    && f.z_front > p.back + NEAR
+                    && f.z_back < p.front - NEAR
+                    && f.d_front < t.diameter + 2.0 * t.pitch
+            });
+        if thin {
+            continue;
+        }
+        let drilled = t.internal
+            && coarse_pitch(t.diameter).is_some_and(|c| (c - t.pitch).abs() < NEAR)
+            && (d - d.round()).abs() > NEAR
+            && (is_tap_drill(d, t.diameter - t.pitch) || (d - t.minor_diameter()).abs() <= 0.02);
+        if has_groove(&t, &p) {
+            out.push((t, p, Sign::RunOutGroove));
+        } else if drilled {
+            out.push((t, p, Sign::TapDrill));
+        }
+    }
+    out
+}
+
 /// Where the full-depth pass of a 60° insert with nose `nose_radius` ends (reference
 /// point), so that no flank touches the part behind the thread, and a note when the thread
 /// has no undercut to run into.
@@ -504,6 +593,40 @@ mod tests {
         // a cylinder clearly closer to the nominal diameter still wins
         let f = [cylinder(19.8, -1.0, -21.0), cylinder(20.0, -24.0, -30.0)];
         assert_eq!(place(&req, &f).unwrap().back, -30.0);
+    }
+
+    // Reference: ISO 2306 tap drills of the coarse threads, as printed on drill boxes. The
+    // whole-millimetre ones (M6 5.0, M14 12.0, M16 14.0) are plain bores until a groove says
+    // otherwise, and 9.0 and 24.05 are no tap drills at all.
+    #[test]
+    fn tap_drill_bores_are_probably_threads() {
+        let thread_in = |d: f64| {
+            let bore = Feature {
+                side: Side::Inner,
+                ..cylinder(d, 0.0, -20.0)
+            };
+            let found = likely(&[bore]);
+            found.first().map(|(t, _, _)| t.designation())
+        };
+        for (drill, thread) in [
+            (2.5, "M3-6H"),
+            (3.3, "M4-6H"),
+            (4.2, "M5-6H"),
+            (6.8, "M8-6H"),
+            (8.5, "M10-6H"),
+            (10.2, "M12-6H"),
+            (17.5, "M20-6H"),
+        ] {
+            assert_eq!(thread_in(drill).as_deref(), Some(thread), "{drill}");
+        }
+        let sleeve = Feature {
+            side: Side::Inner,
+            ..cylinder(6.8, 0.0, -20.0)
+        };
+        assert!(likely(&[cylinder(9.0, 0.0, -20.0), sleeve]).is_empty());
+        for plain in [5.0, 9.0, 12.0, 14.0, 24.05] {
+            assert_eq!(thread_in(plain), None, "{plain}");
+        }
     }
 
     // Reference: construction (DIN 76-1 thread undercut behind the cylinder, its rim

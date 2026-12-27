@@ -180,6 +180,10 @@ pub struct IntuiCamApp {
     round_radius: f64,
     /// The thread chosen for the picked cylinder, before it is added.
     thread_choice: Option<intuicam_tooling::MetricThread>,
+    /// Cylinders asked about that get no thread: inside or outside, and their radius.
+    no_thread: Vec<(bool, f64)>,
+    /// Ask which threads the part has: not for a project or a sample that has its threads.
+    ask_threads: bool,
     view2: View2,
     material: MaterialCache,
     /// What the part's file says about its material, and whether the user should check it;
@@ -282,6 +286,8 @@ impl IntuiCamApp {
             chamfer_size: 0.5,
             round_radius: 0.5,
             thread_choice: None,
+            no_thread: Vec::new(),
+            ask_threads: true,
             view2: View2::default(),
             material: MaterialCache::default(),
             material_note: None,
@@ -463,6 +469,8 @@ impl IntuiCamApp {
                 self.hovered = None;
                 self.selected = None;
                 self.thread_choice = None;
+                self.no_thread.clear();
+                self.ask_threads = self.settings.threads.is_empty();
                 self.view2.fitted = false;
                 self.setup2 = false;
                 self.plan_key = None;
@@ -948,6 +956,12 @@ impl IntuiCamApp {
             .analysis()
             .map(|a| intuicam_cam::thread::suggest(&a.features))
             .unwrap_or_default();
+        let likely = self
+            .job
+            .analysis()
+            .map(|a| intuicam_cam::thread::likely(&a.features))
+            .unwrap_or_default();
+        self.ask_for_threads(ui, &likely);
         let threads = &mut self.settings.threads;
         let mut remove = None;
         for (i, t) in threads.iter().enumerate() {
@@ -964,10 +978,12 @@ impl IntuiCamApp {
         if threads.is_empty() {
             ui.label(RichText::new("or click a cylinder in the Part view").weak());
         }
-        let open: Vec<_> = offers
+        let mut open: Vec<_> = offers
             .into_iter()
             .filter(|(t, _)| threads.iter().all(|r| r.thread != *t))
             .collect();
+        // the one it probably is first, the others as they were
+        open.sort_by_key(|(t, _)| likely.iter().all(|(l, _, _)| l != t));
         if open.is_empty() {
             if threads.is_empty() {
                 ui.label(RichText::new("no cylinder of a standard size").weak());
@@ -1005,6 +1021,65 @@ impl IntuiCamApp {
             })
             .response
             .accessible_name("Add a thread");
+    }
+
+    /// Asks once about each thread the part probably has (#675): a STEP file seldom says.
+    fn ask_for_threads(
+        &mut self,
+        ui: &mut Ui,
+        likely: &[(
+            intuicam_tooling::MetricThread,
+            intuicam_cam::thread::Placement,
+            intuicam_cam::thread::Sign,
+        )],
+    ) {
+        use intuicam_cam::thread::{place, Sign};
+        if !self.ask_threads {
+            return;
+        }
+        let Ok(features) = self.job.analysis().map(|a| a.features.clone()) else {
+            return;
+        };
+        for (t, p, sign) in likely {
+            // answered already: no thread wanted, or one is on this cylinder
+            let here = |q: &intuicam_cam::thread::Placement| {
+                (q.model_radius - p.model_radius).abs() < 1e-3 && (q.back - p.back).abs() < 1e-3
+            };
+            let threads = &mut self.settings.threads;
+            let carried = threads.iter().any(|r| {
+                r.thread.internal == t.internal && place(r, &features).is_ok_and(|q| here(&q))
+            });
+            if carried || self.no_thread.contains(&(t.internal, p.model_radius)) {
+                continue;
+            }
+            let d = 2.0 * p.model_radius;
+            let what = match (sign, t.internal) {
+                (Sign::RunOutGroove, false) => format!("Ø{d:.1} with a run-out groove"),
+                (Sign::RunOutGroove, true) => format!("Ø{d:.1} bore with a run-out groove"),
+                (Sign::TapDrill, _) => format!("Ø{d:.1} bore, a tap drill size"),
+            };
+            let name = t.designation();
+            ui.colored_label(th(ui).ui.warning.c(), format!("{what}: thread {name}?"));
+            ui.horizontal(|ui| {
+                if ui
+                    .button("Yes")
+                    .on_hover_text(format!("Cut {name}"))
+                    .clicked()
+                {
+                    threads.push(ThreadRequest {
+                        thread: *t,
+                        length: None,
+                    });
+                }
+                if ui
+                    .button("No")
+                    .on_hover_text("Leave it plain. For another thread pick it from the list")
+                    .clicked()
+                {
+                    self.no_thread.push((t.internal, p.model_radius));
+                }
+            });
+        }
     }
 
     /// The edge finish: the ISO 13715 break on every sharp edge (on by default, with
