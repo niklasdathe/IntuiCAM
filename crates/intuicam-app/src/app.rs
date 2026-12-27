@@ -765,14 +765,12 @@ impl IntuiCamApp {
             self.hovered = None;
         }
         let s = &mut self.settings;
-        ui.checkbox(
+        let r = ui.checkbox(
             &mut s.analysis.stock.finished_outside,
             "Bar already has the finished diameter",
-        )
-        .on_hover_text(
-            "Cold drawn or ground bar as large as the part: that surface is not turned, only \
-             what lies inside it.",
         );
+        self.tips.attach(r, TipId::FinishedBar);
+        let s = &mut self.settings;
         let mut fixed = s.analysis.stock.diameter.is_some();
         let tips = &mut self.tips;
         ui.add_enabled_ui(!s.analysis.stock.finished_outside, |ui| {
