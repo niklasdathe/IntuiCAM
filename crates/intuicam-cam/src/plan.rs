@@ -31,11 +31,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::bore::{bore_sections, drill_point_height, drill_reach_z};
 use crate::config::ConfigSpace;
-use crate::finding::Finding;
+use crate::finding::{Finding, Severity};
 use crate::grid::GridOps;
 use crate::load::{in_plane_ratio, Load, PeakCut, INERTIA_S};
 use crate::ops::{self, CLEARANCE};
-use crate::overrides::{self, PlanOverrides, RoughingStrategy};
+use crate::overrides::{self, OperationOverride, PlanOverrides, RoughingStrategy};
 use crate::path::{MoveKind, Spindle, Toolpath};
 use crate::sequence::{fewest_tool_changes, Ties, THIN_WALL};
 use crate::shape::{
@@ -978,8 +978,72 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 .join("; "),
         ));
     }
-    let first = plan_at(req, setup_opts)?;
-    Ok(clear_of_the_jaws(first, req, setup_opts))
+    let first = clear_of_the_jaws(plan_at(req, setup_opts)?, req, setup_opts);
+    Ok(without_what_cannot_be(first, req, setup_opts))
+}
+
+/// Operations a part can do without, tried alone or together from the least to the most that
+/// is then missing. A bore is not among them: a part whose wall is too thin to turn is no use
+/// solid. A planning choice, no standard.
+const DISPENSABLE: [&[OperationKind]; 6] = [
+    &[OperationKind::RestBoring],
+    &[OperationKind::Threading],
+    &[OperationKind::BackTurning],
+    &[OperationKind::FaceGrooving],
+    &[OperationKind::Grooving],
+    &[OperationKind::Grooving, OperationKind::Threading],
+];
+
+/// `first`, or where it may not be released, the plan without the one kind of operation that
+/// is the reason, where there is one: everything else is still made, and a finding names what
+/// is not and why (#680).
+fn without_what_cannot_be(
+    first: Plan,
+    req: &PlanRequest<'_>,
+    setup_opts: &SetupPlanOptions,
+) -> Plan {
+    let Some(why) = first.warnings.iter().find(|w| w.is_critical()) else {
+        return first;
+    };
+    for kinds in DISPENSABLE {
+        let planned = |k: &OperationKind| first.operations.iter().any(|o| o.kind == *k);
+        if !kinds.iter().any(planned) || (kinds.len() == 2 && !kinds.iter().all(planned)) {
+            continue;
+        }
+        let mut opts = setup_opts.clone();
+        opts.overrides
+            .operations
+            .retain(|o| !kinds.contains(&o.kind));
+        (opts.overrides.operations).extend(kinds.iter().map(|&kind| OperationOverride {
+            kind,
+            enabled: false,
+            ..OperationOverride::default()
+        }));
+        let Ok(plan) = plan_at(req, &opts) else {
+            continue;
+        };
+        let mut plan = clear_of_the_jaws(plan, req, &opts);
+        if plan.warnings.iter().any(Finding::is_critical) {
+            continue;
+        }
+        let names: Vec<&str> = (kinds.iter().filter(|k| planned(k)))
+            .map(|k| k.label())
+            .collect();
+        let names = names.join(", ");
+        // the finding below says it, with the reason
+        plan.warnings
+            .retain(|w| w.severity != Severity::Info || !w.message.ends_with(" left out"));
+        let why = &why.message;
+        plan.warnings.insert(
+            0,
+            Finding::incomplete(format!(
+                "not made: {names}. With it the program would not be safe: {why}. Everything \
+                 else is planned; make this by hand, or give the job another tool for it"
+            )),
+        );
+        return plan;
+    }
+    first
 }
 
 /// [`plan_setup`] with the bar standing out of the chuck as the stock says.
@@ -2820,7 +2884,9 @@ fn plan_setup_with_relief(
     let finished_bar = wp.initial_stock.is_none()
         && !stock_form.is_interrupted()
         && (wp.stock_radius - req.profile.max_radius).abs() < MODEL_TOL;
-    let only_changes = setup_opts.rework || finished_bar;
+    // and in a second setup on what the first has finished (#707)
+    let second_setup = wp.initial_stock.is_some() && !setup_opts.rework;
+    let only_changes = setup_opts.rework || finished_bar || second_setup;
 
     // What outside turning keeps off. Reworking a part, that includes the grooves asked
     // for, up to their lower rim: they are left whole to their blade. A turning tool would
@@ -2928,6 +2994,7 @@ fn plan_setup_with_relief(
                     &excess,
                     c.feed_per_rev,
                     shome,
+                    false,
                 ) {
                     path.append(&p);
                 }
@@ -3034,6 +3101,7 @@ fn plan_setup_with_relief(
                 &excess,
                 rough_data.feed_per_rev,
                 home,
+                false,
             ) {
                 roughing.append(&p);
             }
@@ -3162,7 +3230,7 @@ fn plan_setup_with_relief(
                     Some(m) => {
                         let excess = crate::simulate::remove(m, &[(kf.clone(), rest.clone())]);
                         crate::rework::contour_where_it_cuts(
-                            &cs_rest, &chain, &kf, &excess, feed, rhome,
+                            &cs_rest, &chain, &kf, &excess, feed, rhome, false,
                         )
                     }
                     None => Some(ops::contour_pass(&cs_rest, &chain, feed, rhome)),
@@ -3481,6 +3549,7 @@ fn plan_setup_with_relief(
                 &remaining_excess().difference(&turned_around(0.0)),
                 finish_data.feed_per_rev,
                 fhome,
+                second_setup,
             )
             .unwrap_or_else(|| Toolpath::new(fhome))
         } else {
@@ -4655,7 +4724,7 @@ fn plan_setup_with_relief(
     for k in suppressed {
         if !left_out.contains(&k) {
             left_out.push(k);
-            warnings.push(Finding::info(format!("{} left out by override", k.label())));
+            warnings.push(Finding::info(format!("{} left out", k.label())));
         }
     }
     let strategy_edited = strategy != RoughingStrategy::default();
@@ -4944,7 +5013,7 @@ fn plan_setup_with_relief(
     // what an operation left out by an override would have removed stays on the part
     if !left_out.is_empty() && verification.leftover_area > 1e-3 {
         warnings.push(Finding::incomplete(format!(
-            "simulation: {} left out by override; {:.3} mm² of material stays on the part, up \
+            "simulation: {} left out; {:.3} mm² of material stays on the part, up \
              to {:.3} mm thick",
             left_out
                 .iter()
@@ -4989,12 +5058,12 @@ fn plan_setup_with_relief(
         let d = s.diameter();
         let tol = req.quality.tolerance_at(d);
         let reason = if drilling_off {
-            "drilling left out by override".to_string()
+            "drilling left out".to_string()
         } else if left_out
             .iter()
             .any(|k| matches!(k, OperationKind::RoughBoring | OperationKind::FinishBoring))
         {
-            "boring left out by override".to_string()
+            "boring left out".to_string()
         } else if drill_diameters.iter().any(|dd| (dd - d).abs() <= tol) {
             format!("the Ø{d:.3} drill does not reach it: holder, shoulder or axial reach")
         } else if open_d > 0.0 && d > open_d + MODEL_TOL {

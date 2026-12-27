@@ -61,10 +61,14 @@ fn no_sentence_about_a_part_stays_english() {
     let mut left = String::new();
     for english in &said {
         let german = Language::German.say(english);
-        // the STEP reader's own messages (solidcore) are quoted as they are
-        if english.contains(": STEP syntax error") || english.starts_with("no body could be read") {
-            continue;
-        }
+        // the STEP reader's own words (solidcore) stay as they are, in brackets at the end
+        let read = !["cannot parse the file", "no body could be read"]
+            .iter()
+            .any(|w| english.starts_with(w));
+        let german = match german.split_once(" (") {
+            Some((said, _)) if !read => said.to_string(),
+            _ => german.into_owned(),
+        };
         let word = |w: &str| ENGLISH.contains(&w);
         if german.split(|c: char| !c.is_alphanumeric()).any(word) {
             left += &format!("{english}\n    {german}\n");

@@ -500,3 +500,51 @@ fn collar_shaft_section_matches_open_cascade() {
 fn fillet_head_section_matches_open_cascade() {
     check_against_occt("fillet_head_occt.step", "fillet_head_section_occt.json");
 }
+
+/// Reference: closed form, the arcs `write_round_grooves.py` gave Open CASCADE: a ball R6 about
+/// (-6, 0), a half-round groove R2 about (-27, 10) and one of 240° about (-36, 9). Each arc's
+/// middle lies on the far side of its chord (#595: they came out as bulges).
+#[test]
+fn arcs_of_half_a_turn_and_more_keep_their_side() {
+    let text = include_str!("../../../tests/reference/step/round_grooves_occt.step");
+    let section = exact_section(&read_faces(text), Z_AXIS);
+    assert!(section.not_of_revolution.is_empty(), "{section:?}");
+    let mut arcs: Vec<(Zr, f64, Zr, f64)> = (section.pieces.iter())
+        .filter_map(|p| match p.shape {
+            SectionShape::Arc {
+                a,
+                b,
+                centre,
+                radius,
+                ccw,
+            } => {
+                let at = |p: Zr| (p.r - centre.r).atan2(p.z - centre.z);
+                let (from, to) = if ccw { (at(a), at(b)) } else { (at(b), at(a)) };
+                let turn = (to - from).rem_euclid(2.0 * PI);
+                let (s, c) = (from + turn / 2.0).sin_cos();
+                let middle = Zr::new(centre.z + radius * c, centre.r + radius * s);
+                Some((centre, radius, middle, turn.to_degrees()))
+            }
+            SectionShape::Line { .. } => None,
+        })
+        .collect();
+    arcs.sort_by(|a, b| b.0.z.total_cmp(&a.0.z));
+    // the ball runs from its pole at (0, 0) to the neck at r 3, 30° short of the other pole
+    let half = 75.0_f64.to_radians();
+    let ball = Zr::new(-6.0 + 6.0 * half.cos(), 6.0 * half.sin());
+    let expected = [
+        (Zr::new(-6.0, 0.0), 6.0, ball, 150.0),
+        (Zr::new(-27.0, 10.0), 2.0, Zr::new(-27.0, 8.0), 180.0),
+        (Zr::new(-36.0, 9.0), 2.0, Zr::new(-36.0, 7.0), 240.0),
+    ];
+    assert_eq!(arcs.len(), expected.len(), "{arcs:?}");
+    for (got, want) in arcs.iter().zip(expected) {
+        assert!((got.0.z - want.0.z).hypot(got.0.r - want.0.r) < 1e-6);
+        assert!((got.1 - want.1).abs() < 1e-6, "{got:?}");
+        assert!(
+            (got.2.z - want.2.z).hypot(got.2.r - want.2.r) < 1e-6,
+            "{got:?} against {want:?}"
+        );
+        assert!((got.3 - want.3).abs() < 1e-4, "{got:?}");
+    }
+}

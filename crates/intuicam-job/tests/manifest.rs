@@ -33,6 +33,7 @@ fn setup(findings: Vec<Finding>) -> Setup {
         work_offset: Some("G54".into()),
         program: ProgramFile::new("test.ngc", PROGRAM, "linuxcnc"),
         blank: "bar".into(),
+        clamping: None,
         tools: vec![Tool {
             number: 1,
             name: "SCLCR 1212H09".into(),
@@ -50,6 +51,7 @@ fn finding(severity: Severity) -> Finding {
         source: Source::Readback,
         severity,
         message: format!("{} finding", severity.label()),
+        action: None,
     }
 }
 
@@ -117,4 +119,16 @@ fn round_trip_and_version_check() {
         Manifest::from_json("{"),
         Err(ManifestError::Json(_))
     ));
+}
+
+// Reference: none outside, the format is our own (docs/job-handoff.md): a file from before the
+// fields for the clamping and for what to do still reads, and a file without them is written as
+// it was.
+#[test]
+fn files_from_before_the_clamping_numbers_still_read() {
+    let mut m = Manifest::new("IntuiCAM 0.1.0", "p", "m", "s");
+    m.setups.push(setup(vec![finding(Severity::Quality)]));
+    let text = m.to_json();
+    assert!(!text.contains("clamping") && !text.contains("action"));
+    assert_eq!(Manifest::from_json(&text).unwrap(), m);
 }

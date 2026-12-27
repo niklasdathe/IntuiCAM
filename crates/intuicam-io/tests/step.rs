@@ -500,3 +500,36 @@ fn the_material_a_file_states_is_read() {
     );
     assert_eq!(of("collar_shaft_fits_occt.step"), []);
 }
+
+/// Reference: ISO 10303-21 §5: an exchange structure begins with `ISO-10303-21;` and closes
+/// with `END-ISO-10303-21;`. The advice in the sentences is ours (#618).
+#[test]
+fn a_file_that_cannot_be_read_says_what_to_do() {
+    let whole = include_str!("../../../tests/reference/step/round_grooves_occt.step");
+    let said = |text: &str| {
+        let e = intuicam_io::read_step(text, &intuicam_io::StepOptions::default());
+        e.expect_err("not readable").to_string()
+    };
+    assert!(said("hello").contains("no STEP file"));
+    let line = whole.lines().position(|l| l.starts_with("#200 ")).unwrap() + 1;
+    let at = whole.find("#200 ").unwrap();
+    let cut = said(&whole[..at + 12]);
+    assert!(
+        cut.contains("incomplete") && cut.contains(&format!("line {line}")),
+        "{cut}"
+    );
+    let broken = said(&whole.replacen("#200 = ", "#200 = )", 1));
+    assert!(
+        broken.contains(&format!("damaged at line {line}")),
+        "{broken}"
+    );
+    let end = said(whole.trim_end().trim_end_matches("END-ISO-10303-21;"));
+    assert!(end.contains("incomplete"), "{end}");
+    let none = said(&whole.replace("MANIFOLD_SOLID_BREP", "GEOMETRIC_SET"));
+    assert!(none.contains("holds no solid"), "{none}");
+    let form = said(&whole.replace("TOROIDAL_SURFACE", "FOO_SURFACE"));
+    assert!(
+        form.contains("FOO_SURFACE") && form.contains("export it again"),
+        "{form}"
+    );
+}

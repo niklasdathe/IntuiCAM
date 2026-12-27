@@ -67,7 +67,7 @@ msgid "{} (T{}): {what} runs into the tailstock, which stands at {reading} on it
 msgstr "{} (T{}): {what} fährt in den Reitstock, der auf {reading} seiner Skala steht; {advice}"
 
 msgid "the centre hole is left out by override"
-msgstr "das Zentrierloch wurde von Hand abgewählt"
+msgstr "das Zentrierloch wurde weggelassen"
 
 msgid "the {g}"
 msgstr "{g}"
@@ -694,8 +694,8 @@ msgstr "kein Abstechwerkzeug reicht bis zur Mitte; das Teil wird nicht abgestoch
 msgid "; after the outside, whose cut would bend the thin wall"
 msgstr "; nach der Außenseite, deren Schnitt die dünne Wand biegen würde"
 
-msgid "{} left out by override"
-msgstr "{} von Hand abgewählt"
+msgid "{} left out"
+msgstr "{} weggelassen"
 
 msgid " (edited)"
 msgstr " (geändert)"
@@ -706,14 +706,14 @@ msgstr "{}: Ra {ra} µm verlangt, Ra {got} µm ist das Beste, was das Werkzeug m
 msgid "rest boring: the corners the finishing bar's nose radius {main_nose} left (r²(1 − π/4) each at a square shoulder), cut with rε {}"
 msgstr "Restausdrehen: die Ecken, die der Eckenradius {main_nose} der Schlichtstange stehen ließ (je r²(1 − π/4) an einer rechtwinkligen Schulter), geschnitten mit rε {}"
 
-msgid "simulation: {} left out by override; {} mm² of material stays on the part, up to {} mm thick"
-msgstr "Simulation: {} von Hand abgewählt; {} mm² Werkstoff bleiben am Teil, bis zu {} mm dick"
+msgid "simulation: {} left out; {} mm² of material stays on the part, up to {} mm thick"
+msgstr "Simulation: {} weggelassen; {} mm² Werkstoff bleiben am Teil, bis zu {} mm dick"
 
-msgid "drilling left out by override"
-msgstr "Bohren von Hand abgewählt"
+msgid "drilling left out"
+msgstr "Bohren weggelassen"
 
-msgid "boring left out by override"
-msgstr "Ausdrehen von Hand abgewählt"
+msgid "boring left out"
+msgstr "Ausdrehen weggelassen"
 
 msgid "the Ø{d} drill does not reach it: holder, shoulder or axial reach"
 msgstr "der Bohrer Ø{d} erreicht sie nicht: Halter, Schulter oder axiale Reichweite"
@@ -2463,6 +2463,27 @@ msgstr "der STEP-Text ist kein UTF-8"
 
 # crates/intuicam-io/src/step.rs
 
+msgid "the file is damaged at line {line}; export it again ({e})"
+msgstr "die Datei ist in Zeile {line} beschädigt; bitte neu exportieren ({e})"
+
+msgid "the file is incomplete, it breaks off at line {line}; copy or export it again ({e})"
+msgstr "die Datei ist unvollständig, sie bricht in Zeile {line} ab; bitte neu kopieren oder exportieren ({e})"
+
+msgid "this is no STEP file, it does not begin with ISO-10303-21"
+msgstr "das ist keine STEP-Datei, sie beginnt nicht mit ISO-10303-21"
+
+msgid "the file is incomplete, its end is missing; copy or export it again"
+msgstr "die Datei ist unvollständig, ihr Ende fehlt; bitte neu kopieren oder exportieren"
+
+msgid "the file is too large ({e})"
+msgstr "die Datei ist zu groß ({e})"
+
+msgid "the file holds no solid; export the part as a solid, not as surfaces, lines or a drawing"
+msgstr "die Datei enthält kein Volumen; das Teil als Volumenkörper exportieren, nicht als Flächen, Linien oder Zeichnung"
+
+msgid "the solid in the file has a form this program does not know; export it again as STEP AP214 or AP242, or as STL ({detail})"
+msgstr "der Körper in der Datei hat eine Form, die dieses Programm nicht kennt; bitte als STEP AP214 oder AP242 oder als STL neu exportieren ({detail})"
+
 msgid "edge {} out of range"
 msgstr "Kante {} außerhalb des Bereichs"
 
@@ -2501,9 +2522,6 @@ msgstr "#{}: Geometrie nur als Netz (keine exakten Flächen; Schnitte aus den Dr
 
 msgid "#{}: {skipped} items that are not triangulated faces left out"
 msgstr "#{}: {skipped} Elemente, die keine vernetzten Flächen sind, wurden ausgelassen"
-
-msgid "no solid in the file (MANIFOLD_SOLID_BREP, BREP_WITH_VOIDS, FACETED_BREP or TESSELLATED_SOLID)"
-msgstr "kein Körper in der Datei (MANIFOLD_SOLID_BREP, BREP_WITH_VOIDS, FACETED_BREP oder TESSELLATED_SOLID)"
 
 msgid "product structure not applied: {e}"
 msgstr "die Baugruppenstruktur wurde nicht angewandt: {e}"
@@ -3100,3 +3118,51 @@ msgstr "den Maßstab der Z-Achse"
 
 msgid "the temperature of the part"
 msgstr "die Temperatur des Teils"
+
+msgid "Saw the part off the bar where the web is left"
+msgstr "Teil am verbliebenen Steg von der Stange absägen"
+
+msgid "Saw the part off the bar"
+msgstr "Teil von der Stange absägen"
+
+msgid "Break the sharp edges of the back face by hand"
+msgstr "Scharfe Kanten der Rückseite von Hand brechen"
+
+msgid "Make the bore on another machine"
+msgstr "Bohrung auf einer anderen Maschine herstellen"
+
+msgid "Take off by hand what is left"
+msgstr "Restliches Material von Hand abnehmen"
+
+msgid "Break the edge by hand"
+msgstr "Kante von Hand brechen"
+
+msgid "Measure the diameter and correct the tool wear"
+msgstr "Durchmesser messen und den Werkzeugverschleiß korrigieren"
+
+msgid "Let more of the bar into the jaws if there is room"
+msgstr "Stange tiefer in die Backen setzen, wenn Platz ist"
+
+msgid "Clamp the bar firmly and stand clear at the first cuts"
+msgstr "Stange fest spannen und bei den ersten Schnitten Abstand halten"
+
+msgid "Change the tool at each stop of the program"
+msgstr "Bei jedem Halt des Programms das Werkzeug wechseln"
+
+msgid "Change the tool of the shared station at the stop"
+msgstr "Beim Halt das Werkzeug des gemeinsamen Platzes wechseln"
+
+msgid "Pull the bar out to the stop at the first stop of the program"
+msgstr "Beim ersten Halt des Programms die Stange bis zum Anschlag herausziehen"
+
+msgid "Bring the tailstock in and back at the stops of the program"
+msgstr "Bei den Halten des Programms den Reitstock heran- und zurückfahren"
+
+msgid "Grind the diameter to size"
+msgstr "Durchmesser auf Maß schleifen"
+
+msgid "not made: {names}. With it the program would not be safe: {why}. Everything else is planned; make this by hand, or give the job another tool for it"
+msgstr "nicht gefertigt: {names}. Damit wäre das Programm nicht sicher: {why}. Alles andere ist geplant; dies von Hand fertigen oder dem Auftrag ein anderes Werkzeug dafür geben"
+
+msgid "Make by hand what was left out"
+msgstr "Von Hand fertigen, was weggelassen wurde"

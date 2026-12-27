@@ -239,3 +239,54 @@ fn the_shaft_is_released_at_every_spindle_power() {
         assert!(job.setups().is_ok(), "{power_kw} kW");
     }
 }
+
+/// Setup 2 of the shaft starts from what setup 1 left, so each of its roughing passes cuts
+/// (#707): over the finished neck and collar they cut air for two minutes.
+///
+/// Reference: closed form: a pass that takes nothing off the stock standing before it is an
+/// air cut. The stock is the one setup 1 leaves, taken down operation by operation.
+#[test]
+fn setup_2_roughs_only_what_setup_1_left() {
+    use geo::Area;
+    use intuicam_cam::{path::Toolpath, simulate::remove};
+    let mut job = open("showcase_shaft.step", showcase_shaft_settings);
+    let plan = &job.setups().unwrap().op2.as_ref().unwrap().plan;
+    let mut stock = plan.workpiece.stock();
+    let mut passes = 0;
+    for op in &plan.operations {
+        if op.kind != OperationKind::RoughTurning {
+            stock = remove(&stock, &[(op.outline.clone(), op.path.clone())]);
+            continue;
+        }
+        let mut from = op.path.start;
+        let mut pass = Toolpath::new(from);
+        let mut end = |pass: &mut Toolpath, at| {
+            if pass.moves.iter().any(|m| m.kind.cuts()) {
+                let left = remove(&stock, &[(op.outline.clone(), pass.clone())]);
+                let taken = stock.unsigned_area() - left.unsigned_area();
+                assert!(
+                    taken > 1e-6,
+                    "air cut from {:?}: {:?}",
+                    pass.start,
+                    pass.moves
+                );
+                stock = left;
+                passes += 1;
+            }
+            *pass = Toolpath::new(at);
+        };
+        for &m in &op.path.moves {
+            if !m.kind.cuts() {
+                end(&mut pass, m.to);
+            } else {
+                pass.moves.push(m);
+            }
+            from = m.to;
+        }
+        end(&mut pass, from);
+    }
+    assert!(
+        passes > 0,
+        "the first setup leaves a corner behind the collar"
+    );
+}

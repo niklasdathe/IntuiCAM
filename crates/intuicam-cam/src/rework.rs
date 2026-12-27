@@ -21,6 +21,9 @@ const PIECE: f64 = 0.25;
 const LEAD: f64 = 0.5;
 /// Smallest area (mm²) one piece has to cut to count: under it is polygon arithmetic.
 const MIN_CUT: f64 = 1e-5;
+/// Turn of the contour (rad) at which one face ends and the next begins; an arc turns less
+/// from chord to chord. Regression value.
+const FACE_ENDS: f64 = 0.3;
 
 /// Whether any feed move of `path` cuts into `material`.
 pub(crate) fn cuts_any(outline: &[Zr], path: &Toolpath, material: &MultiPolygon<f64>) -> bool {
@@ -34,7 +37,10 @@ pub(crate) fn cuts_any(outline: &[Zr], path: &Toolpath, material: &MultiPolygon<
 /// The stretches of `chain` (as [`crate::ops::contour_chain`] gives it, front to back)
 /// along which the insert `outline` cuts into `excess`, each a [`contour_pass`] of its own.
 /// A stretch begins further in front where the tool cannot come straight to its start
-/// past the part or `excess`. `None` when nothing is cut.
+/// past the part or `excess`. With `whole_faces` it runs from corner to corner of the
+/// contour, so that a face finished before is not joined to in its middle, where the part's
+/// second clamping would show as a step (#707). `None` when nothing is cut.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn contour_where_it_cuts(
     cs: &ConfigSpace,
     chain: &[Zr],
@@ -42,8 +48,17 @@ pub(crate) fn contour_where_it_cuts(
     excess: &MultiPolygon<f64>,
     feed: f64,
     home: Zr,
+    whole_faces: bool,
 ) -> Option<Toolpath> {
     let (dense, corner) = divided(chain);
+    let ends_a_face = |i: usize| {
+        let (Some(a), Some(b)) = (i.checked_sub(1).map(|j| dense[j]), dense.get(i + 1)) else {
+            return true;
+        };
+        let (p, q) = (dense[i] - a, *b - dense[i]);
+        let turn = (p.z * q.r - p.r * q.z).atan2(p.z * q.z + p.r * q.r);
+        corner[i] && turn.abs() > FACE_ENDS
+    };
     let excess_box = excess.bounding_rect()?;
     let cuts: Vec<bool> = dense
         .windows(2)
@@ -60,11 +75,20 @@ pub(crate) fn contour_where_it_cuts(
     let mut ranges: Vec<(usize, usize)> = Vec::new();
     for i in (0..cuts.len()).filter(|&i| cuts[i]) {
         let (mut s, mut e) = (i, i + 1);
-        while s > 0 && dense[s].distance(dense[i]) < LEAD {
-            s -= 1;
-        }
-        while e + 1 < dense.len() && dense[e].distance(dense[i + 1]) < LEAD {
-            e += 1;
+        if whole_faces {
+            while !ends_a_face(s) {
+                s -= 1;
+            }
+            while !ends_a_face(e) {
+                e += 1;
+            }
+        } else {
+            while s > 0 && dense[s].distance(dense[i]) < LEAD {
+                s -= 1;
+            }
+            while e + 1 < dense.len() && dense[e].distance(dense[i + 1]) < LEAD {
+                e += 1;
+            }
         }
         while s > 0 && !reachable(cs, dense[s], outline, excess, home) {
             s -= 1;
