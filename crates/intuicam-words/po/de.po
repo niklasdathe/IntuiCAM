@@ -3076,3 +3076,6 @@ msgstr "{what} würde in den Reitstock fahren, der auf {reading} seiner Skala st
 
 msgid "This looks like the scan of another part"
 msgstr "Das sieht nach dem Scan eines anderen Teils aus"
+
+msgid "workholding: the outside is turned with lighter cuts, roughing at most {} mm deep at {} mm/rev and finishing {} mm at {} mm/rev, so that the jaws hold the part ({} s longer)"
+msgstr "Spannung: außen wird mit leichteren Schnitten gedreht, Schruppen höchstens {} mm tief mit {} mm/U und Schlichten {} mm mit {} mm/U, damit die Backen das Teil halten ({} s länger)"

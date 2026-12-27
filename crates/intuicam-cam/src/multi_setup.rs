@@ -2114,6 +2114,50 @@ mod tests {
         assert!(tube_plan.verification.leftover_area < 0.5);
     }
 
+    // Reference: VDI 3106 (the force without safety factors). The force asked for
+    // falls with the cut, so below the force that holds the shaft under the ordinary cut lies
+    // a range where it is held under a lighter one (#672).
+    #[test]
+    fn a_part_that_slips_under_the_ordinary_cut_is_cut_more_gently() {
+        let machine = MachineProfile::generic_fanuc();
+        let mesh = crate::samples::collar_shaft_mesh();
+        let analysis = analyze(&mesh, &machine.chuck, &AnalysisOptions::default()).unwrap();
+        let mat = builtin_material("c45").unwrap();
+        let lib = ToolLibrary::default_lathe();
+        let req = PlanRequest {
+            profile: &analysis.profile,
+            features: &analysis.features,
+            stock: &analysis.stock,
+            material: &mat,
+            machine: &machine,
+            tools: &lib,
+            quality: Quality::default(),
+            threads: &[],
+            fits: &[],
+        };
+        let with = |force: f64| {
+            let mut hold = machine.chuck.workholding_or_default();
+            hold.static_clamping_force_n = force;
+            let opts = SetupPlanOptions {
+                workholding: Some(hold),
+                ..Default::default()
+            };
+            let p = plan_setup(&req, &opts).unwrap();
+            let slips =
+                (p.warnings.iter()).any(|f| f.message.starts_with("workholding: the part slips"));
+            let gentle = (p.warnings.iter()).any(|f| f.message.contains("so that the jaws hold"));
+            (slips, gentle, p.cycle_time_s)
+        };
+        let strong = with(100_000.0);
+        assert_eq!((strong.0, strong.1), (false, false));
+        let forces = [14_000.0, 16_000.0, 20_000.0].into_iter();
+        let gentle: Vec<_> = forces.map(with).filter(|p| p.1).collect();
+        assert!(!gentle.is_empty(), "no force where a lighter cut holds");
+        for p in gentle {
+            assert!(!p.0 && p.2 > strong.2, "{p:?}");
+        }
+    }
+
     // Reference: DIN EN 1550 residual grip floor (F_eff < F_0 / 3) and VDI 3106 slip
     // and tipping (less than the force without safety factors) must emit Critical workholding findings inside `plan_setup`.
     #[test]
