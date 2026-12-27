@@ -126,15 +126,23 @@ pub fn action(message: &str) -> Option<Action> {
 #[must_use]
 pub fn clamping(plan: &Plan) -> Clamping {
     let wp = &plan.workpiece;
-    // the part of setup 1 is no longer as thick as its bar was
-    let carried =
-        (wp.initial_stock.as_ref()).map(|m| m.iter().flatten().fold(0.0, |r: f64, p| r.max(p.r)));
+    // work an earlier program cut is no longer as thick or as long as its bar was
+    let (radius, front, length) = match &wp.initial_stock {
+        None => (wp.stock_radius, wp.stock_front, wp.bar_length()),
+        Some(rings) => {
+            let points = || rings.iter().flatten();
+            let front = points().fold(f64::MIN, |z, p| z.max(p.z));
+            let back = points().fold(f64::MAX, |z, p| z.min(p.z));
+            let radius = points().fold(0.0, |r: f64, p| r.max(p.r));
+            (radius, front, front - back)
+        }
+    };
     Clamping {
-        diameter_mm: 2.0 * carried.unwrap_or(wp.stock_radius),
+        diameter_mm: 2.0 * radius,
         bore_mm: 2.0 * wp.stock_inner_radius,
-        length_mm: wp.bar_length(),
-        stick_out_mm: wp.stock_front - wp.chuck_face,
-        front_z_mm: wp.stock_front,
+        length_mm: length,
+        stick_out_mm: front - wp.chuck_face,
+        front_z_mm: front,
         jaw_face_z_mm: wp.chuck_face,
         stop: plan.bar_stop.as_ref().map(|b| Stop {
             tool: b.stop.tool,
@@ -214,7 +222,7 @@ pub fn setup(
             },
         ),
         blank,
-        clamping: Some(clamping(plan)),
+        clamping: clamping(plan),
         work_mm: work(plan),
         tools: program
             .tools
@@ -274,7 +282,7 @@ impl Job {
                 Step::PartingOff => (part_off_file(file), PART_OFF_BLANK.to_string()),
                 Step::Whole | Step::Turning => (file.to_string(), bar_blank(&p.plan)),
             };
-            let mut entry = Setup {
+            m.setups.push(Setup {
                 step: p.step,
                 ..setup(
                     1,
@@ -286,11 +294,7 @@ impl Job {
                     blank,
                     self.settings.release_unverified,
                 )
-            };
-            if p.step == Step::PartingOff {
-                entry.clamping = None;
-            }
-            m.setups.push(entry);
+            });
         }
         m
     }

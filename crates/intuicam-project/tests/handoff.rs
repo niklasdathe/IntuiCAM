@@ -103,7 +103,7 @@ fn the_clamping_is_given_in_numbers() {
     let mut j = job(Settings::default().machine, false);
     j.settings.choose_machine(MachineProfile::intui_lathe());
     let m = j.manifest("p.ngc").unwrap();
-    let c = m.setups[0].clamping.expect("numbers");
+    let c = m.setups[0].clamping;
     assert_eq!((c.diameter_mm, c.bore_mm), (32.0, 0.0));
     assert!((c.stick_out_mm - (c.front_z_mm - c.jaw_face_z_mm)).abs() < 1e-9);
     assert!(c.front_z_mm > 0.0 && c.jaw_face_z_mm < -60.0);
@@ -112,7 +112,7 @@ fn the_clamping_is_given_in_numbers() {
 
     j.settings.bar_stop = true;
     let m = j.manifest("p.ngc").unwrap();
-    let c = m.setups[0].clamping.unwrap();
+    let c = m.setups[0].clamping;
     let stop = c.stop.expect("the stop");
     assert_eq!(stop.tool, 9);
     assert!(stop.loose_stick_out_mm < c.stick_out_mm);
@@ -149,7 +149,7 @@ fn the_second_setup_starts_from_the_part_not_the_bar() {
         .unwrap()
         .1;
     let m = Manifest::from_json(text).unwrap();
-    let [bar, part] = [0, 1].map(|i| m.setups[i].clamping.unwrap());
+    let [bar, part] = [0, 1].map(|i| m.setups[i].clamping);
     assert_eq!(bar.diameter_mm, 32.0);
     assert!((part.diameter_mm - 30.0).abs() < 0.01, "{part:?}");
     assert!(part.length_mm > 74.0 && part.length_mm < bar.length_mm);
@@ -167,7 +167,7 @@ fn the_job_file_shows_the_part_as_it_is_cut() {
     let mut j = job(Settings::default().machine, false);
     let m = Manifest::from_json(&j.manifest("p.ngc").unwrap().to_json()).unwrap();
     let s = &m.setups[0];
-    let c = s.clamping.unwrap();
+    let c = s.clamping;
     let region = |outlines: &[intuicam_job::Outline]| {
         let polygon = |o: &intuicam_job::Outline| Polygon::new(LineString::from(o.clone()), vec![]);
         MultiPolygon::new(outlines.iter().map(polygon).collect())
