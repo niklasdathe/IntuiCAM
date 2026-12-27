@@ -2341,6 +2341,8 @@ fn plan_setup_with_relief(
     let mut bore_z_limit: Option<f64> = None; // axial limit when the drill stops short
     let mut holes: Vec<Hole> = Vec::new(); // drills actually run
     let mut drill_allowances: Vec<[f64; 4]> = Vec::new();
+    // a tube with the part's own bore keeps it as bought (#688)
+    let mut bore_kept = false;
     let mut bore_unmade = false;
     let mut missing_tool = None;
     let mut threads_without_tool: Vec<String> = Vec::new();
@@ -2354,12 +2356,20 @@ fn plan_setup_with_relief(
                 2.0 * tube_r,
                 2.0 * r_bore
             )));
-        } else if tube_admits_bar {
+        } else if tube_admits_bar || (tube_r - r_bore).abs() < MODEL_TOL {
+            bore_kept = (tube_r - r_bore).abs() < MODEL_TOL;
             // Hollow tube already admits a boring bar cleanly without pilot drilling.
             // Still bore whenever any stepped/larger bore section exceeds the tube ID.
             let max_bore_r = bore.inner.iter().map(|p| p.r).fold(r_bore, f64::max);
             if max_bore_r > tube_r + MODEL_TOL {
                 bore_from = Some(tube_r);
+            }
+            if bore_kept {
+                warnings.push(Finding::info(format!(
+                    "the tube already has the Ø{:.3} bore: it stays as bought, with the \
+                     tube's size and surface",
+                    2.0 * r_bore
+                )));
             }
         } else {
             let plain = bore_is_plain(bore);
@@ -3258,6 +3268,8 @@ fn plan_setup_with_relief(
                 .map(|c| ops::stop_at_far_wall(&ConfigSpace::new(&near, k), c))
         };
     let mut bore_finish = None;
+    // boring only what is wider than the bore that is there
+    let only_widens = wp.initial_stock.is_some() || bore_kept;
     if let Some((r0, (br_tool, gbr), (bf_tool, gbf))) = bar_pair {
         let d_bore = 2.0 * min_bore_radius(bore).unwrap_or(r0);
         let br_data = data_over(OperationKind::RoughBoring, br_tool, d_bore, false);
@@ -3299,7 +3311,7 @@ fn plan_setup_with_relief(
             r_stop.min(-0.3)
         };
         let chain = bore_chain(&cs, &kbr, b_allow, r_start, z_end, r_stop);
-        let rough_bore_path = if wp.initial_stock.is_some() {
+        let rough_bore_path = if only_widens {
             let mut full = rough_path.clone();
             if let Some(ref ch) = chain {
                 full.append(&ops::contour_pass(&cs, ch, br_data.feed_per_rev, bhome));
@@ -3377,7 +3389,7 @@ fn plan_setup_with_relief(
                     2.0 * r0
                 ),
             );
-        } else if wp.initial_stock.is_none() {
+        } else if !only_widens {
             let _ = data_for(OperationKind::RoughBoring, br_tool, d_bore);
         }
         bore_finish = Some((bf_tool, gbf, bf_data, r_start, z_end, r_stop, r0));
@@ -3491,7 +3503,7 @@ fn plan_setup_with_relief(
         if let Some(chain) = bore_chain(&cs, &k, 0.0, r_start, z_end, r_stop) {
             let bhome = Zr::new(home.z, -r0 + g.nose_radius + CLEARANCE);
             let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
-            let finish_bore_path = if wp.initial_stock.is_some() {
+            let finish_bore_path = if only_widens {
                 let excess = remaining_excess();
                 trim_bore_contour(
                     &cs,
@@ -3545,7 +3557,7 @@ fn plan_setup_with_relief(
                         &inner_fits,
                     ),
                 );
-            } else if wp.initial_stock.is_none() {
+            } else if !only_widens {
                 let d_bore = 2.0 * min_bore_radius(bore).unwrap_or(r0);
                 let _ = data_for(OperationKind::FinishBoring, tool, d_bore);
             }
