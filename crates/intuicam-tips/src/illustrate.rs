@@ -6,6 +6,7 @@ use intuicam_cam::config::polygon;
 use intuicam_cam::simulate::remove;
 use intuicam_cam::{MoveKind, OperationKind, Plan, PlanOverrides, RoughingStrategy, Toolpath};
 use intuicam_geom::lathe::Zr;
+use intuicam_tooling::slenderness::{youngs_modulus, Beam, Support};
 use intuicam_tooling::tolerance::GeneralTolerance;
 
 use crate::example::{self, Inputs};
@@ -69,6 +70,7 @@ pub fn illustrate(id: TipId, ctx: &Context) -> Illustration {
         TipId::FinishedBar => finished_bar(ctx),
         TipId::Material => material(ctx),
         TipId::SetupStrategy => setup_strategy(ctx),
+        TipId::Tailstock => tailstock(ctx),
     }
 }
 
@@ -723,4 +725,131 @@ fn setup_plan_panel(plan: &Plan, caption: String) -> Panel {
         exaggerate: 1.0,
         items,
     }
+}
+
+/// The slender shaft planned in the chuck only and with the tailstock centre, from the
+/// planner, with the lathe library that has centre drills (the default one has none).
+fn tailstock(ctx: &Context) -> Illustration {
+    use intuicam_tooling::{TailstockUse, ToolLibrary};
+    let inputs = Inputs {
+        tools: ToolLibrary::paulimot_12mm_with_drills(),
+        ..ctx.inputs.clone()
+    };
+    let a = example::pin(&inputs.machine);
+    let mut panels = Vec::new();
+    for tailstock in [TailstockUse::Off, TailstockUse::Auto] {
+        let Ok(plan) = example::plan_with(&a, &inputs, tailstock) else {
+            continue;
+        };
+        let w = &plan.workpiece;
+        let out = w.stock_front - w.chuck_face;
+        let d = 2.0 * w.stock_radius;
+        let centre: Vec<Vec<Zr>> = plan
+            .operations
+            .iter()
+            .find(|o| !o.centre.is_empty())
+            .map(|o| o.centre.clone())
+            .unwrap_or_default();
+        let held = !centre.is_empty();
+        let support = if held {
+            Support::Tailstock
+        } else {
+            Support::ChuckOnly
+        };
+        let (bent, most) = bent_outline(&plan, &inputs, support);
+        let mut p = setup_plan_panel(
+            &plan,
+            if held {
+                format!("With the centre: bends {most:.3} mm")
+            } else {
+                format!("{:.1} × Ø out: bends {most:.3} mm", out / d)
+            },
+        );
+        if held {
+            p.items.push(Item::Region {
+                rings: centre,
+                role: Role::Chuck,
+                outline: false,
+            });
+        }
+        // the bend shows instead of the finishing pass
+        p.items.retain(|i| {
+            !matches!(
+                i,
+                Item::Line {
+                    role: Role::Finish,
+                    ..
+                }
+            )
+        });
+        p.items.push(Item::Line {
+            pts: bent,
+            role: Role::Ink,
+            width: 1.5,
+        });
+        p.z.1 += 14.0;
+        p.r.1 += 4.0;
+        p.exaggerate = 2.0;
+        panels.push(p);
+    }
+    Illustration {
+        panels,
+        legend: vec![
+            (Role::Ink, "diameter it turns"),
+            (Role::Chuck, "jaws, centre"),
+        ],
+        note: format!(
+            "A Ø20 × 140 shaft planned both ways; how far it bends under {BENDING_FORCE:.0} N, \
+             drawn {BEND_EXAGGERATION:.0} times."
+        ),
+    }
+}
+
+/// The force the tailstock tip bends the shaft with (N), about its finishing force.
+pub const BENDING_FORCE: f64 = 100.0;
+/// How many times the tailstock tip draws the bending.
+pub const BEND_EXAGGERATION: f64 = 100.0;
+
+/// The part's outline where the tool turns it, pushed away from the axis by how far the
+/// work bends with [`BENDING_FORCE`] at that point (cantilever or propped cantilever,
+/// `intuicam_tooling::slenderness`), drawn [`BEND_EXAGGERATION`] times.
+fn bent_outline(plan: &Plan, inputs: &Inputs, support: Support) -> (Vec<Zr>, f64) {
+    let w = &plan.workpiece;
+    let front = w
+        .section
+        .iter()
+        .map(|p| p.z)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let back = w.section.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+    let radius = |z: f64| -> f64 {
+        // the largest radius of the section's points within half a millimetre of z
+        w.section
+            .iter()
+            .filter(|p| p.r > 0.0)
+            .zip(w.section.iter().skip(1))
+            .filter(|(a, b)| (a.z.min(b.z) - 1e-9..=a.z.max(b.z) + 1e-9).contains(&z))
+            .map(|(a, b)| a.r.max(b.r))
+            .fold(0.0, f64::max)
+    };
+    let length = front - w.chuck_face;
+    let (e, _) = youngs_modulus(&inputs.material);
+    let beam = Beam::sample(length, e, 200, |x| {
+        let z = w.chuck_face + x;
+        if z < back {
+            (2.0 * w.stock_radius, 0.0)
+        } else {
+            (2.0 * radius(z).max(0.1), 0.0)
+        }
+    });
+    let n = 80;
+    let mut most = 0.0_f64;
+    let pts = (0..=n)
+        .map(|i| {
+            let z = back + (front - back) * f64::from(i) / f64::from(n);
+            let d = beam.deflection_at(BENDING_FORCE, z - w.chuck_face, support);
+            most = most.max(d);
+            Zr::new(z, radius(z) + d * BEND_EXAGGERATION)
+        })
+        .collect();
+    (pts, most)
 }

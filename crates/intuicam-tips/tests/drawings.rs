@@ -321,3 +321,18 @@ fn one_setup_leaves_the_shoulder_at_the_trailing_edge_angle() {
     );
     assert!(left(&ill.panels[1]).is_empty());
 }
+
+#[test]
+fn tailstock_panels_bend_as_a_cantilever_and_a_propped_one() {
+    // Reference: Euler–Bernoulli cantilever, closed form: the tip deflects
+    // δ = F/E · Σ ∫ (L − x)² / I dx over the steps, I = π d⁴ / 64. Worked by hand for the
+    // shaft (jaw face 148 mm behind the front face: 8 mm of the Ø22 bar, 100 mm of Ø20,
+    // 40 mm of Ø16), F 100 N and E 210 000 N/mm² for steel (EN 1993-1-1 §3.2.6):
+    // δ = 0.0642 mm. With a centre at the front (a propped cantilever) the front cannot
+    // move, so the largest bend is far smaller. The bar stands 149 mm out (1 mm to face
+    // off), 149 / 22 = 6.8 diameters.
+    let ill = drawing(TipId::Tailstock);
+    assert_eq!(ill.panels[0].caption, "6.8 × Ø out: bends 0.064 mm");
+    let held = &ill.panels[1].caption;
+    assert!(held.starts_with("With the centre: bends 0.00"), "{held}");
+}

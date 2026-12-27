@@ -16,8 +16,8 @@ pub mod svg;
 use intuicam_geom::lathe::Zr;
 
 pub use illustrate::{
-    cusp_height, cusp_surface, illustrate, Context, ALLOWANCES, BAND_EXAGGERATION,
-    CUSP_EXAGGERATION, CUSP_LENGTH, GIVEN_BAR, ROUGHNESSES, TOLERANCE_CLASSES,
+    cusp_height, cusp_surface, illustrate, Context, ALLOWANCES, BAND_EXAGGERATION, BENDING_FORCE,
+    BEND_EXAGGERATION, CUSP_EXAGGERATION, CUSP_LENGTH, GIVEN_BAR, ROUGHNESSES, TOLERANCE_CLASSES,
 };
 
 /// The settings that have a tip.
@@ -43,11 +43,13 @@ pub enum TipId {
     Material,
     /// One setup or two (turned end for end, G54 then G55).
     SetupStrategy,
+    /// Tailstock centre for slender parts.
+    Tailstock,
 }
 
 impl TipId {
     /// Every tip, in the order of the app's panels.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::SurfaceRoughness,
         Self::GeneralTolerance,
         Self::TurnEndForEnd,
@@ -55,6 +57,7 @@ impl TipId {
         Self::FinishedBar,
         Self::Material,
         Self::SetupStrategy,
+        Self::Tailstock,
         Self::FinishingAllowance,
         Self::RoughingStrategy,
     ];
@@ -72,6 +75,7 @@ impl TipId {
             Self::FinishedBar => &FINISHED_BAR,
             Self::Material => &MATERIAL,
             Self::SetupStrategy => &SETUP_STRATEGY,
+            Self::Tailstock => &TAILSTOCK,
         }
     }
 
@@ -88,6 +92,7 @@ impl TipId {
             Self::FinishedBar => "finished-bar",
             Self::Material => "material",
             Self::SetupStrategy => "setup-strategy",
+            Self::Tailstock => "tailstock",
         }
     }
 }
@@ -216,6 +221,20 @@ const SETUP_STRATEGY: Tip = Tip {
            front, which is quicker and keeps every diameter on one axis. Two setups turn \
            the back from its own front: the part is gripped on a finished diameter, so its \
            two ends can be off-centre by the run-out of the jaws.",
+};
+
+const TAILSTOCK: Tip = Tip {
+    title: "Tailstock centre for slender parts",
+    standard: "ISO 6411",
+    summary: "Holds a long, thin part at its front end in a centre, so that it does not \
+              bend away from the tool. A centre hole is drilled into the front face first \
+              and stays in the part.",
+    more: "Work that stands out of the chuck more than about three times its diameter (US \
+           Army TC 9-524, p. 7-30) bends under the cutting force and turns thicker at its \
+           free end. Held at both ends it bends many times less. The planner drills a \
+           centre hole of ISO 6411 form A with a DIN 333 centre drill, and the program \
+           stops for you to run the centre in and to back it off. Leave it off when the \
+           front face must not keep the hole.",
 };
 
 /// What a part of a drawing stands for; each front end gives it its theme colour.

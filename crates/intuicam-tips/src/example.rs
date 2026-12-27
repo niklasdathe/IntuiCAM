@@ -39,6 +39,17 @@ pub const FLANGE: [(f64, f64); 8] = [
     (-24.0, 0.0),
 ];
 
+/// A slender shaft, for the tailstock: Ø20 × 140 with a Ø16 × 40 front end, 7 diameters
+/// long.
+pub const PIN: [(f64, f64); 6] = [
+    (0.0, 0.0),
+    (0.0, 8.0),
+    (-40.0, 8.0),
+    (-40.0, 10.0),
+    (-140.0, 10.0),
+    (-140.0, 0.0),
+];
+
 /// The section as points.
 #[must_use]
 pub fn section() -> Vec<Zr> {
@@ -63,6 +74,16 @@ pub fn analysis(machine: &MachineProfile) -> PartAnalysis {
 #[must_use]
 pub fn flange(machine: &MachineProfile) -> PartAnalysis {
     analysis_of(&FLANGE, machine)
+}
+
+/// The slender pin analysed like a loaded part.
+///
+/// # Panics
+///
+/// Never for the fixed section (checked by the tests).
+#[must_use]
+pub fn pin(machine: &MachineProfile) -> PartAnalysis {
+    analysis_of(&PIN, machine)
 }
 
 /// The example part analysed with `options` (turned end for end, a bar given).
@@ -140,6 +161,35 @@ pub fn plan(
         },
         &SetupPlanOptions {
             overrides,
+            ..SetupPlanOptions::default()
+        },
+    )
+}
+
+/// Plans `a` with the tailstock used as `tailstock`, otherwise as [`plan`].
+///
+/// # Errors
+///
+/// The planner's.
+pub fn plan_with(
+    a: &PartAnalysis,
+    inputs: &Inputs,
+    tailstock: intuicam_tooling::TailstockUse,
+) -> Result<Plan, PlanError> {
+    plan_setup(
+        &PlanRequest {
+            profile: &a.profile,
+            features: &a.features,
+            stock: &a.stock,
+            material: &inputs.material,
+            machine: &inputs.machine,
+            tools: &inputs.tools,
+            quality: inputs.quality,
+            threads: &[],
+            fits: &[],
+        },
+        &SetupPlanOptions {
+            tailstock,
             ..SetupPlanOptions::default()
         },
     )
