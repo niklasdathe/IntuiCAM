@@ -3010,6 +3010,158 @@ msgstr "Ende des Berichts"
 
 # texts put together from others
 
+# names of tools, tool sets and machines (intuicam-tooling/src/library.rs, machine.rs and
+# assets/tools/standard): only screens show these, programs and tool tables keep the English
+
+msgid "SCLCR1212-06 right, turning, facing, chamfering"
+msgstr "SCLCR1212-06 rechts, Längsdrehen, Plandrehen, Fasen"
+
+msgid "SDJCR1212-07 right, turning"
+msgstr "SDJCR1212-07 rechts, Längsdrehen"
+
+msgid "SDNCN1212-07 neutral, turning"
+msgstr "SDNCN1212-07 neutral, Längsdrehen"
+
+msgid "SSSCR1215H09 right, facing and chamfering"
+msgstr "SSSCR1215H09 rechts, Plandrehen und Fasen"
+
+msgid "SCLCL1212-06 left, turning"
+msgstr "SCLCL1212-06 links, Längsdrehen"
+
+msgid "SWUCR1012J06 right, boring"
+msgstr "SWUCR1012J06 rechts, Innendrehen"
+
+msgid "QA1212R-03 parting and grooving, CK3"
+msgstr "QA1212R-03 Abstechen und Einstechen, CK3"
+
+msgid "LW1212R-04 external metric threads, JCL15-120E"
+msgstr "LW1212R-04 metrische Außengewinde, JCL15-120E"
+
+msgid "LN12R-04 internal metric threads, JCL15-120E"
+msgstr "LN12R-04 metrische Innengewinde, JCL15-120E"
+
+msgid "OD roughing 95° CNMG"
+msgstr "Außen schruppen 95° CNMG"
+
+msgid "OD profiling 93° VBMT"
+msgstr "Außen kopieren 93° VBMT"
+
+msgid "OD grooving 3 mm"
+msgstr "Außen einstechen 3 mm"
+
+msgid "OD threading 60°"
+msgstr "Außengewinde 60°"
+
+msgid "Parting blade 3 mm"
+msgstr "Abstechklinge 3 mm"
+
+msgid "Boring bar 95° CCMT"
+msgstr "Bohrstange 95° CCMT"
+
+msgid "Boring bar 93° DCMT"
+msgstr "Bohrstange 93° DCMT"
+
+msgid "ID threading 60°"
+msgstr "Innengewinde 60°"
+
+msgid "ID grooving 3 mm"
+msgstr "Innen einstechen 3 mm"
+
+msgid "Drill Ø{} (ER{})"
+msgstr "Bohrer Ø{} (ER{})"
+
+msgid "Centre drill DIN 333 A{} (ER{})"
+msgstr "Zentrierbohrer DIN 333 A{} (ER{})"
+
+msgid "Centre drill DIN 333 A{} (MK2 chuck)"
+msgstr "Zentrierbohrer DIN 333 A{} (MK2-Futter)"
+
+msgid "Centre drill DIN 333 A{} x {}"
+msgstr "Zentrierbohrer DIN 333 A{} x {}"
+
+msgid "DIN 1897 stub drill Ø{} (MK2 chuck)"
+msgstr "Kurzbohrer DIN 1897 Ø{} (MK2-Futter)"
+
+msgid "DIN 1897 stub drill Ø{} (ER20 toolpost)"
+msgstr "Kurzbohrer DIN 1897 Ø{} (ER20-Halter)"
+
+msgid "DIN 1897 stub drill Ø{} (ER32 axial, Ø25 shank)"
+msgstr "Kurzbohrer DIN 1897 Ø{} (ER32 axial, Schaft Ø25)"
+
+msgid "ATORN stub drill Ø{} (ER32 axial, Ø25 shank)"
+msgstr "Kurzbohrer ATORN Ø{} (ER32 axial, Schaft Ø25)"
+
+msgid "Drill {} mm DIN 1897, ER20 chuck"
+msgstr "Bohrer {} mm DIN 1897, ER20-Futter"
+
+msgid "Drill {} mm DIN 1897, to get"
+msgstr "Bohrer {} mm DIN 1897, zu beschaffen"
+
+msgid "Spotting drill 10 mm 90 deg, ER20 chuck"
+msgstr "Anbohrer 10 mm 90°, ER20-Futter"
+
+msgid "Spotting drill 10 mm 90°, to get"
+msgstr "Anbohrer 10 mm 90°, zu beschaffen"
+
+msgid "Face grooving {} mm at diameter {}, to get"
+msgstr "Axial einstechen {} mm bei Durchmesser {}, zu beschaffen"
+
+msgid "MGEHR1212-2 grooving and parting"
+msgstr "MGEHR1212-2 Einstechen und Abstechen"
+
+msgid "A08H-SCLCR06 boring bar 8 mm"
+msgstr "A08H-SCLCR06 Bohrstange 8 mm"
+
+msgid "SDJCR1212F07 all outside turning"
+msgstr "SDJCR1212F07 Außendrehen"
+
+msgid "SDNCN1212F07 profiles, both ways"
+msgstr "SDNCN1212F07 Konturen, beide Richtungen"
+
+msgid "SER1212F16 outside threads, 16ER AG60"
+msgstr "SER1212F16 Außengewinde, 16ER AG60"
+
+msgid "SER1212F16 with the insert for M{}"
+msgstr "SER1212F16 mit der Platte für M{}"
+
+msgid "MIR {} L{} A60 inside threads M{} and M{}"
+msgstr "MIR {} L{} A60 Innengewinde M{} und M{}"
+
+msgid "MIR 8 L22 A60 inside threads M12 to M16, larger to pitch 2"
+msgstr "MIR 8 L22 A60 Innengewinde M12 bis M16, größer bis Steigung 2"
+
+msgid "SIR0013M16 inside threads M20 and up, 16IR AG60"
+msgstr "SIR0013M16 Innengewinde ab M20, 16IR AG60"
+
+msgid "MGR 8 B1.0 L22 grooves inside a bore"
+msgstr "MGR 8 B1.0 L22 Einstiche in einer Bohrung"
+
+msgid "Paulimot 12 mm set (9 tools)"
+msgstr "Paulimot 12-mm-Satz (9 Werkzeuge)"
+
+msgid "Generic 25 mm turret tools"
+msgstr "Allgemeine 25-mm-Revolverwerkzeuge"
+
+msgid "Paulimot 12 mm set + MK2/ER drills"
+msgstr "Paulimot 12-mm-Satz + MK2/ER-Bohrer"
+
+msgid "Intui standard set"
+msgstr "Intui-Standardsatz"
+
+msgid "Intui lathe (1.5 kW servo spindle)"
+msgstr "Intui-Drehmaschine (1,5-kW-Servospindel)"
+
+msgid "Generic 2-axis CNC lathe (Fanuc-style)"
+msgstr "Allgemeine CNC-Drehmaschine mit 2 Achsen (nach Fanuc-Art)"
+
+msgid "Bench CNC lathe (LinuxCNC)"
+msgstr "CNC-Tischdrehmaschine (LinuxCNC)"
+
+msgid "Bar stop"
+msgstr "Stangenanschlag"
+
+# sentences and lists
+
 msgid "{}; {}"
 msgstr "{}; {}"
 
@@ -3169,6 +3321,9 @@ msgstr "Durchmesser auf Maß schleifen"
 
 msgid "not made: {names}. With it the program would not be safe: {why}. Everything else is planned; make this by hand, or give the job another tool for it"
 msgstr "nicht gefertigt: {names}. Damit wäre das Programm nicht sicher: {why}. Alles andere ist geplant; dies von Hand fertigen oder dem Auftrag ein anderes Werkzeug dafür geben"
+
+msgid "Measure it and cut it again at the same setting if it is too large"
+msgstr "Messen und mit gleicher Einstellung nachschneiden, wenn es zu groß ist"
 
 msgid "Make by hand what was left out"
 msgstr "Von Hand fertigen, was weggelassen wurde"

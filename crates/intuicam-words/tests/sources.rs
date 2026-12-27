@@ -60,7 +60,8 @@ const SOURCES: &[&str] = &[
     "intuicam-view/src/lathe.rs",
 ];
 
-/// Files of the same crates with texts that no screen in German shows: tool and machine names,
+/// Files of the same crates with texts that no screen in German shows, or that the test
+/// `every_tool_and_machine_has_a_german_name` of intuicam-bench reads: tool and machine names,
 /// the makers of 3D models, exports, recorded traces, IntuiCAM's own window.
 const ELSEWHERE: &[&str] = &[
     "intuicam-cam/src/render.rs",
