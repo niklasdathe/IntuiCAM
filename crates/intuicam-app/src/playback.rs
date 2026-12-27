@@ -184,6 +184,7 @@ pub struct Playback {
 
 impl Playback {
     /// Reads `program` back and lays it out on `machine`; the tools come from `plan`.
+    /// `deviation` is what the post may stand off the plan, as for [`intuicam_nc::check()`].
     ///
     /// # Errors
     ///
@@ -196,6 +197,7 @@ impl Playback {
         tools: &intuicam_tooling::ToolLibrary,
         setup2: bool,
         readback: Option<&intuicam_nc::CheckReport>,
+        deviation: f64,
         theme: &intuicam_theme::Theme,
         recorded: Option<&Recorded>,
     ) -> Result<Self, String> {
@@ -244,11 +246,11 @@ impl Playback {
         let clean = recorded.is_none()
             && readback
                 .and_then(|r| r.verification.as_ref())
-                .is_some_and(|v| !LocatedKind::any_in(v));
+                .is_some_and(|v| !LocatedKind::any_in(v, deviation));
         let located = if clean {
             Vec::new()
         } else {
-            timeline.locate(plan, &table)
+            timeline.locate(plan, &table, deviation)
         };
         for l in located {
             markers.push(Marker {

@@ -33,8 +33,8 @@ use solidcore_step::units::{unit_factor, UnitKind};
 const METRE: f64 = 999.0;
 
 pub use intuicam_geom::exact::{
-    DatumFeature, GeometricCharacteristic, GeometricSpecification, GeometricTolerance,
-    ToleranceCallout,
+    DatumFeature, DatumModifiers, GeometricCharacteristic, GeometricSpecification,
+    GeometricTolerance, ToleranceCallout,
 };
 
 /// The toleranced sizes of an exchange structure, in file order: those with an ISO 286
@@ -334,15 +334,13 @@ pub fn geometric_specification(ex: &Exchange) -> GeometricSpecification {
                 .or_else(|| own.get(4))
                 .and_then(Param::as_list)
                 .unwrap_or(&[]);
-            let mut datums = Vec::new();
+            let (mut datums, mut datum_modifiers) = (Vec::new(), Vec::new());
             for s in systems.iter().filter_map(|s| ex.get(s.as_ref_id()?)) {
                 let Some(parts) = s.record("DATUM_SYSTEM").and_then(|p| p.get(4)) else {
                     continue;
                 };
                 for c in parts.as_list().unwrap_or(&[]) {
-                    let mut letters = Vec::new();
-                    datum_letters(ex, c, &mut letters, &mut modifiers, 0);
-                    datums.push(letters.join("-"));
+                    datums.push(datum_letters(ex, c, &mut datum_modifiers, 0).join("-"));
                 }
             }
             out.tolerances.push(GeometricTolerance {
@@ -352,6 +350,7 @@ pub fn geometric_specification(ex: &Exchange) -> GeometricSpecification {
                 diametral: round.contains(id),
                 datums,
                 modifiers,
+                datum_modifiers,
                 faces: aspect.map_or_else(Vec::new, |a| faces_of_aspect(ex, a)),
                 face_indices: Vec::new(),
             });
@@ -385,40 +384,46 @@ fn datum_letter(e: &Entity) -> Option<&str> {
 }
 
 /// The letters behind a compartment or element of a datum system (its `base`: a datum, or
-/// the list of a common datum), and the modifiers on the way.
+/// the list of a common datum), and the modifiers of each on the way.
 fn datum_letters(
     ex: &Exchange,
     p: &Param,
-    letters: &mut Vec<String>,
-    modifiers: &mut Vec<String>,
+    modifiers: &mut Vec<DatumModifiers>,
     depth: usize,
-) {
+) -> Vec<String> {
     if depth > 8 {
-        return;
+        return Vec::new();
     }
-    match p {
-        Param::List(l) | Param::Typed(_, l) => {
-            for i in l {
-                datum_letters(ex, i, letters, modifiers, depth + 1);
-            }
-        }
-        _ => {
-            let Some(e) = p.as_ref_id().and_then(|i| ex.get(i)) else {
-                return;
-            };
-            if let Some(l) = datum_letter(e) {
-                letters.push(l.to_string());
-            } else if let Some(r) = e
-                .record("DATUM_REFERENCE_COMPARTMENT")
-                .or_else(|| e.record("DATUM_REFERENCE_ELEMENT"))
-            {
-                if let Some(base) = r.get(4) {
-                    datum_letters(ex, base, letters, modifiers, depth + 1);
-                }
-                enumerations(r.get(5..).unwrap_or(&[]), modifiers);
-            }
-        }
+    if let Param::List(l) | Param::Typed(_, l) = p {
+        return l
+            .iter()
+            .flat_map(|i| datum_letters(ex, i, modifiers, depth + 1))
+            .collect();
     }
+    let Some(e) = p.as_ref_id().and_then(|i| ex.get(i)) else {
+        return Vec::new();
+    };
+    if let Some(l) = datum_letter(e) {
+        return vec![l.to_string()];
+    }
+    let Some(r) = e
+        .record("DATUM_REFERENCE_COMPARTMENT")
+        .or_else(|| e.record("DATUM_REFERENCE_ELEMENT"))
+    else {
+        return Vec::new();
+    };
+    let letters = r.get(4).map_or_else(Vec::new, |base| {
+        datum_letters(ex, base, modifiers, depth + 1)
+    });
+    let mut own = Vec::new();
+    enumerations(r.get(5..).unwrap_or(&[]), &mut own);
+    if !own.is_empty() {
+        modifiers.push(DatumModifiers {
+            datum: letters.join("-"),
+            modifiers: own,
+        });
+    }
+    letters
 }
 
 /// The enumeration values in `p`, however deep.
@@ -479,6 +484,28 @@ fn faces_of_aspect(ex: &Exchange, aspect: u64) -> Vec<u64> {
     faces
 }
 
+/// The position of the `VERTEX_POINT` `e`, in file units.
+fn vertex_point(ex: &Exchange, e: &Entity) -> Option<[f64; 3]> {
+    let point = e.record("VERTEX_POINT")?.get(1)?.as_ref_id()?;
+    let c = ex
+        .get(point)?
+        .record("CARTESIAN_POINT")?
+        .get(1)?
+        .as_list()?;
+    Some([
+        c.first()?.as_f64()?,
+        c.get(1)?.as_f64()?,
+        c.get(2)?.as_f64()?,
+    ])
+}
+
+/// The positions of all `VERTEX_POINT`s of the file, in file units.
+#[must_use]
+pub fn vertex_points(ex: &Exchange) -> Vec<[f64; 3]> {
+    let all = ex.entities.values();
+    all.filter_map(|e| vertex_point(ex, e)).collect()
+}
+
 /// The positions of the `VERTEX_POINT`s on the boundary loops of `ADVANCED_FACE` `face`,
 /// in file units, and the radius of its `CYLINDRICAL_SURFACE` if it has one.
 #[must_use]
@@ -494,20 +521,7 @@ pub fn face_vertices(ex: &Exchange, face: u64) -> (Vec<[f64; 3]>, Option<f64>) {
         .and_then(|s| s.record("CYLINDRICAL_SURFACE"))
         .and_then(|s| s.get(2))
         .and_then(Param::as_f64);
-    let vertex = |v: u64| -> Option<[f64; 3]> {
-        let cp = ex
-            .get(v)?
-            .record("VERTEX_POINT")?
-            .get(1)?
-            .as_ref_id()
-            .and_then(|c| ex.get(c))?;
-        let c = cp.record("CARTESIAN_POINT")?.get(1)?.as_list()?;
-        Some([
-            c.first()?.as_f64()?,
-            c.get(1)?.as_f64()?,
-            c.get(2)?.as_f64()?,
-        ])
-    };
+    let vertex = |v: u64| vertex_point(ex, ex.get(v)?);
     for b in f.get(1).and_then(Param::as_list).unwrap_or(&[]) {
         let Some(l) = b
             .as_ref_id()

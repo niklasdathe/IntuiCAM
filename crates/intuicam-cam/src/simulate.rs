@@ -141,7 +141,7 @@ fn union_run(sweeps: Vec<Polygon<f64>>) -> MultiPolygon<f64> {
 }
 
 /// Outcome of simulating toolpaths against a workpiece.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Verification {
     /// Area (mm²) of the finished part removed by cutting moves: must be ~0.
     pub gouge_area: f64,

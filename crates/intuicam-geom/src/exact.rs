@@ -838,16 +838,37 @@ pub struct GeometricTolerance {
     /// The compartments of its datum system, primary first; a common datum is `A-B`.
     #[serde(default)]
     pub datums: Vec<String>,
-    /// Modifiers on the tolerance or on a datum, as the file names them
+    /// Modifiers on the tolerance itself, as the file names them
     /// (`MAXIMUM_MATERIAL_REQUIREMENT`).
     #[serde(default)]
     pub modifiers: Vec<String>,
+    /// The datums that have modifiers of their own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub datum_modifiers: Vec<DatumModifiers>,
     /// STEP ids of the `ADVANCED_FACE`s it applies to.
     #[serde(default)]
     pub faces: Vec<u64>,
     /// `face_index` of those found in the model, as in [`ToleranceCallout`].
     #[serde(default)]
     pub face_indices: Vec<usize>,
+}
+
+/// Modifiers in one compartment of a datum system.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DatumModifiers {
+    /// The datum they follow: a whole compartment (`A`, `A-B`) or one letter of a common
+    /// datum.
+    pub datum: String,
+    /// As in [`GeometricTolerance::modifiers`].
+    pub modifiers: Vec<String>,
+}
+
+impl GeometricTolerance {
+    /// The modifiers of the tolerance and those of all its datums.
+    pub fn all_modifiers(&self) -> impl Iterator<Item = &String> {
+        let datums = self.datum_modifiers.iter().flat_map(|d| &d.modifiers);
+        self.modifiers.iter().chain(datums)
+    }
 }
 
 /// A datum feature of a model's PMI (ISO 5459).

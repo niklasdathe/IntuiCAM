@@ -3106,13 +3106,13 @@ fn playback_locates_the_sabotage_on_its_line() {
         let text = std::fs::read_to_string(dir.join(format!("{name}.ngc"))).unwrap();
         let read_back = read(&text, Dialect::LinuxCnc).unwrap();
         let tl = intuicam_nc::Timeline::from_program(&read_back, &machine);
-        let located = tl.locate(&p, &table);
+        let located = tl.locate(&p, &table, 0.0);
         eprintln!("{name}: {located:?}");
         // the readback's simulation tells whether there is anything to locate
         let whole =
             intuicam_nc::check(&p, &text, Dialect::LinuxCnc, &machine, &table, 0.0).verification;
         assert_eq!(
-            intuicam_nc::LocatedKind::any_in(&whole.unwrap()),
+            intuicam_nc::LocatedKind::any_in(&whole.unwrap(), 0.0),
             !located.is_empty(),
             "{name}: {located:?}"
         );
