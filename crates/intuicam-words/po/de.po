@@ -3059,6 +3059,12 @@ msgstr "Änderungsstand"
 msgid "End of report"
 msgstr "Ende des Berichts"
 
+msgid "what the first tool cannot reach, passes of ≤ {} mm"
+msgstr "was das erste Werkzeug nicht erreicht, Schnitte von ≤ {} mm"
+
+msgid "neutral, for the walls the first tool cannot follow"
+msgstr "neutral, für die Wände, denen das erste Werkzeug nicht folgen kann"
+
 # whether the part can be made (intuicam-project/src/verdict.rs)
 
 msgid "The second side cannot be clamped: no length of the part fits the jaws"
