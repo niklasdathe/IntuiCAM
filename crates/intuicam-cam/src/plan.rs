@@ -2884,7 +2884,9 @@ fn plan_setup_with_relief(
     let finished_bar = wp.initial_stock.is_none()
         && !stock_form.is_interrupted()
         && (wp.stock_radius - req.profile.max_radius).abs() < MODEL_TOL;
-    let only_changes = setup_opts.rework || finished_bar;
+    // and in a second setup on what the first has finished (#707)
+    let second_setup = wp.initial_stock.is_some() && !setup_opts.rework;
+    let only_changes = setup_opts.rework || finished_bar || second_setup;
 
     // What outside turning keeps off. Reworking a part, that includes the grooves asked
     // for, up to their lower rim: they are left whole to their blade. A turning tool would
@@ -2992,6 +2994,7 @@ fn plan_setup_with_relief(
                     &excess,
                     c.feed_per_rev,
                     shome,
+                    false,
                 ) {
                     path.append(&p);
                 }
@@ -3098,6 +3101,7 @@ fn plan_setup_with_relief(
                 &excess,
                 rough_data.feed_per_rev,
                 home,
+                false,
             ) {
                 roughing.append(&p);
             }
@@ -3226,7 +3230,7 @@ fn plan_setup_with_relief(
                     Some(m) => {
                         let excess = crate::simulate::remove(m, &[(kf.clone(), rest.clone())]);
                         crate::rework::contour_where_it_cuts(
-                            &cs_rest, &chain, &kf, &excess, feed, rhome,
+                            &cs_rest, &chain, &kf, &excess, feed, rhome, false,
                         )
                     }
                     None => Some(ops::contour_pass(&cs_rest, &chain, feed, rhome)),
@@ -3545,6 +3549,7 @@ fn plan_setup_with_relief(
                 &remaining_excess().difference(&turned_around(0.0)),
                 finish_data.feed_per_rev,
                 fhome,
+                second_setup,
             )
             .unwrap_or_else(|| Toolpath::new(fhome))
         } else {
