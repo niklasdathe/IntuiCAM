@@ -1862,7 +1862,7 @@ mod tests {
 
     // Reference: the guard's own model (`intuicam_tooling::wall`, checked there against Roark
     // and Timoshenko); how the planner applies it is a regression. The bore from setup 1 is
-    // 55 mm deep, and setup 2 finishes the Ø24 end behind the Ø36 collar over it: a 0.4 mm wall yields under that cut,
+    // 55 mm deep, and setup 2 finishes the Ø24 end behind the Ø36 collar over it: a 0.2 mm wall yields under that cut,
     // at the thickness the finding asks for it does not (issue #637).
     #[test]
     fn the_cut_over_an_earlier_bore_must_not_bend_its_wall() {
@@ -1872,17 +1872,38 @@ mod tests {
             let walls = second.warnings.into_iter();
             walls.filter(|w| w.message.starts_with("wall ")).collect()
         };
-        let thin = about(0.4);
+        // (the roughing pass before it has a finding of its own, #690)
+        let mut thin = about(0.2);
+        thin.retain(|w| w.message.contains("finish turning"));
         assert_eq!(thin.len(), 1, "{thin:?}");
         assert!(
-            thin[0].is_critical() && thin[0].message.contains("wall 0.40 mm thick"),
+            thin[0].is_critical() && thin[0].message.contains("wall 0.20 mm thick"),
             "{thin:?}"
         );
         let asked = thin[0].message.split("at least ").nth(1).unwrap();
         let asked: f64 = asked.split(' ').next().unwrap().parse().unwrap();
-        assert!(asked > 0.4 && asked < 2.0, "{asked}");
+        assert!(asked > 0.2 && asked < 2.0, "{asked}");
         assert!(about(asked + 0.05).is_empty());
-        assert_eq!(about(asked - 0.05).len(), 1);
+        // a little below, lighter cuts do
+        assert!(about(asked - 0.05).is_empty());
+    }
+
+    // Reference: the guard's own model, as above; which passes the planner then takes is a
+    // regression. Roughing the same end leaves 0.4 mm more wall but presses several times
+    // harder, so walls the finishing cut does not bend need lighter roughing passes (#690).
+    #[test]
+    fn roughing_over_an_earlier_bore_must_not_bend_its_wall() {
+        for (wall, lighter) in [(1.0, true), (2.0, true), (2.4, false)] {
+            let plan = cup_plan_deep(12.0 - wall, 55.0, 0.0, Some(16.0));
+            let second = plan.op2.expect("a second setup").plan;
+            assert!(second.warnings.iter().all(|w| !w.is_critical()));
+            let says = |t: &str| second.warnings.iter().any(|w| w.message.starts_with(t));
+            assert_eq!(says("thin part: the outside is turned"), lighter, "{wall}");
+            let mut ops = second.operations.iter();
+            let rough = ops.find(|o| o.kind == OperationKind::RoughTurning);
+            let ap = rough.unwrap().cutting.depth_of_cut;
+            assert_eq!(ap <= 1.0, lighter, "{wall}: {ap}");
+        }
     }
 
     // Reference: closed form. A 118° drill point (ISO 235 / DIN 338 type N) leaves the cone
