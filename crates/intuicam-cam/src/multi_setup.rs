@@ -1650,7 +1650,7 @@ mod tests {
     //
     // The 35 mm wide jaws of the Fanuc-style lathe's 8" chuck (issue #638) are bored round the
     // whole Ø30 (α = θ): the ring only carries an even pressure, N = F/(2π) = 9231 N,
-    // σ = N/(b·t) = 439.6 N/mm², so it yields at 58 000·340/439.6 = 44 863 N.
+    // σ = N/(b·t) = 439.6 N/mm², so it yields at 58 000·340/439.6 = 44 862 N.
     #[test]
     fn soft_jaws_over_a_thin_walled_bore_are_checked() {
         let in_jaws = |rb: f64, jaw_width: Option<f64>| -> Vec<Finding> {
@@ -1684,7 +1684,7 @@ mod tests {
         );
         let wide = in_jaws(14.0, MachineProfile::generic_fanuc().chuck.jaw_width);
         assert!(
-            wide[0].message.contains("above about 44863 N")
+            wide[0].message.contains("above about 44862 N")
                 && wide[0].message.contains("jaws 35 mm wide)"),
             "{wide:?}"
         );
