@@ -52,6 +52,8 @@ fn profile(samples: Vec<Sample>) -> MeasuredProfile {
         warnings: Vec::new(),
         u95_excludes: None,
         surface: None,
+        faces: Vec::new(),
+        axial: None,
     }
 }
 

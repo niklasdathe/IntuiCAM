@@ -59,7 +59,8 @@ remarks = ""
 
 ## What the scanner cannot see
 
-Bores, lengths, threads and roughness stay *not measured*, and with them the part is never
+Bores, threads and roughness stay *not measured*; so do lengths unless the scan states its
+uncertainty along the axis and shows both faces. With them the part is never
 declared conforming. `--hand` adds what was measured by hand:
 
 ```json

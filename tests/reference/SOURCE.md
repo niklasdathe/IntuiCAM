@@ -644,6 +644,17 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   `PYTHONPATH=.:<IntuiCAM>/tests/reference/scan python3
   <IntuiCAM>/tests/reference/scan/scan_collar_shaft_gdt.py out.json` (about 3 minutes).
 
+## `scan/collar_shaft_faces_profile.json`, `scan/scan_collar_shaft_faces.py`
+
+- **What:** a `profile-v1.json` of the same shaft scanned past both ends, with the flat faces
+  and their uncertainty along Z. Put in: the groove and the collar 0.05 mm too far back and the
+  shaft 0.45 mm too long. **Simulated, not measured: no scanner has been built.**
+- **Source, licence:** as `collar_shaft_profile.json`, with the runtime of IntuiSCAN's pull
+  request 217, which adds `faces` and `axial`.
+- **Regenerate:** in an IntuiSCAN checkout, `cargo build --release`, then
+  `PYTHONPATH=.:<IntuiCAM>/tests/reference/scan python3
+  <IntuiCAM>/tests/reference/scan/scan_collar_shaft_faces.py out.json` (about 7 minutes).
+
 ## `step/write_drilled.py`, `step/drilled_shoulder_occt.step`, `step/drilled_shoulder_occt.json`
 
 - **Source:** built, measured and written by Open CASCADE 8.0 (`pip install cadquery-ocp`,

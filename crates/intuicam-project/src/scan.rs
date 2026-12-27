@@ -146,6 +146,45 @@ pub struct MeasuredProfile {
     /// told its roughness. The samples do not contain it.
     #[serde(default)]
     pub surface: Option<Surface>,
+    /// The flat faces square to the spindle, and the ends of the part where the scan went on
+    /// past them. Absent in older files.
+    #[serde(default)]
+    pub faces: Vec<Face>,
+    /// The uncertainty along Z that all faces share. Without it no length is judged.
+    #[serde(default)]
+    pub axial: Option<Axial>,
+}
+
+/// A flat face the scanner found.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Face {
+    /// Its position along the spindle (mm).
+    pub z: f64,
+    /// Radius at smaller `z` beside it (mm), 0 beyond the end of the part.
+    pub r_before: f64,
+    /// Radius at larger `z` beside it (mm), 0 beyond the end of the part.
+    pub r_after: f64,
+    /// Standard uncertainty (k = 1) of its position by itself (µm).
+    pub u_um: f64,
+}
+
+/// What a scan says about its Z axis.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Axial {
+    /// Standard uncertainty (k = 1) of a length per millimetre of it (µm/mm).
+    pub u_per_mm_um: f64,
+    /// Error sources it leaves out.
+    #[serde(default)]
+    pub excludes: Vec<String>,
+}
+
+/// A length between two scanned faces.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScannedLength {
+    /// The length (mm).
+    pub length_mm: f64,
+    /// Its expanded uncertainty (k = 2, mm).
+    pub uncertainty_mm: f64,
 }
 
 /// The expected difference between a contact measurement (a micrometer on the peaks) and
@@ -202,6 +241,13 @@ impl MeasuredProfile {
         }
         if !p.axes.starts_with("ISO 841") {
             return Err(ProfileError::Axes(p.axes));
+        }
+        let axial = p.axial.iter().map(|a| a.u_per_mm_um);
+        let mut along = p.faces.iter().map(|f| f.u_um).chain(axial);
+        if !along.all(|u| u.is_finite() && u >= 0.0) || !p.faces.iter().all(|f| f.z.is_finite()) {
+            return Err(ProfileError::Json(
+                "its faces need a place and an uncertainty that is not negative".into(),
+            ));
         }
         if let Some(s) = p.surface {
             let numbers = [s.ra_um, s.contact_minus_optical_um, s.u_um];
@@ -373,9 +419,49 @@ pub struct ScanReport {
     /// The surface offset added to every diameter; its uncertainty is combined with each
     /// sample's (GUM, JCGM 100:2008, 5.1.2 and 6.2.1).
     pub surface: Option<Surface>,
+    /// The planned part's outside faces the scan found: where the plan has them (mm), and what
+    /// was found.
+    #[serde(default)]
+    pub faces: Vec<(f64, Face)>,
+    /// [`MeasuredProfile::axial`].
+    #[serde(default)]
+    pub axial: Option<Axial>,
 }
 
 impl ScanReport {
+    /// The length between the faces the plan has at `z_front` and `z_back` (mm), where the
+    /// scan found both and states its uncertainty along the axis. The faces' own uncertainties
+    /// and the scale of the Z axis over the length are independent (GUM, JCGM 100:2008,
+    /// 5.1.2); an error of the work zero cancels (IntuiSCAN `docs/formats/edges-v1.md`, Faces).
+    #[must_use]
+    pub fn length(&self, z_front: f64, z_back: f64) -> Option<ScannedLength> {
+        let axial = self.axial.as_ref()?;
+        let at = |z: f64| self.faces.iter().find(|(p, _)| (p - z).abs() < 1e-3);
+        let (a, b) = (at(z_front)?.1, at(z_back)?.1);
+        let length_mm = (a.z - b.z).abs();
+        let scale = axial.u_per_mm_um * length_mm;
+        let u_um = 2.0 * (a.u_um.powi(2) + b.u_um.powi(2) + scale.powi(2)).sqrt();
+        Some(ScannedLength {
+            length_mm,
+            uncertainty_mm: u_um * 1e-3,
+        })
+    }
+
+    /// What the uncertainty of [`Self::length`] leaves out, in words.
+    #[must_use]
+    pub fn axial_excluded_text(&self) -> String {
+        let names = self.axial.iter().flat_map(|a| &a.excludes);
+        let words: Vec<&str> = names
+            .map(|e| match e.as_str() {
+                "beam-tilt" => "a beam out of square",
+                "z-scale" => "the scale of the Z axis",
+                "temperature" => "the temperature of the part",
+                other => other,
+            })
+            .collect();
+        words.join(", ")
+    }
+
     /// What the uncertainty leaves out, in words; a name this build does not know stays as
     /// written. Empty when nothing is.
     #[must_use]
@@ -452,6 +538,47 @@ impl ScanReport {
             Decision::Conform
         }
     }
+}
+
+/// How far (mm) a scanned face may lie from the planned one it is taken for. A choice of ours,
+/// no standard: more than any general tolerance of ISO 2768-1 on lengths up to 120 mm.
+const FACE_REACH: f64 = 1.0;
+
+/// The faces of `found` that belong to an outside face or an end of the plan: the nearest one
+/// that steps the same way by at least half as much (a small chamfer beside a face can read as
+/// one of its own), unless it lies nearer to another such face of the plan.
+fn matched_faces(found: &[Face], planned: &TurnProfile) -> Vec<(f64, Face)> {
+    // where the plan steps, and by how much the radius grows towards the tailstock
+    let radius = |z| radius_range(&planned.outer, z, z).map_or(0.0, |(_, r)| r);
+    let back = -planned.length;
+    let mut steps = vec![(0.0, -radius(0.0)), (back, radius(back))];
+    let outer = &planned.outer;
+    let front_first = outer.first().map(|p| p.z) >= outer.last().map(|p| p.z);
+    for w in outer.windows(2) {
+        let (front, rear) = if front_first {
+            (w[0], w[1])
+        } else {
+            (w[1], w[0])
+        };
+        let inside = front.z < -1e-6 && front.z > back + 1e-6;
+        if inside && (front.z - rear.z).abs() < 1e-6 && (front.r - rear.r).abs() > 1e-6 {
+            steps.push((front.z, front.r - rear.r));
+        }
+    }
+    let same = |f: &Face, step: f64| (f.r_after - f.r_before) / step >= 0.5;
+    let near = |f: &Face, z: f64| (f.z - z).abs();
+    let mut out: Vec<(f64, Face)> = Vec::new();
+    for &(z, step) in &steps {
+        let others = || steps.iter().filter(|s| (s.0 - z).abs() > 1e-6);
+        let face = (found.iter())
+            .filter(|f| same(f, step) && near(f, z) <= FACE_REACH)
+            .filter(|f| !others().any(|s| same(f, s.1) && near(f, s.0) < near(f, z)))
+            .min_by(|a, b| near(a, z).total_cmp(&near(b, z)));
+        if let Some(f) = face {
+            out.push((z, *f));
+        }
+    }
+    out
 }
 
 /// The smallest and largest radius of the contour within `[lo, hi]`.
@@ -677,6 +804,8 @@ pub fn compare(
         warnings: measured.warnings.clone(),
         source: measured.source.clone(),
         uncertainty_excludes: measured.excluded(),
+        faces: matched_faces(&measured.faces, planned),
+        axial: measured.axial.clone(),
         surface: measured.surface,
     }
 }

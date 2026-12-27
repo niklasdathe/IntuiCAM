@@ -511,3 +511,48 @@ fn geometrical_tolerances_of_the_model_are_reported() {
         assert!(text.contains(s), "{s}: {text}");
     }
 }
+
+/// Reference: IntuiSCAN `docs/formats/edges-v1.md`, Faces (the uncertainty of a length), and the
+/// lengths put into IntuiSCAN's simulation (`tests/reference/scan/scan_collar_shaft_faces.py`),
+/// which its runtime did not see; ISO 2768-1 Table 1 class m; ISO 14253-1:2017 §5.2–5.4 (#661).
+#[test]
+fn lengths_between_scanned_faces_are_judged() {
+    let text = include_str!("../../../tests/reference/scan/collar_shaft_faces_profile.json");
+    let mut scan = MeasuredProfile::from_json(text).unwrap();
+    let mut job = collar_shaft();
+    let r = Report::new(&mut job, &scan, Header::default(), &[]).unwrap();
+    let lengths: Vec<_> = (r.items.iter())
+        .filter(|i| i.kind == intuicam_report::Kind::Length)
+        .collect();
+    let made = [
+        ("10 ±0.2", None, Decision::Unmeasured), // the bore's end: out of the scanner's sight
+        ("21 ±0.2", Some(21.05), Decision::Conform),
+        ("24 ±0.2", Some(24.05), Decision::Conform),
+        ("30 ±0.2", Some(30.05), Decision::Conform),
+        ("60 ±0.3", Some(60.45), Decision::NonConform),
+    ];
+    assert_eq!(lengths.len(), made.len());
+    for (is, (label, length, decision)) in lengths.iter().zip(made) {
+        assert_eq!(
+            (is.label.as_str(), is.decision),
+            (label, decision),
+            "{is:?}"
+        );
+        assert_eq!(is.value.is_some(), length.is_some());
+        if let (Some(v), Some(l)) = (&is.value, length) {
+            assert!((v.mean - l).abs() <= v.uncertainty, "{is:?} for {l}");
+            // the document gives about 0.074 mm for short lengths
+            assert!(v.uncertainty > 0.07 && v.uncertainty < 0.08, "{is:?}");
+            assert!(is.method.contains("a beam out of square"), "{}", is.method);
+        }
+    }
+
+    // a file from before does not say how well it knows Z
+    scan.axial = None;
+    let r = Report::new(&mut job, &scan, Header::default(), &[]).unwrap();
+    let mut lengths = r
+        .items
+        .iter()
+        .filter(|i| i.kind == intuicam_report::Kind::Length);
+    assert!(lengths.all(|i| i.decision == Decision::Unmeasured));
+}

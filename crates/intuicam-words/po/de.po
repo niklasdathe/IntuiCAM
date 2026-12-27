@@ -3079,3 +3079,24 @@ msgstr "Das sieht nach dem Scan eines anderen Teils aus"
 
 msgid "workholding: the outside is turned with lighter cuts, roughing at most {} mm deep at {} mm/rev and finishing {} mm at {} mm/rev, so that the jaws hold the part ({} s longer)"
 msgstr "Spannung: außen wird mit leichteren Schnitten gedreht, Schruppen höchstens {} mm tief mit {} mm/U und Schlichten {} mm mit {} mm/U, damit die Backen das Teil halten ({} s länger)"
+
+msgid "optical scan, between two faces"
+msgstr "optischer Scan, zwischen zwei Planflächen"
+
+msgid "optical scan, between two faces; U leaves out {left_out}"
+msgstr "optischer Scan, zwischen zwei Planflächen; U enthält nicht: {left_out}"
+
+msgid "not measured: the scan does not show both faces"
+msgstr "nicht gemessen: der Scan zeigt nicht beide Planflächen"
+
+msgid "its faces need a place and an uncertainty that is not negative"
+msgstr "seine Planflächen brauchen eine Lage und eine Unsicherheit, die nicht negativ ist"
+
+msgid "a beam out of square"
+msgstr "einen schief stehenden Lichtstrahl"
+
+msgid "the scale of the Z axis"
+msgstr "den Maßstab der Z-Achse"
+
+msgid "the temperature of the part"
+msgstr "die Temperatur des Teils"
