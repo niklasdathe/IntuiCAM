@@ -1338,6 +1338,12 @@ impl IntuiCamApp {
             {
                 self.selected = None;
             }
+            if let Some(b) = &plan.bar_stop {
+                ui.label(format!(
+                    "Pull the bar out to the stop\n   T{}  ·  {:.1} mm out of the jaws",
+                    b.stop.tool, b.stick_out
+                ));
+            }
             for (i, op) in plan.operations.iter().enumerate() {
                 let text = format!(
                     "{}. {}{}\n   T{} {}  ·  {:.0} s",
