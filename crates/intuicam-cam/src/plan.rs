@@ -990,6 +990,10 @@ fn plan_at(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Result<Plan,
     Ok(plan)
 }
 
+/// Space (mm) between the finished front face and an inside threading insert that moves
+/// across it. Planning choice, no standard.
+const THREAD_ENTRY: f64 = 0.5;
+
 /// Farthest (mm) the bar is pulled out more than the part and its parting need.
 /// Planning choice, no standard.
 const MAX_PULL_OUT: u32 = 40;
@@ -1527,6 +1531,20 @@ fn plan_setup_with_relief(
                 && (t.thread.internal || crest < q.r)
             {
                 q.r = crest;
+            }
+        }
+        // behind an undercut a blind bore goes on at the model's diameter into the drill's
+        // cone: one drill makes both, so the cone starts at the crest too (#681)
+        if let (true, Some((_, end))) = (t.thread.internal, p.undercut) {
+            let cone = (1..side.len()).find(|&i| {
+                let narrows = side.get(i + 1).is_some_and(|n| n.r < side[i].r - 1e-3);
+                (side[i].z - end).abs() < 1e-3
+                    && (side[i].r - p.model_radius).abs() < 1e-3
+                    && side[i - 1].r > side[i].r
+                    && narrows
+            });
+            if let Some(i) = cone {
+                side[i].r = crest;
             }
         }
     }
@@ -3160,9 +3178,18 @@ fn plan_setup_with_relief(
     // envelope, clear the wall of every section it has to bore
     let mut bars: Vec<&Turning<'_>> = Vec::new();
     if let Some(r0) = bore_from {
+        // the floor of a groove is the grooving blade's work, not the bar's (#681)
+        let in_groove = |s: &crate::bore::BoreSection| {
+            req.features.iter().any(|f| {
+                f.kind == FeatureKind::Groove
+                    && f.side == Side::Inner
+                    && s.z_front <= f.z_front + 1e-3
+                    && s.z_back >= f.z_back - 1e-3
+            })
+        };
         let to_bore: Vec<_> = bore_sections(bore)
             .into_iter()
-            .filter(|s| s.radius > r0 + MODEL_TOL)
+            .filter(|s| s.radius > r0 + MODEL_TOL && !in_groove(s))
             .collect();
         let z_floor = bore_z_limit.unwrap_or(f64::NEG_INFINITY);
         let mut rejected = Vec::new();
@@ -3773,6 +3800,15 @@ fn plan_setup_with_relief(
         } else {
             f.d_front.max(f.d_back) / 2.0
         };
+        // in a solid bar the blade would run into the core (#681)
+        let solid = holes.is_empty() && wp.initial_stock.is_none();
+        if inside && solid && wp.stock_inner_radius < rim - MODEL_TOL {
+            warnings.push(Finding::incomplete(format!(
+                "the groove at z {:.2} is not cut: its bore is not machined",
+                f.z_front
+            )));
+            continue;
+        }
         // The plunges are found for a blade narrower than the groove by the model's
         // accuracy on each side, keeping that far from each wall: the walls of a meshed
         // groove lean by up to that much, and a blade of the width measured at the rim
@@ -4170,12 +4206,21 @@ fn plan_setup_with_relief(
         )
         .difference(&MultiPolygon(vec![zone.clone()]));
         let z_start = p.front + threading::RUN_IN_PITCHES * th.pitch;
+        // a thread deep in a bore has its run-in inside the part or just in front of it: the
+        // tool goes to the drive line clear of the front face, and in and out along it (#681)
+        let ahead = outline.iter().map(|q| -q.z).fold(0.0, f64::max) + THREAD_ENTRY;
         let path_of = |c: &ThreadCycle| {
-            // out of a bore along its axis before the retract away from the part
-            let mut path = c.path();
-            if th.internal {
-                path.rapid(Zr::new(c.z_start, path.end().r));
+            let cycle = c.path();
+            if !th.internal {
+                return cycle;
             }
+            let entry = c.z_start.max(ahead);
+            let mut path = Toolpath::new(Zr::new(entry, cycle.start.r));
+            if entry > c.z_start {
+                path.rapid(cycle.start);
+            }
+            path.append(&cycle);
+            path.rapid(Zr::new(entry, path.end().r));
             path
         };
         // where the run-out may end: the insert, body and all, must stay clear of the

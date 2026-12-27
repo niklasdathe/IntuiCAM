@@ -406,6 +406,9 @@ msgstr "Die Stange steht {} mm aus den Backen, {out} mm mehr als das Teil brauch
 msgid "the end behind z {} is left to setup 2, so that the part does not hang on its thin end while it is turned"
 msgstr "Das Ende hinter z {} bleibt der zweiten Aufspannung, damit das Teil beim Drehen nicht an seinem dünnen Ende hängt"
 
+msgid "the groove at z {} is not cut: its bore is not machined"
+msgstr "Die Nut bei z {} wird nicht gestochen: Ihre Bohrung ist nicht gefertigt"
+
 msgid "the tube already has the Ø{} bore: it stays as bought, with the tube's size and surface"
 msgstr "Das Rohr hat schon die Bohrung Ø{}: Sie bleibt, wie sie gekauft ist, mit Maß und Oberfläche des Rohrs"
 
