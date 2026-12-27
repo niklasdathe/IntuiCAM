@@ -19,6 +19,7 @@ use intuicam_analysis::{Feature, FeatureKind, StockSpec, TurnProfile};
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::cutting::CuttingRequest;
 use intuicam_tooling::iso::{Hand, HolderSpec};
+use intuicam_tooling::library::ROUND_BLADE_RADII;
 use intuicam_tooling::slenderness::{youngs_modulus, Beam, Support, MAX_UNSUPPORTED_SLENDERNESS};
 use intuicam_tooling::workholding::SAFETY_FRICTION;
 use intuicam_tooling::{
@@ -3793,6 +3794,13 @@ fn plan_setup_with_relief(
                 .collect();
             let cs = ConfigSpace::with_axial_holder(&wp.protected(0.0), &k_plan, parts);
             let r_top = top + rc + CLEARANCE;
+            // a half circle in a half circle of its size, both as polygons, meet at their
+            // steep sides first: that lifts the blade by some 0.02 mm
+            let lift = if rc >= w / 2.0 - 1e-6 {
+                (req.quality.tolerance_at(f.depth) / 2.0).min(0.03)
+            } else {
+                1e-3
+            };
             ops::groove_positions(f.z_back + MODEL_TOL, f.z_front - MODEL_TOL, w_plan, rc)
                 .into_iter()
                 .map(|z| z - shift)
@@ -3800,7 +3808,7 @@ fn plan_setup_with_relief(
                     cs.free_intervals_at_z(z, r_top - 1000.0, r_top)
                         .first()
                         .is_some_and(|&(lo, hi)| {
-                            hi >= r_top - 1e-9 && lo <= floor + rc + MODEL_TOL + 1e-3
+                            hi >= r_top - 1e-9 && lo <= floor + rc + MODEL_TOL + lift
                         })
                 })
         };
@@ -3849,10 +3857,22 @@ fn plan_setup_with_relief(
                         && (blades.iter().filter(wide_enough))
                             .all(|b| !down_to_the_floor(b.1, b.2, &[]));
                     if form {
+                        // a blade with a full radius plunges into a round floor of its size
+                        let round = ROUND_BLADE_RADII.into_iter().rev().find(|r| {
+                            2.0 * r <= width + tol && down_to_the_floor(2.0 * r, *r, &[])
+                        });
+                        let blade = round.map(|radius| MissingTool::RoundGrooving {
+                            radius,
+                            // the rim of a round groove is read a little low: half
+                            // millimetres, as blades are sold
+                            depth: (2.0 * reach_needed).ceil() / 2.0,
+                        });
+                        let hint = blade.map_or(String::new(), |t| format!(". A {t} would cut it"));
+                        missing_tool = missing_tool.or(blade);
                         warnings.push(Finding::incomplete(format!(
                             "the {width:.2} mm groove at z {:.2} is left uncut: its floor is \
                              round or narrower than its mouth, and the corners of every blade \
-                             that fits would cut into the part; it needs a form tool",
+                             that fits would cut into the part; it needs a form tool{hint}",
                             f.z_front
                         )));
                         continue;

@@ -1561,7 +1561,7 @@ impl IntuiCamApp {
             if ui
                 .button(format!("Add a {t} to this job"))
                 .on_hover_text(
-                    "The plan then finishes the bore. Get this tool before you run the program.",
+                    "The plan then cuts what is left out. Get this tool before you run the program.",
                 )
                 .clicked()
             {
