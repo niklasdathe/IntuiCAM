@@ -848,6 +848,7 @@ pub fn apply(
         path,
         outline,
         holder: tool.holder_parts(),
+        bar: None,
         edited: false,
         nose_radius: g.nose_radius,
         reason: format!(

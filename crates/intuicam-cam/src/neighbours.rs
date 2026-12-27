@@ -283,6 +283,46 @@ pub fn slide_part_at(
         .collect()
 }
 
+/// How far the inside tool `tool` may go into a bore before the slide of the turret that holds
+/// it comes nearer than [`CLOSE`] to the work: the lowest `z` of its reference point, tried
+/// from `along[0]` down to `along[1]`, with its tip at both `radii`. `None` where the slide
+/// does not stop it, or the turret is not known.
+#[must_use]
+pub fn bar_reach(
+    tool: &Tool,
+    library: &ToolLibrary,
+    machine: &MachineProfile,
+    work: &MultiPolygon<f64>,
+    radii: [f64; 2],
+    along: [f64; 2],
+) -> Option<f64> {
+    let turret = machine
+        .turret_geometry
+        .as_ref()
+        .filter(|_| machine.tool_changer.is_turret() && !library.stations.is_empty())?;
+    let solid = StationedTool::new(tool, turret)?;
+    let own = library.stations.iter().find(|a| a.tool == tool.number);
+    let pocket = own.map_or(1, |a| a.pocket);
+    let count = machine.tool_changer.stations();
+    let clears = |z: f64| {
+        machine.slide_parts().iter().all(|part| {
+            radii.iter().all(|&r| {
+                let slices = slide_part_at(part, turret, &solid, Zr::new(z, r), pocket, count);
+                gap(&slices, work, CLOSE) >= CLOSE
+            })
+        })
+    };
+    let mut last = along[0];
+    while last > along[1] {
+        let next = (last - STEP).max(along[1]);
+        if !clears(next) {
+            return Some(last);
+        }
+        last = next;
+    }
+    None
+}
+
 /// The path up to and with its move `n`.
 fn first_moves(path: &Toolpath, n: usize) -> Toolpath {
     Toolpath {

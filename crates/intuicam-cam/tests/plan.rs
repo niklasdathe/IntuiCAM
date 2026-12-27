@@ -449,6 +449,7 @@ fn a_cut_into_the_part_is_critical() {
     cuts.push(intuicam_cam::simulate::Cut {
         outline: square,
         holder: Vec::new(),
+        bar: None,
         path,
         centre: Vec::new(),
     });

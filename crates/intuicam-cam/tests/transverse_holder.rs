@@ -100,6 +100,7 @@ fn simulate(s: &Setup, path: &Toolpath) -> Verification {
         &[Cut {
             outline: s.insert.clone(),
             holder: s.holder.clone(),
+            bar: None,
             path: path.clone(),
             centre: Vec::new(),
         }],

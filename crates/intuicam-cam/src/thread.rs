@@ -371,37 +371,18 @@ const MIN_BACK_GAP: f64 = 0.05;
 /// left is shared evenly between the crest and the back. `None` when the bar does not go
 /// `reach` mm deep into the bore of this thread at all.
 ///
-/// Closed form: the bar's section lies on the bore's diameter through the tip and spans `w`
-/// of it (widest section within `reach` of the tip, tip included); pulled out by
-/// `clearance` plus the `K − d` of the first pass, its back keeps
-/// `D1 − w − clearance − (K − d)` to the wall. External tools and bars without a known
-/// plan keep [`CLEARANCE`].
+/// Closed form: with the tip on the crest the bar has the room [`crate::bore::bar_room`]
+/// behind it; pulled out by `clearance` plus the `K − d` of the first pass, its back keeps
+/// that room less the two to the wall. External tools and bars without a known plan keep
+/// [`CLEARANCE`].
 #[must_use]
 pub fn bar_clearance(tool: &Tool, thread: &MetricThread, reach: f64) -> Option<f64> {
-    let Some(plan) = tool
-        .body()
-        .map(|b| &b.plan)
-        .filter(|p| thread.internal && p.len() >= 2)
-    else {
+    let room = crate::bore::bar_room(tool, thread.cut_diameters().0 / 2.0, reach);
+    let Some(room) = room.filter(|_| thread.internal) else {
         return Some(CLEARANCE);
     };
-    let nose = tool.nose_radius();
-    let mut width = 0.0_f64;
-    for w in plan.windows(2) {
-        let ([s0, _, c0], [s1, _, c1]) = (w[0], w[1]);
-        if s0 >= reach - 1e-9 {
-            break;
-        }
-        let end = s1.min(reach);
-        let at_end = if s1 - s0 < 1e-9 {
-            c1
-        } else {
-            c0 + (c1 - c0) * (end - s0) / (s1 - s0)
-        };
-        width = width.max(c0.max(at_end) + nose);
-    }
-    let cycle = cycle_for(thread, 0.0, -reach, nose, CLEARANCE);
-    let room = thread.cut_diameters().0 - width - (cycle.depth - cycle.depths()[0]);
+    let cycle = cycle_for(thread, 0.0, -reach, tool.nose_radius(), CLEARANCE);
+    let room = room - (cycle.depth - cycle.depths()[0]);
     if room >= CLEARANCE + BACK_GAP {
         Some(CLEARANCE)
     } else {

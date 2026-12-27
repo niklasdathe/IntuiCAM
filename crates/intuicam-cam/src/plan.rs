@@ -44,7 +44,7 @@ use crate::shape::{
 };
 use crate::simulate::{verify_with, Cut, Verification};
 use crate::thread::{self as threading, ThreadCycle, ThreadRequest};
-use crate::workpiece::{mirror_path, Workpiece};
+use crate::workpiece::{mirror, mirror_path, Workpiece};
 use geo::{Area, BoundingRect, MultiPolygon};
 
 /// Everything the planner needs.
@@ -193,10 +193,13 @@ pub struct Operation {
     /// Tool outline about the reference point, as it stands on the machine.
     pub outline: Vec<Zr>,
     /// The tool's holder about the same point, in convex parts (ISO 5608 / ISO 5610
-    /// body, see [`intuicam_tooling::HolderBody`]); empty where none is modelled
-    /// (boring bars, blades, drills).
+    /// body, see [`intuicam_tooling::HolderBody`]); empty where none is modelled. For an
+    /// inside tool the plan view of its bar, which may reach past the axis.
     #[serde(default)]
     pub holder: Vec<Vec<Zr>>,
+    /// For an inside tool half the height of its bar ([`crate::simulate::Cut::bar`]).
+    #[serde(default)]
+    pub bar: Option<f64>,
     /// Nose (corner) radius about the reference point (mm), 0 for drills.
     pub nose_radius: f64,
     /// Why this tool and these numbers.
@@ -406,6 +409,7 @@ struct Hole {
     geometry_limited: bool,
 }
 
+#[derive(Clone)]
 struct Turning<'a> {
     tool: &'a Tool,
     geometry: intuicam_tooling::CuttingGeometry,
@@ -569,6 +573,111 @@ fn slow_down_on_fits(path: &mut Toolpath, nose: f64, inside: bool, cylinders: &[
 /// Mirrors an outline about the axis, keeping it counter-clockwise.
 fn mirror_outline(k: &[Zr]) -> Vec<Zr> {
     k.iter().rev().map(|q| Zr::new(q.z, -q.r)).collect()
+}
+
+fn mirror_parts(parts: &[Vec<Zr>]) -> Vec<Vec<Zr>> {
+    parts.iter().map(|p| mirror_outline(p)).collect()
+}
+
+/// Where the inside tool `tool` of cutting outline `k` may stand (planned mirrored) in
+/// `material`, which holds both sides of the bore: its bar stays off the far side too.
+fn bar_space(material: &MultiPolygon<f64>, k: &[Zr], tool: &Tool) -> ConfigSpace {
+    ConfigSpace::with_bar(material, k, &tool.holder_parts(), tool.bar_half_height())
+}
+
+/// The least (mm) the front of a bar stays over the material its insert has yet to face.
+const BAR_OVER_FLOOR: f64 = 0.1;
+
+/// `true` when the bar of the inside tool `tool` (cutting outline `k`) runs into `standing`
+/// on `path`, or a rapid does, deeper than the simulation lets pass; `k` and `path` are
+/// planned mirrored.
+fn bar_hits(tool: &Tool, k: &[Zr], path: &Toolpath, standing: &MultiPolygon<f64>) -> bool {
+    let none = MultiPolygon(vec![]);
+    let cut = crate::simulate::Cut {
+        outline: mirror_outline(k),
+        holder: mirror_parts(&tool.holder_parts()),
+        bar: tool.bar_half_height(),
+        path: mirror_path(path),
+        centre: Vec::new(),
+    };
+    let (v, _) = crate::simulate::verify_with(standing, &none, &none, &none, &[cut]);
+    v.holder_collision_depth > COLLISION_DEPTH || v.rapid_collision_depth > COLLISION_DEPTH
+}
+
+/// The passes along the bore of `path` (planned mirrored) in the order the bar of `tool` can
+/// take them in `standing`: each as deep as the bar clears what still stands (the wide part
+/// of a bar, or the sleeve that holds it, meets a step in the mouth not bored yet), and the
+/// rest of it once the others have made room.
+fn by_reach(
+    tool: &Tool,
+    k: &[Zr],
+    path: &Toolpath,
+    standing: &MultiPolygon<f64>,
+) -> Toolpath {
+    /// the least (mm) worth going in again for
+    const WORTH: f64 = 0.2;
+    // each pass runs in from the front at its own radius: `(radius, end, feed)`
+    let mut passes: Vec<(f64, f64, f64)> = Vec::new();
+    for (from, m) in path.segments() {
+        if let MoveKind::Feed { feed } = m.kind {
+            if (from.r - m.to.r).abs() < 1e-9 && m.to.z < from.z {
+                passes.push((m.to.r, m.to.z, feed));
+            }
+        }
+    }
+    let z_start = path.start.z;
+    let mut left = standing.clone();
+    let mut done: Vec<Option<f64>> = vec![None; passes.len()];
+    let mut out = Toolpath::new(path.start);
+    let pass = |(r, _, feed): (f64, f64, f64), before: Option<f64>, end: f64| {
+        let off = r + ops::RETRACT;
+        let mut p;
+        if let Some(z) = before {
+            p = Toolpath::new(Zr::new(z_start, off));
+            p.rapid(Zr::new(z + 2.0 * ops::RETRACT, off));
+            p.feed(Zr::new(z + ops::RETRACT, r), feed);
+        } else {
+            p = Toolpath::new(Zr::new(z_start, r));
+        }
+        p.feed(Zr::new(end, r), feed);
+        p.feed(Zr::new(end + ops::RETRACT, off), feed);
+        p.rapid(Zr::new(z_start, off));
+        p
+    };
+    loop {
+        let mut further = false;
+        for (at, &q) in done.iter_mut().zip(&passes) {
+            let top = at.unwrap_or(z_start);
+            if top <= q.1 + 1e-9 {
+                continue;
+            }
+            let hits = |z: f64| bar_hits(tool, k, &pass(q, *at, z), &left);
+            let mut end = q.1;
+            if hits(end) {
+                let mut clear = top;
+                while clear - end > 0.05 {
+                    let mid = 0.5 * (clear + end);
+                    if hits(mid) {
+                        end = mid;
+                    } else {
+                        clear = mid;
+                    }
+                }
+                end = clear;
+            }
+            if top - end < WORTH.min(top - q.1) {
+                continue;
+            }
+            let p = pass(q, *at, end);
+            left = crate::simulate::remove(&left, &[(mirror_outline(k), mirror_path(&p))]);
+            out.append(&p);
+            *at = Some(end);
+            further = true;
+        }
+        if !further {
+            return out;
+        }
+    }
 }
 
 /// Splits a mirrored roughing `Toolpath` into individual cutting passes (each returning to
@@ -1944,10 +2053,11 @@ fn plan_setup_with_relief(
             path,
             outline,
             holder: if internal {
-                Vec::new()
+                mirror_parts(&tool.holder_parts())
             } else {
                 tool.holder_parts()
             },
+            bar: tool.bar_half_height(),
             nose_radius,
             reason,
             time_s,
@@ -2035,6 +2145,7 @@ fn plan_setup_with_relief(
                 let cut = Cut {
                     outline: outline.to_vec(),
                     holder: tool.holder_parts(),
+                    bar: None,
                     path,
                     centre: Vec::new(),
                 };
@@ -2068,10 +2179,11 @@ fn plan_setup_with_relief(
                        before: &Toolpath,
                        g: &intuicam_tooling::CuttingGeometry,
                        c: &CuttingData,
-                       mirrored: bool,
+                       bore: Option<f64>,
                        standing: &MultiPolygon<f64>| {
         let mut full = before.clone();
         full.append(&contour);
+        let mirrored = bore.is_some();
         let (edges, real) = if mirrored {
             (mirror_outline(&cutting_outline(g)), mirror_path(&full))
         } else {
@@ -2097,12 +2209,7 @@ fn plan_setup_with_relief(
         let home = contour.start;
         // the cone a drill left at the bottom of a hole is no higher than 0.7 of its radius
         // (118° point: 0.6)
-        let in_front = CLEARANCE
-            + if mirrored {
-                0.7 * (-home.r + g.nose_radius + CLEARANCE)
-            } else {
-                0.0
-            };
+        let in_front = CLEARANCE + 0.7 * bore.unwrap_or(0.0);
         let feed = c.feed_per_rev;
         match ops::face_walls(cs, chain, &at, g.nose_radius, feed, home, in_front) {
             Some(mut walls) => {
@@ -3115,7 +3222,7 @@ fn plan_setup_with_relief(
                 &roughing,
                 gr,
                 &rough_data,
-                false,
+                None,
                 &faced,
             ));
         }
@@ -3265,8 +3372,9 @@ fn plan_setup_with_relief(
         }
     }
     // 4. rough boring, planned mirrored like external turning
-    // a bar must pass the library's minimum bore (a hard limit) and, with its measured
-    // envelope, clear the wall of every section it has to bore
+    // a bar must pass the library's minimum bore (a hard limit) and, with its envelope,
+    // clear the wall of the first section it has to bore; how far it gets behind that one
+    // its space decides (`bar_space`), and what it leaves is reported per section
     let mut bars: Vec<&Turning<'_>> = Vec::new();
     if let Some(r0) = bore_from {
         // the floor of a groove is the grooving blade's work, not the bar's (#681)
@@ -3289,13 +3397,9 @@ fn plan_setup_with_relief(
                 b.tool,
                 b.geometry.nose_radius,
                 &bore.inner,
-                &to_bore,
+                &to_bore[..to_bore.len().min(1)],
                 z_floor,
             ) {
-                // a body derived from the ISO 5608 code alone is unverified (conservative
-                // and often wider than the real head): only the library's minimum bore
-                // applies to it
-                Some(_) if b.tool.body().is_none_or(|x| x.plan.is_empty()) => bars.push(b),
                 Some((s, c)) => rejected.push(format!(
                     "{}: the bar's envelope reaches r {:.3} at z {:.2} (tip at z {:.2}), beyond \
                      the wall r {:.3} of the Ø{:.3} section (z {:.2} … {:.2}); not used for boring",
@@ -3319,15 +3423,128 @@ fn plan_setup_with_relief(
             });
         }
     }
+    let solid_face = wp.clone(); // with the recesses of 7b filled
+    // where each bar stops: at the drill's end, or where what holds it meets the work
+    let turret_limits: Vec<(&str, Option<f64>)> = {
+        let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
+        let widest = bore.inner.iter().map(|q| q.r).fold(0.0, f64::max);
+        let bars = bars.iter().map(|b| {
+            let z = crate::neighbours::bar_reach(
+                b.tool,
+                req.tools,
+                req.machine,
+                &standing,
+                [bore_from.unwrap_or(widest), widest],
+                [home.z, -wp.length - 1.0],
+            );
+            // the front of the insert, not its nose centre
+            let front = z.map(|z| z - b.geometry.nose_radius);
+            (b.tool.id.as_str(), front)
+        });
+        bars.collect()
+    };
+    let bar_limit = |tool: &Tool| -> Option<f64> {
+        let held = turret_limits.iter().find(|(id, _)| *id == tool.id);
+        let held = held.and_then(|(_, z)| *z);
+        bore_z_limit.into_iter().chain(held).reduce(f64::max)
+    };
+    let boring_obstacle = |tool: &Tool, allow: f64| {
+        let mut obs = solid_face.protected_for_boring(allow);
+        if let Some(z_lim) = bar_limit(tool) {
+            obs = obs.union(&MultiPolygon(vec![crate::config::rect(
+                solid_face.stock_back() - 1.0,
+                z_lim,
+                -solid_face.stock_radius - 1.0,
+                solid_face.stock_radius + 1.0,
+            )]));
+        }
+        obs
+    };
+    // the bore's contour, up to the axis or to where the insert's heel or the bar meets the
+    // far wall
+    let bore_chain = |cs: &ConfigSpace,
+                      k: &[Zr],
+                      tool: &Tool,
+                      allow: f64,
+                      r_start: f64,
+                      z_end: f64,
+                      r_stop: f64| {
+        let near = boring_obstacle(tool, allow).intersection(&MultiPolygon(vec![crate::config::rect(
+            -1e4, 1e4, -1e4, 0.0,
+        )]));
+        ops::contour_chain_until(cs, r_start, z_end, r_stop)
+            .map(|c| ops::stop_at_far_wall(&bar_space(&near, k, tool), c))
+    };
+    // where the finishing contour of a bar of geometry `g` starts and ends: `(r_start, z_end,
+    // r_stop)`
+    let bore_ends = |tool: &Tool, g: &intuicam_tooling::CuttingGeometry, r0: f64| {
+        let limit = bar_limit(tool);
+        let rb = wp.front_bore_radius;
+        let face = (wp.front_outer_radius - rb).max(0.0);
+        let r_start = -(rb + face.min(2.0) / 2.0);
+        let (raw_z_end, r_stop) = if bore.through_bore {
+            (-wp.length - g.nose_radius - 0.5, f64::INFINITY)
+        } else {
+            (wp.remnant_start(), -0.3)
+        };
+        let z_end = limit.map_or(raw_z_end, |z| raw_z_end.max(z));
+        // Where the drill stopped short, the obstacle closes the bore with a wall across
+        // the whole diameter at the limit, and the contour cannot reach `z_end` past it:
+        // it ends where the wall meets the drilled hole (r0), below which the drill has
+        // cleared. Never past the axis in any case: a contour that ran on down the wall
+        // would cross it and trace the mirrored bore (issue #190).
+        let r_stop = if limit.is_some_and(|z| z > raw_z_end) {
+            r_stop.min(-r0)
+        } else {
+            r_stop.min(-0.3)
+        };
+        (r_start, z_end, r_stop)
+    };
+    // Bars that reach as much of the bore as the best of them: the back of a thick one meets
+    // the far wall before its tip is at the middle of a flat bottom, or in a wider section
+    // behind a neck. Told by what their contours leave of a thin skin on the wall.
+    let reaching = |bars: &[Turning<'_>], r0: f64| -> Vec<bool> {
+        const SKIN: f64 = 0.2;
+        // a millimetre of wall: more than nose radii differ by in the corners
+        const SAME: f64 = SKIN;
+        if bars.len() < 2 {
+            return vec![true; bars.len()];
+        }
+        let near = |allow: f64| {
+            let wall = solid_face.protected_for_boring(allow);
+            wall.intersection(&MultiPolygon(vec![crate::config::rect(
+                -wp.length, 0.0, -1e4, 0.0,
+            )]))
+        };
+        let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
+        let skin = mirror(&near(SKIN).difference(&near(0.0))).intersection(&standing);
+        let left: Vec<f64> = bars
+            .iter()
+            .map(|b| {
+                let k = turning_outline(&b.geometry);
+                let cs = bar_space(&boring_obstacle(b.tool, 0.0), &k, b.tool);
+                let (r_start, z_end, r_stop) = bore_ends(b.tool, &b.geometry, r0);
+                let chain = bore_chain(&cs, &k, b.tool, 0.0, r_start, z_end, r_stop);
+                let mut path = Toolpath::new(Zr::new(0.0, r_start));
+                for q in chain.iter().flatten() {
+                    path.feed(*q, 1.0);
+                }
+                let cut =
+                    crate::simulate::remove(&skin, &[(mirror_outline(&k), mirror_path(&path))]);
+                cut.unsigned_area()
+            })
+            .collect();
+        let best = left.iter().copied().fold(f64::INFINITY, f64::min);
+        left.iter().map(|l| *l <= best + SAME).collect()
+    };
     let warnings_late: std::cell::RefCell<Vec<Finding>> = std::cell::RefCell::new(Vec::new());
     let bar_pair = bore_from.and_then(|r0| {
-        let owned: Vec<Turning<'_>> = bars
+        let owned: Vec<Turning<'_>> = bars.iter().map(|b| (*b).clone()).collect();
+        let deepest: Vec<Turning<'_>> = owned
             .iter()
-            .map(|b| Turning {
-                tool: b.tool,
-                geometry: b.geometry.clone(),
-                min_bore: b.min_bore,
-            })
+            .zip(reaching(&owned, r0))
+            .filter(|(_, reaches)| *reaches)
+            .map(|(b, _)| b.clone())
             .collect();
         let chosen = |id: Option<&str>, kind: OperationKind| -> Option<&Turning<'_>> {
             let id = id?;
@@ -3349,9 +3566,9 @@ fn plan_setup_with_relief(
             found
         };
         let br =
-            chosen(rough_bore_pref, OperationKind::RoughBoring).or_else(|| pick_rough(&owned))?;
+            chosen(rough_bore_pref, OperationKind::RoughBoring).or_else(|| pick_rough(&deepest))?;
         let bf = chosen(finish_bore_pref, OperationKind::FinishBoring)
-            .or_else(|| pick_finish(&owned))?;
+            .or_else(|| pick_finish(&deepest))?;
         Some((
             r0,
             (br.tool, br.geometry.clone()),
@@ -3363,29 +3580,9 @@ fn plan_setup_with_relief(
         let cuts = cut_log.borrow();
         crate::simulate::remove(&wp.stock(), &cuts).difference(&wp.part())
     };
-    let solid_face = wp.clone(); // with the recesses of 7b filled
-    let boring_obstacle = |allow: f64| {
-        let mut obs = solid_face.protected_for_boring(allow);
-        if let Some(z_lim) = bore_z_limit {
-            obs = obs.union(&MultiPolygon(vec![crate::config::rect(
-                solid_face.stock_back() - 1.0,
-                z_lim,
-                -solid_face.stock_radius - 1.0,
-                solid_face.stock_radius + 1.0,
-            )]));
-        }
-        obs
-    };
-    // the bore's contour, up to the axis or to where the insert's heel meets the far wall
-    let bore_chain =
-        |cs: &ConfigSpace, k: &[Zr], allow: f64, r_start: f64, z_end: f64, r_stop: f64| {
-            let near =
-                boring_obstacle(allow).intersection(&MultiPolygon(vec![crate::config::rect(
-                    -1e4, 1e4, -1e4, 0.0,
-                )]));
-            ops::contour_chain_until(cs, r_start, z_end, r_stop)
-                .map(|c| ops::stop_at_far_wall(&ConfigSpace::new(&near, k), c))
-        };
+    // how far a bar's tip pulls back from the wall of the drilled hole
+    let bore_depth = bore.inner.iter().map(|q| -q.z).fold(0.0, f64::max);
+    let bar_lift = |tool: &Tool, r0: f64| crate::bore::bar_lift(tool, r0, bore_depth);
     let mut bore_finish = None;
     // boring only what is wider than the bore that is there
     let only_widens = wp.initial_stock.is_some() || bore_kept;
@@ -3395,41 +3592,67 @@ fn plan_setup_with_relief(
         let bf_data = data_over(OperationKind::FinishBoring, bf_tool, d_bore, false);
         let b_allow = bf_data.depth_of_cut.min(br_data.depth_of_cut / 2.0);
         let kbr = turning_outline(&gbr);
-        let cs = ConfigSpace::new(&boring_obstacle(b_allow), &kbr);
-        let z_bore_back = bore_z_limit.map_or(wp.remnant_start(), |z| wp.remnant_start().max(z));
-        let rough_path = ops::rough_turn(
-            &cs,
-            -r0,
-            0.0,
-            z_bore_back,
-            gbr.nose_radius,
-            // no pass lies outside the widest section: past a shallow recess the way is
-            // free again beside the part, and passes would follow it outwards (#526)
-            -bore.inner.iter().map(|q| q.r).fold(r0, f64::max),
-            br_data.depth_of_cut,
-            br_data.feed_per_rev,
-        );
-        let bhome = Zr::new(home.z, -r0 + gbr.nose_radius + CLEARANCE);
-        let rb = wp.front_bore_radius;
-        let face = (wp.front_outer_radius - rb).max(0.0);
-        let r_start = -(rb + face.min(2.0) / 2.0);
-        let (raw_z_end, r_stop) = if bore.through_bore {
-            (-wp.length - gbr.nose_radius - 0.5, f64::INFINITY)
-        } else {
-            (wp.remnant_start(), -0.3)
+        let cs = bar_space(&boring_obstacle(br_tool, b_allow), &kbr, br_tool);
+        let z_bore_back = bar_limit(br_tool).map_or(wp.remnant_start(), |z| wp.remnant_start().max(z));
+        // no pass lies outside the widest section: past a shallow recess the way is
+        // free again beside the part, and passes would follow it outwards (#526)
+        let widest = -bore.inner.iter().map(|q| q.r).fold(r0, f64::max);
+        let along = |z_limit: f64| {
+            ops::rough_turn(
+                &cs,
+                -r0,
+                0.0,
+                z_limit,
+                gbr.nose_radius,
+                widest,
+                br_data.depth_of_cut,
+                br_data.feed_per_rev,
+            )
         };
-        let z_end = bore_z_limit.map_or(raw_z_end, |z| raw_z_end.max(z));
-        // Where the drill stopped short, the obstacle closes the bore with a wall across
-        // the whole diameter at the limit, and the contour cannot reach `z_end` past it:
-        // it ends where the wall meets the drilled hole (r0), below which the drill has
-        // cleared. Never past the axis in any case: a contour that ran on down the wall
-        // would cross it and trace the mirrored bore (issue #190).
-        let r_stop = if bore_z_limit.is_some_and(|z| z > raw_z_end) {
-            r_stop.min(-r0)
-        } else {
-            r_stop.min(-0.3)
-        };
-        let chain = bore_chain(&cs, &kbr, b_allow, r_start, z_end, r_stop);
+        let bhome = Zr::new(home.z, -r0 + gbr.nose_radius + bar_lift(br_tool, r0));
+        let mut rough_path = along(z_bore_back);
+        let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
+        if bar_hits(br_tool, &kbr, &rough_path, &standing) {
+            // the cone the drill's point left on a flatter bottom
+            let cone = standing
+                .intersection(&MultiPolygon(vec![crate::config::rect(
+                    -wp.length, 0.0, 0.0, r0,
+                )]))
+                .difference(&boring_obstacle(br_tool, b_allow));
+            let mouth = cone
+                .iter()
+                .filter(|q| q.unsigned_area() > 1e-3)
+                .flat_map(|q| q.exterior().coords())
+                .map(|c| c.x)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let ahead = br_tool
+                .holder_parts()
+                .iter()
+                .flatten()
+                .map(|q| q.z)
+                .fold(f64::INFINITY, f64::min)
+                + gbr.nose_radius;
+            let step = (ahead - BAR_OVER_FLOOR).min(br_data.depth_of_cut);
+            if mouth.is_finite() && step > 0.0 {
+                let to_mouth = along(z_bore_back.max(mouth + gbr.nose_radius));
+                rough_path = by_reach(br_tool, &kbr, &to_mouth, &standing);
+                rough_path.append(&ops::rough_floor(
+                    &cs,
+                    &mirror(&cone),
+                    mouth,
+                    r0,
+                    widest,
+                    gbr.nose_radius,
+                    step,
+                    br_data.feed_per_rev,
+                    bhome,
+                ));
+            } else {
+                rough_path = by_reach(br_tool, &kbr, &rough_path, &standing);
+            }
+        }
+        let (r_start, z_end, r_stop) = bore_ends(br_tool, &gbr, r0);
+        let chain = bore_chain(&cs, &kbr, br_tool, b_allow, r_start, z_end, r_stop);
         let rough_bore_path = if only_widens {
             let mut full = rough_path.clone();
             if let Some(ref ch) = chain {
@@ -3477,7 +3700,7 @@ fn plan_setup_with_relief(
                     &full,
                     &gbr,
                     &br_data,
-                    true,
+                    Some(r0),
                     &crate::simulate::remove(&wp.stock(), &cut_log.borrow()),
                 ));
             }
@@ -3561,7 +3784,7 @@ fn plan_setup_with_relief(
                 &Toolpath::new(fhome),
                 gf,
                 &finish_data,
-                false,
+                None,
                 &standing,
             )
         };
@@ -3619,9 +3842,9 @@ fn plan_setup_with_relief(
     if let Some((tool, g, c, r_start, z_end, r_stop, r0)) = bore_finish {
         rest_geometry = Some((r_start, z_end, r_stop, r0, c));
         let k = turning_outline(&g);
-        let cs = ConfigSpace::new(&boring_obstacle(0.0), &k);
-        if let Some(chain) = bore_chain(&cs, &k, 0.0, r_start, z_end, r_stop) {
-            let bhome = Zr::new(home.z, -r0 + g.nose_radius + CLEARANCE);
+        let cs = bar_space(&boring_obstacle(tool, 0.0), &k, tool);
+        if let Some(chain) = bore_chain(&cs, &k, tool, 0.0, r_start, z_end, r_stop) {
+            let bhome = Zr::new(home.z, -r0 + g.nose_radius + bar_lift(tool, r0));
             let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
             let finish_bore_path = if only_widens {
                 let excess = remaining_excess();
@@ -3643,7 +3866,7 @@ fn plan_setup_with_relief(
                     &Toolpath::new(bhome),
                     &g,
                     &c,
-                    true,
+                    Some(r0),
                     &standing,
                 ))
             };
@@ -3954,7 +4177,7 @@ fn plan_setup_with_relief(
                 .collect();
         let (cs, r_top) = if inside {
             // mirrored: the bore wall below the axis, the blade entering from the front
-            let cs = ConfigSpace::new(&wp.protected_for_boring(0.0), &k_plan);
+            let cs = bar_space(&wp.protected_for_boring(0.0), &k_plan, tool);
             // The blade waits, and runs in along z, inside the narrowest bore it meets:
             // in front of the groove (`rim`) and at its back wall. A drill's point cone
             // left in the groove at that wall (r above the smaller bore behind) is
@@ -3966,7 +4189,8 @@ fn plan_setup_with_relief(
                 .filter(|q| (q.z - f.z_back).abs() <= 0.05)
                 .map(|q| q.r)
                 .fold(rim, f64::min);
-            let top = -((rim - CLEARANCE).min(r_back - 0.1) - rc);
+            let lift = crate::bore::bar_lift(tool, rim, -f.z_back);
+            let top = -((rim - lift).min(r_back - 0.1) - rc);
             (cs, top)
         } else {
             (
@@ -4352,20 +4576,24 @@ fn plan_setup_with_relief(
         // the holder too, where it is modelled: a holder wider than the insert on the
         // shoulder side meets the shoulder behind a cut undercut before the insert does
         let holder_parts = if th.internal {
-            Vec::new()
+            mirror_parts(&tool.holder_parts())
         } else {
             tool.holder_parts()
         };
+        let bar = tool.bar_half_height();
         let touches = |c: &ThreadCycle| {
             path_of(c).segments().any(|(a, m)| {
                 // an overlap is a touch when it reaches deeper into the part than the
                 // model is accurate, as in the verification: a sliver of the tool
                 // grazing the thread's own root is polygon arithmetic, not a touch
-                std::iter::once(&outline)
-                    .chain(holder_parts.iter().filter(|q| q.len() >= 3))
-                    .any(|shape| {
-                        let overlap = MultiPolygon(vec![crate::simulate::sweep(shape, a, m.to)])
-                            .intersection(&keep);
+                std::iter::once(crate::simulate::sweep(&outline, a, m.to))
+                    .chain(
+                        crate::simulate::holder_sweeps(&holder_parts, bar, a, m.to)
+                            .into_iter()
+                            .map(|h| h.region),
+                    )
+                    .any(|region| {
+                        let overlap = MultiPolygon(vec![region]).intersection(&keep);
                         overlap.unsigned_area() > 1e-6
                             && crate::simulate::depth_into(&overlap, &keep) > COLLISION_DEPTH
                     })
@@ -4906,9 +5134,9 @@ fn plan_setup_with_relief(
             .position(|o| o.kind == OperationKind::FinishBoring);
         if let (false, Some(at)) = (boxes.is_empty(), at) {
             let k = turning_outline(&rg);
-            let cs = ConfigSpace::new(&boring_obstacle(0.0), &k);
-            if let Some(chain) = bore_chain(&cs, &k, 0.0, r_start, z_end, r_stop) {
-                let bhome = Zr::new(home.z, -r0 + rg.nose_radius + CLEARANCE);
+            let cs = bar_space(&boring_obstacle(rtool, 0.0), &k, rtool);
+            if let Some(chain) = bore_chain(&cs, &k, rtool, 0.0, r_start, z_end, r_stop) {
+                let bhome = Zr::new(home.z, -r0 + rg.nose_radius + bar_lift(rtool, r0));
                 let d_bore = 2.0 * min_bore_radius(bore).unwrap_or(r0);
                 let rc = data(OperationClass::Finishing, rtool, d_bore);
                 let path = crate::bore::rest_pass(
@@ -5085,7 +5313,7 @@ fn plan_setup_with_relief(
         let area = left.unsigned_area();
         // thicker than the 0.5 mm a side the plan leaves for boring: a corner the nose
         // radius cannot reach is thinner
-        if area <= 1e-4 || crate::simulate::depth_into(&left, &wp.keep_after_turning()) <= 0.5 {
+        if area <= 1e-4 || crate::simulate::leftover_depth(&left, &wp.keep_after_turning()) <= 0.5 {
             continue;
         }
         let d = s.diameter();
@@ -6883,6 +7111,7 @@ impl Operation {
         Cut {
             outline: self.outline.clone(),
             holder: self.holder.clone(),
+            bar: self.bar,
             path: self.path.clone(),
             centre: self.centre.clone(),
         }
