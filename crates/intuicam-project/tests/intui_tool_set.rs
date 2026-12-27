@@ -221,6 +221,10 @@ fn every_tool_of_the_set_makes_a_part_in_simulation() {
 /// The set with the drill chuck it had until IntuiLATHE's `tools.yaml` 0.2.1: a 34 mm nut, which
 /// reaches the jaws beside a thread tool. Today's 28 mm one does not.
 fn with_wide_drill_chuck() -> ToolLibrary {
+    with_drill_chuck(34.0, 16.4)
+}
+
+fn with_drill_chuck(diameter: f64, length: f64) -> ToolLibrary {
     let mut lib = ToolLibrary::intui_standard();
     for t in &mut lib.tools {
         if let ToolKind::Drill {
@@ -238,7 +242,7 @@ fn with_wide_drill_chuck() -> ToolLibrary {
             ..
         } = &mut t.kind
         {
-            (*nut, *body_diameter, *body_length) = (ErNutType::SlimA, 34.0, 16.4);
+            (*nut, *body_diameter, *body_length) = (ErNutType::SlimA, diameter, length);
         }
     }
     lib
@@ -587,4 +591,36 @@ fn a_waist_steeper_than_the_trailing_edge_is_named() {
     };
     assert!(named(36.87));
     assert!(!named(26.0));
+}
+
+/// Reference: as `the_drill_chuck_beside_the_thread_tool_must_not_reach_the_jaws`, with a chuck so
+/// long that no bar stands out far enough for it. Only the thread needs the station beside it, so
+/// the rest of the pin is made and the thread is named as missing, with the reason (#680). That
+/// it is left out instead of refusing the part is our choice.
+#[test]
+fn a_thread_that_is_not_safe_is_left_out_and_named() {
+    let mut j = job(
+        &part(&[(-4.0, 1.0), (-9.0, 3.0), (-12.0, 8.0)], 0.0),
+        Some(("M2-6g", false)),
+        false,
+    );
+    j.settings.tools = with_drill_chuck(34.0, 80.0);
+    let p = j.plan().unwrap().clone();
+    let bad: Vec<_> = p.warnings.iter().filter(|w| w.is_critical()).collect();
+    assert!(bad.is_empty(), "{bad:?}");
+    let threads = |p: &intuicam_cam::Plan| {
+        (p.operations.iter()).any(|o| o.kind == intuicam_cam::OperationKind::Threading)
+    };
+    assert!(!threads(&p));
+    let said = p
+        .warnings
+        .iter()
+        .find(|w| w.message.starts_with("not made: "));
+    let said = said.expect("what is missing");
+    assert_eq!(said.severity, Severity::Incomplete);
+    assert!(
+        said.message.contains("hread") && said.message.contains("jaws"),
+        "{said}"
+    );
+    assert!(j.program().is_ok());
 }

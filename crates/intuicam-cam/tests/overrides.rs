@@ -421,19 +421,17 @@ fn a_disabled_operation_is_left_out_and_its_material_is_reported() {
         .operations
         .iter()
         .all(|o| o.kind != OperationKind::FinishTurning));
-    assert!(
-        p.warnings
-            .iter()
-            .any(|f| f.severity == Severity::Info
-                && f.contains("Finish turning left out by override"))
-    );
+    assert!(p
+        .warnings
+        .iter()
+        .any(|f| f.severity == Severity::Info && f.contains("Finish turning left out")));
     // the simulation of the plan shows what stays: nothing without the edit, the
     // finishing allowance with it, and the plan's findings say so
     assert!(p.verification.leftover_area > base.verification.leftover_area + 1e-3);
     assert!(p.verification.leftover_depth > 0.1, "{:?}", p.verification);
     assert!(p.warnings.iter().any(|f| f.severity == Severity::Incomplete
         && f.starts_with("simulation")
-        && f.contains("Finish turning left out by override")));
+        && f.contains("Finish turning left out")));
     assert!(base.warnings.iter().all(|f| !f.contains("left out")));
 }
 
@@ -600,12 +598,12 @@ fn disabling_drilling_reports_the_bore_as_not_machined() {
             .unwrap_or_else(|| panic!("no finding for {d}: {:?}", p.warnings));
         assert_eq!(f.severity, Severity::Incomplete);
         assert!(f.contains("not machined"), "{f}");
-        assert!(f.contains("drilling left out by override"), "{f}");
+        assert!(f.contains("drilling left out"), "{f}");
     }
     assert!(p
         .warnings
         .iter()
-        .any(|w| w.severity == Severity::Info && w.contains("left out by override")));
+        .any(|w| w.severity == Severity::Info && w.contains("left out")));
 }
 
 // Reference: no outside reference (regression test): a drill override is cutting data

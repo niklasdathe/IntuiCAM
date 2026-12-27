@@ -67,7 +67,7 @@ msgid "{} (T{}): {what} runs into the tailstock, which stands at {reading} on it
 msgstr "{} (T{}): {what} fährt in den Reitstock, der auf {reading} seiner Skala steht; {advice}"
 
 msgid "the centre hole is left out by override"
-msgstr "das Zentrierloch wurde von Hand abgewählt"
+msgstr "das Zentrierloch wurde weggelassen"
 
 msgid "the {g}"
 msgstr "{g}"
@@ -694,8 +694,8 @@ msgstr "kein Abstechwerkzeug reicht bis zur Mitte; das Teil wird nicht abgestoch
 msgid "; after the outside, whose cut would bend the thin wall"
 msgstr "; nach der Außenseite, deren Schnitt die dünne Wand biegen würde"
 
-msgid "{} left out by override"
-msgstr "{} von Hand abgewählt"
+msgid "{} left out"
+msgstr "{} weggelassen"
 
 msgid " (edited)"
 msgstr " (geändert)"
@@ -706,14 +706,14 @@ msgstr "{}: Ra {ra} µm verlangt, Ra {got} µm ist das Beste, was das Werkzeug m
 msgid "rest boring: the corners the finishing bar's nose radius {main_nose} left (r²(1 − π/4) each at a square shoulder), cut with rε {}"
 msgstr "Restausdrehen: die Ecken, die der Eckenradius {main_nose} der Schlichtstange stehen ließ (je r²(1 − π/4) an einer rechtwinkligen Schulter), geschnitten mit rε {}"
 
-msgid "simulation: {} left out by override; {} mm² of material stays on the part, up to {} mm thick"
-msgstr "Simulation: {} von Hand abgewählt; {} mm² Werkstoff bleiben am Teil, bis zu {} mm dick"
+msgid "simulation: {} left out; {} mm² of material stays on the part, up to {} mm thick"
+msgstr "Simulation: {} weggelassen; {} mm² Werkstoff bleiben am Teil, bis zu {} mm dick"
 
-msgid "drilling left out by override"
-msgstr "Bohren von Hand abgewählt"
+msgid "drilling left out"
+msgstr "Bohren weggelassen"
 
-msgid "boring left out by override"
-msgstr "Ausdrehen von Hand abgewählt"
+msgid "boring left out"
+msgstr "Ausdrehen weggelassen"
 
 msgid "the Ø{d} drill does not reach it: holder, shoulder or axial reach"
 msgstr "der Bohrer Ø{d} erreicht sie nicht: Halter, Schulter oder axiale Reichweite"
@@ -3142,3 +3142,9 @@ msgstr "Bei den Halten des Programms den Reitstock heran- und zurückfahren"
 
 msgid "Grind the diameter to size"
 msgstr "Durchmesser auf Maß schleifen"
+
+msgid "not made: {names}. With it the program would not be safe: {why}. Everything else is planned; make this by hand, or give the job another tool for it"
+msgstr "nicht gefertigt: {names}. Damit wäre das Programm nicht sicher: {why}. Alles andere ist geplant; dies von Hand fertigen oder dem Auftrag ein anderes Werkzeug dafür geben"
+
+msgid "Make by hand what was left out"
+msgstr "Von Hand fertigen, was weggelassen wurde"

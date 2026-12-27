@@ -47,7 +47,9 @@ fn findings(source: Source, fs: &[Finding]) -> impl Iterator<Item = intuicam_job
 #[must_use]
 pub fn action(message: &str) -> Option<Action> {
     let says = |part: &str| message.contains(part);
-    let (when, text) = if says("PARTIAL PARTING") {
+    let (when, text) = if message.starts_with("not made: ") {
+        (When::After, "Make by hand what was left out")
+    } else if says("PARTIAL PARTING") {
         (
             When::After,
             "Saw the part off the bar where the web is left",
