@@ -1142,6 +1142,7 @@ fn two_setups(
         partial_parting: false, // Op2 does not part off
         tailstock: opts.tailstock,
         next_setup_from: None,
+        second_finisher: None,
         rework: false,
     };
     let op2_req = PlanRequest {

@@ -126,6 +126,42 @@ fn a_neck_is_finished_with_the_neutral_tool_in_one_setup() {
     assert!(v.leftover_area < 0.05 && v.gouge_area < 1e-3, "{v:?}");
 }
 
+// Reference: the same angles, and a square shoulder that faces the front: only T1 (κr 93°)
+// turns it, only T2 follows the wall behind the collar, so the part takes both (#703).
+#[test]
+fn a_neck_beside_a_square_shoulder_takes_both_tools() {
+    let section = [
+        (0.0, 0.0),
+        (0.0, 13.0),
+        (-10.0, 13.0),
+        (-15.0, 8.0),
+        (-17.0, 8.0),
+        (-22.0, 13.0),
+        (-30.0, 13.0),
+        (-30.0, 16.0),
+        (-38.0, 16.0),
+        (-38.0, 0.0),
+    ]
+    .map(|(z, r)| Zr::new(z, r));
+    let mut j = job(&section, None, false);
+    let m = j.setups().unwrap().clone();
+    assert!(m.op2.is_none(), "one setup is enough");
+    let finishing: Vec<&str> = (m.op1.plan.operations.iter())
+        .filter(|o| o.kind == OperationKind::FinishTurning)
+        .map(|o| o.tool_id.as_str())
+        .collect();
+    assert_eq!(finishing, ["is-turn", "is-neutral"]);
+    let v = &m.op1.plan.verification;
+    assert!(v.leftover_area < 0.05 && v.gouge_area < 1e-3, "{v:?}");
+    let r = j.setup_readback(1).unwrap();
+    let bad = |s: &Severity| *s >= Severity::Incomplete;
+    assert!(
+        !r.findings.iter().any(|f| bad(&f.severity)),
+        "{:?}",
+        r.findings
+    );
+}
+
 fn plans(m: &MultiSetupPlan) -> impl Iterator<Item = &intuicam_cam::Plan> {
     std::iter::once(&m.op1.plan).chain(m.op2.as_ref().map(|s| &s.plan))
 }

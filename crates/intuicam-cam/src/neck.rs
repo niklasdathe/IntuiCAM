@@ -4,7 +4,8 @@
 //! can not follow the wall of a neck that faces the chuck: its trailing edge is in the way.
 //! A neutral holder (ISO 5608 position 5, styles such as `N` at κr 63°) has the same angle
 //! to both sides and follows both walls, where they are not too steep. It turns no square
-//! shoulder, so it is taken only where the first choice leaves material and it does not.
+//! shoulder, so it is taken only where the first choice leaves material and it does not. Where
+//! the part has both, the first choice finishes and the neutral tool takes the rest (#703).
 
 use crate::finding::Severity;
 use crate::overrides::{OperationOverride, PlanOverrides};
@@ -34,7 +35,8 @@ pub(crate) fn whole(plan: &Plan) -> bool {
 }
 
 /// Plans with each neutral tool as the finishing tool, the front face still finished with
-/// the first choice, and gives the first plan that leaves nothing behind a shoulder.
+/// the first choice, then with each as the second finishing tool, and gives the first plan
+/// that leaves nothing behind a shoulder.
 /// `None` where there is none, or where the user has chosen the finishing tool.
 pub(crate) fn finished_neutral(
     req: &PlanRequest<'_>,
@@ -51,7 +53,7 @@ pub(crate) fn finished_neutral(
     }
     let (face, neutral) = crate::plan::finishing_tools(req.tools);
     let face = face?;
-    neutral.into_iter().find_map(|id| {
+    let all_of_it = neutral.iter().copied().find_map(|id| {
         let mut with = opts.clone();
         set_tool(&mut with.overrides, OperationKind::FinishTurning, id);
         if !chosen(OperationKind::FinishFacing) {
@@ -72,6 +74,17 @@ pub(crate) fn finished_neutral(
             }
         }
         Some(p)
+    });
+    // beside a square shoulder neither does it alone: the neutral one takes only what the
+    // first left (#703)
+    all_of_it.or_else(|| {
+        neutral.into_iter().find_map(|id| {
+            let with = SetupPlanOptions {
+                second_finisher: Some(id.into()),
+                ..opts.clone()
+            };
+            plan(&with).ok().filter(|p| !left(p))
+        })
     })
 }
 
