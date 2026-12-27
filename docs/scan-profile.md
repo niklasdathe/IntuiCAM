@@ -38,9 +38,9 @@ A size on a drawing means every local (two-point) diameter, unless a modifier sa
 (ISO 14405-1). The profile has only the mean, smallest and largest radius of each section.
 So a diameter is *out of tolerance* when a section's mean is proved outside, and *in
 tolerance* only when twice the smallest and twice the largest radius are proved inside.
-Files that give the form of each section bound the local diameters without the run-out in
-the chuck. In older files the radii include it, so a good diameter with a tight tolerance
-can stay *not proved*.
+Where a section was seen from enough angles, the file gives its form, and the local diameters are bounded
+without the run-out in the chuck. Elsewhere the radii include it, so a good diameter with a
+tight tolerance can stay *not proved*.
 
 - **Geometrical tolerances.** Those of the imported model, see below.
 

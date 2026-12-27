@@ -39,8 +39,9 @@ const MAX_LINE: usize = 255;
 /// Deepest nesting of subroutine calls (LinuxCNC, "O codes", "Subroutines").
 const MAX_CALLS: usize = 10;
 
-/// Most times one program is started for one part. No program at hand needs more than three.
-const MAX_STARTS: usize = 10;
+/// Most times one program is started for one part: far more than the tools and tailstock moves
+/// of any one setup.
+const MAX_STARTS: usize = 50;
 
 /// The modes in force when the program starts; `None` where the machine does not say, and
 /// then the program must set the mode itself before it moves.
@@ -105,6 +106,9 @@ pub struct Start {
     pub homes: [Option<Zr>; 2],
     /// The spindle turns already.
     pub spindle_turns: bool,
+    /// The names with a leading `_` that programs before have set, which LinuxCNC keeps until
+    /// it is closed ([`ByHand::names`]). One that is not here does not exist.
+    pub names: Vec<(String, f64)>,
 }
 
 /// A move whose start is not known in both axes, so it is not among the motions: the first
@@ -134,6 +138,9 @@ pub struct ByHand {
     pub loose: Vec<Loose>,
     /// Lines that change to a work offset whose values are not known, with its number.
     pub unknown_offsets: Vec<(usize, u8)>,
+    /// For each end from which the program is started again ([`StopKind::StartAgain`]), the
+    /// names with a leading `_` it leaves: what [`Start::names`] takes for the next start.
+    pub names: Vec<Vec<(String, f64)>>,
 }
 
 /// What the reader's [`State`] holds only for a program written by hand.
@@ -281,6 +288,7 @@ pub fn read_by_hand(text: &str, start: &Start) -> Result<ByHand, ReadError> {
 
     let mut out = ByHand::default();
     let mut run = Run::new(&lines);
+    run.values.names.extend(start.names.iter().cloned());
     let mut ran = 0;
     while run.at < lines.len() && !st.ended {
         let n = run.at + 1;
@@ -339,6 +347,13 @@ pub fn read_by_hand(text: &str, start: &Start) -> Result<ByHand, ReadError> {
         });
     }
     out.program.path_tolerance_mm = st.worst_tolerance.flatten();
+    out.names = (run.left.into_iter())
+        .map(|l| {
+            let mut names: Vec<_> = l.names.into_iter().collect();
+            names.sort_by(|a, b| a.0.cmp(&b.0));
+            names
+        })
+        .collect();
     if let Some(h) = st.hand {
         out.loose = h.loose;
         out.unknown_offsets = h.unknown_offsets;
@@ -837,6 +852,14 @@ struct Call {
     repeats: HashMap<usize, u64>,
 }
 
+/// What one run of the program leaves for the next: tool, place and the names with a `_`.
+#[derive(Debug, Clone, PartialEq)]
+struct Left {
+    tool: Option<u32>,
+    pos: Pos,
+    names: HashMap<String, f64>,
+}
+
 /// The way through the program.
 pub(crate) struct Run<'a> {
     lines: &'a [Result<Line, String>],
@@ -849,8 +872,8 @@ pub(crate) struct Run<'a> {
     repeats: HashMap<usize, u64>,
     /// Subroutines the program has come past, by label: the line of `sub`.
     subs: HashMap<String, usize>,
-    /// The tool and place each run of the program so far left, the last at the end.
-    left: Vec<(Option<u32>, Pos)>,
+    /// What each run of the program so far left, the last at the end.
+    left: Vec<Left>,
 }
 
 impl<'a> Run<'a> {
@@ -918,7 +941,11 @@ impl<'a> Run<'a> {
             matches!(l, Ok(Line::Flow(OLine { rest: t, .. }) | Line::Code(t))
                 if ["#5400", "#5420", "#5422"].iter().any(|p| t.contains(p)))
         });
-        let now = (st.tool, st.pos);
+        let now = Left {
+            tool: st.tool,
+            pos: st.pos,
+            names: self.values.names.clone(),
+        };
         if !asks || self.left.last() == Some(&now) || self.left.len() + 1 >= MAX_STARTS {
             return false;
         }

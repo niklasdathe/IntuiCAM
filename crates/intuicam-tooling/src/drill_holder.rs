@@ -392,10 +392,9 @@ pub enum AdapterKind {
         /// Sleeve length behind any front flange (mm).
         length: f64,
         /// Optional front locating flange diameter (mm).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         flange_diameter: Option<f64>,
         /// Axial thickness of the front flange (mm).
-        #[serde(default)]
         flange_length: f64,
     },
 }
@@ -452,14 +451,13 @@ pub enum DrillHolderKind {
         /// ER collet size.
         collet: ErColletSize,
         /// Nut style (standard, slim, mini).
-        #[serde(default)]
         nut: ErNutType,
         /// Cylindrical chuck body diameter behind the clamping nut (mm).
         body_diameter: f64,
         /// Cylindrical chuck body length behind the clamping nut (mm).
         body_length: f64,
         /// Optional station adapter behind the chuck body.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         adapter: Option<AdapterKind>,
     },
     /// Morse taper shank drill seated directly in a taper sleeve/quill (DIN 228-1).
@@ -482,13 +480,11 @@ pub struct DrillHolder {
     /// Holder kind and geometry.
     pub kind: DrillHolderKind,
     /// Exposed drill length from the drill tip to the holder nose (mm); `None` uses `flute_length`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub stickout: Option<f64>,
     /// Where on the lathe the holder is mounted.
-    #[serde(default)]
     pub mount: StationMountKind,
     /// Source note for dimensions and verification status.
-    #[serde(default)]
     pub source: String,
 }
 

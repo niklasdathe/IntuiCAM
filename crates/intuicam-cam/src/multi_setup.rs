@@ -12,6 +12,7 @@ use crate::grid::GridOps;
 use geo::{CoordsIter, LineString, MultiPolygon, Polygon};
 use intuicam_analysis::edges::{
     finish_edges, finish_outer_edges, ChamferRequest, EdgeFinish, FinishedProfile, RoundRequest,
+    MATCH_TOL,
 };
 use intuicam_analysis::features::Side;
 use intuicam_analysis::profile::TurnProfile;
@@ -124,7 +125,7 @@ pub struct DatumTransfer {
     /// Why the selected grip does not hold the part (#303): no cylinder of setup 2 can
     /// be gripped without the end behind it entering the jaws or the chuck body.
     /// `None` when it holds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub grip_problem: Option<String>,
 }
 
@@ -144,15 +145,9 @@ pub struct MultiSetupOptions {
     /// Stock form on Op1 (default `RoundBar`).
     pub stock_form: StockForm,
     /// Partial parting off on Op1 when the blade is too short ([`SetupPlanOptions::partial_parting`]).
-    #[serde(default = "default_true")]
     pub partial_parting: bool,
     /// Tailstock centre in each setup whose work is slender ([`SetupPlanOptions::tailstock`]).
-    #[serde(default)]
     pub tailstock: TailstockUse,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 impl Default for MultiSetupOptions {
@@ -337,7 +332,7 @@ fn op2_edge_finish(e: &EdgeFinish, profile: &TurnProfile) -> EdgeFinish {
             || profile
                 .back_inner
                 .iter()
-                .any(|q| q.distance(c) <= intuicam_analysis::edges::MATCH_TOL)
+                .any(|q| q.distance(c) <= MATCH_TOL)
     };
     let flip = |c: Zr| Zr::new(-part_length - c.z, c.r);
     EdgeFinish {
@@ -857,8 +852,14 @@ pub fn plan_multi_setup_finished(
     let two_setup = match opts.strategy {
         SetupStrategy::Auto => {
             let faces_the_chuck = needs_second_setup(req.profile, req.features).is_some();
+            // a chamfer or roundover asked for on the back face is made in a second one
+            let back = MATCH_TOL - req.profile.length;
+            let edge_behind = edges.is_some_and(|e| {
+                e.chamfers.iter().any(|c| c.corner.z <= back)
+                    || e.rounds.iter().any(|c| c.corner.z <= back)
+            });
             // a neck a neutral tool finishes whole needs no second setup (#558)
-            if faces_the_chuck && req.profile.back_inner.is_empty() {
+            if faces_the_chuck && req.profile.back_inner.is_empty() && !edge_behind {
                 neutral = crate::neck::finished_neutral(req, &single_opts, |o| plan_setup(req, o))
                     .filter(crate::neck::whole);
             }
@@ -1142,6 +1143,7 @@ fn two_setups(
         partial_parting: false, // Op2 does not part off
         tailstock: opts.tailstock,
         next_setup_from: None,
+        second_finisher: None,
         rework: false,
     };
     let op2_req = PlanRequest {

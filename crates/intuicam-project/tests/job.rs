@@ -209,11 +209,31 @@ fn project_round_trips_through_json() {
     let mut k = Job::from_project(p);
     assert_eq!(k.program().unwrap(), j.program().unwrap());
 
-    // a newer format is refused, missing settings take their defaults
-    let newer = text.replacen(&format!("\"format\":{FORMAT_VERSION}"), "\"format\":99", 1);
-    assert!(Project::from_json(&newer).is_err());
-    let bare = Project::from_json(r#"{"format":1}"#).unwrap();
-    assert_eq!(bare.settings, Settings::default());
+    // another format is refused by its number, a file that leaves something out or has
+    // something unknown by the name of it
+    let refused = |text: &str| Project::from_json(text).unwrap_err().to_string();
+    for other in [FORMAT_VERSION - 1, FORMAT_VERSION + 1] {
+        let e = refused(&format!(r#"{{"format":{other}}}"#));
+        assert!(e.contains(&format!("format {other}")), "{e}");
+    }
+    let good: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for key in good["settings"].as_object().unwrap().keys() {
+        if key == "dialect" {
+            continue; // `null` as well: the machine's own
+        }
+        let mut bad = good.clone();
+        bad["settings"].as_object_mut().unwrap().remove(key);
+        assert!(
+            refused(&bad.to_string()).contains(&format!("`{key}`")),
+            "{key}"
+        );
+        let mut bad = good.clone();
+        bad["settings"][format!("{key}x")] = true.into();
+        assert!(
+            refused(&bad.to_string()).contains(&format!("`{key}x`")),
+            "{key}"
+        );
+    }
 }
 
 // Reference: ISO 12100 (risk reduction comes before use) for the rule, ISO 6983-1 for
@@ -446,25 +466,10 @@ fn an_override_replans_reposts_and_is_read_back_again() {
     );
 }
 
-// Reference: serde's defaults (no outside standard): a project file written before
-// overrides existed has no such field and must load with none; one with overrides
-// survives a round trip.
+// Reference: none outside; regression: edits of the plan survive a round trip.
 #[test]
-fn overrides_round_trip_and_old_projects_load() {
+fn overrides_round_trip() {
     use intuicam_project::{OperationOverride, PlanOverrides};
-
-    let old = Project::from_json(&Project::from_json(r#"{"format":1}"#).unwrap().to_json())
-        .unwrap()
-        .to_json();
-    // remove the field from the JSON text: an old file
-    let mut v: serde_json::Value = serde_json::from_str(&old).unwrap();
-    assert!(v["settings"]
-        .as_object_mut()
-        .unwrap()
-        .remove("overrides")
-        .is_some());
-    let loaded = Project::from_json(&v.to_string()).unwrap();
-    assert_eq!(loaded.settings.overrides, PlanOverrides::default());
 
     let mut j = job();
     j.settings.overrides = PlanOverrides {
@@ -570,14 +575,12 @@ fn a_drilling_override_reaches_the_posted_program() {
 }
 
 // Reference: none outside (a setting of this program); regression. The setting is on by
-// default, old project files without it load with it on, it is part of the plan's cache
+// default, it is part of the plan's cache
 // key, and the posted program carries the ISO 6983-1 comment at the cut (the sample's
 // Ø32 bar is deeper than the Paulimot blade's 9.5 mm reach).
 #[test]
 fn partial_parting_is_a_setting_that_replans_and_reaches_the_program() {
     assert!(Settings::default().partial_parting);
-    let old = Project::from_json(r#"{"format":1}"#).unwrap();
-    assert!(old.settings.partial_parting);
 
     let mut j = job();
     let p = j.plan().unwrap().clone();

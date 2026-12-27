@@ -148,13 +148,11 @@ pub struct Verification {
     /// Deepest (mm) any cutting move reaches into the finished part, measured from its
     /// boundary: tells a real gouge from a tool of the model's own size cutting a few µm
     /// past a model that is a few µm off (a drilled hole read from a mesh).
-    #[serde(default)]
     pub gouge_depth: f64,
     /// Area (mm²) of material hit by rapid moves: must be 0.
     pub rapid_collision_area: f64,
     /// Deepest (mm) a rapid move runs into material: a few µm is a graze within the
     /// model's accuracy, more is a collision.
-    #[serde(default)]
     pub rapid_collision_depth: f64,
     /// Area (mm²) of material left after all operations that is neither part nor
     /// material meant to stay (bar in the chuck, parting web).
@@ -162,21 +160,16 @@ pub struct Verification {
     /// Thickest (mm) the material left reaches out from what is meant to remain: tells
     /// material really left from a sliver a few nm thick along the whole outline, the
     /// rounding of the polygon arithmetic.
-    #[serde(default)]
     pub leftover_depth: f64,
     /// Area (mm²) of material a tool holder runs through, feeding or rapid: must be 0.
     /// Material its own insert removes in the same move or before does not count: the
     /// holder stands behind the cutting edges.
-    #[serde(default)]
     pub holder_collision_area: f64,
     /// Deepest (mm) a holder runs into material.
-    #[serde(default)]
     pub holder_collision_depth: f64,
     /// Area (mm²) of the chuck (jaws and body) any tool or holder runs into: must be 0.
-    #[serde(default)]
     pub fixture_collision_area: f64,
     /// Deepest (mm) a tool or holder runs into the chuck.
-    #[serde(default)]
     pub fixture_collision_depth: f64,
 }
 

@@ -102,18 +102,14 @@ pub struct ManifestInstance {
     pub max: [f64; 3],
     /// How the part's STEP file differs from what Open CASCADE holds (the kernel could not
     /// read the plain export): the reference volume then holds to a looser tolerance.
-    #[serde(default)]
     pub workaround: Option<String>,
     /// Why the placement is not to be trusted, if upstream left the part unmounted.
-    #[serde(default)]
     pub warning: Option<String>,
     /// How the placement was decided, where it is not the upstream link's own.
-    #[serde(default)]
     pub placement: Option<String>,
     /// For instances that the upstream assembly does not link (added by
     /// `missing_parts_occt.py`): `kind` (`upstream-body`, `upstream-part` or `generated`),
     /// `what`, `source`, `license` and `placement`. `None` for the upstream links.
-    #[serde(default)]
     pub origin: Option<Origin>,
 }
 

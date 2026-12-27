@@ -147,10 +147,10 @@ pub struct Travel {
     /// Carriage stroke (mm, along the spindle).
     pub z: f64,
     /// Machine-coordinate soft limits on X (radial, mm), when known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub x_limits: Option<AxisLimits>,
     /// Machine-coordinate soft limits on Z (axial, mm), when known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub z_limits: Option<AxisLimits>,
 }
 
@@ -174,7 +174,6 @@ pub struct TurretEnvelope {
     /// Closed polygon `(z, r)` (mm) of the turret or toolpost body.
     pub body: Vec<Zr>,
     /// Swept clearance radius (mm) needed around the turret axis when indexing.
-    #[serde(default)]
     pub index_clearance_radius: f64,
 }
 
@@ -333,7 +332,7 @@ pub struct MachineDynamics {
     /// Maximum Z-axis acceleration (`mm/s²`).
     pub z_max_accel_mm_s2: f64,
     /// Optional coordinated trajectory acceleration cap (`mm/s²`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub traj_max_accel_mm_s2: Option<f64>,
     /// Optional spindle ramp rate (`rpm/s`): the spindle changes speed linearly at this
     /// rate both ways. Used by cycle-time estimation for at-speed waits and for the `G95`
@@ -341,7 +340,7 @@ pub struct MachineDynamics {
     /// drive datasheet (acceleration time to rated speed) where there is one; LinuxCNC has
     /// no INI key for it (the linuxcnc-lathe-sim machines set `[SPINDLE_SIM]
     /// RAMP_RPM_PER_S`, an assumed, **unverified** value).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub spindle_accel_rpm_s: Option<f64>,
 }
 
@@ -360,28 +359,26 @@ pub struct Chuck {
     /// polygon, `z = 0` at the jaws' front face, `z < 0` towards the spindle. Empty
     /// when unknown; a block 40 mm deep reaching 30 mm above the bar then stands for
     /// the chuck.
-    #[serde(default)]
     pub body: Vec<Zr>,
     /// Radius of the chuck's through bore (mm), when known. [`Self::body`] stays a solid
     /// outline down to `r = 0`; consumers that need the bore open (setup 2, where the end
     /// of the part behind the gripped cylinder passes through the jaws towards the
     /// spindle) cut `r < bore_radius` out of it with [`Self::body_with_bore`]. `None`
     /// keeps the body solid: nothing may pass behind the jaws' face.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub bore_radius: Option<f64>,
     /// One jaw's radial projection as a closed polygon, `z = 0` at its front face and
     /// `r = 0` at its gripping face: placed at the bar's radius when it grips. Empty
     /// when unknown.
-    #[serde(default)]
     pub jaw: Vec<Zr>,
     /// Width of one jaw along the circumference (mm), which bored soft top jaws for this
     /// chuck share. `None` when unknown: the check of a thin wall in soft jaws then assumes
     /// [`MachineProfile::MODULATHE_CHUCK_JAW_WIDTH`] and says so.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub jaw_width: Option<f64>,
     /// Clamping force, jaw mass, and friction (EN 1550, VDI 3106).
     /// `None` uses conservative defaults scaled to `max_grip_diameter`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub workholding: Option<crate::workholding::WorkholdingSpec>,
 }
 
@@ -500,46 +497,48 @@ pub struct MachineProfile {
     /// value then stands for a change between stations nobody named.
     pub tool_change_time: f64,
     /// How the time of a tool change grows with the stations passed, when known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_indexing: Option<ToolIndexing>,
     /// Where the turret holds its tools, when known: lets the plan check the tools that
     /// stand beside the cutting one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub turret_geometry: Option<TurretGeometry>,
     /// A tailstock slid by hand whose places are known. `None`: nothing is known of it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tailstock: Option<Tailstock>,
     /// A stop to pull the bar against, when the machine has one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub bar_stop: Option<BarStop>,
     /// It measures the finished part on its bar with an optical scanner (IntuiSCAN), so the
     /// part is cut off in a program of its own unless the user wants it otherwise (#678).
-    #[serde(default)]
     pub scanner: bool,
-    /// How tools are held and changed (a turret unless configured otherwise).
+    /// An open lid takes the power from the drives, and LinuxCNC then ends any program
+    /// (observed, linuxcnc-lathe-sim #92). A program for it ends where somebody has to reach
+    /// into the machine, and goes on when it is started again (issues #704 and #722).
     #[serde(default)]
+    pub lid_ends_program: bool,
+    /// How tools are held and changed (a turret unless configured otherwise).
     pub tool_changer: ToolChanger,
     /// Slide strokes and optional soft limits, when known.
-    #[serde(default)]
     pub travel: Option<Travel>,
     /// Chuck.
     pub chuck: Chuck,
     /// Maximum permissible speed of the mounted chuck (rpm, DIN 6350 / ISO 3442).
     /// When set and lower than [`Self::max_rpm`], caps the spindle speed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub chuck_max_rpm: Option<f64>,
     /// Safe tool-change position `(z, x_radial)` in machine coordinates (mm),
     /// e.g. from LinuxCNC `[EMCIO] TOOL_CHANGE_POSITION`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_change_position: Option<Zr>,
     /// Turret or toolpost clearance envelope, when known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub turret_envelope: Option<TurretEnvelope>,
     /// Spindle torque–speed envelope, when known (`None` uses the fixed 80% power fraction).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub spindle_envelope: Option<SpindleEnvelope>,
     /// Axis and trajectory velocity/acceleration limits, when known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub dynamics: Option<MachineDynamics>,
     /// Identifier of the post-processor that writes this machine's G-code.
     pub post: String,
@@ -567,6 +566,7 @@ impl MachineProfile {
             tailstock: None,
             bar_stop: None,
             scanner: false,
+            lid_ends_program: false,
             tool_changer: ToolChanger::Turret {
                 stations: 12,
                 index_axis: IndexAxis::ParallelToZ,
@@ -624,6 +624,7 @@ impl MachineProfile {
             tailstock: None,
             bar_stop: None,
             scanner: false,
+            lid_ends_program: false,
             tool_changer: ToolChanger::default(),
             travel: None,
             chuck: Chuck {
@@ -770,6 +771,7 @@ impl MachineProfile {
             }),
             bar_stop: Some(Self::intui_bar_stop()),
             scanner: true,
+            lid_ends_program: true,
             tool_changer: ToolChanger::Turret {
                 stations: 8,
                 index_axis: IndexAxis::ParallelToZ,
@@ -900,6 +902,7 @@ impl MachineProfile {
             tailstock: None,
             bar_stop: None,
             scanner: false,
+            lid_ends_program: false,
             tool_changer: ToolChanger::Turret {
                 stations: 6,
                 // the model's drum indexes about an axis parallel to the spindle, at
@@ -975,6 +978,7 @@ impl MachineProfile {
             tailstock: None,
             bar_stop: None,
             scanner: false,
+            lid_ends_program: false,
             tool_changer: ToolChanger::Toolpost { positions: 1 },
             // Soft limits of the virtual machine (linuxcnc-lathe-sim configs/modulathe_v2,
             // machine zero = tool tip on the axis at the stock face, jaw face at Z -40):
@@ -1195,19 +1199,14 @@ mod tests {
 
     // Reference: n = 1000·vc / (π·D) (Sandvik formula sheet): 200 m/min on Ø50 is
     // 1273.24 rpm.
-    // No outside reference: a regression test of the stored form. A profile saved
-    // before the tool changer existed (with `turret_stations`) still opens, with the
-    // standard turret; every changer survives a JSON round trip.
+    // No outside reference: a regression test of the stored form. Every changer survives a
+    // JSON round trip, and a machine without one is refused.
     #[test]
-    fn tool_changer_is_stored_and_old_profiles_open() {
+    fn the_tool_changer_is_stored() {
         let mut v = serde_json::to_value(MachineProfile::bench_linuxcnc()).unwrap();
-        let o = v.as_object_mut().unwrap();
-        o.remove("tool_changer");
-        o.remove("travel");
-        o.insert("turret_stations".into(), 8.into());
-        let old: MachineProfile = serde_json::from_value(v).unwrap();
-        assert_eq!(old.tool_changer, ToolChanger::default());
-        assert_eq!(old.travel, None);
+        v.as_object_mut().unwrap().remove("tool_changer");
+        let e = serde_json::from_value::<MachineProfile>(v).unwrap_err();
+        assert!(e.to_string().contains("`tool_changer`"), "{e}");
         for m in MachineProfile::builtin() {
             let back: MachineProfile =
                 serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
@@ -1301,15 +1300,6 @@ mod tests {
         // Above base RPM -> constant net power (1.5 * 0.8 = 1.2 kW) and inversely falling torque.
         assert!((m.available_power_kw(2880.0) - 1.2).abs() < 1e-9);
         assert!((m.available_torque_nm(2880.0) - 0.5 * e1.max_torque_nm * 0.8).abs() < 1e-9);
-
-        // JSON backwards compatibility: profile missing spindle_envelope and dynamics decodes cleanly.
-        let mut json = serde_json::to_value(&m).unwrap();
-        let obj = json.as_object_mut().unwrap();
-        obj.remove("spindle_envelope");
-        obj.remove("dynamics");
-        let decoded: MachineProfile = serde_json::from_value(json).unwrap();
-        assert_eq!(decoded.spindle_envelope, None);
-        assert_eq!(decoded.dynamics, None);
     }
 
     // Reference: StepperOnline datasheet A6M100-1500H2A1-M17 (drawing A5981): 1500 W,

@@ -1021,7 +1021,7 @@ impl ToolSetting {
     /// Reads the scan taken after `round`. A tool that was set has its new offset in the
     /// answer; put those into the controller before the next round.
     pub fn read(&mut self, round: &Round, scan: &MeasuredProfile) -> Vec<Outcome> {
-        let dz = scan.spacing();
+        let dz = scan.dz;
         let lift = scan
             .surface
             .map_or(0.0, |s| s.contact_minus_optical_um / 2000.0);

@@ -1369,6 +1369,9 @@ msgstr "das Programm endet in einer Bedingung, und ein neuer Start kommt nicht d
 msgid "G20 or G21 changed the units with a tool offset in use, and LinuxCNC does not convert the offset for this code"
 msgstr "G20 oder G21 hat die Einheit bei aktivem Werkzeugversatz gewechselt, und LinuxCNC rechnet den Versatz für diesen Code nicht um"
 
+msgid "M66 is read only as M66 E0 L0"
+msgstr "M66 wird nur als M66 E0 L0 gelesen"
+
 msgid "O words are read only as a Fanuc program number"
 msgstr "O-Wörter werden nur als Fanuc-Programmnummer gelesen"
 
@@ -2031,10 +2034,13 @@ msgstr "Kanten: {}"
 msgid "not an IntuiCAM project: {0}"
 msgstr "kein IntuiCAM-Projekt: {0}"
 
-msgid "the project was written by a newer IntuiCAM (format {0}, this build reads up to {FORMAT_VERSION})"
-msgstr "das Projekt stammt aus einem neueren IntuiCAM (Format {0}, diese Version liest bis {FORMAT_VERSION})"
+msgid "the project was written by another version of IntuiCAM (format {0}, this one reads format {FORMAT_VERSION}): make it again from the CAD file"
+msgstr "das Projekt stammt aus einer anderen Version von IntuiCAM (Format {0}, diese liest Format {FORMAT_VERSION}): Bitte aus der CAD-Datei neu anlegen"
 
 # crates/intuicam-project/src/scan.rs
+
+msgid "the spacing dz of its samples must be above 0"
+msgstr "der Abstand dz der Messpunkte muss über 0 liegen"
 
 msgid "part of {}"
 msgstr "ein Teil von {}"
@@ -2600,9 +2606,6 @@ msgstr "von Hand gemessen: Merkmal {0} ist ein Gewinde: \"gauge_passed\" und die
 msgid "optical scan, {} sections over {} % of the length"
 msgstr "optischer Scan, {} Schnitte über {} % der Länge"
 
-msgid "not measured: the scan states no uncertainty along the axis"
-msgstr "nicht gemessen: der Scan nennt keine Unsicherheit entlang der Achse"
-
 msgid "not measured: the scanner sees the outside only"
 msgstr "nicht gemessen: der Scanner sieht nur die Außenseite"
 
@@ -2805,9 +2808,6 @@ msgstr "Was diesen Bericht einschränkt"
 
 msgid "The scan is simulated. The results describe a simulated part and show what the report looks like; they say nothing about a real one."
 msgstr "Der Scan ist simuliert. Die Ergebnisse beschreiben ein simuliertes Teil und zeigen, wie der Bericht aussieht; über ein echtes sagen sie nichts."
-
-msgid "The scanner's file does not say whether its frames were measured or simulated."
-msgstr "Die Datei des Scanners sagt nicht, ob ihre Bilder gemessen oder simuliert sind."
 
 msgid "The uncertainty of the scan leaves out: {}. Decisions within a few µm of a limit are less certain than stated, so the uncertainty does not yet meet ISO 14253-1."
 msgstr "Die Unsicherheit des Scans enthält nicht: {}. Entscheidungen, die wenige µm an einer Grenze liegen, sind weniger sicher als angegeben, die Unsicherheit erfüllt ISO 14253-1 also noch nicht."
@@ -3055,6 +3055,12 @@ msgstr "Änderungsstand"
 
 msgid "End of report"
 msgstr "Ende des Berichts"
+
+msgid "what the first tool cannot reach, passes of ≤ {} mm"
+msgstr "was das erste Werkzeug nicht erreicht, Schnitte von ≤ {} mm"
+
+msgid "neutral, for the walls the first tool cannot follow"
+msgstr "neutral, für die Wände, denen das erste Werkzeug nicht folgen kann"
 
 # whether the part can be made (intuicam-project/src/verdict.rs)
 

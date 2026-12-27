@@ -227,9 +227,8 @@ fn sabotage_runs_are_refused_through_the_cli() {
 // nothing may touch, which is the clean run of this machine at the same time.
 #[test]
 fn a_crash_into_the_tailstock_of_the_intui_lathe_is_refused() {
-    let has_model = sim().is_some_and(|s| s.join("vismach/models/intui_lathe").is_dir());
-    if !has_model {
-        eprintln!("skipped: no meshes of the Intui lathe (LINUXCNC_LATHE_SIM_DIR)");
+    if sim().is_none() {
+        eprintln!("skipped: set LINUXCNC_LATHE_SIM_DIR for the machine's model");
         return;
     }
     let name = "intui_x_slide_into_tailstock";
@@ -285,9 +284,8 @@ fn a_crash_into_the_tailstock_of_the_intui_lathe_is_refused() {
 // tailstock told to stand at 290 (contact at Z 77.5, the rapids end at Z 70 or before).
 #[test]
 fn a_crash_into_the_tailstock_where_the_operator_put_it_is_refused() {
-    let has_model = sim().is_some_and(|s| s.join("vismach/models/intui_lathe").is_dir());
-    if !has_model {
-        eprintln!("skipped: no model of the Intui lathe (LINUXCNC_LATHE_SIM_DIR)");
+    if sim().is_none() {
+        eprintln!("skipped: set LINUXCNC_LATHE_SIM_DIR for the machine's model");
         return;
     }
     let name = "intui_turret_into_tailstock";
@@ -697,10 +695,6 @@ fn fillet_head_recorded_run_is_not_refused() {
     assert_eq!(r["verdict"], want);
 }
 
-fn sim_supports_g55(sim: &Path) -> bool {
-    std::fs::read_to_string(sim.join("runner/run_sim.py")).is_ok_and(|t| t.contains("--g55-x"))
-}
-
 fn arc_samples(a: Zr, b: Zr, c: Zr, clockwise: bool) -> Vec<Zr> {
     use std::f64::consts::TAU;
     let ang = |p: Zr| (p.r - c.r).atan2(p.z - c.z);
@@ -1083,21 +1077,13 @@ fn showcase_shaft_multi_setup_through_the_cli() {
 }
 
 // Reference: live LinuxCNC multi-setup run of showcase_shaft using runner/run_sim.py --g55-x /
-// --g55-z (niklasdathe/linuxcnc-lathe-sim#30); gated on both live() and run_sim.py supporting
-// --g55-x so older pinned CI checkouts skip cleanly.
+// --g55-z (niklasdathe/linuxcnc-lathe-sim#30).
 #[test]
 fn showcase_shaft_multi_setup_is_proven_live() {
     let Some((lcnc, sim)) = live() else {
         eprintln!("skipped live multi-setup verify: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
         return;
     };
-    if !sim_supports_g55(&sim) {
-        eprintln!(
-            "skipped live multi-setup verify: {}/runner/run_sim.py lacks --g55-x",
-            sim.display()
-        );
-        return;
-    }
     let _one = LIVE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);

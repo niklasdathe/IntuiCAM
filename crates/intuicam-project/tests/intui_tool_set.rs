@@ -126,6 +126,42 @@ fn a_neck_is_finished_with_the_neutral_tool_in_one_setup() {
     assert!(v.leftover_area < 0.05 && v.gouge_area < 1e-3, "{v:?}");
 }
 
+// Reference: the same angles, and a square shoulder that faces the front: only T1 (κr 93°)
+// turns it, only T2 follows the wall behind the collar, so the part takes both (#703).
+#[test]
+fn a_neck_beside_a_square_shoulder_takes_both_tools() {
+    let section = [
+        (0.0, 0.0),
+        (0.0, 13.0),
+        (-10.0, 13.0),
+        (-15.0, 8.0),
+        (-17.0, 8.0),
+        (-22.0, 13.0),
+        (-30.0, 13.0),
+        (-30.0, 16.0),
+        (-38.0, 16.0),
+        (-38.0, 0.0),
+    ]
+    .map(|(z, r)| Zr::new(z, r));
+    let mut j = job(&section, None, false);
+    let m = j.setups().unwrap().clone();
+    assert!(m.op2.is_none(), "one setup is enough");
+    let finishing: Vec<&str> = (m.op1.plan.operations.iter())
+        .filter(|o| o.kind == OperationKind::FinishTurning)
+        .map(|o| o.tool_id.as_str())
+        .collect();
+    assert_eq!(finishing, ["is-turn", "is-neutral"]);
+    let v = &m.op1.plan.verification;
+    assert!(v.leftover_area < 0.05 && v.gouge_area < 1e-3, "{v:?}");
+    let r = j.setup_readback(1).unwrap();
+    let bad = |s: &Severity| *s >= Severity::Incomplete;
+    assert!(
+        !r.findings.iter().any(|f| bad(&f.severity)),
+        "{:?}",
+        r.findings
+    );
+}
+
 fn plans(m: &MultiSetupPlan) -> impl Iterator<Item = &intuicam_cam::Plan> {
     std::iter::once(&m.op1.plan).chain(m.op2.as_ref().map(|s| &s.plan))
 }
@@ -386,11 +422,12 @@ fn a_bore_drawn_at_the_tap_drill_size_is_drilled_and_threaded() {
 /// A sleeve whose stepped bore takes two drills of station 6 stops for the change by hand.
 ///
 /// Reference: IntuiLATHE `mechanics/params/tools.yaml` (T6 and its swap parts
-/// share station 6); ISO 6983-1 `M05` spindle stop, `M00` program stop. The time is the
+/// share station 6); ISO 6983-1 `M05` spindle stop, `M00` program stop, `M02` end of
+/// program: an open lid ends any program here (linuxcnc-lathe-sim #92). The time is the
 /// closed form: a change by hand each ([`MachineProfile::HAND_CHANGE_S`], assumed) on top
 /// of the same program with every tool in a station of its own.
 #[test]
-fn drills_that_share_a_station_stop_the_program() {
+fn drills_that_share_a_station_end_the_program_for_the_lid() {
     let section = [
         (0.0, 5.1),
         (0.0, 11.0),
@@ -416,10 +453,11 @@ fn drills_that_share_a_station_stop_the_program() {
     assert!(shared.iter().all(|f| f.severity == Severity::Info));
     let text = j.program().unwrap().text.clone();
     let lines: Vec<&str> = text.lines().collect();
-    // one stop to check what stands in the station at the start, one for each change
+    // one stop to check what stands in the station at the start, one end for each change
+    let count = |what: &str| lines.iter().filter(|l| **l == what).count();
     assert_eq!(
-        lines.iter().filter(|l| **l == "M00").count(),
-        1 + changes.len(),
+        (count("M00"), count("M02")),
+        (1, 1 + changes.len()),
         "{text}"
     );
     let first_motion = lines.iter().position(|l| l.starts_with("G00")).unwrap();
@@ -428,12 +466,14 @@ fn drills_that_share_a_station_stop_the_program() {
         assert_eq!(c.pocket, 6);
         let called = format!("T{} M06 G43", c.into);
         let at = lines.iter().position(|l| *l == called).unwrap();
-        assert_eq!(lines[at - 1], "M00");
+        let end = lines[..at].iter().rposition(|l| *l == "M02").unwrap();
         let out = format!("TAKE OUT T{} ", c.out);
         let into = format!("PUT IN T{} ", c.into);
-        let stop = lines[..at].iter().rposition(|l| *l == "M05").unwrap();
+        let stop = lines[..end].iter().rposition(|l| *l == "M05").unwrap();
         assert!(lines[stop - 1].starts_with("G00 G53 X"), "{text}");
-        let said = lines[stop..at].join(" ");
+        // the next start goes out again before the turret turns
+        assert!(lines[end..at].contains(&lines[stop - 1]), "{text}");
+        let said = lines[stop..end].join(" ");
         assert!(said.contains(&out) && said.contains(&into), "{said}");
     }
 
@@ -575,13 +615,13 @@ fn a_thread_behind_a_counterbore_is_entered_along_the_axis() {
 /// 7.5 that starts falling at 36.87° is steeper than that at its beginning: a straight edge at
 /// 32° from there meets the arc again 9.74° further on and leaves `R·(1 − cos 4.87°)` =
 /// 0.027 mm between, all of it off the corners of what is left. A waist that starts at 26° is
-/// followed (#694).
+/// followed (#694). With the neutral T2 (62.5° both ways) in the set nothing is left (#703).
 #[test]
 fn a_waist_steeper_than_the_trailing_edge_is_named() {
-    let named = |steepest: f64| {
+    let named = |steepest: f64, neutral: bool| {
         let r = 7.5;
         let bottom = 10.5 - r * (1.0 - steepest.to_radians().cos());
-        // a square shoulder in front, so the neutral T2 cannot finish instead
+        // a square shoulder in front, so the neutral T2 cannot finish alone
         let mut section = vec![(0.0, 0.0), (0.0, 8.0), (-12.0, 8.0), (-12.0, 12.0)];
         section.push((-18.0, 12.0));
         for i in -24..=24 {
@@ -591,12 +631,15 @@ fn a_waist_steeper_than_the_trailing_edge_is_named() {
         section.extend([(-36.0, 12.0), (-42.0, 12.0), (-42.0, 0.0)]);
         let section: Vec<Zr> = section.iter().map(|&(z, r)| Zr::new(z, r)).collect();
         let mut j = job(&section, None, false);
+        let tools = &mut j.settings.tools.tools;
+        tools.retain(|t| neutral || t.id != "is-neutral");
         let p = j.plan().unwrap();
         let mut w = p.warnings.iter();
         w.any(|w| w.severity == Severity::Incomplete && w.message.contains("behind a shoulder"))
     };
-    assert!(named(36.87));
-    assert!(!named(26.0));
+    assert!(named(36.87, false));
+    assert!(!named(26.0, false));
+    assert!(!named(36.87, true));
 }
 
 /// Reference: as `the_drill_chuck_beside_the_thread_tool_must_not_reach_the_jaws`, with a chuck so

@@ -181,10 +181,6 @@ mod sim_tests {
             eprintln!("debug build: run with --release");
             return;
         }
-        if !sim.join("models/step").exists() {
-            eprintln!("{}: no STEP models: skipped", sim.display());
-            return;
-        }
         let t = std::time::Instant::now();
         let m = load_modulathe(&sim, 15.0).expect("ModuLathe from STEP");
         let tris: usize = m

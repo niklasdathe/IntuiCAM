@@ -247,10 +247,6 @@ fn seven_tools_are_set_on_linuxcnc() {
         return;
     };
     let sim = std::path::PathBuf::from(sim);
-    if !sim.join("hal/touch_cup_sim.py").exists() {
-        eprintln!("skipped: this linuxcnc-lathe-sim has no touch switch");
-        return;
-    }
     let dir = std::env::temp_dir().join(format!("intuicam-touch-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let program = setting().program();

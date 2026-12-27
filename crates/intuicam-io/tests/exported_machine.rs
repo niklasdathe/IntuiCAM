@@ -83,10 +83,7 @@ fn intui_lathe() -> Option<ExportedMachine> {
         return None;
     };
     let m = ExportedMachine::from_sim(std::path::Path::new(&sim), "intui-lathe").unwrap();
-    if m.is_none() {
-        eprintln!("skipped: this checkout has no STEP model of the Intui lathe");
-    }
-    m
+    Some(m.expect("the simulator has the Intui lathe's STEP model"))
 }
 
 /// Every part is read from its STEP file whole.

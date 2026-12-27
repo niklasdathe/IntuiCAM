@@ -24,12 +24,10 @@ pub struct Workpiece {
     /// Width reserved behind the part for the parting tool (mm).
     pub parting_width: f64,
     /// Extra back-face stock allowance left behind `-length` on Op1 for facing in Op2 (mm).
-    #[serde(default)]
     pub back_face_allowance: f64,
     /// Extra length (mm) of bar turned down to the part's back radius behind the parting
     /// groove, so that a left-hand holder trailing towards the chuck clears the bar left
     /// for the chuck when back turning (`crate::back`, #199). 0 when not needed.
-    #[serde(default, skip_serializing_if = "is_zero")]
     pub back_relief: f64,
     /// Outer radius at the back of the part (mm).
     pub back_radius: f64,
@@ -40,34 +38,25 @@ pub struct Workpiece {
     /// Outer radius where the front face meets the outer profile (mm).
     pub front_outer_radius: f64,
     /// Axial length of bar stock clamped inside the chuck jaws behind [`Self::chuck_face`] (mm).
-    #[serde(default)]
     pub grip_length: f64,
     /// Inner bore radius of hollow tube stock (`0.0` for solid round / hex bar, mm).
-    #[serde(default)]
     pub stock_inner_radius: f64,
     /// Carried in-process stock polygons in setup `(z, r)` coordinates for second-setup
     /// operations; when `None`, raw bar stock from `stock_back()..stock_front` is used.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub initial_stock: Option<Vec<Vec<Zr>>>,
     /// The chuck as it holds this bar: its body and a jaw gripping the bar's radius,
     /// placed at [`Self::chuck_face`]. Empty when the chuck's shape is unknown.
-    #[serde(default)]
     pub chuck: Vec<Vec<Zr>>,
     /// Axial distance (mm) tools keep from the jaws' face ([`Chuck::jaw_clearance`] of the
     /// placed chuck).
     ///
     /// [`Chuck::jaw_clearance`]: intuicam_tooling::machine::Chuck::jaw_clearance
-    #[serde(default)]
     pub jaw_clearance: f64,
     /// The centre hole in the front face for a tailstock centre; the section has it too.
     /// `None` when the work is held in the chuck only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub centre_hole: Option<intuicam_tooling::CentreHole>,
-}
-
-#[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if takes &T
-fn is_zero(v: &f64) -> bool {
-    *v == 0.0
 }
 
 /// How far (mm) a profile point may lie from an end face and still count as on it.

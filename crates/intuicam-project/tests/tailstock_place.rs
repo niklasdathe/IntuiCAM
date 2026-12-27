@@ -148,11 +148,9 @@ fn turret_and_slides_stay_clear_of_the_tailstock_on_the_solids() {
         eprintln!("skipped: set LINUXCNC_LATHE_SIM_DIR");
         return;
     };
-    let Some(m) = ExportedMachine::from_sim(std::path::Path::new(&sim), "intui-lathe").unwrap()
-    else {
-        eprintln!("skipped: this checkout has no meshes of the Intui lathe");
-        return;
-    };
+    let m = ExportedMachine::from_sim(std::path::Path::new(&sim), "intui-lathe")
+        .unwrap()
+        .expect("the simulator has the Intui lathe's model");
     // the last three are held in the chuck alone, the tailstock left standing near or parked
     let cases = [
         (10.0, 90.0, TailstockUse::Auto),
@@ -212,26 +210,32 @@ fn the_program_says_where_to_put_it() {
     assert!((place.quill_out - (place.reading - by_hand) - 23.0).abs() < 1e-9);
     assert!(tailstock_criticals(&plan).is_empty());
 
-    // ISO 6983-1: M05 stops the spindle, M00 the program. The turret goes out before each
-    // stop, and it starts and ends parked.
+    // ISO 6983-1: M05 stops the spindle, M02 ends the program, as an open lid does here
+    // (linuxcnc-lathe-sim #92). The turret goes out before each, and the tailstock starts and
+    // ends parked.
     let text = j.program().unwrap().text.clone();
     let at = |what: &str| text.find(what).unwrap_or_else(|| panic!("{what}\n{text}"));
     let marks = [
         at("TAILSTOCK MUST STAND AT 440."),
         at("Centre drilling"),
+        at("Rough turning"),
         at(&format!("SLIDE THE TAILSTOCK TO {:.0}.", place.reading)),
         at("RUN THE TAILSTOCK CENTRE INTO"),
-        at("Rough turning"),
+        at("Parting off"),
         at("BACK THE TAILSTOCK CENTRE OFF"),
         at("SLIDE THE TAILSTOCK BACK TO 440."),
-        at("Parting off"),
     ];
     assert!(marks.windows(2).all(|w| w[0] < w[1]), "{marks:?}");
     let lines: Vec<&str> = text.lines().collect();
     for stop in ["SLIDE THE TAILSTOCK TO", "BACK THE TAILSTOCK CENTRE OFF"] {
         let k = lines.iter().position(|l| l.contains(stop)).unwrap();
-        assert!(lines[k - 1].contains("M05") && lines[k - 2].contains("G00 G53 X120."));
-        assert!(lines[k + 2].contains("M00"), "{:?}", &lines[k..k + 3]);
+        let end = k + lines[k..].iter().position(|l| *l == "M02").unwrap();
+        assert!(lines[k..end].iter().all(|l| l.starts_with("(MSG, ")));
+        let still = lines[..k].iter().rposition(|l| *l == "M05").unwrap();
+        assert_eq!(lines[still - 1], "G00 G53 X120.");
+        assert!(lines[still..k]
+            .iter()
+            .all(|l| !l.starts_with(['G', 'X', 'Z'])));
     }
 }
 

@@ -4,7 +4,8 @@
 //!
 //! The planner has the bar's front at [`crate::workpiece::Workpiece::stock_front`] and the jaws
 //! at `chuck_face`. The stop puts the front there; the work zero puts the jaws there. No
-//! standard governs the sequence; the program stops are ISO 6983-1 `M00`.
+//! standard governs the sequence; the program ends for it (ISO 6983-1 `M02`) and is started
+//! again.
 
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::{BarStop, MachineProfile, ToolLibrary};
@@ -34,7 +35,7 @@ pub struct BarStopUse {
     /// chuck or another tool of the program goes there.
     pub take_out: bool,
     /// The tool that goes into the station instead, with its name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub put_in: Option<(u32, String)>,
 }
 
