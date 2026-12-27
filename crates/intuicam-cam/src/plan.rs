@@ -608,12 +608,7 @@ fn bar_hits(tool: &Tool, k: &[Zr], path: &Toolpath, standing: &MultiPolygon<f64>
 /// take them in `standing`: each as deep as the bar clears what still stands (the wide part
 /// of a bar, or the sleeve that holds it, meets a step in the mouth not bored yet), and the
 /// rest of it once the others have made room.
-fn by_reach(
-    tool: &Tool,
-    k: &[Zr],
-    path: &Toolpath,
-    standing: &MultiPolygon<f64>,
-) -> Toolpath {
+fn by_reach(tool: &Tool, k: &[Zr], path: &Toolpath, standing: &MultiPolygon<f64>) -> Toolpath {
     /// the least (mm) worth going in again for
     const WORTH: f64 = 0.2;
     // each pass runs in from the front at its own radius: `(radius, end, feed)`
@@ -3424,7 +3419,7 @@ fn plan_setup_with_relief(
         }
     }
     let solid_face = wp.clone(); // with the recesses of 7b filled
-    // where each bar stops: at the drill's end, or where what holds it meets the work
+                                 // where each bar stops: at the drill's end, or where what holds it meets the work
     let turret_limits: Vec<(&str, Option<f64>)> = {
         let standing = crate::simulate::remove(&wp.stock(), &cut_log.borrow());
         let widest = bore.inner.iter().map(|q| q.r).fold(0.0, f64::max);
@@ -3469,9 +3464,10 @@ fn plan_setup_with_relief(
                       r_start: f64,
                       z_end: f64,
                       r_stop: f64| {
-        let near = boring_obstacle(tool, allow).intersection(&MultiPolygon(vec![crate::config::rect(
-            -1e4, 1e4, -1e4, 0.0,
-        )]));
+        let near =
+            boring_obstacle(tool, allow).intersection(&MultiPolygon(vec![crate::config::rect(
+                -1e4, 1e4, -1e4, 0.0,
+            )]));
         ops::contour_chain_until(cs, r_start, z_end, r_stop)
             .map(|c| ops::stop_at_far_wall(&bar_space(&near, k, tool), c))
     };
@@ -3593,7 +3589,8 @@ fn plan_setup_with_relief(
         let b_allow = bf_data.depth_of_cut.min(br_data.depth_of_cut / 2.0);
         let kbr = turning_outline(&gbr);
         let cs = bar_space(&boring_obstacle(br_tool, b_allow), &kbr, br_tool);
-        let z_bore_back = bar_limit(br_tool).map_or(wp.remnant_start(), |z| wp.remnant_start().max(z));
+        let z_bore_back =
+            bar_limit(br_tool).map_or(wp.remnant_start(), |z| wp.remnant_start().max(z));
         // no pass lies outside the widest section: past a shallow recess the way is
         // free again beside the part, and passes would follow it outwards (#526)
         let widest = -bore.inner.iter().map(|q| q.r).fold(r0, f64::max);
@@ -4540,11 +4537,20 @@ fn plan_setup_with_relief(
         };
         let zone = crate::config::rect(zone_box[0], zone_box[1], zone_box[2], zone_box[3]);
         // an undercut left uncut (#207) still stands as bar: the run-out must stop short
-        // of it, as of a shoulder
+        // of it, as of a shoulder; so does what the drill's point leaves behind a thread in
+        // a blind hole
+        let behind = if th.internal {
+            crate::simulate::remove(&wp.stock(), &cut_log.borrow()).intersection(&MultiPolygon(
+                vec![crate::config::rect(-wp.length, p.back, 0.0, root_r)],
+            ))
+        } else {
+            MultiPolygon(vec![])
+        };
         let keep = crate::config::union_all(
             wp.part()
                 .0
                 .into_iter()
+                .chain(behind.0)
                 .chain(
                     uncut_grooves
                         .iter()
@@ -4553,10 +4559,16 @@ fn plan_setup_with_relief(
                 .collect(),
         )
         .difference(&MultiPolygon(vec![zone.clone()]));
+        let holder_parts = if th.internal {
+            mirror_parts(&tool.holder_parts())
+        } else {
+            tool.holder_parts()
+        };
         let z_start = p.front + threading::RUN_IN_PITCHES * th.pitch;
         // a thread deep in a bore has its run-in inside the part or just in front of it: the
         // tool goes to the drive line clear of the front face, and in and out along it (#681)
-        let ahead = outline.iter().map(|q| -q.z).fold(0.0, f64::max) + THREAD_ENTRY;
+        let front = outline.iter().chain(holder_parts.iter().flatten());
+        let ahead = front.map(|q| -q.z).fold(0.0, f64::max) + THREAD_ENTRY;
         let path_of = |c: &ThreadCycle| {
             let cycle = c.path();
             if !th.internal {
@@ -4575,11 +4587,6 @@ fn plan_setup_with_relief(
         // part behind the thread over every pass (the same sweep the verification makes)
         // the holder too, where it is modelled: a holder wider than the insert on the
         // shoulder side meets the shoulder behind a cut undercut before the insert does
-        let holder_parts = if th.internal {
-            mirror_parts(&tool.holder_parts())
-        } else {
-            tool.holder_parts()
-        };
         let bar = tool.bar_half_height();
         let touches = |c: &ThreadCycle| {
             path_of(c).segments().any(|(a, m)| {
@@ -5297,6 +5304,12 @@ fn plan_setup_with_relief(
         .filter_map(|t| t.kind.hole_diameter())
         .collect();
     let smallest_bar = internal.iter().map(|b| b.min_bore).reduce(f64::min);
+    let bar_follows = operations.iter().any(|o| {
+        matches!(
+            o.kind,
+            OperationKind::RoughBoring | OperationKind::FinishBoring | OperationKind::RestBoring
+        )
+    });
     let mut bore_reported = false;
     for s in &sections {
         // a groove is the blade's business: its own finding says what is missing
@@ -5318,6 +5331,15 @@ fn plan_setup_with_relief(
         }
         let d = s.diameter();
         let tol = req.quality.tolerance_at(d);
+        // the cone of the drill that made this section, all corners of it at the walls: named
+        // with the other marks of the drills below
+        let drilled = holes.iter().any(|h| (h.diameter - d).abs() <= tol);
+        if drilled
+            && !bar_follows
+            && crate::simulate::depth_into(&left, &wp.keep_after_turning()) <= 0.5
+        {
+            continue;
+        }
         let reason = if drilling_off {
             "drilling left out".to_string()
         } else if left_out
@@ -5352,12 +5374,6 @@ fn plan_setup_with_relief(
     }
     // drilled only: the larger drill's point cone on a step and the edges of the mouth and
     // the steps stay, for no bar follows (#438)
-    let bar_follows = operations.iter().any(|o| {
-        matches!(
-            o.kind,
-            OperationKind::RoughBoring | OperationKind::FinishBoring | OperationKind::RestBoring
-        )
-    });
     if !bore_reported && !bar_follows && !holes.is_empty() {
         let z_bottom = profile.inner.iter().map(|p| p.z).fold(0.0, f64::min);
         let r_max = profile.inner.iter().map(|p| p.r).fold(0.0, f64::max);

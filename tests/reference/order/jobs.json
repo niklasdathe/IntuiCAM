@@ -14,6 +14,9 @@
         { "work": "finish-outside", "tool": "T04" },
         { "work": "finish-inside", "tool": "T05" }
       ],
+      "differs": [
+        {"first": "finish-outside", "then": "finish-inside", "why": "the planner roughs and finishes this 123 mm long bore with one bar, the only one of its set that is long enough, and so finishes it without a tool change; both orders keep every rule"}
+      ],
       "part": {
         "length": 123,
         "outer": [

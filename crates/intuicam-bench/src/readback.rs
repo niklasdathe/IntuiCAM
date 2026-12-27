@@ -663,6 +663,7 @@ mod tests {
                 (
                     box_outline(-0.1, 0.1, 0.0, 0.1),
                     vec![box_outline(-2.0, 2.0, 0.0, 1.0)],
+                    None,
                 )
             })
         };

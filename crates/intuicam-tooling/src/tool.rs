@@ -769,7 +769,9 @@ mod tests {
         }
         // a left-hand bar clamps towards −z
         let l = boring("S10K-SWUCL06", None).boring_bar_parts(12.0);
-        assert!(l[0].iter().all(|p| p.z <= -0.5 + 1e-12 && p.z >= -124.6 - 1e-12));
+        assert!(l[0]
+            .iter()
+            .all(|p| p.z <= -0.5 + 1e-12 && p.z >= -124.6 - 1e-12));
         assert_convex_ccw(&l);
         // external tools and non-positive radii give nothing
         assert!(turning("SCMT09T304", "SSSCR1215H09")

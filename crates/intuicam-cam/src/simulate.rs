@@ -276,6 +276,21 @@ pub fn holder_sweeps(holder: &[Vec<Zr>], bar: Option<f64>, from: Zr, to: Zr) -> 
     out
 }
 
+/// What the insert `outline` of an inside tool passes over beyond the axis. Nothing is cut
+/// there: the work comes at its heel from behind, so it counts like the holder.
+fn heel_sweep(outline: &[Zr], from: Zr, to: Zr) -> Option<HolderSweep> {
+    let outline = mirrored(outline);
+    let (from, to) = (across_axis(from), across_axis(to));
+    let ring = above_axis(&sweep(&outline, from, to));
+    (ring.len() >= 3).then(|| HolderSweep {
+        region: polygon(&ring),
+        outline,
+        from,
+        to,
+        lift: 0.0,
+    })
+}
+
 /// `p` on the other side of the axis.
 fn across_axis(p: Zr) -> Zr {
     Zr::new(p.z, -p.r)
@@ -782,7 +797,10 @@ pub fn verify_with(
         };
         for (a, to, cuts) in straight_moves(&cut.path) {
             let s = sweep(&cut.outline, a, to);
-            let hs = holder_sweeps(&cut.holder, cut.bar, a, to);
+            let mut hs = holder_sweeps(&cut.holder, cut.bar, a, to);
+            if cut.bar.is_some() {
+                hs.extend(heel_sweep(&cut.outline, a, to));
+            }
             for p in std::iter::once(&s).chain(hs.iter().map(|h| &h.region)) {
                 let (ar, d) = hit(p, fixture, fixture_box);
                 fixture_hit += ar;

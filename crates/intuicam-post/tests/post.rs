@@ -269,7 +269,7 @@ fn tool_table_orientations() {
     let prog = post(&p, &machine, Dialect::LinuxCnc, &PostOptions::default());
     let table = prog.linuxcnc_tool_table();
     assert!(table.contains("T1 P1 X0 Z0 D1.6 Q2 ;"), "{table}"); // CNMG 120408: rε 0.8
-    assert!(table.contains("T7 P7 X0 Z0 D0.4 Q3 ;"), "{table}"); // DCMT 070202: rε 0.2
+    assert!(table.contains("T7 P7 X0 Z0 D0.4 Q3 ;"), "{table}"); // CCMT 060202: rε 0.2
     assert!(table.contains("T10 P10 X0 Z0 D0. Q0 ;"), "{table}"); // drill
 }
 
