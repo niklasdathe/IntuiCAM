@@ -2463,6 +2463,27 @@ msgstr "der STEP-Text ist kein UTF-8"
 
 # crates/intuicam-io/src/step.rs
 
+msgid "the file is damaged at line {line}; export it again ({e})"
+msgstr "die Datei ist in Zeile {line} beschädigt; bitte neu exportieren ({e})"
+
+msgid "the file is incomplete, it breaks off at line {line}; copy or export it again ({e})"
+msgstr "die Datei ist unvollständig, sie bricht in Zeile {line} ab; bitte neu kopieren oder exportieren ({e})"
+
+msgid "this is no STEP file, it does not begin with ISO-10303-21"
+msgstr "das ist keine STEP-Datei, sie beginnt nicht mit ISO-10303-21"
+
+msgid "the file is incomplete, its end is missing; copy or export it again"
+msgstr "die Datei ist unvollständig, ihr Ende fehlt; bitte neu kopieren oder exportieren"
+
+msgid "the file is too large ({e})"
+msgstr "die Datei ist zu groß ({e})"
+
+msgid "the file holds no solid; export the part as a solid, not as surfaces, lines or a drawing"
+msgstr "die Datei enthält kein Volumen; das Teil als Volumenkörper exportieren, nicht als Flächen, Linien oder Zeichnung"
+
+msgid "the solid in the file has a form this program does not know; export it again as STEP AP214 or AP242, or as STL ({detail})"
+msgstr "der Körper in der Datei hat eine Form, die dieses Programm nicht kennt; bitte als STEP AP214 oder AP242 oder als STL neu exportieren ({detail})"
+
 msgid "edge {} out of range"
 msgstr "Kante {} außerhalb des Bereichs"
 
@@ -2501,9 +2522,6 @@ msgstr "#{}: Geometrie nur als Netz (keine exakten Flächen; Schnitte aus den Dr
 
 msgid "#{}: {skipped} items that are not triangulated faces left out"
 msgstr "#{}: {skipped} Elemente, die keine vernetzten Flächen sind, wurden ausgelassen"
-
-msgid "no solid in the file (MANIFOLD_SOLID_BREP, BREP_WITH_VOIDS, FACETED_BREP or TESSELLATED_SOLID)"
-msgstr "kein Körper in der Datei (MANIFOLD_SOLID_BREP, BREP_WITH_VOIDS, FACETED_BREP oder TESSELLATED_SOLID)"
 
 msgid "product structure not applied: {e}"
 msgstr "die Baugruppenstruktur wurde nicht angewandt: {e}"

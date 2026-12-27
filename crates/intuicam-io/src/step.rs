@@ -76,7 +76,7 @@ pub enum AnalyticFace {
         /// Positions of the `VERTEX_POINT`s on the face's boundary loops (world frame).
         #[serde(default)]
         vertices: Vec<[f64; 3]>,
-        /// A point on the face at the middle of its parameter domain (world frame).
+        /// A point inside the face's boundary, on the face or a mesh chord off it (world frame).
         #[serde(default)]
         interior: Option<[f64; 3]>,
     },
@@ -90,7 +90,7 @@ pub enum AnalyticFace {
         /// Positions of the `VERTEX_POINT`s on the face's boundary loops (world frame).
         #[serde(default)]
         vertices: Vec<[f64; 3]>,
-        /// A point on the face at the middle of its parameter domain (world frame).
+        /// A point inside the face's boundary, on the face or a mesh chord off it (world frame).
         #[serde(default)]
         interior: Option<[f64; 3]>,
     },
@@ -686,6 +686,39 @@ fn unwrap(uvs: &mut [[f64; 2]], periods: &[Option<f64>; 2], domain: [[f64; 2]; 2
     }
 }
 
+/// Why the text is no STEP file, as something to act on, with the reader's own words after it.
+/// A whole file closes with `END-ISO-10303-21;` (ISO 10303-21 §5).
+fn unparsed(e: &p21::Error, text: &str) -> ImportError {
+    let whole = text.trim_end().ends_with("END-ISO-10303-21;");
+    ImportError::Parse(match e {
+        p21::Error::Syntax { line, .. } if whole => {
+            format!("the file is damaged at line {line}; export it again ({e})")
+        }
+        p21::Error::Syntax { line, .. } => format!(
+            "the file is incomplete, it breaks off at line {line}; copy or export it again ({e})"
+        ),
+        p21::Error::NotStep => "this is no STEP file, it does not begin with ISO-10303-21".into(),
+        p21::Error::MissingEnd => {
+            "the file is incomplete, its end is missing; copy or export it again".into()
+        }
+        _ => format!("the file is too large ({e})"),
+    })
+}
+
+/// Why no solid came out of a file that parses.
+fn no_solid(failures: &[String]) -> String {
+    if failures.is_empty() {
+        return "the file holds no solid; export the part as a solid, not as surfaces, lines or a \
+                drawing"
+            .into();
+    }
+    let detail = failures.join("; ");
+    format!(
+        "the solid in the file has a form this program does not know; export it again as STEP \
+         AP214 or AP242, or as STL ({detail})"
+    )
+}
+
 /// Reads every solid of a STEP file's text and meshes it.
 ///
 /// # Errors
@@ -695,7 +728,7 @@ fn unwrap(uvs: &mut [[f64; 2]], periods: &[Option<f64>; 2], domain: [[f64; 2]; 2
 pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportError> {
     let mut ex = tracing::info_span!("step.parse")
         .in_scope(|| p21::parse(text))
-        .map_err(|e| ImportError::Parse(e.to_string()))?;
+        .map_err(|e| unparsed(&e, text))?;
     crate::closed_faces::close_tori(&mut ex);
     let brep_span = tracing::info_span!("step.brep").entered();
     let read = read_solids_with(&ex, &KernelTrims);
@@ -746,12 +779,14 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
                     .collect();
                 m.triangles = welded.triangles;
                 let found = link_faces(&ex, &s.brep, &wanted, length_factor(&ex, s.item));
+                let mut analytic_faces =
+                    tracing::info_span!("step.faces").in_scope(|| extract_analytic_faces(&s.brep));
+                inner_points_from_mesh(&mut analytic_faces, &m, &welded.tri_face);
                 let body = Body {
                     name: s.name,
                     item: s.item,
                     mesh: m,
-                    analytic_faces: tracing::info_span!("step.faces")
-                        .in_scope(|| extract_analytic_faces(&s.brep)),
+                    analytic_faces,
                     solid: !s.sheet,
                     left_out_faces: refused
                         .iter()
@@ -824,14 +859,7 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
         }
     }
     if bodies.is_empty() {
-        if failures.is_empty() {
-            failures.push(
-                "no solid in the file (MANIFOLD_SOLID_BREP, BREP_WITH_VOIDS, FACETED_BREP or \
-                 TESSELLATED_SOLID)"
-                    .into(),
-            );
-        }
-        return Err(ImportError::NoBody(failures.join("; ")));
+        return Err(ImportError::NoBody(no_solid(&failures)));
     }
     // face indices as `exact_faces` numbers them: each body's after the faces of the
     // bodies before it; a face of a body placed twice is linked in both places
@@ -954,17 +982,15 @@ pub struct StepSolid {
 ///
 /// As [`read_step_breps`], or when the product structure cannot be followed.
 pub fn read_step_solids(text: &str) -> Result<Vec<StepSolid>, ImportError> {
-    let mut ex = p21::parse(text).map_err(|e| ImportError::Parse(e.to_string()))?;
+    let mut ex = p21::parse(text).map_err(|e| unparsed(&e, text))?;
     crate::closed_faces::close_tori(&mut ex);
     let read = read_solids_with(&ex, &KernelTrims);
     if read.solids.is_empty() {
-        return Err(ImportError::NoBody(
-            read.failures
-                .iter()
-                .map(|f| format!("#{}: {}", f.item, f.message))
-                .collect::<Vec<_>>()
-                .join("; "),
-        ));
+        let failures = read.failures.iter();
+        let failures: Vec<_> = failures
+            .map(|f| format!("#{}: {}", f.item, f.message))
+            .collect();
+        return Err(ImportError::NoBody(no_solid(&failures)));
     }
     let mut lost = Vec::new();
     let placements = placements(&ex, &mut lost);
@@ -1370,6 +1396,28 @@ fn frame_point(frame: &Frame, x: f64, y: f64, z: f64) -> Option<[f64; 3]> {
     let ez = ex.cross(ey).normalize_or_zero();
     let p = DVec3::from_array(frame.origin) + ex * x + ey * y + ez * z;
     p.is_finite().then(|| p.to_array())
+}
+
+/// Gives a sphere or torus face without an inner point one: the middle of its largest
+/// triangle. A file with NURBS trims says nothing of the face's own parameter range, and
+/// without the point an arc of half a turn or more comes out as its other side (#595).
+fn inner_points_from_mesh(faces: &mut [AnalyticFace], mesh: &TriMesh, tri_face: &[u32]) {
+    let mut largest = vec![(0.0_f64, None); faces.len()];
+    for (t, face) in mesh.triangles.iter().zip(tri_face) {
+        let Some(best) = largest.get_mut(*face as usize) else {
+            continue;
+        };
+        let [a, b, c] = t.map(|i| mesh.positions[i as usize]);
+        let area = (b - a).cross(c - a).length();
+        if area > best.0 {
+            *best = (area, Some(((a + b + c) / 3.0).to_array()));
+        }
+    }
+    for (face, (_, middle)) in faces.iter_mut().zip(largest) {
+        if let AnalyticFace::Sphere { interior, .. } | AnalyticFace::Torus { interior, .. } = face {
+            *interior = interior.or(middle);
+        }
+    }
 }
 
 fn extract_analytic_faces(brep: &Brep) -> Vec<AnalyticFace> {

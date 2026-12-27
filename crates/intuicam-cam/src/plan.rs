@@ -1033,7 +1033,7 @@ fn without_what_cannot_be(
         // the finding below says it, with the reason
         plan.warnings
             .retain(|w| w.severity != Severity::Info || !w.message.ends_with(" left out"));
-        let why = why.message.trim_start_matches("simulation: ");
+        let why = &why.message;
         plan.warnings.insert(
             0,
             Finding::incomplete(format!(

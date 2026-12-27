@@ -355,6 +355,16 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **Note:** the tips are given for solid carbide drills; they are applied here to DIN 1897
   HSS twist drills.
 
+## `step/round_grooves_occt.step`, `step/write_round_grooves.py`
+
+- **What:** a Ø20 x 44 mm knob with arcs of 150°, 180° and 240°: a ball R6 on a neck, a
+  half-round groove R2 and one narrower at its mouth than inside. The expected arcs are the
+  closed-form ones in the script.
+- **Source:** Open CASCADE 8.0 through `cadquery-ocp` 8.0.1.1 (PyPI), with the script written
+  for IntuiCAM: `python write_round_grooves.py round_grooves_occt.step`.
+- **Licence:** output of Open CASCADE (LGPL-2.1 with an exception) for our input. No Open
+  CASCADE code is used by IntuiCAM.
+
 ## `step/occt_section.py`, `step/*_section_occt.json`, `step/fillet_head_occt.step`, `step/write_fillet.py`
 
 - **What:** independent Open CASCADE meridian sections for `intuicam_geom::exact::exact_section`.
