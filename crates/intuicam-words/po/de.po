@@ -3044,6 +3044,110 @@ msgstr "Änderungsstand"
 msgid "End of report"
 msgstr "Ende des Berichts"
 
+# whether the part can be made (intuicam-project/src/verdict.rs)
+
+msgid "The second side cannot be clamped: no length of the part fits the jaws"
+msgstr "Die zweite Seite lässt sich nicht spannen: kein Stück des Teils passt in die Backen"
+
+msgid "The wall in the jaws is thin: clamp gently"
+msgstr "Die Wand in den Backen ist dünn: vorsichtig spannen"
+
+msgid "The shape is read from triangles, not exactly: check the sizes"
+msgstr "Die Form ist aus Dreiecken gelesen, nicht genau: Maße prüfen"
+
+msgid "One feature cannot be made safely with these tools: make it by hand"
+msgstr "Ein Formelement lässt sich mit diesen Werkzeugen nicht sicher fertigen: von Hand fertigen"
+
+msgid "The part would move in the chuck"
+msgstr "Das Teil würde sich im Futter bewegen"
+
+msgid "A tool would run into the part, the chuck or the tailstock"
+msgstr "Ein Werkzeug würde gegen das Teil, das Futter oder den Reitstock fahren"
+
+msgid "The program would cut into the finished part"
+msgstr "Das Programm würde in das fertige Teil schneiden"
+
+msgid "The bar is too thick for this lathe"
+msgstr "Die Stange ist zu dick für diese Drehmaschine"
+
+msgid "The part is too long for this lathe"
+msgstr "Das Teil ist zu lang für diese Drehmaschine"
+
+msgid "The part is too thin or too slender for these cuts"
+msgstr "Das Teil ist für diese Schnitte zu dünn oder zu schlank"
+
+msgid "The part stays on the bar by a thin web: saw it off"
+msgstr "Das Teil hängt noch mit einem dünnen Steg an der Stange: absägen"
+
+msgid "The part is not cut off: saw it off the bar"
+msgstr "Das Teil wird nicht abgestochen: von der Stange absägen"
+
+msgid "The edges of the back face stay sharp: break them by hand"
+msgstr "Die Kanten der Rückseite bleiben scharf: von Hand brechen"
+
+msgid "A bore is not made, or not all of it: no tool here reaches it"
+msgstr "Eine Bohrung wird nicht oder nicht ganz gefertigt: kein Werkzeug hier erreicht sie"
+
+msgid "A bore is not finished to its tolerance"
+msgstr "Eine Bohrung wird nicht auf ihre Toleranz geschlichtet"
+
+msgid "A groove is not made: no tool fits it"
+msgstr "Eine Nut wird nicht gefertigt: kein Werkzeug passt"
+
+msgid "A little material stays on the part: take it off by hand"
+msgstr "Etwas Werkstoff bleibt am Teil stehen: von Hand abnehmen"
+
+msgid "The chuck holds the part with little reserve: clamp firmly and stand clear at first"
+msgstr "Das Futter hält das Teil mit wenig Reserve: fest spannen und anfangs Abstand halten"
+
+msgid "The jaws hold only a short piece of the bar"
+msgstr "Die Backen halten nur ein kurzes Stück der Stange"
+
+msgid "One size is tight: measure it and correct the tool"
+msgstr "Ein Maß ist eng: messen und das Werkzeug korrigieren"
+
+msgid "One size is finer than turning holds: it has to be ground"
+msgstr "Ein Maß ist feiner, als Drehen es hält: es muss geschliffen werden"
+
+msgid "A thread or groove may come out too large: measure it and cut it again"
+msgstr "Ein Gewinde oder eine Nut kann zu groß werden: messen und nachschneiden"
+
+msgid "A centre hole stays in the front face"
+msgstr "In der Stirnfläche bleibt eine Zentrierbohrung"
+
+msgid "A thread ends a little before its shoulder"
+msgstr "Ein Gewinde endet kurz vor seiner Schulter"
+
+msgid "A thread is not made"
+msgstr "Ein Gewinde wird nicht gefertigt"
+
+msgid "One edge is broken a little less than asked"
+msgstr "Eine Kante wird etwas weniger gebrochen als verlangt"
+
+msgid "The part bends a little under the cut: measure it"
+msgstr "Das Teil biegt sich beim Schneiden etwas: messen"
+
+msgid "A value you set cannot be used"
+msgstr "Ein eingestellter Wert kann nicht verwendet werden"
+
+msgid "The surface comes out a little rougher than asked"
+msgstr "Die Oberfläche wird etwas rauer als verlangt"
+
+msgid "Part of the surface cannot be turned and is left out"
+msgstr "Ein Teil der Oberfläche lässt sich nicht drehen und wird weggelassen"
+
+msgid "Ready to make"
+msgstr "Bereit zum Fertigen"
+
+msgid "Cannot be made yet"
+msgstr "Noch nicht zu fertigen"
+
+msgid "One thing to look at"
+msgstr "Ein Punkt zu beachten"
+
+msgid "{n} things to look at"
+msgstr "{n} Punkte zu beachten"
+
 # texts put together from others
 
 # names of tools, tool sets and machines (intuicam-tooling/src/library.rs, machine.rs and

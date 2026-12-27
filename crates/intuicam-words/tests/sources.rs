@@ -48,6 +48,7 @@ const SOURCES: &[&str] = &[
     "intuicam-project/src/scan.rs",
     "intuicam-project/src/scan_part.rs",
     "intuicam-project/src/scan_stops.rs",
+    "intuicam-project/src/verdict.rs",
     "intuicam-project/src/tool_setting.rs",
     "intuicam-project/src/touch_setter.rs",
     "intuicam-report/src/layout.rs",
@@ -99,7 +100,7 @@ const ELSEWHERE: &[&str] = &[
 ];
 
 /// Calls whose text nobody reads on a screen.
-const NOT_SHOWN: [&str; 8] = [
+const NOT_SHOWN: [&str; 9] = [
     "expect(",
     "panic!(",
     "unreachable!(",
@@ -108,6 +109,7 @@ const NOT_SHOWN: [&str; 8] = [
     "starts_with(",
     "ends_with(",
     "expect_err(",
+    "says(",
 ];
 
 /// The string literals of Rust source with the code in front of each (The Rust Reference,
