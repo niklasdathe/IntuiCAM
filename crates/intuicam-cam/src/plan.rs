@@ -978,10 +978,80 @@ pub fn plan_setup(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Resul
                 .join("; "),
         ));
     }
+    let first = plan_at(req, setup_opts)?;
+    Ok(clear_of_the_jaws(first, req, setup_opts))
+}
+
+/// [`plan_setup`] with the bar standing out of the chuck as the stock says.
+fn plan_at(req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Result<Plan, PlanError> {
     let first = plan_between(req, setup_opts)?;
     let mut plan = crate::neck::or_neutral(first, req, setup_opts, |o| plan_between(req, o));
     crate::centre::stand(&mut plan, req, setup_opts.tailstock);
     Ok(plan)
+}
+
+/// Farthest (mm) the bar is pulled out more than the part and its parting need.
+/// Planning choice, no standard.
+const MAX_PULL_OUT: u32 = 40;
+/// Space (mm) aimed at between the jaws and the tool that hit them: their shape is assumed
+/// on most chucks. Planning choice, no standard.
+const PAST_JAWS: f64 = 1.0;
+
+/// `first`, or where a tool beside the cutting one would hit the jaws, the plan with the
+/// bar as much further out as that tool needs, unless something else is then wrong (#686).
+/// In a second setup the part itself is clamped and stays where it is.
+fn clear_of_the_jaws(first: Plan, req: &PlanRequest<'_>, setup_opts: &SetupPlanOptions) -> Plan {
+    let hits = |f: &[Finding]| {
+        f.iter()
+            .any(|f| f.is_critical() && f.message.contains(crate::neighbours::HITS_JAWS))
+    };
+    let held_part = setup_opts.initial_stock.is_some() || setup_opts.custom_chuck.is_some();
+    if held_part || setup_opts.rework || !hits(&first.warnings) {
+        return first;
+    }
+    let stations = crate::stations::plan_stations(&first.operations, req.tools, req.machine);
+    let hit_with = |out: f64| {
+        let mut wp = first.workpiece.clone();
+        wp.chuck_face -= out;
+        wp.place_chuck_at(&req.machine.chuck, wp.stock_radius);
+        hits(&crate::neighbours::neighbour_findings(
+            &first.operations,
+            req.tools,
+            req.machine,
+            &wp,
+            &stations,
+        ))
+    };
+    let Some(out) = (1..=MAX_PULL_OUT)
+        .map(f64::from)
+        .find(|out| !hit_with(*out))
+    else {
+        return first;
+    };
+    let out = out + PAST_JAWS;
+    let mut stock = req.stock.clone();
+    stock.chuck_face_z -= out;
+    stock.length += out;
+    let further = PlanRequest {
+        stock: &stock,
+        ..*req
+    };
+    let critical = |p: &Plan| p.warnings.iter().filter(|w| w.is_critical()).count();
+    match plan_at(&further, setup_opts) {
+        Ok(mut p) if !hits(&p.warnings) && critical(&p) < critical(&first) => {
+            let wp = &p.workpiece;
+            p.warnings.push(Finding::info(format!(
+                "the bar stands {:.1} mm out of the jaws, {out:.0} mm more than the part \
+                 needs, so that a tool beside the cutting one does not hit them; saw the bar \
+                 {:.1} mm long, not {:.1}",
+                wp.stock_front - wp.chuck_face,
+                wp.bar_length(),
+                req.stock.length
+            )));
+            p
+        }
+        _ => first,
+    }
 }
 
 /// [`plan_setup`] in the chuck, or between it and the tailstock centre when the work needs

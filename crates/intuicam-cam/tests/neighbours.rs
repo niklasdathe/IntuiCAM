@@ -227,6 +227,10 @@ fn a_shared_station_holds_the_tool_changed_in_last() {
         }],
     })
     .unwrap();
+    // at the jaws' distance of the stock; the planner pulls the bar out (#686)
+    let mut wp = p.workpiece.clone();
+    wp.chuck_face = stock.chuck_face_z;
+    wp.place_chuck_at(&machine.chuck, wp.stock_radius);
     let hits = |lib: &ToolLibrary, drills: &[u32]| {
         let mut ops = Vec::new();
         for &d in drills {
@@ -236,7 +240,7 @@ fn a_shared_station_holds_the_tool_changed_in_last() {
         }
         ops.extend(p.operations.iter().cloned());
         let d = plan_stations(&ops, lib, &machine);
-        neighbour_findings(&ops, lib, &machine, &p.workpiece, &d)
+        neighbour_findings(&ops, lib, &machine, &wp, &d)
             .iter()
             .filter(|f| f.is_critical() && f.contains("in station 6 hits the chuck jaws"))
             .map(|f| f.message.clone())
@@ -342,4 +346,77 @@ fn the_disc_hits_a_thick_bar_behind_a_deep_cut() {
     assert!(h[0].contains("(T1)"), "{h:?}");
     assert!(hits(50.0, 9.0, true).is_empty());
     assert!(hits(30.0, 9.0, false).is_empty());
+}
+
+/// A ring Ø68 x 8.7 with bore Ø52 on a Ø70 bar: facing it brings the boring bar of the next
+/// station into the jaws. The plan pulls the bar out until it passes, and no further than
+/// that and 1 mm (#686).
+/// Reference: none outside; the plan is held against [`neighbour_findings`], whose tools and
+/// turret are checked on the solids above.
+#[test]
+fn a_bar_is_pulled_out_until_no_tool_hits_the_jaws() {
+    use intuicam_analysis::{recognize_features, StockForm, StockSpec, TurnProfile};
+    use intuicam_cam::neighbours::neighbour_findings;
+    use intuicam_cam::stations::plan_stations;
+    use intuicam_cam::{plan, PlanRequest};
+    use intuicam_tooling::{builtin_material, Quality};
+
+    let len = 8.7;
+    let line = |r: f64| vec![Zr::new(0.0, r), Zr::new(-len, r)];
+    let mut outer = line(34.0);
+    outer.insert(0, Zr::new(0.0, 26.0));
+    outer.push(Zr::new(-len, 26.0));
+    let prof = TurnProfile {
+        face_recesses: Vec::new(),
+        outer,
+        inner: line(26.0),
+        length: len,
+        max_radius: 34.0,
+        through_bore: true,
+        back_inner: Vec::new(),
+        warnings: vec![],
+    };
+    let stock = StockSpec {
+        form: StockForm::RoundBar,
+        diameter: 70.0,
+        length: 29.7,
+        front_allowance: 1.0,
+        chuck_face_z: -16.7,
+        parting_z: -len,
+        fits_chuck: true,
+        reason: String::new(),
+    };
+    let (lib, machine) = (ToolLibrary::intui_standard(), MachineProfile::intui_lathe());
+    let p = plan(&PlanRequest {
+        profile: &prof,
+        features: &recognize_features(&prof),
+        stock: &stock,
+        material: &builtin_material("c45").unwrap(),
+        machine: &machine,
+        tools: &lib,
+        quality: Quality::default(),
+        fits: &[],
+        threads: &[],
+    })
+    .unwrap();
+    let hits = |out: f64| {
+        let mut wp = p.workpiece.clone();
+        wp.chuck_face = stock.chuck_face_z - out;
+        wp.place_chuck_at(&machine.chuck, wp.stock_radius);
+        let d = plan_stations(&p.operations, &lib, &machine);
+        neighbour_findings(&p.operations, &lib, &machine, &wp, &d)
+            .iter()
+            .any(|f| f.is_critical() && f.contains("hits the chuck jaws"))
+    };
+    let out = stock.chuck_face_z - p.workpiece.chuck_face;
+    assert!(hits(0.0));
+    assert!(out >= 2.0 && hits(out - 2.0) && !hits(out - 1.0), "{out}");
+    assert!(!p.warnings.iter().any(|f| f.contains("hits the chuck jaws")));
+    assert!((p.workpiece.bar_length() - stock.length - out).abs() < 1e-9);
+    let told = format!("saw the bar {:.1} mm long, not 29.7", stock.length + out);
+    assert!(
+        p.warnings.iter().any(|f| f.contains(&told)),
+        "{:?}",
+        p.warnings
+    );
 }

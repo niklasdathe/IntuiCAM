@@ -765,6 +765,9 @@ fn called(part: &SlidePart) -> &str {
     }
 }
 
+/// What a critical finding of [`neighbour_findings`] on the jaws says.
+pub(crate) const HITS_JAWS: &str = "hits the chuck jaws";
+
 /// Findings on tools that hit the chuck, the work or the tailstock centre from the
 /// stations beside the cutting tool, one per operation and body (the nearest tool), and on
 /// the turret or its slide hitting the work, one per operation.
