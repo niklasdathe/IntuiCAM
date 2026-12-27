@@ -92,8 +92,7 @@ pub const COARSE: [(f64, f64); 40] = [
 
 /// ISO 261 Table 2 fine pitches: per nominal diameter (mm), its fine pitches (mm).
 ///
-/// The standard restricts some entries (§5.1): M14×1.25 is for spark plugs and M35×1.5 for
-/// bearing lock nuts only, and pitch 3 is to be avoided on M30 and M33.
+/// The standard restricts some entries: [`MetricThread::restriction`].
 pub const FINE: [(f64, &[f64]); 66] = [
     (1.0, &[0.2]),
     (1.1, &[0.2]),
@@ -320,6 +319,22 @@ impl MetricThread {
             grade: 6,
             position: if internal { Position::H } else { Position::G },
             left_hand: false,
+        }
+    }
+
+    /// What ISO 261 keeps this size for or says of it, `None` for a size without a remark
+    /// (DIN ISO 261:1999-11, §5.1 and the notes of Table 2).
+    #[must_use]
+    pub fn restriction(&self) -> Option<&'static str> {
+        let is = |d: f64, p: f64| (self.diameter - d).abs() < 1e-9 && (self.pitch - p).abs() < 1e-9;
+        if is(14.0, 1.25) {
+            Some("for spark plugs only")
+        } else if is(35.0, 1.5) {
+            Some("for the lock nuts of rolling bearings only")
+        } else if is(30.0, 3.0) || is(33.0, 3.0) {
+            Some("pitch 3 is to be avoided on this size")
+        } else {
+            None
         }
     }
 
@@ -678,6 +693,28 @@ mod tests {
                 assert!(ps.iter().all(|p| *p < c), "M{d}");
             }
         }
+    }
+
+    // Reference: DIN ISO 261:1999-11 §5.1 and the notes of Table 2: M14×1.25 for spark plugs,
+    // M35×1.5 for bearing lock nuts, pitch 3 to be avoided on M30 and M33; no other size up to
+    // 100 mm is restricted.
+    #[test]
+    fn the_sizes_iso_261_restricts_carry_a_remark() {
+        let fine = FINE
+            .iter()
+            .flat_map(|(d, ps)| ps.iter().map(move |p| (*d, *p)));
+        let restricted: Vec<String> = COARSE
+            .iter()
+            .copied()
+            .chain(fine)
+            .map(|(d, p)| MetricThread::new(d, p, false))
+            .filter(|t| t.restriction().is_some())
+            .map(|t| t.designation())
+            .collect();
+        assert_eq!(
+            restricted,
+            ["M14x1.25-6g", "M30x3-6g", "M33x3-6g", "M35x1.5-6g"]
+        );
     }
 
     // Reference: ISO 261:1998 Table 2 (DIN ISO 261:1999-11), read by column: the diameters up

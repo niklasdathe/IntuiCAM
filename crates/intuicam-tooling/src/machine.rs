@@ -374,6 +374,11 @@ pub struct Chuck {
     /// when unknown.
     #[serde(default)]
     pub jaw: Vec<Zr>,
+    /// Width of one jaw along the circumference (mm), which bored soft top jaws for this
+    /// chuck share. `None` when unknown: the check of a thin wall in soft jaws then assumes
+    /// [`MachineProfile::MODULATHE_CHUCK_JAW_WIDTH`] and says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jaw_width: Option<f64>,
     /// Clamping force, jaw mass, and friction (EN 1550, VDI 3106).
     /// `None` uses conservative defaults scaled to `max_grip_diameter`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -570,6 +575,9 @@ impl MachineProfile {
                 body: Vec::new(),
                 bore_radius: None,
                 jaw: Vec::new(),
+                // Soft jaws SJ08037E for 8" (210 mm) Kitagawa-type chucks, 95 × 35 × 37 mm:
+                // Cutwel, "Kitagawa power chucks" catalogue sheet (read 2026-12-27)
+                jaw_width: Some(35.0),
                 // Representative 8" hydraulic 3-jaw power chuck (e.g. ~57–58 kN static class).
                 workholding: Some(crate::workholding::WorkholdingSpec {
                     jaw_count: 3,
@@ -620,6 +628,7 @@ impl MachineProfile {
                 body: Vec::new(),
                 bore_radius: None,
                 jaw: Vec::new(),
+                jaw_width: None,
                 workholding: None,
             },
             chuck_max_rpm: None,
@@ -787,6 +796,7 @@ impl MachineProfile {
                     (-9.0, 27.5),
                     (-19.5, 27.5),
                 ]),
+                jaw_width: None,
                 workholding: None,
             },
             chuck_max_rpm: Some(3500.0),
@@ -905,6 +915,7 @@ impl MachineProfile {
                 // the body's through hole is not in the measured envelope: unknown
                 bore_radius: None,
                 jaw: Self::haas_chuck_jaw(),
+                jaw_width: None,
                 workholding: None,
             },
             chuck_max_rpm: None,
@@ -993,6 +1004,7 @@ impl MachineProfile {
                 // D3 = Ø30 on the C202 sheet, r 15.0 measured on the VEVOR model
                 bore_radius: Some(Self::MODULATHE_CHUCK_BORE_RADIUS),
                 jaw: Self::modulathe_chuck_jaw(),
+                jaw_width: Some(Self::MODULATHE_CHUCK_JAW_WIDTH),
                 workholding: None,
             },
             // C202 sheet: maximum speed 3000 rpm (above the 2000 rpm spindle figure)

@@ -297,6 +297,7 @@ mod tests {
             body: Vec::new(),
             bore_radius: None,
             jaw: Vec::new(),
+            jaw_width: None,
             workholding: None,
         }
     }

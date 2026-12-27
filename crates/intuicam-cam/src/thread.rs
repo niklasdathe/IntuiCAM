@@ -36,10 +36,10 @@ pub struct ThreadRequest {
 }
 
 /// Compound (infeed) angle for 60° threads: modified flank infeed, the trailing flank
-/// shaved lightly. 29.5° is the value the LinuxCNC G76 documentation uses; Sandvik
-/// Coromant recommends a modified flank infeed a few degrees under the flank angle
-/// (**unverified** against a cited table).
-pub const COMPOUND_DEG: f64 = 29.5;
+/// clear of the thread by the infeed clearance of 3° to 5° that Sandvik Coromant gives in its
+/// threading guide (C-2920:031): 27° is the 30° flank less 3°. LinuxCNC's G76 documentation
+/// uses 29.5°, at which the trailing edge rubs. Which cuts the better flank is not tested.
+pub const COMPOUND_DEG: f64 = 27.0;
 
 /// Run-in in front of the thread, in pitches, for the Z axis to reach the synchronised
 /// speed (rule of thumb, **unverified**).
@@ -394,7 +394,9 @@ impl ThreadCycle {
         if self.first_depth > 0.0 && self.degression > 0.0 {
             for n in 1u32.. {
                 let d = self.first_depth * f64::from(n).powf(1.0 / self.degression);
-                if d >= self.depth || n > 10_000 {
+                // a hair above it when the last pass of the degression is the full depth:
+                // rounding must not add a pass (#666)
+                if d >= self.depth - 1e-9 || n > 10_000 {
                     break;
                 }
                 out.push(d);
@@ -565,6 +567,9 @@ mod tests {
         let nut = MetricThread::parse("M24x1.5-6H", true).unwrap();
         let ci = cycle_for(&nut, 4.5, -20.0, 0.05, 1.0);
         assert_eq!(ci.side(), 1.0);
+        // Sandvik Coromant's threading guide (C-2920:031): an infeed clearance of 3° to 5° to the
+        // 30° flank
+        assert!((3.0..=5.0).contains(&(30.0 - c.compound_deg)));
         // half of TD2 = 0.200 beyond D (ISO 965-1)
         assert!((ci.root_r() + 0.05 - 12.05).abs() < 1e-9);
     }
@@ -597,6 +602,8 @@ mod tests {
                 let (j, k) = (written('J'), written('K'));
                 assert!(j * f64::from(n).sqrt() >= k, "{n} passes to {depth}");
                 assert!(j * f64::from(n - 1).sqrt() < k, "{n} passes to {depth}");
+                // and the plan draws and times the same passes, spring pass included (#666)
+                assert_eq!(c.depths().len(), n as usize + 1, "{n} passes to {depth}");
             }
         }
     }

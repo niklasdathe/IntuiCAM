@@ -7,6 +7,8 @@
 (Verify in a simulator and dry-run single-block before cutting.)
 (Check tool offsets, work zero, speeds and clearances. Operator assumes)
 (all risk.)
+(QUALITY: D30 g6: finish turning holds IT6 only under the best)
+(conditions; make a test cut, measure it and correct the tool wear)
 (NOTE: ATORN stub drill D18 <ER32 axial, D25 shank>: feed lowered from)
 (0.131 to 0.076 mm/rev so that the jaws hold its thrust)
 (NOTE: 1-position toolpost <manual change> stops the program 7 times for)
@@ -533,7 +535,7 @@ X51.2
 Z11.4
 (OP9 Threading - threading_finish - M24x1-6H in the D22.917 bore, bored)
 (to D23.035 <minor diameter D1, ISO 965-1>: 4 passes of constant chip)
-(area to 0.525 mm, 29.5deg flank infeed, 1 spring pass; pitch diameter)
+(area to 0.525 mm, 27.0deg flank infeed, 1 spring pass; pitch diameter)
 (D23.350 to D23.520, cut to the middle)
 (T9 LN12R-04 internal metric threads, JCL15-120E - r0.05 orientation 3)
 M05
@@ -545,23 +547,23 @@ G97 S1500 M03
 X52.1 Z10.95
 Z2.95
 X21.035
-X20.511 Z2.802
+X20.511 Z2.816
 X23.56
-G33 Z-15.902 K1.
+G33 Z-15.916 K1.
 G00 X20.511
-X20.728 Z2.74
+X20.728 Z2.761
 X23.778
-G33 Z-15.963 K1.
+G33 Z-15.972 K1.
 G00 X20.728
-X20.895 Z2.693
+X20.895 Z2.718
 X23.944
-G33 Z-16.01 K1.
+G33 Z-16.014 K1.
 G00 X20.895
-X21.035 Z2.653
+X21.035 Z2.683
 X24.085
 G33 Z-16.05 K1.
 G00 X21.035
-Z2.653
+Z2.683
 X24.085
 G33 Z-16.05 K1.
 G00 X21.035

@@ -36,7 +36,7 @@ use crate::workpiece::Workpiece;
 pub const MIN_AREA: f64 = 0.05;
 /// Smallest leftover (mm²) that is named where it is too little for a pass. A planning
 /// choice, no standard.
-const SMALL_AREA: f64 = 0.005;
+const SMALL_AREA: f64 = 0.001;
 /// Smallest depth (mm) of a leftover into the part worth a pass or a finding.
 pub const MIN_DEPTH: f64 = 0.01;
 /// Radial allowance (mm) the roughing passes leave for the contour pass, at most.
@@ -96,9 +96,13 @@ pub struct Residual {
 impl Residual {
     fn describe(&self) -> String {
         format!(
-            "{:.2} mm² of material stands at z {:.2}…{:.2}, Ø{:.2}…Ø{:.2}, up to {:.2} mm \
+            "{} mm² of material stands at z {:.2}…{:.2}, Ø{:.2}…Ø{:.2}, up to {:.2} mm \
              deep",
-            self.area,
+            if self.area < 0.01 {
+                format!("{:.3}", self.area)
+            } else {
+                format!("{:.2}", self.area)
+            },
             self.z_front,
             self.z_back,
             2.0 * self.r_min,

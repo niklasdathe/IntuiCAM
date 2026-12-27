@@ -270,6 +270,36 @@ pub fn depth_into(region: &MultiPolygon<f64>, part: &MultiPolygon<f64>) -> f64 {
         .fold(0.0, f64::max)
 }
 
+/// How thick the material `left` standing on `keep` is: the largest distance of a point of its
+/// outline from `keep`'s boundary. Its corners alone do not tell: on a rear chamfer they all
+/// touch the part or the bar behind it, and the thickest place is between them (#610). Each
+/// edge is measured every eighth of its length, so the result is short by at most a sixteenth
+/// of the longest edge, never more than the thickness.
+#[must_use]
+pub fn leftover_depth(left: &MultiPolygon<f64>, keep: &MultiPolygon<f64>) -> f64 {
+    const PARTS: i32 = 8;
+    let mut dense = left.clone();
+    for polygon in &mut dense.0 {
+        polygon.exterior_mut(|ring| {
+            let points = std::mem::take(&mut ring.0);
+            ring.0 = points
+                .windows(2)
+                .flat_map(|w| {
+                    (0..PARTS).map(move |k| {
+                        let t = f64::from(k) / f64::from(PARTS);
+                        geo::Coord {
+                            x: w[0].x + t * (w[1].x - w[0].x),
+                            y: w[0].y + t * (w[1].y - w[0].y),
+                        }
+                    })
+                })
+                .chain(points.last().copied())
+                .collect();
+        });
+    }
+    depth_into(&dense, keep)
+}
+
 /// Largest step (mm) between the tool positions [`move_depth`] measures along a move,
 /// and between the points it takes on the tool's outline: the depth it reports is short
 /// of the true one by at most this much.
@@ -646,7 +676,7 @@ pub fn verify_with(
     let left = wp.difference(keep);
     let leftover = left.unsigned_area();
     let leftover_depth = if leftover > 0.0 {
-        depth_into(&left, keep)
+        leftover_depth(&left, keep)
     } else {
         0.0
     };

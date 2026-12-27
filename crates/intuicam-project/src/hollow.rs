@@ -305,6 +305,7 @@ pub(crate) fn findings(
             material,
             &held,
             &spec,
+            s.machine.chuck.jaw_width,
             &clamping,
             &plan.operations,
         ));

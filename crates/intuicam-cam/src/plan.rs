@@ -1561,15 +1561,15 @@ fn plan_setup_with_relief(
         match (fit.it_grade(), &fit.class) {
             (Some(g), Some(_)) if g < crate::fit::FINISH_TURNING_IT => {
                 warnings.push(Finding::quality(format!(
-                    "{fit}: IT{g} is finer than finish turning holds (about IT{}, \
-                     unverified); plan a fine finishing or grinding step",
+                    "{fit}: IT{g} is finer than finish turning holds (IT{} at best); \
+                     plan a fine finishing or grinding step",
                     crate::fit::FINISH_TURNING_IT
                 )));
             }
             (Some(g), None) if g < crate::fit::FINISH_TURNING_IT => {
                 warnings.push(Finding::quality(format!(
                     "{fit}: a {:.4} mm zone is {} at Ø{}, finer than finish turning holds \
-                     (about IT{}, unverified); plan a fine finishing or grinding step",
+                     (IT{} at best); plan a fine finishing or grinding step",
                     hi - lo,
                     if g == 0 {
                         "below IT1".to_string()
@@ -1578,6 +1578,12 @@ fn plan_setup_with_relief(
                     },
                     fit.diameter(),
                     crate::fit::FINISH_TURNING_IT
+                )));
+            }
+            (Some(g), _) if g == crate::fit::FINISH_TURNING_IT => {
+                warnings.push(Finding::quality(format!(
+                    "{fit}: finish turning holds IT{g} only under the best conditions; make a \
+                     test cut, measure it and correct the tool wear"
                 )));
             }
             _ => {}
@@ -4218,6 +4224,9 @@ fn plan_setup_with_relief(
             reason.push_str("; ");
             reason.push_str(&n);
         }
+        if let Some(remark) = th.restriction() {
+            warnings.push(Finding::info(format!("{th}: {remark} (ISO 261)")));
+        }
         if let Some(a) = aside {
             reason.push_str("; ");
             reason.push_str(&a);
@@ -4886,6 +4895,54 @@ fn plan_setup_with_relief(
             )));
         }
     }
+    // bored: what the bar leaves where it cannot reach, such as the edge a through bore ends
+    // with, but for the corners its nose rounds
+    if !bore_reported && bar_follows {
+        let z_bottom = profile.inner.iter().map(|p| p.z).fold(0.0, f64::min);
+        let r_max = profile.inner.iter().map(|p| p.r).fold(0.0, f64::max);
+        let cavity = MultiPolygon(vec![crate::config::rect(z_bottom, 0.0, 0.0, r_max)]);
+        let keep = wp.keep_after_turning();
+        // the wall runs from the front to the back: the part lies to its right
+        let corners: Vec<Zr> = profile
+            .inner
+            .windows(3)
+            .filter(|w| (w[1] - w[0]).cross(w[2] - w[1]) > 1e-9)
+            .map(|w| w[1])
+            .collect();
+        for left in standing.intersection(&cavity).difference(&keep).0 {
+            let Some(at) = left.bounding_rect() else {
+                continue;
+            };
+            let holds = |q: &Zr| {
+                (at.min().x - 1e-2..=at.max().x + 1e-2).contains(&q.z)
+                    && (at.min().y - 1e-2..=at.max().y + 1e-2).contains(&q.r)
+            };
+            let grooved = inner_grooves
+                .iter()
+                .any(|&(b, f)| at.min().x < f - MODEL_TOL && at.max().x > b + MODEL_TOL);
+            let later = setup_opts
+                .next_setup_from
+                .is_some_and(|z| at.max().x <= z + 1e-9);
+            if grooved || later || corners.iter().any(holds) {
+                continue;
+            }
+            let thick = crate::simulate::leftover_depth(&MultiPolygon(vec![left]), &keep);
+            if thick <= crate::back::MIN_DEPTH {
+                continue;
+            }
+            warnings.push(Finding::incomplete(format!(
+                "a little material stays in the bore where the boring bar does not reach: \
+                 {:.2} × {:.2} mm at z {:.2}…{:.2}, Ø{:.3}…Ø{:.3}; take it off by hand or in a \
+                 second setup",
+                at.width(),
+                at.height(),
+                at.max().x,
+                at.min().x,
+                2.0 * at.min().y,
+                2.0 * at.max().y
+            )));
+        }
+    }
     let shared_stations = crate::stations::shared_stations(&operations, req.tools, req.machine);
     warnings.extend(tool_changer_findings(
         &operations,
@@ -4943,6 +5000,7 @@ fn plan_setup_with_relief(
         req.material,
         &wp,
         &wh_spec,
+        effective_chuck.jaw_width,
         &clamping,
         &operations,
     ));
@@ -5451,8 +5509,6 @@ fn bent_wall(
     material: &Material,
     operations: &[Operation],
 ) -> Option<Finding> {
-    let strength = material.yield_strength?;
-    let nu = material.poisson_ratio.unwrap_or(0.3);
     let inner_kind = |k: OperationKind| {
         matches!(
             k,
@@ -5467,7 +5523,7 @@ fn bent_wall(
             .iter()
             .position(|o| (o.internal || inner_kind(o.kind)) == inner)
     };
-    let (t, z, r_out) = thinnest_wall(profile)?;
+    let wall = thinnest_wall(profile)?;
     let (first_inner, first_outer) = (first(true), first(false));
     let (w, op) = operations
         .iter()
@@ -5486,6 +5542,107 @@ fn bent_wall(
         .map(|(_, o)| (kienzle_force(material, &o.cutting), o))
         .filter(|(w, _)| *w > 0.0)
         .max_by(|a, b| a.0.total_cmp(&b.0))?;
+    wall_under_cut(material, wall, w, op)
+}
+
+/// [`bent_wall`] for the bores an earlier setup left in the bar ([`Workpiece::initial_stock`],
+/// #637): each finishing cut on the outside against the thinnest wall it finishes over them.
+fn bent_carried_wall(
+    profile: &TurnProfile,
+    material: &Material,
+    wp: &Workpiece,
+    operations: &[Operation],
+) -> Option<Finding> {
+    let stock = wp.initial_stock.as_ref()?;
+    operations
+        .iter()
+        .filter(|o| {
+            !o.internal
+                && matches!(
+                    o.kind,
+                    OperationKind::FinishTurning | OperationKind::BackTurning
+                )
+        })
+        .filter_map(|o| {
+            let cuts = o.path.moves.iter().filter(|m| m.kind.cuts());
+            let (lo, hi) = cuts.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), m| {
+                (lo.min(m.to.z), hi.max(m.to.z))
+            });
+            let wall = thinnest_carried_wall(profile, stock, lo, hi)?;
+            let w = kienzle_force(material, &o.cutting);
+            (w > 0.0).then_some((wall, w, o))
+        })
+        .filter_map(|(wall, w, o)| Some((wall.0, wall_under_cut(material, wall, w, o)?)))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, finding)| finding)
+}
+
+/// [`thinnest_wall`] between the finished outside and the bores of the bar as it comes into
+/// this setup, for `z` in `lo..hi` and only where this setup still has the outside to cut.
+fn thinnest_carried_wall(
+    profile: &TurnProfile,
+    stock: &[Vec<Zr>],
+    lo: f64,
+    hi: f64,
+) -> Option<(f64, f64, f64)> {
+    // what a finishing cut takes at least; the outside that an earlier setup finished has none
+    const TO_CUT: f64 = 0.01;
+    const EPS: f64 = 1e-6;
+    let mut zs: Vec<f64> = profile
+        .outer
+        .iter()
+        .chain(stock.iter().flatten())
+        .map(|p| p.z)
+        .filter(|z| *z > lo && *z < hi)
+        .chain([lo, hi])
+        .collect();
+    zs.sort_by(f64::total_cmp);
+    zs.dedup_by(|a, b| (*a - *b).abs() < 4.0 * EPS);
+    // bore and outside of the bar at `z`
+    let bar = |z: f64| {
+        let rs = stock.iter().flat_map(|ring| section_crossings(ring, z));
+        rs.fold(None, |span: Option<(f64, f64)>, r| {
+            Some(span.map_or((r, r), |(a, b)| (a.min(r), b.max(r))))
+        })
+    };
+    let mut thinnest: Option<(f64, f64, f64)> = None;
+    for w in zs.windows(2) {
+        let (a, b) = (w[0] + EPS, w[1] - EPS);
+        // straight between two corners
+        let (Some((ra, _)), Some((rb, _))) = (bar(a), bar(b)) else {
+            continue;
+        };
+        if (rb - ra).abs() > WALL_SLOPE * (b - a) {
+            continue;
+        }
+        for z in [a, 0.5 * (a + b), b] {
+            let (Some((ri, bar_r)), Some((ro, slope))) = (bar(z), radius_at(&profile.outer, z))
+            else {
+                continue;
+            };
+            if ri > 1e-3
+                && ro > ri
+                && slope <= WALL_SLOPE
+                && bar_r > ro + TO_CUT
+                && thinnest.is_none_or(|(t, ..)| ro - ri < t)
+            {
+                thinnest = Some((ro - ri, z, ro));
+            }
+        }
+    }
+    thinnest
+}
+
+/// The finding when the finishing cut `op`, pressing with the force `w` (N), bends a wall
+/// `(t, z, r_outer)` beyond the strength of the material ([`wall_findings`]).
+fn wall_under_cut(
+    material: &Material,
+    (t, z, r_out): (f64, f64, f64),
+    w: f64,
+    op: &Operation,
+) -> Option<Finding> {
+    let strength = material.yield_strength?;
+    let nu = material.poisson_ratio.unwrap_or(0.3);
     let ap = op.cutting.depth_of_cut;
     let sigma = intuicam_tooling::wall::wall_stress_under_cut(w, r_out - 0.5 * t, t, ap, nu);
     if sigma < strength {
@@ -5511,19 +5668,23 @@ fn bent_wall(
 ///   stress under it reaches the material's strength is critical (the wall yields or
 ///   breaks, the part cannot be made), with the thinnest wall that cut allows. The
 ///   heavier cut at a shoulder ([`Operation::peak_cuts`]) is left out: its thrust runs
-///   along the wall, which carries it as compression instead of bending (#465).
+///   along the wall, which carries it as compression instead of bending (#465). In a second
+///   setup the wall over a bore of the first one counts too, where this setup finishes the
+///   outside (#637).
 /// - The jaws: a tube gripped on its outside is a ring under the jaws. The clamping
 ///   force VDI 3106 asks for with its safety factors, up to the most the chuck gives,
 ///   must not yield it (critical); the chuck's full static force yielding it is a
 ///   quality finding (lower the clamping pressure).
 ///
-/// A material without a strength is not checked.
+/// `jaw_width` is the chuck's ([`intuicam_tooling::Chuck::jaw_width`]). A material without a
+/// strength is not checked.
 #[must_use]
 pub fn wall_findings(
     profile: &TurnProfile,
     material: &Material,
     wp: &Workpiece,
     spec: &WorkholdingSpec,
+    jaw_width: Option<f64>,
     clamping: &ClampingCheck,
     operations: &[Operation],
 ) -> Vec<Finding> {
@@ -5532,8 +5693,11 @@ pub fn wall_findings(
         return out;
     };
     out.extend(bent_wall(profile, material, operations));
+    out.extend(bent_carried_wall(profile, material, wp, operations));
     // a bore made in an earlier setup, under the jaws of this one
-    out.extend(carried_wall_finding(wp, spec, clamping, material, strength));
+    out.extend(carried_wall_finding(
+        wp, spec, jaw_width, clamping, material, strength,
+    ));
     // a tube held on its outside
     let t_tube = wp.stock_radius - wp.stock_inner_radius;
     if wp.stock_inner_radius > 1e-6 && t_tube > 1e-6 && wp.grip_length > 1e-6 {
@@ -5590,6 +5754,7 @@ pub fn wall_findings(
 fn carried_wall_finding(
     wp: &Workpiece,
     spec: &WorkholdingSpec,
+    jaw_width: Option<f64>,
     clamping: &ClampingCheck,
     material: &Material,
     strength: f64,
@@ -5597,13 +5762,14 @@ fn carried_wall_finding(
     let wall = wall_in_jaws(wp, spec)?;
     let t = wall.thickest();
     let full = spec.static_clamping_force_n;
+    let width = jaw_width.unwrap_or(ASSUMED_JAW_WIDTH);
     let stress = intuicam_tooling::wall::tube_clamping_stress_arcs(
         spec.jaw_count,
         full,
         wall.outer - 0.5 * t,
         t,
         wp.grip_length * wall.fullness(),
-        intuicam_tooling::wall::jaw_half_angle(spec.jaw_count, SOFT_JAW_WIDTH, wall.outer),
+        intuicam_tooling::wall::jaw_half_angle(spec.jaw_count, width, wall.outer),
     );
     if stress < strength {
         return None;
@@ -5613,10 +5779,14 @@ fn carried_wall_finding(
     let least = slip.required.limit_force_n + slip.centrifugal_force_n;
     let holds = slip.required.limit_force_n <= 0.0 || most >= least;
     let asked = clamping.guideline.1.required.static_force_n;
+    let jaws = if jaw_width.is_some() {
+        format!("jaws {width:.0} mm wide")
+    } else {
+        format!("jaws {width:.0} mm wide, an assumed width")
+    };
     let what = format!(
         "the {:.2} mm wall of the Ø{:.1} grip over the Ø{:.1} bore yields in the soft jaws \
-         above about {most:.0} N ({}, {strength:.0} N/mm²; Roark Table 9.2 case 5 over jaws \
-         {SOFT_JAW_WIDTH:.0} mm wide, an assumed width)",
+         above about {most:.0} N ({}, {strength:.0} N/mm²; Roark Table 9.2 case 5 over {jaws})",
         wall.outer - wall.inner.1,
         2.0 * wall.outer,
         2.0 * wall.inner.1,
@@ -5643,9 +5813,9 @@ fn carried_wall_finding(
     })
 }
 
-/// Width (mm) assumed for a bored soft jaw: that of the owner's Ø100 chuck, the only one
+/// Width (mm) assumed for a bored soft jaw where the machine profile gives none: that of the owner's Ø100 chuck, the only one
 /// measured ([`MachineProfile::MODULATHE_CHUCK_JAW_WIDTH`]).
-const SOFT_JAW_WIDTH: f64 = MachineProfile::MODULATHE_CHUCK_JAW_WIDTH;
+const ASSUMED_JAW_WIDTH: f64 = MachineProfile::MODULATHE_CHUCK_JAW_WIDTH;
 
 /// The wall between the jaws and a bore they press over, as one ring. The jaws bend all of
 /// it alike, so a stretch of wall carries the moment by its stiffness, as `t³`, and a short
@@ -6709,7 +6879,7 @@ mod tests {
                 super::clamping_check(&wp, &material, &machine, &tools, &spec, &[], 22.0);
             clamping.guideline.1.required.slip_force_n = 500.0;
             clamping.guideline.1.required.static_force_n = asked;
-            super::wall_findings(&profile, &material, &wp, &spec, &clamping, &[])
+            super::wall_findings(&profile, &material, &wp, &spec, None, &clamping, &[])
         };
         // 24 kN asked for, and the chuck can give it: the wall yields
         let yields = judge(24_000.0, 58_000.0);
