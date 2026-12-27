@@ -335,6 +335,14 @@ pub struct DiameterCheck {
     pub decision: Decision,
 }
 
+/// Half of the samples differ from the plan by more than this (mm, on the diameter) in the
+/// scan of another part ([`ScanReport::another_part`]). A finishing cut leaves tenths at most.
+/// A choice of ours, no standard.
+const ANOTHER_PART: f64 = 1.0;
+
+/// What a person reads in place of a verdict where [`ScanReport::another_part`] holds.
+pub const LOOKS_LIKE_ANOTHER_PART: &str = "This looks like the scan of another part";
+
 /// The measured profile beside the planned one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScanReport {
@@ -399,7 +407,31 @@ impl ScanReport {
         self.stations.iter().filter(|s| s.used == used).count()
     }
 
-    /// The decision on all outside diameters and geometrical tolerances together: non-conforming when one is, else
+    /// Whether the scan looks like that of another part (#684): half of the compared samples
+    /// are off by more than a millimetre, and that by different amounts. A wrong tool offset
+    /// moves every diameter by about the same amount, which is judged.
+    #[must_use]
+    pub fn another_part(&self) -> bool {
+        let mut off: Vec<f64> = (self.stations.iter())
+            .filter_map(Station::deviation_mm)
+            .collect();
+        if off.is_empty() {
+            return false;
+        }
+        let middle = |v: &mut Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        };
+        let shift = middle(&mut off);
+        let far = |from: f64| {
+            let mut d: Vec<f64> = off.iter().map(|x| (x - from).abs()).collect();
+            middle(&mut d) > ANOTHER_PART
+        };
+        far(0.0) && far(shift)
+    }
+
+    /// The decision on all outside diameters and geometrical tolerances together: nothing is
+    /// judged on the scan of another part ([`Self::another_part`]); non-conforming when one is, else
     /// unmeasured when one was not measured (or there is none), else indeterminate when
     /// one is, else conforming.
     #[must_use]
@@ -408,7 +440,9 @@ impl ScanReport {
             self.diameters.iter().any(|c| c.decision == d)
                 || self.geometry.iter().any(|c| c.decision == d)
         };
-        if has(Decision::NonConform) {
+        if self.another_part() {
+            Decision::Unmeasured
+        } else if has(Decision::NonConform) {
             Decision::NonConform
         } else if self.diameters.is_empty() || has(Decision::Unmeasured) {
             Decision::Unmeasured

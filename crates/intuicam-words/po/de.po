@@ -3073,3 +3073,6 @@ msgstr "der Schlitten fährt nicht weit genug zurück für eine Stange, die {sti
 
 msgid "{what} would run into the tailstock, which stands at {reading} on its scale"
 msgstr "{what} würde in den Reitstock fahren, der auf {reading} seiner Skala steht"
+
+msgid "This looks like the scan of another part"
+msgstr "Das sieht nach dem Scan eines anderen Teils aus"

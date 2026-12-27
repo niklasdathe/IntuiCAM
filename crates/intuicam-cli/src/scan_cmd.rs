@@ -6,7 +6,9 @@ use std::path::PathBuf;
 
 use intuicam_geom::lathe::Zr;
 use intuicam_project::gdt::GeometryCheck;
-use intuicam_project::scan::{DiameterCheck, MeasuredProfile, ScanReport, Station, Use};
+use intuicam_project::scan::{
+    DiameterCheck, MeasuredProfile, ScanReport, Station, Use, LOOKS_LIKE_ANOTHER_PART,
+};
 use intuicam_project::scan_stops::{ScanStops, StopOptions};
 use intuicam_project::{Decision, Job};
 
@@ -145,6 +147,14 @@ pub fn text(r: &ScanReport) -> String {
             f.ra_um,
             2.0 * f.u_um
         );
+    }
+    if r.another_part() {
+        let _ = writeln!(
+            s,
+            "{LOOKS_LIKE_ANOTHER_PART}: most of its outside differs from the job by more than a \
+             millimetre. Nothing is judged"
+        );
+        return s;
     }
     let _ = writeln!(s, "outside diameters (ISO 14253-1):");
     for c in &r.diameters {

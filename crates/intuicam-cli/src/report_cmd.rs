@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use intuicam_project::scan::MeasuredProfile;
+use intuicam_project::scan::{MeasuredProfile, LOOKS_LIKE_ANOTHER_PART};
 use intuicam_project::{Decision, Job};
 use intuicam_report::{HandMeasurement, Header, Report};
 
@@ -99,6 +99,12 @@ fn one(
         header.number = format!("{digits}-{stem}");
     }
     let r = Report::new(job, &measured, header, hand).map_err(|e| e.to_string())?;
+    if r.scan.another_part() {
+        return Err(at(
+            profile,
+            format!("{LOOKS_LIKE_ANOTHER_PART}: no report written"),
+        ));
+    }
     // whole or not at all: --watch takes an existing PDF as done
     let part = pdf.with_extension("pdf.part");
     std::fs::write(&part, r.to_pdf()).map_err(|e| at(&part, e))?;

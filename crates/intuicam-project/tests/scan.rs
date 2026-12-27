@@ -398,3 +398,46 @@ fn a_thread_the_second_setup_cuts_is_not_judged_as_a_diameter() {
         r.diameters
     );
 }
+
+/// Reference: closed form, two parts by drawing. A ball-headed pin of the shaft's length is no
+/// collar shaft with an error: nothing is judged. A tool offset wrong by 1.5 mm moves every
+/// diameter by the same 3 mm, which is judged and out of tolerance (ISO 14253-1), and the
+/// shaft's own simulated scan is judged as before (#684).
+#[test]
+fn a_scan_of_another_part_is_not_judged() {
+    let mut job = collar_shaft();
+    let own = MeasuredProfile::from_json(SIMULATED).unwrap();
+    let r = job.compare_scan(&own).unwrap();
+    assert!(!r.another_part());
+
+    let mut shifted = own.clone();
+    let mut other = own;
+    for s in &mut shifted.samples {
+        for r in [&mut s.r_mean, &mut s.r_min, &mut s.r_max] {
+            *r = r.map(|r| r + 1.5);
+        }
+        s.form = None;
+    }
+    let r = job.compare_scan(&shifted).unwrap();
+    assert_eq!(
+        (r.another_part(), r.decision()),
+        (false, Decision::NonConform)
+    );
+
+    for s in &mut other.samples {
+        // a ball Ø16 on a cone that widens by 1:5
+        let z = -s.z.unwrap_or(0.0);
+        let r = if z < 14.0 {
+            (64.0 - (z - 8.0).powi(2)).max(0.0).sqrt()
+        } else {
+            5.0 + 0.2 * (z - 14.0)
+        };
+        (s.r_mean, s.r_min, s.r_max) = (Some(r), Some(r), Some(r));
+        s.form = None;
+    }
+    let r = job.compare_scan(&other).unwrap();
+    assert_eq!(
+        (r.another_part(), r.decision()),
+        (true, Decision::Unmeasured)
+    );
+}

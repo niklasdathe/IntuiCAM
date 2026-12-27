@@ -6,7 +6,9 @@
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2};
 use intuicam_geom::lathe::Zr;
 use intuicam_project::gdt::GeometryCheck;
-use intuicam_project::scan::{DiameterCheck, MeasuredProfile, ScanReport, Station, Use};
+use intuicam_project::scan::{
+    DiameterCheck, MeasuredProfile, ScanReport, Station, Use, LOOKS_LIKE_ANOTHER_PART,
+};
 use intuicam_project::{Decision, Job, Settings};
 
 /// A measured profile opened in the app.
@@ -156,12 +158,17 @@ pub fn show(ui: &mut Ui, c: &Compared) {
     let t = intuicam_theme::current(ui.ctx());
     let r = &c.report;
     let d = r.decision();
+    let another = r.another_part();
     ui.horizontal_wrapped(|ui| {
         ui.label(
-            RichText::new(decision_text(d))
-                .strong()
-                .size(16.0)
-                .color(decision_colour(d, &t)),
+            RichText::new(if another {
+                LOOKS_LIKE_ANOTHER_PART
+            } else {
+                decision_text(d)
+            })
+            .strong()
+            .size(16.0)
+            .color(decision_colour(d, &t)),
         )
         .on_hover_text("The worst decision in the tables below decides (ISO 14253-1).");
         ui.label(counts(r));
@@ -184,6 +191,14 @@ pub fn show(ui: &mut Ui, c: &Compared) {
     }
     for w in &r.warnings {
         ui.colored_label(t.ui.warning.c(), format!("Scanner: {w}"));
+    }
+    if another {
+        ui.label(
+            "Most of its outside differs from this job by more than a millimetre, so nothing is \
+             judged. Open the scan of this part, or the job this scan belongs to.",
+        );
+        plot(ui, c, &t);
+        return;
     }
     egui::ScrollArea::both()
         .id_salt("scan diameters")
