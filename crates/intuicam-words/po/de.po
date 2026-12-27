@@ -1357,6 +1357,18 @@ msgstr "zwei Codes für {what} in einem Satz"
 msgid "an N word must come first and be a whole number"
 msgstr "ein N-Wort muss vorn stehen und eine ganze Zahl sein"
 
+msgid "of the O words only conditions are read"
+msgstr "von den O-Wörtern werden nur Bedingungen gelesen"
+
+msgid "only named parameters are set, in lines of their own"
+msgstr "nur benannte Parameter werden gesetzt, jeweils in einer eigenen Zeile"
+
+msgid "the program ends in a condition, and starting it again does not get past it"
+msgstr "das Programm endet in einer Bedingung, und ein neuer Start kommt nicht darüber hinaus"
+
+msgid "G20 or G21 changed the units with a tool offset in use, and LinuxCNC does not convert the offset for this code"
+msgstr "G20 oder G21 hat die Einheit bei aktivem Werkzeugversatz gewechselt, und LinuxCNC rechnet den Versatz für diesen Code nicht um"
+
 msgid "O words are read only as a Fanuc program number"
 msgstr "O-Wörter werden nur als Fanuc-Programmnummer gelesen"
 
@@ -3040,6 +3052,12 @@ msgstr "Änderungsstand"
 
 msgid "End of report"
 msgstr "Ende des Berichts"
+
+msgid "what the first tool cannot reach, passes of ≤ {} mm"
+msgstr "was das erste Werkzeug nicht erreicht, Schnitte von ≤ {} mm"
+
+msgid "neutral, for the walls the first tool cannot follow"
+msgstr "neutral, für die Wände, denen das erste Werkzeug nicht folgen kann"
 
 # whether the part can be made (intuicam-project/src/verdict.rs)
 

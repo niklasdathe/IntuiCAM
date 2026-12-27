@@ -382,6 +382,12 @@ impl Writer<'_> {
         self.out.push('\n');
     }
 
+    /// A message LinuxCNC puts on the operator's screen (G-code reference, "Messages"). It
+    /// tells what to do next, so it is there without [`PostOptions::comments`] too.
+    fn message(&mut self, text: &str) {
+        self.line(&format!("(MSG, {})", ascii(text)));
+    }
+
     fn comment(&mut self, text: &str) {
         if self.opts.comments {
             let c = ascii(text);
@@ -612,6 +618,9 @@ pub fn post_with_notes(
     let mut check = plan.check_at_start();
     // the bar stop has its station first; its other tool goes in once the bar is clamped
     check.retain(|a| stop.is_none_or(|b| b.stop.station != a.pocket));
+    if let Some(b) = stop.filter(|_| dialect == Dialect::LinuxCnc) {
+        ask_where(&mut w, b, plan.workpiece.stock_radius);
+    }
     // where the tailstock has to stand before the first move, on a machine that knows it
     let slid = plan.tailstock.zip(machine.tailstock.as_ref());
     if let Some((place, t)) = slid {
@@ -689,15 +698,29 @@ pub fn post_with_notes(
         w.pos = None;
         if b.take_out {
             let (station, stop) = (b.stop.station, &b.stop);
-            w.comment(&format!(
-                "STATION {station}: TAKE OUT T{} {}",
-                stop.tool, stop.name
-            ));
-            w.comment(&match &b.put_in {
-                Some((n, name)) => format!("PUT IN T{n} {name} BY HAND, THEN CYCLE START"),
-                None => "THEN CYCLE START".into(),
+            let put_in = b.put_in.as_ref().map_or(String::new(), |(n, name)| {
+                format!(", PUT IN T{n} {name} BY HAND")
             });
-            w.line("M00");
+            let what = format!(
+                "STATION {station}: TAKE OUT T{} {}{put_in}",
+                stop.tool, stop.name
+            );
+            match dialect {
+                Dialect::Fanuc => {
+                    w.comment(&format!("{what}, THEN CYCLE START"));
+                    w.line("M00");
+                }
+                Dialect::LinuxCnc => {
+                    w.message(&format!(
+                        "{what}, SHUT THE LID, THEN START THIS PROGRAM AGAIN"
+                    ));
+                    w.line("M02");
+                    w.line("O300 endif");
+                    // the last run begins here, wherever the slides stand
+                    clear = None;
+                    w.motion = None;
+                }
+            }
         }
     }
     for (i, op) in plan.operations.iter().enumerate() {
@@ -888,9 +911,60 @@ pub fn post_with_notes(
     }
 }
 
-/// Brings the bar stop in, waits for the operator to pull the bar out against it, and backs
-/// it off again. The slides move as rapids: the spindle stands, so a feed per revolution
-/// would not move.
+/// How far (mm) the slide may stand from where the stop was brought and still count as pushed
+/// away: nearer than the place the stop backs off to.
+const PUSHED: f64 = MachineProfile::BAR_STOP_BACK_OFF - 1.0;
+
+/// How far (mm) the operator may push the slide along `Z` with the bar. Assumed, no outside
+/// reference: a twentieth of a millimetre is less than the allowance for facing.
+const PUSH_ALLOWED: f64 = 0.05;
+
+/// The program asks where the machine stands, for LinuxCNC: `#<place>` is 1 with the stop at
+/// the bar, 2 with it back at the tool change place to be taken out, 0 otherwise. What follows
+/// is for 0, up to the end of [`pull_bar`].
+///
+/// On a lathe whose drives lose their mains with the lid open, opening it ends any program
+/// (issue #704), so the program holds no stop for it: it ends, and is started again.
+/// LinuxCNC documentation, "O Codes" and "Numbered Parameters": `#5400` is the tool, `#5420`
+/// and `#5422` the place in the program's coordinates, `X` as a radius.
+fn ask_where(w: &mut Writer<'_>, b: &BarStopUse, stock_radius: f64) {
+    let d = w.opts.decimals;
+    let off = b.at.z + MachineProfile::BAR_STOP_BACK_OFF;
+    w.comment(&format!(
+        "THIS PROGRAM IS STARTED {}: IT ENDS WHERE THE LID HAS TO BE OPENED, AND GOES ON \
+         FROM THERE AT THE NEXT START",
+        if b.take_out { "THREE TIMES" } else { "TWICE" }
+    ));
+    w.line("#<place> = 0");
+    w.line(&format!("O100 if [#5400 EQ {}]", b.stop.tool));
+    w.line("G43");
+    w.line(&format!(
+        "#<pushed> = [#5422 - [{}]]",
+        format_number(b.at.z, d)
+    ));
+    w.line(&format!(
+        "O110 if [[ABS[#5420 - {}] LT 1] AND [ABS[#<pushed>] LT {PUSHED}]]",
+        format_number(b.at.r, d)
+    ));
+    w.line("#<place> = 1");
+    w.line("O110 endif");
+    if b.take_out {
+        w.line(&format!(
+            "O120 if [[#5420 GT {}] AND [ABS[#5422 - [{}]] LT 1]]",
+            format_number(stock_radius + 1.0, d),
+            format_number(off, d)
+        ));
+        w.line("#<place> = 2");
+        w.line("O120 endif");
+    }
+    w.line("O100 endif");
+    w.line("O200 if [#<place> EQ 0]");
+}
+
+/// Brings the bar stop in and lets the operator pull the bar out against it: at a program stop,
+/// or for LinuxCNC at the end of the program's first run ([`ask_where`]), whose second run
+/// begins here and compares where the stop stands. The slides move as rapids: the spindle
+/// stands, so a feed per revolution would not move.
 fn pull_bar(w: &mut Writer<'_>, b: &BarStopUse) {
     w.comment(&format!("BAR STOP - T{} {}", b.stop.tool, b.stop.name));
     w.line("M05");
@@ -903,14 +977,33 @@ fn pull_bar(w: &mut Writer<'_>, b: &BarStopUse) {
     w.line(&format!("G00 Z{off}"));
     w.line(&format!("X{}", format_number(2.0 * b.at.r, d)));
     w.line(&format!("Z{}", format_number(b.at.z, d)));
-    w.comment("PULL THE BAR OUT UNTIL IT JUST TOUCHES THE STOP, THEN CLAMP THE CHUCK");
-    w.comment(&format!(
-        "IT THEN STANDS {} MM OUT OF THE JAWS",
-        format_number(b.stick_out, 1).trim_end_matches('.')
-    ));
-    w.comment("TAKE THE CHUCK KEY OUT, SHUT THE LID, THEN CYCLE START");
-    w.line("M00");
-    w.line(&format!("Z{off}"));
+    let stick_out = format_number(b.stick_out, 1);
+    let what = format!(
+        "PULL THE BAR OUT UNTIL IT JUST TOUCHES THE STOP, THEN CLAMP THE CHUCK. IT THEN STANDS {} \
+         MM OUT OF THE JAWS. TAKE THE CHUCK KEY OUT, SHUT THE LID, THEN",
+        stick_out.trim_end_matches('.')
+    );
+    match w.dialect {
+        Dialect::Fanuc => {
+            w.comment(&format!("{what} CYCLE START"));
+            w.line("M00");
+        }
+        Dialect::LinuxCnc => {
+            w.message(&format!("{what} START THIS PROGRAM AGAIN"));
+            w.line("M02");
+            w.line("O200 endif");
+            if b.take_out {
+                w.line("O300 if [#<place> EQ 1]");
+            }
+            w.line(&format!("O310 if [ABS[#<pushed>] GT {PUSH_ALLOWED}]"));
+            w.line(
+                "(ABORT, THE STOP WAS PUSHED %.2f#<pushed> MM ALONG Z, SO THE BAR IS NOT IN ITS \
+                 PLACE. MOVE Z 10 MM TOWARDS THE TAILSTOCK AND START AGAIN)",
+            );
+            w.line("O310 endif");
+        }
+    }
+    w.line(&format!("G00 Z{off}"));
     w.motion = Some(0);
 }
 

@@ -24,12 +24,19 @@
 //! * Threads: `G33 K` (LinuxCNC) and `G32 F` (Fanuc) with the lead; LinuxCNC's `G76`
 //!   cycle is returned as one motion with its words, for the checker to expand.
 //!
+//! * Conditions (`O… if`, `elseif`, `else`, `endif`) and named parameters, for LinuxCNC only,
+//!   with [`crate::hand`]'s evaluation of them. A program may ask where the machine stands
+//!   (`#5400`, `#5420`, `#5422`) and end inside a condition for the operator to start it
+//!   again: it is then read once more from its first line, with the tool and the place the
+//!   run before left ([`StopKind::StartAgain`]). It is first read as started without a tool,
+//!   which LinuxCNC says as `#5400` = 0.
+//!
 //! Modes the program relies on must be set by the program itself before its first
 //! motion (units, plane, distance, feed and, on LinuxCNC, diameter mode): a program
 //! that leans on the machine's start-up settings cannot be verified here. Programs written
 //! by hand are read with the machine's state and more words by [`crate::hand`].
 
-use crate::hand::{self, Hand, Loose};
+use crate::hand::{self, Hand, Loose, Run};
 use intuicam_geom::lathe::Zr;
 use serde::{Deserialize, Serialize};
 
@@ -162,15 +169,27 @@ pub struct Motion {
     pub machine_x: bool,
 }
 
-/// A program stop (`M0`, `M1`) and how many motions came before it.
+/// What the program stops for, and how it goes on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StopKind {
+    /// `M0`: until cycle start.
+    Program,
+    /// `M1`: only when the operator's optional-stop switch is on.
+    Optional,
+    /// `M2` or `M30` inside a condition: the program has ended, and goes on from here when it
+    /// is started again.
+    StartAgain,
+}
+
+/// A stop of the program and how many motions came before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stop {
     /// Line number.
     pub line: usize,
     /// Motions before the stop.
     pub after_motions: usize,
-    /// `true` for `M1`, which stops only when the operator's optional-stop switch is on.
-    pub optional: bool,
+    /// What it stops for.
+    pub kind: StopKind,
 }
 
 /// A dwell (`G4`): the slides stand still, the spindle turns.
@@ -282,6 +301,32 @@ impl State {
         }
     }
 
+    /// The state in which a program finds the machine that is started where the last one ended.
+    ///
+    /// Tool and place stay. By hand, so do units and diameter mode, and the rest is what an end
+    /// sets (LinuxCNC G-code reference, "M2, M30 Program End"); else the program sets all of it.
+    pub(crate) fn start_again(&mut self, line: usize) {
+        let old = std::mem::replace(self, State::new(self.dialect));
+        self.pos = old.pos;
+        self.machine_x = old.machine_x;
+        self.tool = old.tool;
+        self.worst_tolerance = old.worst_tolerance;
+        if let Some(mut h) = old.hand {
+            h.incremental = false;
+            h.use_work_offset(&mut self.pos, line, 1);
+            self.hand = Some(h);
+            self.unit = old.unit;
+            self.diameter = old.diameter;
+            self.s = old.s;
+            self.path_tolerance = old.path_tolerance;
+            self.selected = old.selected;
+            self.plane_zx = Some(false);
+            self.distance_set = true;
+            self.feed_mode = Some(FeedMode::PerMinute);
+            self.motion = Some(MotionMode::Linear);
+        }
+    }
+
     /// Takes the path tolerance in force after a block, if the block `moved`.
     pub(crate) fn note_tolerance(&mut self, moved: bool) {
         if moved {
@@ -304,28 +349,52 @@ pub fn read(text: &str, dialect: Dialect) -> Result<NcProgram, ReadError> {
     let mut st = State::new(dialect);
     let mut out = NcProgram::default();
     let mut first_block = true;
-    for (i, raw) in text.lines().enumerate() {
-        let n = i + 1;
+    let raws: Vec<&str> = text.lines().collect();
+    let lines: Vec<_> = match dialect {
+        Dialect::LinuxCnc => raws.iter().map(|l| hand::line_of(l)).collect(),
+        Dialect::Fanuc => Vec::new(),
+    };
+    let mut run = Run::new(&lines);
+    while let Some(&raw) = raws.get(run.at) {
+        let n = run.at + 1;
         let err = |m: String| ReadError {
             line: n,
             message: m,
         };
         let line = raw.strip_suffix('\r').unwrap_or(raw);
         if line.trim() == "%" {
+            run.at += 1;
             continue;
         }
         let code = strip_comments(line, dialect).map_err(err)?;
+        if let Some(Err(e)) = lines.get(run.at) {
+            return Err(err(e.clone()));
+        }
         if code.trim().is_empty() {
+            run.at += 1;
             continue;
         }
         if st.ended {
             return Err(err("words after the program end".into()));
+        }
+        if run.condition_or_name(&st).map_err(err)? {
+            continue;
         }
         let words = words(&code).map_err(err)?;
         let motions_before = out.motions.len();
         block(&mut st, &mut out, n, &words, first_block).map_err(err)?;
         st.note_tolerance(out.motions.len() > motions_before);
         first_block = false;
+        if st.ended && run.in_condition() {
+            if run.start_again(&mut st, &mut out) {
+                continue;
+            }
+            return Err(err(
+                "the program ends in a condition, and starting it again does not get past it"
+                    .into(),
+            ));
+        }
+        run.at += 1;
     }
     if !st.ended {
         return Err(ReadError {
@@ -785,6 +854,16 @@ pub(crate) fn block(
     if let Some(wo) = b.work_offset.filter(|wo| *wo <= 59) {
         out.work_offset = Some(wo);
     }
+    let by_itself =
+        b.tool_length.is_some() || b.machine || b.go_home.is_some() || b.store_home.is_some();
+    let other_unit = |h: &Hand| h.offset_in_other_unit(st.unit);
+    if by_itself && st.hand.as_ref().is_some_and(other_unit) {
+        return Err(
+            "G20 or G21 changed the units with a tool offset in use, and LinuxCNC does not \
+             convert the offset for this code"
+                .into(),
+        );
+    }
     offsets(st, out, line, &b)?;
     match b.path_mode {
         Some(61) => st.path_tolerance = Some(0.0),
@@ -831,7 +910,11 @@ pub(crate) fn block(
         Some(m @ (0 | 1)) => out.stops.push(Stop {
             line,
             after_motions: out.motions.len(),
-            optional: m == 1,
+            kind: if m == 1 {
+                StopKind::Optional
+            } else {
+                StopKind::Program
+            },
         }),
         Some(_) => st.ended = true,
         None => {}
@@ -862,9 +945,9 @@ fn offsets(st: &mut State, out: &mut NcProgram, line: usize, b: &Block) -> Resul
                     Some(n as u32)
                 }
             };
-            h.use_tool_offset(&mut st.pos, tool);
+            h.use_tool_offset(&mut st.pos, tool, st.unit);
         }
-        Some(_) => h.no_tool_offset(&mut st.pos),
+        Some(_) => h.use_tool_offset(&mut st.pos, Some(0), st.unit),
         None => {}
     }
     if let Some(n) = b.work_offset.and_then(|g| u8::try_from(g - 53).ok()) {
@@ -1361,6 +1444,55 @@ mod tests {
         assert!(lcnc("G61 P0.1\nG0 X20. Z1.\n").is_err());
         // Fanuc's G61/G64 (exact stop / cutting mode) take no P and are not read
         assert!(read("G21 G18 G40 G97 G99\nG64\nM30\n", Dialect::Fanuc).is_err());
+    }
+
+    // Reference: LinuxCNC documentation, "O Codes" (if), "Numbered Parameters" (#5400, #5420,
+    // #5422) and "Messages" (ABORT). The place is closed form: where the run before ended.
+    #[test]
+    fn a_program_that_ends_in_a_condition_is_read_as_started_again() {
+        let place = |z: &str| {
+            format!(
+                "#<there> = 0\nO1 if [#5400 EQ 9]\n#<there> = [ABS[#5422 - {z}] LT 0.05]\nO1 endif\n\
+                 O2 if [#<there> EQ 0]\nT9 M06\nG0 X30. Z5.\nM02\nO2 endif\nG0 Z8.\nM02\n"
+            )
+        };
+        let modes = "G7 G18 G21 G40 G80 G90 G95\n";
+        let p = read(&format!("{modes}{}", place("5.")), Dialect::LinuxCnc).unwrap();
+        let ends: Vec<_> = p.motions.iter().map(|m| (m.to.z, m.to.r)).collect();
+        assert_eq!(ends, [(5.0, 15.0), (8.0, 15.0)]);
+        let again = Stop {
+            line: 9,
+            after_motions: 1,
+            kind: StopKind::StartAgain,
+        };
+        assert_eq!(p.stops, [again]);
+        // it never finds itself there
+        let e = read(&format!("{modes}{}", place("6.")), Dialect::LinuxCnc).unwrap_err();
+        assert_eq!(e.line, 9);
+        assert!(e.message.contains("does not get past it"), "{e}");
+        for (body, why) in [
+            ("O1 sub\nO1 endsub\n", "only conditions"),
+            ("O1 repeat [2]\nO1 endrepeat\n", "only conditions"),
+            ("#1 = 2\n", "only named"),
+            ("#5400 = 2\n", "not read"),
+            ("G0 X#<a> Z1.\n", "no valid number"),
+            (
+                "O1 if [#<a> EQ 1]\nO1 endif\n",
+                "before the program sets it",
+            ),
+            ("O1 if [1]\n(ABORT, no)\nO1 endif\n", "stops itself"),
+            ("O1 if [1]\n", "no end"),
+        ] {
+            let e = lcnc(body).unwrap_err().to_string();
+            assert!(e.contains(why), "{body}: {e}");
+        }
+        // what is not reached stops nothing
+        assert!(lcnc("O1 if [0]\n(ABORT, no)\nO1 endif\nG0 X1. Z1.\n").is_ok());
+        assert!(read(
+            "G21 G18 G40 G97 G99\nO1 if [1]\nO1 endif\nM30\n",
+            Dialect::Fanuc
+        )
+        .is_err());
     }
 
     // Reference: LinuxCNC documentation, G-code overview, "Comments": a `;` outside

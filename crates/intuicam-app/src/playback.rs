@@ -10,7 +10,10 @@ use intuicam_cam::Plan;
 use intuicam_geom::lathe::Zr;
 use intuicam_geom::{DMat4, DVec3};
 use intuicam_io::machine_model::exported::{ExportedGroup, ExportedMachine};
-use intuicam_nc::{operation_starts, LocatedKind, MaterialRun, Timeline, ToolTableEntry, WaitKind};
+use intuicam_nc::{
+    operation_starts, LocatedKind, MaterialRun, StopKind, StopMark, Timeline, ToolTableEntry,
+    WaitKind,
+};
 use intuicam_post::{Dialect, Program};
 use intuicam_tooling::assembly::{MachineAssembly, MachinePose};
 use intuicam_tooling::{centre_mesh, MachineProfile, TailstockPlace};
@@ -29,6 +32,15 @@ struct Drawn {
     request: Request,
     section: Arc<Vec<[Zr; 3]>>,
     solid: Option<PartMesh>,
+}
+
+/// What a stop of the program asks of the operator.
+fn at_stop(kind: StopKind) -> &'static str {
+    match kind {
+        StopKind::Program => "M0: the machine stops here for the operator",
+        StopKind::Optional => "M1: the machine stops here if the optional stop is on",
+        StopKind::StartAgain => "M2: the program ends here and goes on when it is started again",
+    }
 }
 
 impl Request {
@@ -292,11 +304,7 @@ impl Playback {
             markers.push(Marker {
                 t_s: s.t_s,
                 color: theme.view.feed.c(),
-                label: format!(
-                    "{} (line {}): the machine stops for the operator",
-                    if s.optional { "M1" } else { "M0" },
-                    s.line
-                ),
+                label: format!("{} (line {})", at_stop(s.kind), s.line),
             });
             problem.push(false);
         }
@@ -433,8 +441,9 @@ impl Playback {
             }
             _ => {}
         }
-        if self.timeline.stops.iter().any(|s| (s.t_s - t).abs() < 0.05) {
-            readout.push("M0: the machine stops here for the operator".to_string());
+        let here = |s: &&StopMark| (s.t_s - t).abs() < 0.05;
+        if let Some(s) = self.timeline.stops.iter().find(here) {
+            readout.push(at_stop(s.kind).to_string());
         }
         PlaybackFrame {
             material,
