@@ -166,7 +166,7 @@ struct Slid<'a> {
 /// Why the work cannot be held in it.
 pub(crate) fn hold(plan: Plan, req: &PlanRequest<'_>, at: TailstockUse) -> Result<Plan, String> {
     let Some(tailstock) = &req.machine.tailstock else {
-        return support(plan, req.machine, None);
+        return support(plan, req, None);
     };
     let Some(hole) = plan.workpiece.centre_hole else {
         return Err("no centre hole".into());
@@ -194,7 +194,7 @@ pub(crate) fn hold(plan: Plan, req: &PlanRequest<'_>, at: TailstockUse) -> Resul
                 place,
                 turret,
             };
-            support(plan.clone(), req.machine, Some(&slid))
+            support(plan.clone(), req, Some(&slid))
         });
         match held {
             Ok(p) => return Ok(p),
@@ -279,17 +279,52 @@ pub(crate) fn stand(plan: &mut Plan, req: &PlanRequest<'_>, at: TailstockUse) {
     }
 }
 
+/// What cutting `op` without the centre costs: how much larger its diameter comes out
+/// ([`crate::plan::unsupported_growth`]), against the pitch diameter's tolerance of a thread
+/// (ISO 965-1) or the general tolerance of a groove (#634).
+fn backed_off_finding(plan: &Plan, req: &PlanRequest<'_>, op: &Operation) -> Finding {
+    let name = op.kind.label();
+    let growth = crate::plan::unsupported_growth(&plan.workpiece, req.material, req.tools, op);
+    let limit = match &op.thread {
+        Some(cycle) => (req.threads.iter())
+            .find(|t| {
+                (t.thread.pitch - cycle.pitch).abs() < 1e-6
+                    && (t.thread.diameter / 2.0 - cycle.crest_r).abs() < cycle.pitch
+            })
+            .and_then(|t| t.thread.pitch_diameter_tolerance()),
+        None => (op.path.moves.iter().map(|m| m.to.r))
+            .min_by(f64::total_cmp)
+            .map(|r| 2.0 * req.quality.tolerance_at(2.0 * (r - op.nose_radius))),
+    };
+    let (Some((push, larger)), Some(limit)) = (growth, limit) else {
+        return Finding::quality(format!(
+            "{name} is cut with the tailstock centre backed off, which would be in its way: the \
+             slender part is not held there"
+        ));
+    };
+    if larger <= limit / 2.0 {
+        Finding::info(format!(
+            "{name} is cut with the tailstock centre backed off, which would be in its way: \
+             pushed with {push:.0} N the part gives way, and the diameter comes out up to \
+             {larger:.3} mm larger, less than half its {limit:.3} mm tolerance"
+        ))
+    } else {
+        Finding::quality(format!(
+            "{name} is cut with the tailstock centre backed off, which would be in its way: \
+             pushed with {push:.0} N the part gives way, and the diameter comes out up to \
+             {larger:.3} mm larger, of a tolerance of {limit:.3} mm; measure it and cut again \
+             at the same setting, or let the part stand out less"
+        ))
+    }
+}
+
 /// Puts the centre into the operations it holds the work for: from the centre hole to the
 /// first groove or thread it is in the way of, at the latest to parting off.
 ///
 /// # Errors
 ///
 /// Which turning operation leaves it no room.
-fn support(
-    mut plan: Plan,
-    machine: &MachineProfile,
-    slid: Option<&Slid<'_>>,
-) -> Result<Plan, String> {
+fn support(mut plan: Plan, req: &PlanRequest<'_>, slid: Option<&Slid<'_>>) -> Result<Plan, String> {
     let Some(hole) = plan.workpiece.centre_hole else {
         return Err("no centre hole".into());
     };
@@ -310,7 +345,7 @@ fn support(
     };
     let region = MultiPolygon(parts.iter().map(|p| polygon(p)).collect());
     let slides =
-        (slid.is_none()).then(|| Slides::new(machine, plan.workpiece.stock_radius, &parts));
+        (slid.is_none()).then(|| Slides::new(req.machine, plan.workpiece.stock_radius, &parts));
     let blocked = |op: &Operation, i: usize| match (slid, &slides) {
         (Some(s), _) => s
             .turret
@@ -319,7 +354,7 @@ fn support(
         (None, Some(s)) => s.hit(op).map(|g| format!("the {g}")),
         (None, None) => None,
     };
-    let mut free: Vec<&'static str> = Vec::new();
+    let mut free: Vec<usize> = Vec::new();
     let mut backed_off = false;
     for (i, op) in plan.operations.iter_mut().enumerate().skip(drilled + 1) {
         let turning = matches!(
@@ -342,7 +377,7 @@ fn support(
             ));
         } else if !turning && (backed_off || meets(op, &region) || blocked(op, i).is_some()) {
             backed_off = true;
-            free.push(op.kind.label());
+            free.push(i);
         }
         if !backed_off {
             op.centre.clone_from(&parts);
@@ -353,13 +388,9 @@ fn support(
          not have it, so check that the drawing allows it",
         hole.designation()
     )));
-    if !free.is_empty() {
-        free.dedup();
-        plan.warnings.push(Finding::quality(format!(
-            "{} is cut with the tailstock centre backed off, which would be in its way: the \
-             slender part is not held there",
-            free.join(" and ").to_lowercase()
-        )));
+    for i in free {
+        let finding = backed_off_finding(&plan, req, &plan.operations[i]);
+        plan.warnings.push(finding);
     }
     plan.warnings.push(Finding::info(match slid {
         None => "the tailstock is worked by hand: the program stops to run its centre in and \

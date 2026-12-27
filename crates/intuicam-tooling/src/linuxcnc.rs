@@ -399,6 +399,7 @@ impl LinuxCncIni {
             turret_geometry: None,
             tailstock: None,
             bar_stop: None,
+            scanner: false,
             tool_changer: ToolChanger::default(),
             travel: Some(travel),
             chuck: Chuck {

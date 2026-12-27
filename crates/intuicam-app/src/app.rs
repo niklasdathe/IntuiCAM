@@ -266,8 +266,8 @@ impl IntuiCamApp {
         let mut app = Self {
             #[cfg(not(target_arch = "wasm32"))]
             theme,
-            job: Job::new(Settings::for_new_part()),
-            settings: Settings::for_new_part(),
+            job: Job::new(Settings::for_new_part_on_screen()),
+            settings: Settings::for_new_part_on_screen(),
             planning: Planning::default(),
             outdated_since: None,
             picked: Arc::default(),
@@ -697,6 +697,9 @@ impl IntuiCamApp {
                 for m in MachineProfile::builtin() {
                     let chosen = m.id == s.machine.id;
                     if ui.selectable_label(chosen, m.name.clone()).clicked() {
+                        if !chosen {
+                            s.part_off_separately = m.scanner;
+                        }
                         s.choose_machine(m);
                     }
                 }
@@ -875,6 +878,17 @@ impl IntuiCamApp {
                 };
             });
         }
+        let hover = if s.machine.scanner {
+            "The export writes two programs: the first ends with the part still on its bar, \
+             where the scanner measures it, the second cuts it off. For parts made in one \
+             setup. The G-code tab shows the whole job"
+        } else {
+            "The export writes two programs: the first ends with the part still on its bar, \
+             so that you can measure it there, the second cuts it off. For parts made in one \
+             setup. The G-code tab shows the whole job"
+        };
+        ui.checkbox(&mut s.part_off_separately, "Measure, then part off")
+            .on_hover_text(hover);
         ui.separator();
         self.threads_section(ui);
         ui.separator();
@@ -922,15 +936,6 @@ impl IntuiCamApp {
         .on_hover_text(
             "When no parting blade reaches the centre, plunge as deep as the longest one \
              reaches and leave a web; the plan names it as incomplete",
-        );
-        ui.checkbox(
-            &mut s.part_off_separately,
-            "Part off in a program of its own",
-        )
-        .on_hover_text(
-            "The export writes two programs, so that the part can be scanned on its bar \
-             before it is cut off. For parts made in one setup. The G-code tab shows the \
-             whole job.",
         );
     }
 
@@ -1333,17 +1338,9 @@ impl IntuiCamApp {
                 return;
             }
         };
-        if let Some(pp) = &plan.partial_parting {
-            // never hidden: the part is not cut off
-            ui.colored_label(
-                warn,
-                RichText::new(format!(
-                    "PARTIAL PARTING: a web of \u{d8}{:.1} mm remains at z {:.2}; cut it off by \
-                     hand",
-                    pp.web_diameter, pp.cut_z
-                ))
-                .strong(),
-            );
+        let readiness = self.job.readiness().ok();
+        if let Some(r) = &readiness {
+            self.verdict(ui, r, &plan);
         }
         // setup 2 starts from the part of setup 1, not from the bar (issue #273)
         let stock_label = if self.setup2 {
@@ -1408,7 +1405,10 @@ impl IntuiCamApp {
                         "The whole program, tool changes and waiting for the spindle included",
                     ),
                 None => ui
-                    .label(format!("Cycle time about {}", playback_view::minutes(plan.cycle_time_s)))
+                    .label(format!(
+                        "Cycle time about {}",
+                        playback_view::minutes(plan.cycle_time_s)
+                    ))
                     .on_hover_text(
                         "Estimated from the plan. Open Toolpaths for the time of the program",
                     ),
@@ -1419,40 +1419,64 @@ impl IntuiCamApp {
                 intuicam_cam::plan::gouge_summary(v),
                 v.leftover_area
             ));
-            for w in &part_warnings {
-                ui.colored_label(warn, w);
-            }
-            for f in &plan.warnings {
-                let colour = match f.severity {
-                    intuicam_cam::Severity::Critical => th(ui).ui.error.c(),
-                    intuicam_cam::Severity::Info => ui.visuals().text_color(),
-                    _ => warn,
-                };
-                ui.colored_label(colour, format!("{}: {f}", f.severity.label()));
-            }
-            let set = ToolLibrary::for_machine(&self.settings.machine);
-            let misses = |f: &intuicam_cam::Finding| f.severity == intuicam_cam::Severity::Incomplete;
-            if set.id != self.settings.tools.id
-                && plan.warnings.iter().any(misses)
-                && ui
-                    .button(format!("Use the tools of this machine: {}", set.name))
-                    .on_hover_text("Something stays unfinished with the tools chosen now.")
-                    .clicked()
-            {
-                self.settings.tools = set;
-            }
-            if let Some(t) = plan.missing_tool {
-                if ui
-                    .button(format!("Add a {t} to this job"))
-                    .on_hover_text(
-                        "The plan then finishes the bore. Get this tool before you run the program.",
-                    )
-                    .clicked()
-                {
-                    self.settings.tools = self.settings.tools.with_missing(t);
-                }
-            }
+            details(ui, readiness.as_ref(), &plan);
         });
+    }
+
+    /// Whether the part can be made, what is left to look at, and the buttons that help
+    /// (#671). Always in view, above the steps: a part that is not cut off is said here.
+    fn verdict(
+        &mut self,
+        ui: &mut Ui,
+        readiness: &intuicam_project::verdict::Readiness,
+        plan: &intuicam_cam::Plan,
+    ) {
+        use intuicam_cam::Severity;
+        let colour = match readiness.severity {
+            None => th(ui).ui.ok.c(),
+            Some(Severity::Critical) => th(ui).ui.error.c(),
+            Some(_) => th(ui).ui.warning.c(),
+        };
+        // the time of one program says how long the part takes only when there is one program
+        let time = self.program_time().unwrap_or(plan.cycle_time_s);
+        let headline = match readiness.severity {
+            None if !self.job.has_second_setup() => format!(
+                "{}, about {}",
+                readiness.headline,
+                playback_view::minutes(time)
+            ),
+            _ => readiness.headline.clone(),
+        };
+        ui.label(RichText::new(headline).color(colour).strong().size(18.0));
+        for p in &readiness.points {
+            ui.label(format!("• {}", p.text))
+                .on_hover_text(p.details.join("\n\n"));
+        }
+        let set = ToolLibrary::for_machine(&self.settings.machine);
+        if set.id != self.settings.tools.id
+            && plan
+                .warnings
+                .iter()
+                .any(|f| f.severity == Severity::Incomplete)
+            && ui
+                .button(format!("Use the tools of this machine: {}", set.name))
+                .on_hover_text("Something stays unfinished with the tools chosen now.")
+                .clicked()
+        {
+            self.settings.tools = set;
+        }
+        if let Some(t) = plan.missing_tool {
+            if ui
+                .button(format!("Add a {t} to this job"))
+                .on_hover_text(
+                    "The plan then finishes the bore. Get this tool before you run the program.",
+                )
+                .clicked()
+            {
+                self.settings.tools = self.settings.tools.with_missing(t);
+            }
+        }
+        ui.separator();
     }
 
     /// Edit section of the selected operation: writes `settings.overrides` (or
@@ -3407,6 +3431,40 @@ fn run_offset(path: &str) -> Option<intuicam_geom::lathe::Zr> {
 #[cfg(target_arch = "wasm32")]
 fn run_offset(_path: &str) -> Option<intuicam_geom::lathe::Zr> {
     None
+}
+
+/// The findings as the planner words them, with standard, clause and numbers.
+fn details(
+    ui: &mut Ui,
+    readiness: Option<&intuicam_project::verdict::Readiness>,
+    plan: &intuicam_cam::Plan,
+) {
+    use intuicam_cam::Severity;
+    let notes = plan
+        .warnings
+        .iter()
+        .filter(|f| f.severity == Severity::Info)
+        .map(|f| (f.severity, &f.message));
+    let points = readiness.iter().flat_map(|r| &r.points);
+    let all: Vec<(Severity, &String)> = points
+        .flat_map(|p| p.details.iter().map(|d| (p.severity, d)))
+        .chain(notes)
+        .collect();
+    if all.is_empty() {
+        return;
+    }
+    egui::CollapsingHeader::new("Details")
+        .id_salt("finding details")
+        .show(ui, |ui| {
+            for (severity, text) in all {
+                let colour = match severity {
+                    Severity::Critical => th(ui).ui.error.c(),
+                    Severity::Info => ui.visuals().text_color(),
+                    _ => th(ui).ui.warning.c(),
+                };
+                ui.colored_label(colour, format!("{}: {text}", severity.label()));
+            }
+        });
 }
 
 #[cfg(test)]

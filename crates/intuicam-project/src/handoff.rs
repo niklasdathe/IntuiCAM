@@ -47,7 +47,7 @@ fn findings(source: Source, fs: &[Finding]) -> impl Iterator<Item = intuicam_job
 #[must_use]
 pub fn action(message: &str) -> Option<Action> {
     let says = |part: &str| message.contains(part);
-    let (when, text) = if message.starts_with("not made: ") {
+    let (when, text) = if message.starts_with("not made: ") || says("is left uncut") {
         (When::After, "Make by hand what was left out")
     } else if says("PARTIAL PARTING") {
         (
@@ -74,6 +74,11 @@ pub fn action(message: &str) -> Option<Action> {
         (
             When::After,
             "Measure the diameter and correct the tool wear",
+        )
+    } else if says("cut again at the same setting") {
+        (
+            When::After,
+            "Measure it and cut it again at the same setting if it is too large",
         )
     } else if says("finer than finish turning holds") {
         (When::After, "Grind the diameter to size")

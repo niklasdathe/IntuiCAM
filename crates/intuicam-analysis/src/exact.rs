@@ -294,6 +294,54 @@ fn build_rounded(seq: &[Dir], z_hi: f64, z_lo: f64) -> Option<Built> {
     })
 }
 
+/// The outside as a function of z, as [`crate::profile`] takes it from the mesh: the largest
+/// radius at every z. Where the section runs back under itself, in a groove narrower at its
+/// mouth than inside (#709), a step stands at the mouth instead. An outside that never runs
+/// back is returned as it is.
+fn envelope(outer: Vec<Zr>) -> Vec<Zr> {
+    if outer.windows(2).all(|w| w[1].z <= w[0].z + EXACT_TOL) {
+        return outer;
+    }
+    let (Some(&first), Some(&last)) = (outer.first(), outer.last()) else {
+        return outer;
+    };
+    let mut zs: Vec<f64> = outer.iter().map(|p| p.z).collect();
+    zs.sort_by(|a, b| b.total_cmp(a));
+    zs.dedup_by(|a, b| (*a - *b).abs() < EXACT_TOL);
+    let mut out = vec![first];
+    for w in zs.windows(2) {
+        let (from, to) = (w[0], w[1]);
+        let middle = 0.5 * (from + to);
+        // the section does not cross itself, so one piece is outermost all the way
+        let top = outer
+            .windows(2)
+            .filter(|s| (s[0].z - middle) * (s[1].z - middle) < 0.0)
+            .map(|s| {
+                let at = |z: f64| {
+                    s[0].r + (s[1].r - s[0].r) * ((z - s[0].z) / (s[1].z - s[0].z)).clamp(0.0, 1.0)
+                };
+                (at(middle), Zr::new(from, at(from)), Zr::new(to, at(to)))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, a, b)) = top {
+            out.extend([a, b]);
+        }
+    }
+    out.push(last);
+    out.dedup_by(|a, b| same(*a, *b));
+    // points the other branches left on a line that runs straight on
+    let mut i = 1;
+    while i + 1 < out.len() {
+        let (a, p, b) = (out[i - 1], out[i], out[i + 1]);
+        if (a.r - p.r).abs() < EXACT_TOL && (b.r - p.r).abs() < EXACT_TOL {
+            out.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
 /// Outer and inner polylines and the through-bore flag from the section pieces.
 fn build(pieces: &[SectionPiece]) -> Option<Built> {
     let (mut seq, open) = chain(pieces)?;
@@ -576,6 +624,7 @@ pub fn exact_profile(
         inner = straight(&inner, &sec.contacts);
         back_inner = straight(&back_inner, &sec.contacts);
     }
+    let outer = envelope(outer);
     let length = -outer.iter().chain(&inner).map(|p| p.z).fold(0.0, f64::min);
     let max_radius = outer.iter().map(|p| p.r).fold(0.0, f64::max);
     // where outside and bore of a ring meet on a rounded end, one line of the mesh profile may

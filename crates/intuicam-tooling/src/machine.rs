@@ -512,6 +512,10 @@ pub struct MachineProfile {
     /// A stop to pull the bar against, when the machine has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bar_stop: Option<BarStop>,
+    /// It measures the finished part on its bar with an optical scanner (IntuiSCAN), so the
+    /// part is cut off in a program of its own unless the user wants it otherwise (#678).
+    #[serde(default)]
+    pub scanner: bool,
     /// How tools are held and changed (a turret unless configured otherwise).
     #[serde(default)]
     pub tool_changer: ToolChanger,
@@ -562,6 +566,7 @@ impl MachineProfile {
             turret_geometry: None,
             tailstock: None,
             bar_stop: None,
+            scanner: false,
             tool_changer: ToolChanger::Turret {
                 stations: 12,
                 index_axis: IndexAxis::ParallelToZ,
@@ -618,6 +623,7 @@ impl MachineProfile {
             turret_geometry: None,
             tailstock: None,
             bar_stop: None,
+            scanner: false,
             tool_changer: ToolChanger::default(),
             travel: None,
             chuck: Chuck {
@@ -763,6 +769,7 @@ impl MachineProfile {
                 column: 36.0,
             }),
             bar_stop: Some(Self::intui_bar_stop()),
+            scanner: true,
             tool_changer: ToolChanger::Turret {
                 stations: 8,
                 index_axis: IndexAxis::ParallelToZ,
@@ -892,6 +899,7 @@ impl MachineProfile {
             turret_geometry: None,
             tailstock: None,
             bar_stop: None,
+            scanner: false,
             tool_changer: ToolChanger::Turret {
                 stations: 6,
                 // the model's drum indexes about an axis parallel to the spindle, at
@@ -966,6 +974,7 @@ impl MachineProfile {
             turret_geometry: None,
             tailstock: None,
             bar_stop: None,
+            scanner: false,
             tool_changer: ToolChanger::Toolpost { positions: 1 },
             // Soft limits of the virtual machine (linuxcnc-lathe-sim configs/modulathe_v2,
             // machine zero = tool tip on the axis at the stock face, jaw face at Z -40):

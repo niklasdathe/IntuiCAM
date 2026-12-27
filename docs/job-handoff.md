@@ -45,8 +45,8 @@ SHA-256 only, no CAM code, builds for wasm), which IntuiGUI depends on.
 ## Turn, scan, part off
 
 A part made in one setup from the bar can only be scanned while the bar holds it. With
-`--part-off-separately` (the app: "Part off in a program of its own";
-`Settings::part_off_separately`) the parting cut goes into a second program:
+`--part-off-separately` (the app: "Measure, then part off", on from the start for a machine
+with a scanner; `Settings::part_off_separately`) the parting cut goes into a second program:
 
 ![One program, or two with the scan between them](images/issues/552/turn-scan-part-off.png)
 

@@ -81,11 +81,14 @@ msgstr "{group} würde bei {} mit {} dagegenfahren"
 msgid "the centre hole {} for the tailstock centre stays in the front face; the model does not have it, so check that the drawing allows it"
 msgstr "Das Zentrierloch {} für die Reitstockspitze bleibt in der Stirnfläche; im Modell steht es nicht, also prüfen, ob die Zeichnung es erlaubt"
 
-msgid "{} is cut with the tailstock centre backed off, which would be in its way: the slender part is not held there"
-msgstr "{} läuft mit zurückgezogener Reitstockspitze, weil sie im Weg wäre: das schlanke Teil ist dabei nicht gestützt"
+msgid "{name} is cut with the tailstock centre backed off, which would be in its way: pushed with {push} N the part gives way, and the diameter comes out up to {larger} mm larger, less than half its {limit} mm tolerance"
+msgstr "{name} läuft mit zurückgezogener Reitstockspitze, weil sie im Weg wäre: mit {push} N weicht das Teil aus, und der Durchmesser wird bis zu {larger} mm größer, weniger als die Hälfte seiner Toleranz von {limit} mm"
 
-msgid " and "
-msgstr " und "
+msgid "{name} is cut with the tailstock centre backed off, which would be in its way: pushed with {push} N the part gives way, and the diameter comes out up to {larger} mm larger, of a tolerance of {limit} mm; measure it and cut again at the same setting, or let the part stand out less"
+msgstr "{name} läuft mit zurückgezogener Reitstockspitze, weil sie im Weg wäre: mit {push} N weicht das Teil aus, und der Durchmesser wird bis zu {larger} mm größer, bei einer Toleranz von {limit} mm; messen und mit gleicher Einstellung nachschneiden, oder das Teil kürzer ausspannen"
+
+msgid "{name} is cut with the tailstock centre backed off, which would be in its way: the slender part is not held there"
+msgstr "{name} läuft mit zurückgezogener Reitstockspitze, weil sie im Weg wäre: das schlanke Teil ist dabei nicht gestützt"
 
 msgid "the tailstock is worked by hand: the program stops to run its centre in and to back it off; tools, holders and the simplified model of the slides are checked against the centre, the tailstock's own body is not"
 msgstr "Der Reitstock wird von Hand bedient: das Programm hält an, um die Spitze anzulegen und zurückzuziehen; Werkzeuge, Halter und das vereinfachte Modell der Schlitten sind gegen die Spitze geprüft, der Körper des Reitstocks nicht"
@@ -600,6 +603,9 @@ msgstr "{}: die Bohrung wird nicht fertig ausgedreht, ihre Toleranz wird also ni
 
 msgid "the {width} mm groove at z {} is left uncut: it lies behind z {}, under the jaws of this setup ({left} mm² stays in it)"
 msgstr "der {width} mm breite Einstich bei z {} bleibt ungeschnitten: er liegt hinter z {}, unter den Backen dieser Aufspannung ({left} mm² bleiben darin)"
+
+msgid "the {width} mm groove at z {} is left uncut: its floor is round or narrower than its mouth, and the corners of every blade that fits would cut into the part; it needs a form tool"
+msgstr "der {width} mm breite Einstich bei z {} bleibt ungeschnitten: sein Grund ist rund oder schmaler als seine Öffnung, und die Ecken jeder passenden Klinge würden in das Teil schneiden; er braucht einen Formstahl"
 
 msgid "the {width} mm groove at z {} is left uncut: its floor lies {reach_needed} mm below the higher rim, and the longest blade that fits reaches {reach} mm before its holder widens"
 msgstr "der {width} mm breite Einstich bei z {} bleibt ungeschnitten: sein Grund liegt {reach_needed} mm unter dem höheren Rand, und die längste passende Klinge reicht {reach} mm, bevor ihr Halter breiter wird"
@@ -1563,8 +1569,8 @@ msgstr "die Enden sind ähnlich groß; das Ende, das kleiner beginnt, etwa eines
 msgid "the diameters grow towards the chuck this way round, so every shoulder faces the tailstock, where a tool cutting towards the chuck reaches it"
 msgstr "so herum wachsen die Durchmesser zum Futter hin, jede Schulter zeigt also zum Reitstock, wo ein Werkzeug sie erreicht, das zum Futter hin schneidet"
 
-msgid "flipped by the user"
-msgstr "von Hand gewendet"
+msgid "turned end for end"
+msgstr "umgedreht"
 
 msgid "a ring-shaped recess open to the back, Ø{} to Ø{} and {} mm deep, is not in the turning plan: it takes a face grooving tool in a second setup"
 msgstr "eine nach hinten offene ringförmige Vertiefung, Ø{} bis Ø{} und {} mm tief, ist nicht in der Drehplanung: sie braucht ein Axialstechwerkzeug in einer zweiten Aufspannung"
@@ -2017,6 +2023,42 @@ msgid "the project was written by a newer IntuiCAM (format {0}, this build reads
 msgstr "das Projekt stammt aus einem neueren IntuiCAM (Format {0}, diese Version liest bis {FORMAT_VERSION})"
 
 # crates/intuicam-project/src/scan.rs
+
+msgid "part of {}"
+msgstr "ein Teil von {}"
+
+msgid "Not checked: {}"
+msgstr "Nicht geprüft: {}"
+
+msgid "{name} is {by} mm too large"
+msgstr "{name} ist {by} mm zu groß"
+
+msgid "{name} is {} mm too small"
+msgstr "{name} ist {} mm zu klein"
+
+msgid "{} is not met"
+msgstr "{} ist nicht eingehalten"
+
+msgid "Not good: {wrong}"
+msgstr "Nicht gut: {wrong}"
+
+msgid "{} (z {} to {})"
+msgstr "{} (z {} bis {})"
+
+msgid "Not certain: {unsure}"
+msgstr "Nicht sicher: {unsure}"
+
+msgid "{a}. {b}"
+msgstr "{a}. {b}"
+
+msgid "Nothing was measured"
+msgstr "Nichts wurde gemessen"
+
+msgid "Good: {good} of {all} measured sizes inside their tolerance"
+msgstr "Gut: {good} von {all} gemessenen Maßen innerhalb der Toleranz"
+
+msgid "Not certain: {unsure} may lie outside the tolerance"
+msgstr "Nicht sicher: {unsure} liegt vielleicht außerhalb der Toleranz"
 
 msgid "not a measured profile: {0}"
 msgstr "kein gemessenes Profil: {0}"
@@ -3002,7 +3044,263 @@ msgstr "Änderungsstand"
 msgid "End of report"
 msgstr "Ende des Berichts"
 
+# whether the part can be made (intuicam-project/src/verdict.rs)
+
+msgid "The second side cannot be clamped: no length of the part fits the jaws"
+msgstr "Die zweite Seite lässt sich nicht spannen: kein Stück des Teils passt in die Backen"
+
+msgid "The wall in the jaws is thin: clamp gently"
+msgstr "Die Wand in den Backen ist dünn: vorsichtig spannen"
+
+msgid "The shape is read from triangles, not exactly: check the sizes"
+msgstr "Die Form ist aus Dreiecken gelesen, nicht genau: Maße prüfen"
+
+msgid "One feature cannot be made safely with these tools: make it by hand"
+msgstr "Ein Formelement lässt sich mit diesen Werkzeugen nicht sicher fertigen: von Hand fertigen"
+
+msgid "The part would move in the chuck"
+msgstr "Das Teil würde sich im Futter bewegen"
+
+msgid "A tool would run into the part, the chuck or the tailstock"
+msgstr "Ein Werkzeug würde gegen das Teil, das Futter oder den Reitstock fahren"
+
+msgid "The program would cut into the finished part"
+msgstr "Das Programm würde in das fertige Teil schneiden"
+
+msgid "The bar is too thick for this lathe"
+msgstr "Die Stange ist zu dick für diese Drehmaschine"
+
+msgid "The part is too long for this lathe"
+msgstr "Das Teil ist zu lang für diese Drehmaschine"
+
+msgid "The part is too thin or too slender for these cuts"
+msgstr "Das Teil ist für diese Schnitte zu dünn oder zu schlank"
+
+msgid "The part stays on the bar by a thin web: saw it off"
+msgstr "Das Teil hängt noch mit einem dünnen Steg an der Stange: absägen"
+
+msgid "The part is not cut off: saw it off the bar"
+msgstr "Das Teil wird nicht abgestochen: von der Stange absägen"
+
+msgid "The edges of the back face stay sharp: break them by hand"
+msgstr "Die Kanten der Rückseite bleiben scharf: von Hand brechen"
+
+msgid "A bore is not made, or not all of it: no tool here reaches it"
+msgstr "Eine Bohrung wird nicht oder nicht ganz gefertigt: kein Werkzeug hier erreicht sie"
+
+msgid "A bore is not finished to its tolerance"
+msgstr "Eine Bohrung wird nicht auf ihre Toleranz geschlichtet"
+
+msgid "A groove is not made: no tool fits it"
+msgstr "Eine Nut wird nicht gefertigt: kein Werkzeug passt"
+
+msgid "A little material stays on the part: take it off by hand"
+msgstr "Etwas Werkstoff bleibt am Teil stehen: von Hand abnehmen"
+
+msgid "The chuck holds the part with little reserve: clamp firmly and stand clear at first"
+msgstr "Das Futter hält das Teil mit wenig Reserve: fest spannen und anfangs Abstand halten"
+
+msgid "The jaws hold only a short piece of the bar"
+msgstr "Die Backen halten nur ein kurzes Stück der Stange"
+
+msgid "One size is tight: measure it and correct the tool"
+msgstr "Ein Maß ist eng: messen und das Werkzeug korrigieren"
+
+msgid "One size is finer than turning holds: it has to be ground"
+msgstr "Ein Maß ist feiner, als Drehen es hält: es muss geschliffen werden"
+
+msgid "A thread or groove may come out too large: measure it and cut it again"
+msgstr "Ein Gewinde oder eine Nut kann zu groß werden: messen und nachschneiden"
+
+msgid "A centre hole stays in the front face"
+msgstr "In der Stirnfläche bleibt eine Zentrierbohrung"
+
+msgid "A thread ends a little before its shoulder"
+msgstr "Ein Gewinde endet kurz vor seiner Schulter"
+
+msgid "A thread is not made"
+msgstr "Ein Gewinde wird nicht gefertigt"
+
+msgid "One edge is broken a little less than asked"
+msgstr "Eine Kante wird etwas weniger gebrochen als verlangt"
+
+msgid "The part bends a little under the cut: measure it"
+msgstr "Das Teil biegt sich beim Schneiden etwas: messen"
+
+msgid "A value you set cannot be used"
+msgstr "Ein eingestellter Wert kann nicht verwendet werden"
+
+msgid "The surface comes out a little rougher than asked"
+msgstr "Die Oberfläche wird etwas rauer als verlangt"
+
+msgid "Part of the surface cannot be turned and is left out"
+msgstr "Ein Teil der Oberfläche lässt sich nicht drehen und wird weggelassen"
+
+msgid "Ready to make"
+msgstr "Bereit zum Fertigen"
+
+msgid "Cannot be made yet"
+msgstr "Noch nicht zu fertigen"
+
+msgid "One thing to look at"
+msgstr "Ein Punkt zu beachten"
+
+msgid "{n} things to look at"
+msgstr "{n} Punkte zu beachten"
+
 # texts put together from others
+
+# names of tools, tool sets and machines (intuicam-tooling/src/library.rs, machine.rs and
+# assets/tools/standard): only screens show these, programs and tool tables keep the English
+
+msgid "SCLCR1212-06 right, turning, facing, chamfering"
+msgstr "SCLCR1212-06 rechts, Längsdrehen, Plandrehen, Fasen"
+
+msgid "SDJCR1212-07 right, turning"
+msgstr "SDJCR1212-07 rechts, Längsdrehen"
+
+msgid "SDNCN1212-07 neutral, turning"
+msgstr "SDNCN1212-07 neutral, Längsdrehen"
+
+msgid "SSSCR1215H09 right, facing and chamfering"
+msgstr "SSSCR1215H09 rechts, Plandrehen und Fasen"
+
+msgid "SCLCL1212-06 left, turning"
+msgstr "SCLCL1212-06 links, Längsdrehen"
+
+msgid "SWUCR1012J06 right, boring"
+msgstr "SWUCR1012J06 rechts, Innendrehen"
+
+msgid "QA1212R-03 parting and grooving, CK3"
+msgstr "QA1212R-03 Abstechen und Einstechen, CK3"
+
+msgid "LW1212R-04 external metric threads, JCL15-120E"
+msgstr "LW1212R-04 metrische Außengewinde, JCL15-120E"
+
+msgid "LN12R-04 internal metric threads, JCL15-120E"
+msgstr "LN12R-04 metrische Innengewinde, JCL15-120E"
+
+msgid "OD roughing 95° CNMG"
+msgstr "Außen schruppen 95° CNMG"
+
+msgid "OD profiling 93° VBMT"
+msgstr "Außen kopieren 93° VBMT"
+
+msgid "OD grooving 3 mm"
+msgstr "Außen einstechen 3 mm"
+
+msgid "OD threading 60°"
+msgstr "Außengewinde 60°"
+
+msgid "Parting blade 3 mm"
+msgstr "Abstechklinge 3 mm"
+
+msgid "Boring bar 95° CCMT"
+msgstr "Bohrstange 95° CCMT"
+
+msgid "Boring bar 93° DCMT"
+msgstr "Bohrstange 93° DCMT"
+
+msgid "ID threading 60°"
+msgstr "Innengewinde 60°"
+
+msgid "ID grooving 3 mm"
+msgstr "Innen einstechen 3 mm"
+
+msgid "Drill Ø{} (ER{})"
+msgstr "Bohrer Ø{} (ER{})"
+
+msgid "Centre drill DIN 333 A{} (ER{})"
+msgstr "Zentrierbohrer DIN 333 A{} (ER{})"
+
+msgid "Centre drill DIN 333 A{} (MK2 chuck)"
+msgstr "Zentrierbohrer DIN 333 A{} (MK2-Futter)"
+
+msgid "Centre drill DIN 333 A{} x {}"
+msgstr "Zentrierbohrer DIN 333 A{} x {}"
+
+msgid "DIN 1897 stub drill Ø{} (MK2 chuck)"
+msgstr "Kurzbohrer DIN 1897 Ø{} (MK2-Futter)"
+
+msgid "DIN 1897 stub drill Ø{} (ER20 toolpost)"
+msgstr "Kurzbohrer DIN 1897 Ø{} (ER20-Halter)"
+
+msgid "DIN 1897 stub drill Ø{} (ER32 axial, Ø25 shank)"
+msgstr "Kurzbohrer DIN 1897 Ø{} (ER32 axial, Schaft Ø25)"
+
+msgid "ATORN stub drill Ø{} (ER32 axial, Ø25 shank)"
+msgstr "Kurzbohrer ATORN Ø{} (ER32 axial, Schaft Ø25)"
+
+msgid "Drill {} mm DIN 1897, ER20 chuck"
+msgstr "Bohrer {} mm DIN 1897, ER20-Futter"
+
+msgid "Drill {} mm DIN 1897, to get"
+msgstr "Bohrer {} mm DIN 1897, zu beschaffen"
+
+msgid "Spotting drill 10 mm 90 deg, ER20 chuck"
+msgstr "Anbohrer 10 mm 90°, ER20-Futter"
+
+msgid "Spotting drill 10 mm 90°, to get"
+msgstr "Anbohrer 10 mm 90°, zu beschaffen"
+
+msgid "Face grooving {} mm at diameter {}, to get"
+msgstr "Axial einstechen {} mm bei Durchmesser {}, zu beschaffen"
+
+msgid "MGEHR1212-2 grooving and parting"
+msgstr "MGEHR1212-2 Einstechen und Abstechen"
+
+msgid "A08H-SCLCR06 boring bar 8 mm"
+msgstr "A08H-SCLCR06 Bohrstange 8 mm"
+
+msgid "SDJCR1212F07 all outside turning"
+msgstr "SDJCR1212F07 Außendrehen"
+
+msgid "SDNCN1212F07 profiles, both ways"
+msgstr "SDNCN1212F07 Konturen, beide Richtungen"
+
+msgid "SER1212F16 outside threads, 16ER AG60"
+msgstr "SER1212F16 Außengewinde, 16ER AG60"
+
+msgid "SER1212F16 with the insert for M{}"
+msgstr "SER1212F16 mit der Platte für M{}"
+
+msgid "MIR {} L{} A60 inside threads M{} and M{}"
+msgstr "MIR {} L{} A60 Innengewinde M{} und M{}"
+
+msgid "MIR 8 L22 A60 inside threads M12 to M16, larger to pitch 2"
+msgstr "MIR 8 L22 A60 Innengewinde M12 bis M16, größer bis Steigung 2"
+
+msgid "SIR0013M16 inside threads M20 and up, 16IR AG60"
+msgstr "SIR0013M16 Innengewinde ab M20, 16IR AG60"
+
+msgid "MGR 8 B1.0 L22 grooves inside a bore"
+msgstr "MGR 8 B1.0 L22 Einstiche in einer Bohrung"
+
+msgid "Paulimot 12 mm set (9 tools)"
+msgstr "Paulimot 12-mm-Satz (9 Werkzeuge)"
+
+msgid "Generic 25 mm turret tools"
+msgstr "Allgemeine 25-mm-Revolverwerkzeuge"
+
+msgid "Paulimot 12 mm set + MK2/ER drills"
+msgstr "Paulimot 12-mm-Satz + MK2/ER-Bohrer"
+
+msgid "Intui standard set"
+msgstr "Intui-Standardsatz"
+
+msgid "Intui lathe (1.5 kW servo spindle)"
+msgstr "Intui-Drehmaschine (1,5-kW-Servospindel)"
+
+msgid "Generic 2-axis CNC lathe (Fanuc-style)"
+msgstr "Allgemeine CNC-Drehmaschine mit 2 Achsen (nach Fanuc-Art)"
+
+msgid "Bench CNC lathe (LinuxCNC)"
+msgstr "CNC-Tischdrehmaschine (LinuxCNC)"
+
+msgid "Bar stop"
+msgstr "Stangenanschlag"
+
+# sentences and lists
 
 msgid "{}; {}"
 msgstr "{}; {}"
@@ -3163,6 +3461,9 @@ msgstr "Durchmesser auf Maß schleifen"
 
 msgid "not made: {names}. With it the program would not be safe: {why}. Everything else is planned; make this by hand, or give the job another tool for it"
 msgstr "nicht gefertigt: {names}. Damit wäre das Programm nicht sicher: {why}. Alles andere ist geplant; dies von Hand fertigen oder dem Auftrag ein anderes Werkzeug dafür geben"
+
+msgid "Measure it and cut it again at the same setting if it is too large"
+msgstr "Messen und mit gleicher Einstellung nachschneiden, wenn es zu groß ist"
 
 msgid "Make by hand what was left out"
 msgstr "Von Hand fertigen, was weggelassen wurde"

@@ -12,6 +12,8 @@ use std::time::Duration;
 use intuicam_bench::case::run_case;
 use intuicam_bench::corpus::Corpus;
 use intuicam_bench::robust::{mutated_cases, robust_cases, run_robust, Outcome};
+use intuicam_tooling::library::MissingTool;
+use intuicam_tooling::{MachineProfile, ToolLibrary};
 use intuicam_words::Language;
 
 const ENGLISH: [&str; 22] = [
@@ -75,4 +77,42 @@ fn no_sentence_about_a_part_stays_english() {
         }
     }
     assert!(left.is_empty(), "\n{left}");
+}
+
+/// Reference: none outside; the wording is ours (terms of DIN 4000 and DIN 333 where they have
+/// them, unverified). The English name goes into programs and tool tables, a screen shows the
+/// German one (#611).
+#[test]
+fn every_tool_and_machine_has_a_german_name() {
+    let libraries = ToolLibrary::builtin();
+    let machines = MachineProfile::builtin();
+    let mut names: Vec<String> = machines.iter().map(|m| m.name.clone()).collect();
+    for l in &libraries {
+        names.push(l.name.clone());
+        names.extend(l.tools.iter().map(|t| t.name.clone()));
+        for missing in [
+            MissingTool::Drill { diameter: 4.7 },
+            MissingTool::SpottingDrill,
+            MissingTool::FaceGrooving {
+                width: 2.0,
+                depth: 3.0,
+                diameter: 24.0,
+            },
+        ] {
+            let with = l.with_missing(missing);
+            names.extend(with.tools.iter().map(|t| t.name.clone()));
+        }
+    }
+    assert!(names.len() > 60, "{}", names.len());
+    let brands = ["ModuLathe v2", "Haas Desktop Lathe"];
+    let english: Vec<&String> = (names.iter())
+        .filter(|n| !brands.contains(&n.as_str()) && Language::German.say(n) == n.as_str())
+        .collect();
+    assert!(english.is_empty(), "{english:#?}");
+    // every number and code of the name stays
+    for n in &names {
+        let german = Language::German.say(n);
+        let numbers = |s: &str| -> String { s.chars().filter(char::is_ascii_digit).collect() };
+        assert_eq!(numbers(n), numbers(&german), "{n}: {german}");
+    }
 }

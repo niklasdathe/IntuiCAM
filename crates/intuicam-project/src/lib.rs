@@ -29,6 +29,7 @@ pub mod scan_stops;
 mod solved;
 pub mod tool_setting;
 pub mod touch_setter;
+pub mod verdict;
 pub mod verify;
 
 pub use intuicam_analysis::edges::{ChamferRequest, EdgeFinish, FinishedProfile, RoundRequest};
@@ -135,6 +136,17 @@ impl Settings {
             tools: ToolLibrary::for_machine(&machine),
             machine,
             ..Self::default()
+        }
+    }
+
+    /// [`Self::for_new_part`] for someone at a screen: a machine with a scanner measures the
+    /// part before it is cut off (#678). A command line writes one program unless asked for two.
+    #[must_use]
+    pub fn for_new_part_on_screen() -> Self {
+        let s = Self::for_new_part();
+        Self {
+            part_off_separately: s.machine.scanner,
+            ..s
         }
     }
 

@@ -299,7 +299,7 @@ pub fn analyze_with_faces(
         }
     }
     if options.flip {
-        setup = setup.reversed("flipped by the user".into());
+        setup = setup.reversed("turned end for end".into());
         profile = extract_profile(&mesh.to_local(&setup.frame));
     }
     let mut exact_warning = None;

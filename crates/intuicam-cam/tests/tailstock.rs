@@ -390,3 +390,47 @@ fn the_default_lathe_tools_can_hold_work_in_a_centre() {
     );
     assert_eq!(criticals(&p), Vec::<&str>::new());
 }
+
+/// Reference: closed form of a stepped cantilever under a load F at its tip (Castigliano):
+/// δ = F/(3E)·[a³/I₁ + (L³ − a³)/I₂], with the thinner front a long. The diameter grows by
+/// 2δ, which the plan sets against the thread's pitch diameter tolerance (ISO 965-1, M10x1.5
+/// 6g: Td2 132 µm) (#634).
+#[test]
+fn a_thread_without_the_centre_says_how_far_the_part_gives_way() {
+    let lib = ToolLibrary::paulimot_12mm_with_drills();
+    let pin = shaft(&[
+        (0.0, 0.0),
+        (0.0, 4.2),
+        (-0.8, 5.0),
+        (-60.0, 5.0),
+        (-60.0, 8.0),
+        (-150.0, 8.0),
+        (-150.0, 0.0),
+    ]);
+    let thread = ThreadRequest {
+        thread: MetricThread::new(10.0, 1.5, false),
+        length: Some(30.0),
+    };
+    let held = plan_with(&pin, &lib, true, &[thread]);
+    let said = (held.warnings.iter())
+        .find(|w| w.message.contains("centre backed off"))
+        .expect("it is cut without the centre");
+    let number = |before: &str| -> f64 {
+        let rest = said.message.split(before).nth(1).expect(before);
+        rest.split(' ').next().unwrap().parse().unwrap()
+    };
+    let (push, larger) = (number("pushed with "), number("comes out up to "));
+    let (e, _) = intuicam_tooling::slenderness::youngs_modulus(&builtin_material("c45").unwrap());
+    let i = |d: f64| intuicam_tooling::slenderness::second_moment(d, 0.0);
+    let l = -held.workpiece.chuck_face;
+    // the bar behind the part is thicker, which shortens nothing worth a tenth
+    let bend =
+        push / (3.0 * e) * (60.0_f64.powi(3) / i(10.0) + (l.powi(3) - 60.0_f64.powi(3)) / i(16.0));
+    assert!(
+        (larger - 2.0 * bend).abs() < 0.06 * larger,
+        "{larger} mm against {} mm: {said}",
+        2.0 * bend
+    );
+    assert!((number("tolerance of ") - 0.132).abs() < 5e-4, "{said}");
+    assert_eq!(said.severity, Severity::Quality);
+}

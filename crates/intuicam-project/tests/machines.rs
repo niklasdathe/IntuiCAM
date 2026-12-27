@@ -233,3 +233,14 @@ fn a_new_part_starts_on_the_lathe_with_the_owners_motor() {
         assert_eq!(sample.machine, machine);
     }
 }
+
+/// No outside reference: our choice for the lathe the scanner is built for (#678). The command
+/// line keeps writing one program.
+#[test]
+fn a_part_for_a_lathe_with_a_scanner_is_measured_before_it_is_cut_off() {
+    use intuicam_project::Settings;
+    let on_screen = Settings::for_new_part_on_screen();
+    assert!(on_screen.machine.scanner && on_screen.part_off_separately);
+    assert!(!Settings::for_new_part().part_off_separately);
+    assert!(!MachineProfile::modulathe_v2().scanner);
+}

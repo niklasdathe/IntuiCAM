@@ -443,3 +443,30 @@ fn a_scan_of_another_part_is_not_judged() {
         (true, Decision::Unmeasured)
     );
 }
+
+/// Reference: the errors put into the simulated part (tests/reference/scan/SOURCE.md): the
+/// front Ø20 is 12 µm too large. h6 allows 0/−13 µm there (ISO 286-2 Table 22), the general
+/// tolerance ±0.2 mm (ISO 2768-1 m).
+#[test]
+fn the_verdict_says_good_or_what_is_wrong() {
+    let scan = MeasuredProfile::from_json(SIMULATED).unwrap();
+    let mut j = collar_shaft();
+    j.settings.fits.clear();
+    let v = j.compare_scan(&scan).unwrap().verdict();
+    assert_eq!(v.decision, Decision::Conform);
+    assert_eq!(
+        v.headline,
+        "Good: 4 of 4 measured sizes inside their tolerance"
+    );
+    assert_eq!(v.not_checked, None);
+    j.settings.fits = vec![FitRequest::parse("Ø20 h6").unwrap()];
+    let v = j.compare_scan(&scan).unwrap().verdict();
+    assert_eq!(v.decision, Decision::NonConform);
+    let (start, end) = ("Not good: Ø20 (z ", " mm too large");
+    assert!(
+        v.headline.starts_with(start) && v.headline.ends_with(end),
+        "{v:?}"
+    );
+    let by: f64 = v.headline.split(' ').rev().nth(3).unwrap().parse().unwrap();
+    assert!((by - 0.012).abs() < 0.002, "{v:?}");
+}
