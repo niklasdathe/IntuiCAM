@@ -582,7 +582,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   --lathe-sim <sim> --out <dir>` (its `program.ngc`, `tool.tbl`, `trace.csv`, then
   `gzip -9 -n`), `niklasdathe/linuxcnc-lathe-sim` at ee5822b on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-26, recorded again after
-  threads were cut to the middle of their tolerance (issue #640) with an infeed of 27° (#642). A run of 61.3 s.
+  threads were cut to the middle of their tolerance (issue #640) with an infeed of 27° (#642), and at sim a57d390
+  on 2026-12-27, after the bar kept off the far wall of its hole (#713). A run of 58.1 s.
 - **Licence:** LinuxCNC is GPL-2.0; the trace is program *output* for our input. The
   program is IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the sleeve or the post changes its program (the test says so).
@@ -620,7 +621,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   simulator needs no tool of its own for it. Recorded 2026-12-25 with linuxcnc-lathe-sim at
   a4ebe6d on the same LinuxCNC; a run of 78.6 s.
 - **`thin_pin`** (issue #578): the same for a pin Ø3 × 30 turned in sections out of Ø10 bar.
-  Recorded 2026-12-25 in the same way with linuxcnc-lathe-sim at ee5822b; a run of 124.0 s.
+  Recorded in the same way with linuxcnc-lathe-sim at a57d390, 2026-12-27, after the last
+  contour stopped lifting past its clearance height (#713); a run of 122.9 s.
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
   programs are IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the planner or post changes the programs: the test reads the
