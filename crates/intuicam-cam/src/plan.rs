@@ -4949,6 +4949,7 @@ fn plan_setup_with_relief(
         req.material,
         &wp,
         &wh_spec,
+        effective_chuck.jaw_width,
         &clamping,
         &operations,
     ));
@@ -5523,13 +5524,15 @@ fn bent_wall(
 ///   must not yield it (critical); the chuck's full static force yielding it is a
 ///   quality finding (lower the clamping pressure).
 ///
-/// A material without a strength is not checked.
+/// `jaw_width` is the chuck's ([`intuicam_tooling::Chuck::jaw_width`]). A material without a
+/// strength is not checked.
 #[must_use]
 pub fn wall_findings(
     profile: &TurnProfile,
     material: &Material,
     wp: &Workpiece,
     spec: &WorkholdingSpec,
+    jaw_width: Option<f64>,
     clamping: &ClampingCheck,
     operations: &[Operation],
 ) -> Vec<Finding> {
@@ -5539,7 +5542,9 @@ pub fn wall_findings(
     };
     out.extend(bent_wall(profile, material, operations));
     // a bore made in an earlier setup, under the jaws of this one
-    out.extend(carried_wall_finding(wp, spec, clamping, material, strength));
+    out.extend(carried_wall_finding(
+        wp, spec, jaw_width, clamping, material, strength,
+    ));
     // a tube held on its outside
     let t_tube = wp.stock_radius - wp.stock_inner_radius;
     if wp.stock_inner_radius > 1e-6 && t_tube > 1e-6 && wp.grip_length > 1e-6 {
@@ -5596,6 +5601,7 @@ pub fn wall_findings(
 fn carried_wall_finding(
     wp: &Workpiece,
     spec: &WorkholdingSpec,
+    jaw_width: Option<f64>,
     clamping: &ClampingCheck,
     material: &Material,
     strength: f64,
@@ -5603,13 +5609,14 @@ fn carried_wall_finding(
     let wall = wall_in_jaws(wp, spec)?;
     let t = wall.thickest();
     let full = spec.static_clamping_force_n;
+    let width = jaw_width.unwrap_or(ASSUMED_JAW_WIDTH);
     let stress = intuicam_tooling::wall::tube_clamping_stress_arcs(
         spec.jaw_count,
         full,
         wall.outer - 0.5 * t,
         t,
         wp.grip_length * wall.fullness(),
-        intuicam_tooling::wall::jaw_half_angle(spec.jaw_count, SOFT_JAW_WIDTH, wall.outer),
+        intuicam_tooling::wall::jaw_half_angle(spec.jaw_count, width, wall.outer),
     );
     if stress < strength {
         return None;
@@ -5619,10 +5626,14 @@ fn carried_wall_finding(
     let least = slip.required.limit_force_n + slip.centrifugal_force_n;
     let holds = slip.required.limit_force_n <= 0.0 || most >= least;
     let asked = clamping.guideline.1.required.static_force_n;
+    let jaws = if jaw_width.is_some() {
+        format!("jaws {width:.0} mm wide")
+    } else {
+        format!("jaws {width:.0} mm wide, an assumed width")
+    };
     let what = format!(
         "the {:.2} mm wall of the Ø{:.1} grip over the Ø{:.1} bore yields in the soft jaws \
-         above about {most:.0} N ({}, {strength:.0} N/mm²; Roark Table 9.2 case 5 over jaws \
-         {SOFT_JAW_WIDTH:.0} mm wide, an assumed width)",
+         above about {most:.0} N ({}, {strength:.0} N/mm²; Roark Table 9.2 case 5 over {jaws})",
         wall.outer - wall.inner.1,
         2.0 * wall.outer,
         2.0 * wall.inner.1,
@@ -5649,9 +5660,9 @@ fn carried_wall_finding(
     })
 }
 
-/// Width (mm) assumed for a bored soft jaw: that of the owner's Ø100 chuck, the only one
+/// Width (mm) assumed for a bored soft jaw where the machine profile gives none: that of the owner's Ø100 chuck, the only one
 /// measured ([`MachineProfile::MODULATHE_CHUCK_JAW_WIDTH`]).
-const SOFT_JAW_WIDTH: f64 = MachineProfile::MODULATHE_CHUCK_JAW_WIDTH;
+const ASSUMED_JAW_WIDTH: f64 = MachineProfile::MODULATHE_CHUCK_JAW_WIDTH;
 
 /// The wall between the jaws and a bore they press over, as one ring. The jaws bend all of
 /// it alike, so a stretch of wall carries the moment by its stiffness, as `t³`, and a short
@@ -6715,7 +6726,7 @@ mod tests {
                 super::clamping_check(&wp, &material, &machine, &tools, &spec, &[], 22.0);
             clamping.guideline.1.required.slip_force_n = 500.0;
             clamping.guideline.1.required.static_force_n = asked;
-            super::wall_findings(&profile, &material, &wp, &spec, &clamping, &[])
+            super::wall_findings(&profile, &material, &wp, &spec, None, &clamping, &[])
         };
         // 24 kN asked for, and the chuck can give it: the wall yields
         let yields = judge(24_000.0, 58_000.0);

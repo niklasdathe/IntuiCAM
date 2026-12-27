@@ -737,6 +737,7 @@ pub fn select_op2_clamping(
         body: chuck.body.clone(),
         bore_radius: chuck.bore_radius,
         jaw: jaw_poly,
+        jaw_width: chuck.jaw_width,
         workholding: Some(WorkholdingSpec {
             jaw_type,
             clamping_mode: ClampingMode::ExternalOd,
@@ -1561,6 +1562,10 @@ mod tests {
     /// Ø30 × 30, Ø36 × 15, Ø24 × 15 with a blind bore of radius `rb`, 28 deep, in the Ø30
     /// end, in two setups. Its bottom runs `tip` deeper towards the axis (0: flat).
     fn cup_plan(rb: f64, tip: f64) -> MultiSetupPlan {
+        cup_plan_in_jaws(rb, tip, Some(16.0))
+    }
+
+    fn cup_plan_in_jaws(rb: f64, tip: f64, jaw_width: Option<f64>) -> MultiSetupPlan {
         let p = Zr::new;
         let prof = TurnProfile {
             outer: vec![
@@ -1579,7 +1584,8 @@ mod tests {
             ..TurnProfile::default()
         };
         let feats = recognize_features(&prof);
-        let machine = MachineProfile::generic_fanuc();
+        let mut machine = MachineProfile::generic_fanuc();
+        machine.chuck.jaw_width = jaw_width;
         let stock = intuicam_analysis::size_stock(&prof, &machine.chuck, &Default::default());
         plan_multi_setup(
             &PlanRequest {
@@ -1641,15 +1647,23 @@ mod tests {
     // By hand for the chuck's F = 3W = 58 000 N and b 21: 6104 N/mm², so it yields (340) at
     // 58 000·340/6104 = 3231 N. A 5 mm
     // wall (Ø20 bore) carries the same force at 294 N/mm² (issue #439).
+    //
+    // The 35 mm wide jaws of the Fanuc-style lathe's 8" chuck (issue #638) are bored round the
+    // whole Ø30 (α = θ): the ring only carries an even pressure, N = F/(2π) = 9231 N,
+    // σ = N/(b·t) = 439.6 N/mm², so it yields at 58 000·340/439.6 = 44 863 N.
     #[test]
     fn soft_jaws_over_a_thin_walled_bore_are_checked() {
-        let about = |rb: f64| -> Vec<Finding> {
-            let plan = cup_plan(rb, 0.0).op2.expect("a second setup").plan;
+        let in_jaws = |rb: f64, jaw_width: Option<f64>| -> Vec<Finding> {
+            let plan = cup_plan_in_jaws(rb, 0.0, jaw_width)
+                .op2
+                .expect("a second setup")
+                .plan;
             plan.warnings
                 .into_iter()
                 .filter(|w| w.message.contains("mm wall of the"))
                 .collect()
         };
+        let about = |rb: f64| in_jaws(rb, Some(16.0));
         let thin = about(14.0);
         assert_eq!(thin.len(), 1, "{thin:?}");
         assert!(
@@ -1660,6 +1674,20 @@ mod tests {
             "{thin:?}"
         );
         assert!(about(10.0).is_empty());
+        assert!(!thin[0].message.contains("assumed"), "{thin:?}");
+        // a width the profile does not give is assumed, and said to be
+        let assumed = in_jaws(14.0, None);
+        assert!(
+            assumed[0].message.contains("above about 3231 N")
+                && assumed[0].message.contains("16 mm wide, an assumed width"),
+            "{assumed:?}"
+        );
+        let wide = in_jaws(14.0, MachineProfile::generic_fanuc().chuck.jaw_width);
+        assert!(
+            wide[0].message.contains("above about 44863 N")
+                && wide[0].message.contains("jaws 35 mm wide)"),
+            "{wide:?}"
+        );
     }
 
     // Reference: closed form. A 118° drill point (ISO 235 / DIN 338 type N) leaves the cone

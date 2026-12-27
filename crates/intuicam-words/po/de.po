@@ -748,8 +748,14 @@ msgstr "die {t_tube} mm dicke Wand des Rohrs Ø{} gibt in den Backen nach: {f_se
 msgid "the chuck's {} N would yield the {t_tube} mm wall of the Ø{} tube ({s_full} N/mm² against {strength} N/mm², Roark Table 9.2 case 5): clamp with no more than about {} N (VDI 3106 asks for {f_vdi} N)"
 msgstr "die {} N des Futters würden die {t_tube} mm dicke Wand des Rohrs Ø{} verformen ({s_full} N/mm² gegen {strength} N/mm², Roark Tabelle 9.2 Fall 5): mit höchstens etwa {} N spannen (VDI 3106 verlangt {f_vdi} N)"
 
-msgid "the {} mm wall of the Ø{} grip over the Ø{} bore yields in the soft jaws above about {most} N ({}, {strength} N/mm²; Roark Table 9.2 case 5 over jaws {SOFT_JAW_WIDTH} mm wide, an assumed width)"
-msgstr "die {} mm dicke Wand der Spannstelle Ø{} über der Bohrung Ø{} gibt in den weichen Backen ab etwa {most} N nach ({}, {strength} N/mm²; Roark Tabelle 9.2 Fall 5 über {SOFT_JAW_WIDTH} mm breite Backen, eine angenommene Breite)"
+msgid "the {} mm wall of the Ø{} grip over the Ø{} bore yields in the soft jaws above about {most} N ({}, {strength} N/mm²; Roark Table 9.2 case 5 over {jaws})"
+msgstr "die {} mm dicke Wand der Spannstelle Ø{} über der Bohrung Ø{} gibt in den weichen Backen ab etwa {most} N nach ({}, {strength} N/mm²; Roark Tabelle 9.2 Fall 5 über {jaws})"
+
+msgid "jaws {width} mm wide"
+msgstr "{width} mm breite Backen"
+
+msgid "jaws {width} mm wide, an assumed width"
+msgstr "{width} mm breite Backen, eine angenommene Breite"
 
 msgid "{what}: clamp with no more than that; the part starts to move below {least} N, and VDI 3106 asks for {asked} N"
 msgstr "{what}: nicht fester spannen; unter {least} N beginnt das Teil sich zu bewegen, und VDI 3106 verlangt {asked} N"
