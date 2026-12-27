@@ -1563,8 +1563,8 @@ msgstr "die Enden sind ähnlich groß; das Ende, das kleiner beginnt, etwa eines
 msgid "the diameters grow towards the chuck this way round, so every shoulder faces the tailstock, where a tool cutting towards the chuck reaches it"
 msgstr "so herum wachsen die Durchmesser zum Futter hin, jede Schulter zeigt also zum Reitstock, wo ein Werkzeug sie erreicht, das zum Futter hin schneidet"
 
-msgid "flipped by the user"
-msgstr "von Hand gewendet"
+msgid "turned end for end"
+msgstr "umgedreht"
 
 msgid "a ring-shaped recess open to the back, Ø{} to Ø{} and {} mm deep, is not in the turning plan: it takes a face grooving tool in a second setup"
 msgstr "eine nach hinten offene ringförmige Vertiefung, Ø{} bis Ø{} und {} mm tief, ist nicht in der Drehplanung: sie braucht ein Axialstechwerkzeug in einer zweiten Aufspannung"

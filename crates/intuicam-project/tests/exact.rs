@@ -544,3 +544,40 @@ fn a_part_of_touching_bodies_plans_like_one_body() {
     bodies.dedup();
     assert_eq!(bodies, [0, 1], "Ø20 lies in the first two bodies");
 }
+
+/// Reference: closed form of `write_round_grooves.py`: the groove R2 about (-36, 9) is
+/// 2·√3 wide at its mouth on Ø20 and reaches r 7. Under each edge of the mouth its arc
+/// stands at r 8, so a tool that comes straight in meets a step from r 10 to r 8 there
+/// (#709). The rest of the knob stays exact.
+#[test]
+fn an_undercut_groove_leaves_the_rest_of_the_section_exact() {
+    let mut j = step_job("round_grooves_occt.step");
+    let a = j.analysis().unwrap().clone();
+    assert!(a.exact.is_some(), "exact section used: {:?}", a.warnings);
+    let p = &a.profile;
+    let mirrored = !has(&p.outer, -20.0, 10.0, 1e-6);
+    let zs = |z: f64| if mirrored { -44.0 - z } else { z };
+    let w = 3.0_f64.sqrt();
+    let mut corners = vec![(-6.0 - 27.0_f64.sqrt(), 3.0), (-20.0, 3.0), (-20.0, 10.0)];
+    corners.extend([(-25.0, 10.0), (-29.0, 10.0), (-44.0, 10.0)]);
+    for mouth in [-36.0 + w, -36.0 - w] {
+        corners.extend([(mouth, 10.0), (mouth, 8.0)]);
+    }
+    for (z, r) in corners {
+        // under the mouth the arc is a chord of its polyline
+        let tol = if r == 8.0 { 3.0 * MERIDIAN_CHORD } else { 1e-6 };
+        assert!(
+            has(&p.outer, zs(z), r, tol),
+            "corner ({z}, {r}) in {:?}",
+            p.outer
+        );
+    }
+    // it runs from front to back, and every point is one of the drawing's lines and arcs
+    assert!(p.outer.windows(2).all(|s| s[1].z <= s[0].z + 1e-9));
+    let floor = |c: f64| {
+        let near = p.outer.iter().filter(|q| (q.z - zs(c)).abs() < 1.7);
+        near.map(|q| q.r).fold(f64::MAX, f64::min)
+    };
+    assert!((floor(-27.0) - 8.0).abs() < MERIDIAN_CHORD * 2.0);
+    assert!((floor(-36.0) - 7.0).abs() < MERIDIAN_CHORD * 2.0);
+}

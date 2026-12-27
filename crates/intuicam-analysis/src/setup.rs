@@ -132,7 +132,7 @@ pub fn orient_with_basis(mesh: &TriMesh, axis: &AxisFit, flip: bool) -> (LatheSe
     };
     if flip {
         along = !along;
-        reason = "flipped by the user".to_string();
+        reason = "turned end for end".to_string();
         basis = Basis::User;
     }
     let (z, front) = if along { (d, e.hi) } else { (-d, -e.lo) };
