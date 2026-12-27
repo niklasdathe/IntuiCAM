@@ -697,7 +697,7 @@ impl IntuiCamApp {
                 for m in MachineProfile::builtin() {
                     let chosen = m.id == s.machine.id;
                     if ui.selectable_label(chosen, m.name.clone()).clicked() {
-                        s.machine = m;
+                        s.choose_machine(m);
                     }
                 }
             })
@@ -1429,6 +1429,17 @@ impl IntuiCamApp {
                     _ => warn,
                 };
                 ui.colored_label(colour, format!("{}: {f}", f.severity.label()));
+            }
+            let set = ToolLibrary::for_machine(&self.settings.machine);
+            let misses = |f: &intuicam_cam::Finding| f.severity == intuicam_cam::Severity::Incomplete;
+            if set.id != self.settings.tools.id
+                && plan.warnings.iter().any(misses)
+                && ui
+                    .button(format!("Use the tools of this machine: {}", set.name))
+                    .on_hover_text("Something stays unfinished with the tools chosen now.")
+                    .clicked()
+            {
+                self.settings.tools = set;
             }
             if let Some(t) = plan.missing_tool {
                 if ui

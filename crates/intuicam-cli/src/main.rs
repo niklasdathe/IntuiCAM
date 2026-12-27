@@ -200,7 +200,7 @@ struct PlanArgs {
     /// Load machine limits and travel from a LinuxCNC `.ini` file (supports `#INCLUDE`).
     #[arg(long, value_name = "FILE")]
     machine_ini: Option<PathBuf>,
-    /// Tool library (see `intuicam tools`).
+    /// Tool library (see `intuicam tools`); by default the one the machine comes with.
     #[arg(long)]
     tools: Option<String>,
     /// Target roughness Ra in µm (ISO 21920-2).
@@ -687,10 +687,11 @@ fn build_job(a: &PlanArgs) -> Result<Job, String> {
             .ok_or_else(|| format!("unknown material '{id}' (see `intuicam materials`)"))?;
     }
     if let Some(id) = &a.machine {
-        s.machine = MachineProfile::builtin()
+        let machine = MachineProfile::builtin()
             .into_iter()
             .find(|m| &m.id == id)
             .ok_or_else(|| format!("unknown machine '{id}' (see `intuicam machines`)"))?;
+        s.choose_machine(machine);
     }
     if let Some(ini_path) = &a.machine_ini {
         let raw = std::fs::read_to_string(ini_path)
@@ -705,9 +706,10 @@ fn build_job(a: &PlanArgs) -> Result<Job, String> {
             || "linuxcnc-ini".into(),
             |f| f.to_string_lossy().to_string(),
         );
-        s.machine = ini
+        let machine = ini
             .to_machine_profile(&id, None)
             .map_err(|e| format!("{}: {e}", ini_path.display()))?;
+        s.choose_machine(machine);
     }
     if let Some(id) = &a.tools {
         s.tools = ToolLibrary::builtin_by_id(id)

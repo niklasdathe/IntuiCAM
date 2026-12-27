@@ -200,6 +200,22 @@ MAX_LIMIT = 20.0
     }
 }
 
+// Reference: IntuiLATHE's `mechanics/params/tools.yaml`, the tools its turret is built for. That
+// a machine brings its tools along, and leaves the user's own alone, is our choice (#673).
+#[test]
+fn a_machine_brings_its_tools() {
+    let mut s = intuicam_project::Settings::for_new_part();
+    assert_eq!(s.tools.id, "intui-standard");
+    s.choose_machine(MachineProfile::modulathe_v2());
+    assert_eq!(s.tools.id, "paulimot-12mm");
+    s.choose_machine(MachineProfile::intui_lathe());
+    assert_eq!(s.tools.id, "intui-standard");
+    s.tools.tools.pop();
+    let own = s.tools.clone();
+    s.choose_machine(MachineProfile::modulathe_v2());
+    assert_eq!(s.tools, own);
+}
+
 // Reference: the maker's datasheet of the spindle motor A6M100-1500H2A1-M17 (1500 W,
 // 4.78 N·m), 10 % less for its oil seal (A6-RS servo drive manual §10.6), behind the
 // owner's belt (1.5:1, 5 % loss assumed): 1.28 kW, 6.13 N·m.

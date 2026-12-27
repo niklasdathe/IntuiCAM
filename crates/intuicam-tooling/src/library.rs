@@ -334,6 +334,23 @@ impl ToolLibrary {
             .expect("the built-in standard library")
     }
 
+    /// The tools a machine comes with: the standard set on the Intui lathe, else the first
+    /// built-in library (#673). What the planner starts with, never a limit.
+    #[must_use]
+    pub fn for_machine(machine: &crate::MachineProfile) -> Self {
+        if machine.id == "intui-lathe" {
+            Self::intui_standard()
+        } else {
+            Self::builtin().swap_remove(0)
+        }
+    }
+
+    /// Whether it is a built-in library as it comes, without changes of the user's.
+    #[must_use]
+    pub fn is_builtin(&self) -> bool {
+        Self::builtin_by_id(&self.id).is_some_and(|l| l == *self)
+    }
+
     /// The built-in library with this id.
     #[must_use]
     pub fn builtin_by_id(id: &str) -> Option<Self> {

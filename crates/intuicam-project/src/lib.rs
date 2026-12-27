@@ -126,13 +126,25 @@ pub struct Settings {
 
 impl Settings {
     /// What the app, the command line and the SolidCraft plugin start a new part with: the
-    /// default settings on the owner's machine, the Intui lathe with its 1.5 kW spindle.
+    /// default settings on the owner's machine, the Intui lathe with its 1.5 kW spindle and
+    /// its standard tools.
     #[must_use]
     pub fn for_new_part() -> Self {
+        let machine = MachineProfile::intui_lathe();
         Self {
-            machine: MachineProfile::intui_lathe(),
+            tools: ToolLibrary::for_machine(&machine),
+            machine,
             ..Self::default()
         }
+    }
+
+    /// Changes the machine, and with it the tools to those it comes with, unless they are the
+    /// user's own (#673).
+    pub fn choose_machine(&mut self, machine: MachineProfile) {
+        if machine.id != self.machine.id && self.tools.is_builtin() {
+            self.tools = ToolLibrary::for_machine(&machine);
+        }
+        self.machine = machine;
     }
 }
 

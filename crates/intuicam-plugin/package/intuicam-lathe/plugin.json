@@ -68,7 +68,7 @@
                 "paulimot-12mm-drills",
                 "intui-standard"
               ],
-              "default": "paulimot-12mm"
+              "default": "intui-standard"
             },
             "roughness_ra_um": {
               "type": "number",
@@ -179,7 +179,7 @@
                 "paulimot-12mm-drills",
                 "intui-standard"
               ],
-              "default": "paulimot-12mm"
+              "default": "intui-standard"
             },
             "roughness_ra_um": {
               "type": "number",
