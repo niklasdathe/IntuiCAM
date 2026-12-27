@@ -8,7 +8,7 @@ use intuicam_cam::samples::collar_shaft_mesh;
 use intuicam_cam::Plan;
 use intuicam_geom::mesh::{revolve, TriMesh};
 use intuicam_geom::{DVec3, Frame, Zr};
-use intuicam_nc::{read, Dialect, MotionKind, NcProgram};
+use intuicam_nc::{read, Dialect, MotionKind, NcProgram, StopKind};
 use intuicam_project::{read_back, Job, Settings};
 use intuicam_tooling::workholding::StockForm;
 use intuicam_tooling::{MachineProfile, TailstockUse, ToolLibrary};
@@ -57,7 +57,8 @@ fn before_the_first_cut(j: &mut Job) -> (Plan, NcProgram) {
     (plan, p)
 }
 
-// Reference: ISO 6983-1 (M00 program stop; G00) and closed form: the bar's front is the face
+// Reference: ISO 6983-1 (M00 program stop, M02 end of program; G00), issue #704 (an open lid
+// ends the program) and closed form: the bar's front is the face
 // allowance in front of the work zero, and the bar stands out of the jaws from there to the
 // jaws' face.
 #[test]
@@ -65,11 +66,12 @@ fn the_program_waits_with_the_stop_at_the_front_of_the_bar() {
     let mut j = job(collar_shaft_mesh(), true);
     let (plan, p) = before_the_first_cut(&mut j);
     let wp = &plan.workpiece;
-    // a stop before anything moves, and one at the bar's front, at rest on the spindle axis
+    // a stop before anything moves, and an end at the bar's front, at rest on the spindle axis
     let [check, pull] = p.stops[..] else {
         panic!("{:?}", p.stops);
     };
-    assert_eq!(check.after_motions, 0);
+    assert_eq!((check.after_motions, check.kind), (0, StopKind::Program));
+    assert_eq!(pull.kind, StopKind::StartAgain);
     let at = p.motions[pull.after_motions - 1];
     assert_eq!(at.tool, Some(9));
     assert!(at.to.distance(Zr::new(wp.stock_front, 0.0)) < 1e-3);
@@ -122,9 +124,13 @@ fn a_stop_that_runs_into_the_bar_is_critical() {
     };
     assert!(!bad(&program));
     let front = plan.workpiece.stock_front;
-    program.text = program
-        .text
-        .replacen(&format!("\nZ{front:.0}.\n"), "\nZ0.\n", 1);
+    let brought = format!("\nZ{front:.0}.\n");
+    let compared = format!("[#5422 - [{front:.0}.]]");
+    assert!(program.text.contains(&brought) && program.text.contains(&compared));
+    program.text = (program.text)
+        .replacen(&brought, "\nZ0.\n", 1)
+        .replacen(&compared, "[#5422]", 1);
+    assert!(nc(&program.text).motions.len() > 3);
     assert!(bad(&program));
 }
 
@@ -221,9 +227,15 @@ fn a_tool_of_the_same_station_goes_in_after_the_bar_is_clamped() {
         &intuicam_post::PostOptions::default(),
     )
     .text;
-    let out = text.find("STATION 5: TAKE OUT T9").unwrap();
-    assert!(out < text.find("T2 M06").unwrap());
-    assert!(text[out..].contains("M00"));
+    // it ends for the lid twice, the second time with the stop clear of the bar
+    let p = nc(&text);
+    let ends: Vec<_> = (p.stops.iter())
+        .filter(|s| s.kind == StopKind::StartAgain)
+        .map(|s| p.motions[s.after_motions - 1].to.r)
+        .collect();
+    assert_eq!(ends, [0.0, machine.tool_change_position.unwrap().r]);
+    let said = "(MSG, STATION 5: TAKE OUT T9 ";
+    assert!(text.find(said).unwrap() < text.find("T2 M06").unwrap());
 }
 
 // Reference: closed form: the stop only touches the bar, so it takes nothing off it, and the
