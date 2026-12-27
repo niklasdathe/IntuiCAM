@@ -2024,6 +2024,42 @@ msgstr "das Projekt stammt aus einem neueren IntuiCAM (Format {0}, diese Version
 
 # crates/intuicam-project/src/scan.rs
 
+msgid "part of {}"
+msgstr "ein Teil von {}"
+
+msgid "Not checked: {}"
+msgstr "Nicht geprüft: {}"
+
+msgid "{name} is {by} mm too large"
+msgstr "{name} ist {by} mm zu groß"
+
+msgid "{name} is {} mm too small"
+msgstr "{name} ist {} mm zu klein"
+
+msgid "{} is not met"
+msgstr "{} ist nicht eingehalten"
+
+msgid "Not good: {wrong}"
+msgstr "Nicht gut: {wrong}"
+
+msgid "{} (z {} to {})"
+msgstr "{} (z {} bis {})"
+
+msgid "Not certain: {unsure}"
+msgstr "Nicht sicher: {unsure}"
+
+msgid "{a}. {b}"
+msgstr "{a}. {b}"
+
+msgid "Nothing was measured"
+msgstr "Nichts wurde gemessen"
+
+msgid "Good: {good} of {all} measured sizes inside their tolerance"
+msgstr "Gut: {good} von {all} gemessenen Maßen innerhalb der Toleranz"
+
+msgid "Not certain: {unsure} may lie outside the tolerance"
+msgstr "Nicht sicher: {unsure} liegt vielleicht außerhalb der Toleranz"
+
 msgid "not a measured profile: {0}"
 msgstr "kein gemessenes Profil: {0}"
 

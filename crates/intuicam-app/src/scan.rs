@@ -6,9 +6,7 @@
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2};
 use intuicam_geom::lathe::Zr;
 use intuicam_project::gdt::GeometryCheck;
-use intuicam_project::scan::{
-    DiameterCheck, MeasuredProfile, ScanReport, Station, Use, LOOKS_LIKE_ANOTHER_PART,
-};
+use intuicam_project::scan::{DiameterCheck, MeasuredProfile, ScanReport, Station, Use};
 use intuicam_project::{Decision, Job, Settings};
 
 /// A measured profile opened in the app.
@@ -157,22 +155,18 @@ fn proves_out(s: &Station, diameters: &[DiameterCheck]) -> bool {
 pub fn show(ui: &mut Ui, c: &Compared) {
     let t = intuicam_theme::current(ui.ctx());
     let r = &c.report;
-    let d = r.decision();
     let another = r.another_part();
-    ui.horizontal_wrapped(|ui| {
-        ui.label(
-            RichText::new(if another {
-                LOOKS_LIKE_ANOTHER_PART
-            } else {
-                decision_text(d)
-            })
+    let v = r.verdict();
+    ui.label(
+        RichText::new(&v.headline)
             .strong()
-            .size(16.0)
-            .color(decision_colour(d, &t)),
-        )
-        .on_hover_text("The worst decision in the tables below decides (ISO 14253-1).");
-        ui.label(counts(r));
-    });
+            .size(18.0)
+            .color(decision_colour(v.decision, &t)),
+    )
+    .on_hover_text("The decisions behind it stand under \"All values\" (ISO 14253-1).");
+    if let Some(open) = &v.not_checked {
+        ui.label(RichText::new(open).weak());
+    }
     match r.source.as_deref() {
         Some("sim") => {
             ui.label(
@@ -200,16 +194,6 @@ pub fn show(ui: &mut Ui, c: &Compared) {
         plot(ui, c, &t);
         return;
     }
-    egui::ScrollArea::both()
-        .id_salt("scan diameters")
-        .max_height((ui.available_height() * 0.4).max(80.0))
-        .show(ui, |ui| {
-            table(ui, r, &t);
-            if !r.geometry.is_empty() {
-                ui.add_space(6.0);
-                geometry_table(ui, r, &t);
-            }
-        });
     let mut note = String::from("A scan is only shown: it changes no offset, plan or program.");
     if r.inside_not_seen > 0 {
         note += &format!(
@@ -231,7 +215,23 @@ pub fn show(ui: &mut Ui, c: &Compared) {
             r.excluded_text()
         );
     }
-    ui.label(RichText::new(note).weak());
+    let most = (ui.available_height() * 0.45).max(80.0);
+    egui::CollapsingHeader::new("All values")
+        .id_salt("scan values")
+        .show(ui, |ui| {
+            ui.label(counts(r));
+            egui::ScrollArea::both()
+                .id_salt("scan diameters")
+                .max_height(most)
+                .show(ui, |ui| {
+                    table(ui, r, &t);
+                    if !r.geometry.is_empty() {
+                        ui.add_space(6.0);
+                        geometry_table(ui, r, &t);
+                    }
+                });
+            ui.label(RichText::new(note).weak());
+        });
     plot(ui, c, &t);
 }
 
@@ -482,6 +482,34 @@ fn plot(ui: &mut Ui, c: &Compared, t: &intuicam_theme::Theme) {
                 Stroke::new(1.0, colour.gamma_multiply(0.4)),
             );
             p.circle_filled(Pos2::new(x(s.z), e(d)), 2.0, colour);
+        }
+    }
+
+    // each size in the colour of its decision, named where there is room
+    let mut taken = f32::NEG_INFINITY;
+    let judged = if r.another_part() {
+        &[][..]
+    } else {
+        &r.diameters[..]
+    };
+    let mut sizes: Vec<_> = judged.iter().collect();
+    sizes.sort_by(|a, b| a.z_back.total_cmp(&b.z_back));
+    for d in sizes {
+        let colour = match d.decision {
+            Decision::Unmeasured => t.ui.ink_muted.c(),
+            decided => decision_colour(decided, t),
+        };
+        let at = y(d.zone.nominal_mm / 2.0);
+        let (from, to) = (x(d.z_back), x(d.z_front));
+        p.line_segment(
+            [Pos2::new(from, at), Pos2::new(to, at)],
+            Stroke::new(4.0, colour),
+        );
+        let name = p.layout_no_wrap(d.label.clone(), font.clone(), colour);
+        let left = (from + to - name.size().x) / 2.0;
+        if left > taken {
+            taken = left + name.size().x + 6.0;
+            p.galley(Pos2::new(left, at + 4.0), name, colour);
         }
     }
 

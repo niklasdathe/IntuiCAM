@@ -138,6 +138,17 @@ impl Settings {
         }
     }
 
+    /// [`Self::for_new_part`] for someone at a screen: a machine with a scanner measures the
+    /// part before it is cut off (#678). A command line writes one program unless asked for two.
+    #[must_use]
+    pub fn for_new_part_on_screen() -> Self {
+        let s = Self::for_new_part();
+        Self {
+            part_off_separately: s.machine.scanner,
+            ..s
+        }
+    }
+
     /// Changes the machine, and with it the tools to those it comes with, unless they are the
     /// user's own (#673).
     pub fn choose_machine(&mut self, machine: MachineProfile) {

@@ -381,6 +381,61 @@ pub struct DiameterCheck {
     pub decision: Decision,
 }
 
+impl DiameterCheck {
+    /// How far (mm) the samples lie outside the limits: positive too large, negative too small.
+    /// 0 inside them.
+    fn outside_mm(&self) -> f64 {
+        let ends = |[lo, hi]: [f64; 2]| {
+            let (over, under) = (hi - self.zone.upper_limit(), self.zone.lower_limit() - lo);
+            if over.max(under) <= 0.0 {
+                0.0
+            } else if over >= under {
+                over
+            } else {
+                -under
+            }
+        };
+        // the mean of a section is what a tool correction changes; a part that is only oval or
+        // off-centre has it inside
+        let means = self.min_mm.zip(self.max_mm).map(|(lo, hi)| ends([lo, hi]));
+        match (means, self.local_mm) {
+            (Some(by), _) if by != 0.0 => by,
+            (_, Some(local)) => ends(local),
+            (by, None) => by.unwrap_or(0.0),
+        }
+    }
+
+    /// Its name without zeros at the end: `Ø20`.
+    fn short(&self) -> String {
+        let (name, size) = self.label.split_once('Ø').unwrap_or(("", &self.label));
+        let size = match size.split_once('.') {
+            Some((whole, part)) => match part.trim_end_matches('0') {
+                "" => whole.to_string(),
+                part => format!("{whole}.{part}"),
+            },
+            None => size.to_string(),
+        };
+        format!("{name}Ø{size}")
+    }
+}
+
+/// What a scan says about the part, for someone who wants to know whether it is good
+/// ([`ScanReport::verdict`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Verdict {
+    /// The colour of the line: conform, not certain, out of tolerance, or nothing measured. What
+    /// was not checked does not count here, unlike in [`ScanReport::decision`].
+    pub decision: Decision,
+    /// The first line: good, or what is wrong and by how much.
+    pub headline: String,
+    /// What the scan does not tell; `None` when it covers everything.
+    pub not_checked: Option<String>,
+}
+
+/// A size measured over less than this share of its length is named as only partly checked. A
+/// choice of ours, no standard.
+const MOSTLY: f64 = 0.5;
+
 /// Half of the samples differ from the plan by more than this (mm, on the diameter) in the
 /// scan of another part ([`ScanReport::another_part`]). A finishing cut leaves tenths at most.
 /// A choice of ours, no standard.
@@ -537,6 +592,84 @@ impl ScanReport {
         } else {
             Decision::Conform
         }
+    }
+
+    /// Whether the part is good, in one line, and what was not checked in another (#679). The
+    /// decisions are those of ISO 14253-1 in the tables.
+    #[must_use]
+    pub fn verdict(&self) -> Verdict {
+        let say = |decision, headline: String, not_checked| Verdict {
+            decision,
+            headline,
+            not_checked,
+        };
+        if self.another_part() {
+            return say(
+                Decision::Unmeasured,
+                LOOKS_LIKE_ANOTHER_PART.to_string(),
+                None,
+            );
+        }
+        // two of the same diameter are told apart by their place
+        let name = |c: &DiameterCheck| {
+            let same = self.diameters.iter().filter(|o| o.label == c.label);
+            if same.count() > 1 {
+                format!("{} (z {:.0} to {:.0})", c.short(), c.z_front, c.z_back)
+            } else {
+                c.short()
+            }
+        };
+        let names = |of: Decision| -> Vec<String> {
+            let sizes = self.diameters.iter().filter(|c| c.decision == of);
+            let forms = self.geometry.iter().filter(|c| c.decision == of);
+            sizes
+                .map(name)
+                .chain(forms.map(GeometryCheck::label))
+                .collect()
+        };
+        let mut open = names(Decision::Unmeasured);
+        open.extend(
+            (self.diameters.iter())
+                .filter(|c| c.decision == Decision::Conform && c.covered < MOSTLY)
+                .map(|c| format!("part of {}", name(c))),
+        );
+        let open = (!open.is_empty()).then(|| format!("Not checked: {}", open.join(", ")));
+        let bad = (self.diameters.iter()).filter(|c| c.decision == Decision::NonConform);
+        let mut wrong: Vec<String> = bad
+            .map(|c| {
+                let (name, by) = (name(c), c.outside_mm());
+                if by >= 0.0 {
+                    format!("{name} is {by:.3} mm too large")
+                } else {
+                    format!("{name} is {:.3} mm too small", -by)
+                }
+            })
+            .collect();
+        let forms = (self.geometry.iter()).filter(|c| c.decision == Decision::NonConform);
+        wrong.extend(forms.map(|c| format!("{} is not met", c.label())));
+        if !wrong.is_empty() {
+            let wrong = wrong.join(", ");
+            let unsure = names(Decision::Indeterminate).join(", ");
+            let unsure = (!unsure.is_empty()).then(|| format!("Not certain: {unsure}"));
+            let open = match (unsure, open) {
+                (Some(a), Some(b)) => Some(format!("{a}. {b}")),
+                (a, b) => a.or(b),
+            };
+            return say(Decision::NonConform, format!("Not good: {wrong}"), open);
+        }
+        let unsure = names(Decision::Indeterminate);
+        let good = names(Decision::Conform).len();
+        let all = good + unsure.len();
+        if all == 0 {
+            return say(Decision::Unmeasured, "Nothing was measured".into(), open);
+        }
+        if unsure.is_empty() {
+            let line = format!("Good: {good} of {all} measured sizes inside their tolerance");
+            return say(Decision::Conform, line, open);
+        }
+        let unsure = unsure.join(", ");
+        let line = format!("Not certain: {unsure} may lie outside the tolerance");
+        say(Decision::Indeterminate, line, open)
     }
 }
 

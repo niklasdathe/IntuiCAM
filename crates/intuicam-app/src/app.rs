@@ -266,8 +266,8 @@ impl IntuiCamApp {
         let mut app = Self {
             #[cfg(not(target_arch = "wasm32"))]
             theme,
-            job: Job::new(Settings::for_new_part()),
-            settings: Settings::for_new_part(),
+            job: Job::new(Settings::for_new_part_on_screen()),
+            settings: Settings::for_new_part_on_screen(),
             planning: Planning::default(),
             outdated_since: None,
             picked: Arc::default(),
@@ -697,6 +697,9 @@ impl IntuiCamApp {
                 for m in MachineProfile::builtin() {
                     let chosen = m.id == s.machine.id;
                     if ui.selectable_label(chosen, m.name.clone()).clicked() {
+                        if !chosen {
+                            s.part_off_separately = m.scanner;
+                        }
                         s.choose_machine(m);
                     }
                 }
@@ -875,6 +878,17 @@ impl IntuiCamApp {
                 };
             });
         }
+        let hover = if s.machine.scanner {
+            "The export writes two programs: the first ends with the part still on its bar, \
+             where the scanner measures it, the second cuts it off. For parts made in one \
+             setup. The G-code tab shows the whole job"
+        } else {
+            "The export writes two programs: the first ends with the part still on its bar, \
+             so that you can measure it there, the second cuts it off. For parts made in one \
+             setup. The G-code tab shows the whole job"
+        };
+        ui.checkbox(&mut s.part_off_separately, "Measure, then part off")
+            .on_hover_text(hover);
         ui.separator();
         self.threads_section(ui);
         ui.separator();
@@ -922,15 +936,6 @@ impl IntuiCamApp {
         .on_hover_text(
             "When no parting blade reaches the centre, plunge as deep as the longest one \
              reaches and leave a web; the plan names it as incomplete",
-        );
-        ui.checkbox(
-            &mut s.part_off_separately,
-            "Part off in a program of its own",
-        )
-        .on_hover_text(
-            "The export writes two programs, so that the part can be scanned on its bar \
-             before it is cut off. For parts made in one setup. The G-code tab shows the \
-             whole job.",
         );
     }
 
