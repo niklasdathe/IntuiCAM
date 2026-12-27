@@ -165,10 +165,8 @@ fn twin_follows_vismach_on_the_recorded_poses() {
 }
 
 #[test]
+#[ignore = "needs INTUICAM_VISMACH_POSES"]
 fn twin_follows_vismach_on_a_live_recording() {
-    let Ok(path) = std::env::var("INTUICAM_VISMACH_POSES") else {
-        eprintln!("skipped live Vismach comparison: set INTUICAM_VISMACH_POSES");
-        return;
-    };
+    let path = std::env::var("INTUICAM_VISMACH_POSES").expect("set INTUICAM_VISMACH_POSES");
     check(&std::fs::read_to_string(path).unwrap());
 }

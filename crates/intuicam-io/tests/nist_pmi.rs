@@ -3,19 +3,16 @@
 //!
 //! The models are NIST's and not in the repository: CI downloads "NIST PMI STEP files"
 //! from <https://www.nist.gov/document/nist-pmi-step-files> and sets
-//! `INTUICAM_NIST_PMI_DIR` to the unpacked `NIST-PMI-STEP-Files` folder; without it the
-//! tests report that they were skipped.
+//! `INTUICAM_NIST_PMI_DIR` to the unpacked `NIST-PMI-STEP-Files` folder; the tests
+//! are ignored by default.
 
 use std::path::PathBuf;
 
 use intuicam_geom::exact::{ExactSurface, GeometricCharacteristic as G};
 
-fn nist_dir() -> Option<PathBuf> {
-    let Some(dir) = std::env::var_os("INTUICAM_NIST_PMI_DIR") else {
-        eprintln!("INTUICAM_NIST_PMI_DIR not set: NIST PMI test skipped");
-        return None;
-    };
-    Some(PathBuf::from(dir))
+fn nist_dir() -> PathBuf {
+    let dir = std::env::var_os("INTUICAM_NIST_PMI_DIR").expect("set INTUICAM_NIST_PMI_DIR");
+    PathBuf::from(dir)
 }
 
 // Reference: NIST MBE PMI drawing nist_ftc_10_asme1_rb.pdf (rev B), view C: three holes
@@ -25,8 +22,9 @@ fn nist_dir() -> Option<PathBuf> {
 // Each is linked (CAx-IF semantic PMI linkage) to cylindrical faces of radius 1.75, one
 // hole per callout.
 #[test]
+#[ignore = "needs INTUICAM_NIST_PMI_DIR"]
 fn the_g6_holes_of_test_case_10_read_as_drawn() {
-    let Some(dir) = nist_dir() else { return };
+    let dir = nist_dir();
     for (file, faces_per_hole) in [
         ("nist_ftc_10_asme1_ap242-e2.stp", 2),
         ("nist_stc_10_asme1_ap242-e2.stp", 1),
@@ -87,8 +85,9 @@ fn the_g6_holes_of_test_case_10_read_as_drawn() {
 // read with the strip and fan conventions, must close the same solid: the same box and,
 // within the facets' chord error, the same volume as solidcore's mesh of the B-rep.
 #[test]
+#[ignore = "needs INTUICAM_NIST_PMI_DIR"]
 fn the_tessellated_ftc_8_is_the_same_part_as_its_brep() {
-    let Some(dir) = nist_dir() else { return };
+    let dir = nist_dir();
     let read = |file: &str| {
         let bytes = std::fs::read(dir.join(file)).expect("read");
         intuicam_io::read_model(file, &bytes).expect(file)
@@ -191,8 +190,9 @@ fn assert_linked_cylinders(file: &str, m: &intuicam_io::Model, at_least: usize) 
 // measures, nominal 35). Each hole or boss is two half cylinders with the same four
 // vertices; the callout names both, so both are linked.
 #[test]
+#[ignore = "needs INTUICAM_NIST_PMI_DIR"]
 fn the_toleranced_sizes_of_test_case_1_read_as_drawn() {
-    let Some(dir) = nist_dir() else { return };
+    let dir = nist_dir();
     let file = "nist_ctc_01_asme1_ap242-e1.stp";
     let m = sizes(&dir, file);
     assert_sizes(
@@ -219,8 +219,9 @@ fn the_toleranced_sizes_of_test_case_1_read_as_drawn() {
 // ±.008, Ø.625 ±.020 counterbore, 24X R.125 ±.020; and Ø.250 ±.008 twice (view B). The
 // file is in mm and writes its tolerance bounds as simple `length_measure_with_unit`s.
 #[test]
+#[ignore = "needs INTUICAM_NIST_PMI_DIR"]
 fn the_toleranced_sizes_of_test_case_6_match_the_inch_drawing() {
-    let Some(dir) = nist_dir() else { return };
+    let dir = nist_dir();
     let file = "nist_ftc_06_asme1_ap242-e2.stp";
     let m = sizes(&dir, file);
     let i = |v: f64| v * 25.4;
@@ -247,8 +248,9 @@ fn the_toleranced_sizes_of_test_case_6_match_the_inch_drawing() {
 // counterbores, Ø5.5 ±0.2 and Ø5.5 ±0.08; besides the three Ø3.5 G6 classes, the file
 // has 13 sizes with explicit limits (both views).
 #[test]
+#[ignore = "needs INTUICAM_NIST_PMI_DIR"]
 fn test_case_10_has_its_explicit_limits_besides_the_classes() {
-    let Some(dir) = nist_dir() else { return };
+    let dir = nist_dir();
     let file = "nist_ftc_10_asme1_ap242-e2.stp";
     let m = sizes(&dir, file);
     let explicit: Vec<_> = m.callouts.iter().filter(|c| !c.has_class()).collect();
@@ -273,8 +275,9 @@ fn test_case_10_has_its_explicit_limits_besides_the_classes() {
 // coordinates are scaled by the context's length unit; each diameter is then linked to
 // cylinders of half its nominal size in mm.
 #[test]
+#[ignore = "needs INTUICAM_NIST_PMI_DIR"]
 fn links_resolve_in_a_file_in_inches() {
-    let Some(dir) = nist_dir() else { return };
+    let dir = nist_dir();
     let file = "nist_stc_09_asme1_ap242-e3.stp";
     let m = sizes(&dir, file);
     let diameters: Vec<_> = m.callouts.iter().filter(|c| c.size == "diameter").collect();
@@ -290,8 +293,9 @@ fn links_resolve_in_a_file_in_inches() {
 // (CTC 02/04/05, FTC 07/08/11, STC 07/08) and ISO 10303-42 B-rep face pcurves / cross-system
 // solid equivalence across CAD writers.
 #[test]
+#[ignore = "needs INTUICAM_NIST_PMI_DIR"]
 fn previously_failing_ap242_files_import_their_solids() {
-    let Some(dir) = nist_dir() else { return };
+    let dir = nist_dir();
 
     fn main_solid_metrics(file: &str, m: &intuicam_io::Model) -> (f64, [f64; 3]) {
         assert!(
@@ -363,8 +367,9 @@ fn previously_failing_ap242_files_import_their_solids() {
 // inches) and nist_ftc_11_asme1_rb.pdf (mm): the characteristics a turned part's scan can
 // be judged on, with their datums.
 #[test]
+#[ignore = "needs INTUICAM_NIST_PMI_DIR"]
 fn run_out_roundness_and_concentricity_read_as_drawn() {
-    let Some(dir) = nist_dir() else { return };
+    let dir = nist_dir();
     const INCH: f64 = 25.4;
     type Frames = &'static [(G, f64, &'static [&'static str])];
     let expected: [(&str, Frames); 2] = [
@@ -412,8 +417,9 @@ fn run_out_roundness_and_concentricity_read_as_drawn() {
 // 0.8 on the threads M3, which the file gives as curves, not faces). The hub has no seam in
 // the file and gets one when read (#647).
 #[test]
+#[ignore = "needs INTUICAM_NIST_PMI_DIR"]
 fn tolerances_find_the_faces_they_name() {
-    let Some(dir) = nist_dir() else { return };
+    let dir = nist_dir();
     let read = |file: &str| {
         intuicam_io::read_model(file, &std::fs::read(dir.join(file)).unwrap()).expect("read")
     };
@@ -451,8 +457,9 @@ fn tolerances_find_the_faces_they_name() {
 // Reference: nist_ftc_10_asme1_rb.pdf, view B: position Ø0.8 to D and the common datum
 // EⓂ-FⓂ-GⓂ, position Ø1Ⓜ to A, B and C.
 #[test]
+#[ignore = "needs INTUICAM_NIST_PMI_DIR"]
 fn modifiers_stay_with_the_tolerance_or_their_datum() {
-    let Some(dir) = nist_dir() else { return };
+    let dir = nist_dir();
     let file = "nist_ftc_10_asme1_ap242-e2.stp";
     let m = intuicam_io::read_model(file, &std::fs::read(dir.join(file)).unwrap()).expect("read");
     let position = |value: f64, datums: &str| {

@@ -256,15 +256,16 @@ fn recorded(name: &str) -> (String, String) {
 // live runs
 // ---------------------------------------------------------------------------------------
 
-fn live_env() -> Option<(PathBuf, PathBuf)> {
-    let l = PathBuf::from(std::env::var_os("LINUXCNC_DIR")?);
-    let s = PathBuf::from(std::env::var_os("LINUXCNC_LATHE_SIM_DIR")?);
+fn live_env() -> (PathBuf, PathBuf) {
+    let l = PathBuf::from(std::env::var_os("LINUXCNC_DIR").expect("set LINUXCNC_DIR"));
+    let s = std::env::var_os("LINUXCNC_LATHE_SIM_DIR").expect("set LINUXCNC_LATHE_SIM_DIR");
+    let s = PathBuf::from(s);
     assert!(l.join("scripts/linuxcnc").exists(), "LINUXCNC_DIR={l:?}");
     assert!(
         s.join("runner/run_sim.py").exists(),
         "LINUXCNC_LATHE_SIM_DIR={s:?}"
     );
-    Some((l, s))
+    (l, s)
 }
 
 /// One LinuxCNC at a time: two instances share its real-time shared memory, and the second
@@ -347,11 +348,9 @@ fn shift_name(dx: f64) -> String {
 }
 
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn collar_shaft_runs_live() {
-    let Some((lcnc, sim)) = live_env() else {
-        eprintln!("skipped live C4 runs: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let (lcnc, sim) = live_env();
     let mut j = step_job("collar_shaft_fits_occt.step");
     let prog = j.program().unwrap().clone();
     let g54 = twin_g54(j.plan().unwrap());
@@ -365,11 +364,9 @@ fn collar_shaft_runs_live() {
 }
 
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn fillet_head_runs_live() {
-    let Some((lcnc, sim)) = live_env() else {
-        eprintln!("skipped live C4 runs: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let (lcnc, sim) = live_env();
     let mut j = step_job("fillet_head_occt.step");
     let prog = j.program().unwrap().clone();
     let g54 = twin_g54(j.plan().unwrap());
@@ -385,11 +382,9 @@ fn fillet_head_runs_live() {
 // off its program by at most the path tolerance and the trace's simplification, so the two
 // parts may differ by twice that anywhere on the surface.
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn parting_off_on_its_own_cuts_the_same_part_live() {
-    let Some((lcnc, sim)) = live_env() else {
-        eprintln!("skipped live C4 runs: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let (lcnc, sim) = live_env();
     let mut j = step_job("collar_shaft_fits_occt.step");
     j.settings.part_off_separately = true;
     let plan = j.plan().unwrap().clone();

@@ -13,7 +13,7 @@
 //!
 //! Parts: the sim repo's STEP model (`LINUXCNC_LATHE_SIM_DIR`, as the LinuxCNC CI job
 //! fetches it), which its Vismach scene draws too, placed by `MachineKinematics` and
-//! `group_motion` at every 5 mm grid point. Skips without the sim.
+//! `group_motion` at every 5 mm grid point. Ignored by default.
 
 use std::collections::BTreeMap;
 
@@ -146,11 +146,9 @@ fn root() -> std::path::PathBuf {
 }
 
 #[test]
+#[ignore = "needs LINUXCNC_LATHE_SIM_DIR"]
 fn only_designed_contacts_touch_across_the_travel() {
-    let Ok(sim) = std::env::var("LINUXCNC_LATHE_SIM_DIR") else {
-        eprintln!("skipped twin contact check: set LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let sim = std::env::var("LINUXCNC_LATHE_SIM_DIR").expect("set LINUXCNC_LATHE_SIM_DIR");
     let sim = std::path::Path::new(&sim);
     let parts = load(sim);
     let ((x_min, x_max), (z_min, z_max)) = soft_limits(sim);

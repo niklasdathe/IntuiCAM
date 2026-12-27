@@ -490,9 +490,10 @@ fn linuxcnc(
     program: &str,
     now: &BTreeMap<u32, SettingTool>,
     zero: Zr,
-) -> Option<(serde_json::Value, MachineTrace)> {
-    let lcnc = std::env::var_os("LINUXCNC_DIR")?;
-    let sim = std::path::PathBuf::from(std::env::var_os("LINUXCNC_LATHE_SIM_DIR")?);
+) -> (serde_json::Value, MachineTrace) {
+    let lcnc = std::env::var_os("LINUXCNC_DIR").expect("set LINUXCNC_DIR");
+    let sim = std::env::var_os("LINUXCNC_LATHE_SIM_DIR").expect("set LINUXCNC_LATHE_SIM_DIR");
+    let sim = std::path::PathBuf::from(sim);
     let dir = std::env::temp_dir().join(format!("intuicam-setting-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let table: String = now
@@ -539,20 +540,15 @@ fn linuxcnc(
     let trace =
         MachineTrace::parse(&std::fs::read_to_string(dir.join("run.csv")).unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
-    Some((json, trace))
+    (json, trace)
 }
 
 /// Reference: LinuxCNC. It interprets the programs, applies the (wrong) offsets and moves the
 /// slides of the virtual Intui lathe; where the slides really were, less the true offsets, is
 /// where the tips cut. Afterwards LinuxCNC itself reports the offsets that `G10 L1` stored.
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn the_standard_set_is_set_on_linuxcnc() {
-    if std::env::var_os("LINUXCNC_DIR").is_none()
-        || std::env::var_os("LINUXCNC_LATHE_SIM_DIR").is_none()
-    {
-        eprintln!("skipped: LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR are not set");
-        return;
-    }
     // the bar stands 60 mm out of the jaws, whose face is at machine Z -100
     let zero = Zr::new(-40.0, 0.0);
     let set = intui_set();
@@ -561,7 +557,7 @@ fn the_standard_set_is_set_on_linuxcnc() {
                 now: &BTreeMap<u32, SettingTool>,
                 truth: &BTreeMap<u32, Zr>,
                 bar: &mut Bar| {
-        let (_, trace) = linuxcnc(&round.program, now, zero).unwrap();
+        let (_, trace) = linuxcnc(&round.program, now, zero);
         let mut path = Vec::new();
         for w in trace.samples.windows(2) {
             if w[0].tool != w[1].tool {
@@ -605,7 +601,7 @@ fn the_standard_set_is_set_on_linuxcnc() {
     text += "M2\n";
     let now = set.iter().map(|(t, _)| (t.number, t.clone())).collect();
     let text = format!("G53 G0 X60 Z60\n{text}");
-    let (json, _) = linuxcnc(&text, &now, zero).unwrap();
+    let (json, _) = linuxcnc(&text, &now, zero);
     let said = json["messages"].to_string();
     for r in s.found() {
         let line = said

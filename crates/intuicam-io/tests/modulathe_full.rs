@@ -42,8 +42,10 @@ fn washer_text() -> String {
     .expect("M12Washer.step fixture")
 }
 
-fn parts_dir() -> Option<PathBuf> {
-    std::env::var_os("INTUICAM_MODULATHE_PARTS").map(PathBuf::from)
+fn parts_dir() -> PathBuf {
+    PathBuf::from(
+        std::env::var_os("INTUICAM_MODULATHE_PARTS").expect("set INTUICAM_MODULATHE_PARTS"),
+    )
 }
 
 /// The assembly read once for all tests (the kernel takes minutes for the 60 files).
@@ -205,11 +207,9 @@ fn washer_placed_like_occt() {
 /// All 75 instances against OCCT: volume (kernel B-rep volume, 0.2 %) and box (chord +
 /// 0.01 mm), instance count, group counts, STEP round trip.
 #[test]
+#[ignore = "needs INTUICAM_MODULATHE_PARTS"]
 fn every_instance_matches_occt() {
-    let Some(dir) = parts_dir() else {
-        eprintln!("INTUICAM_MODULATHE_PARTS not set: skipped");
-        return;
-    };
+    let dir = parts_dir();
     let mut asm = shared(&dir);
     assert_eq!(asm.instances.len(), VISIBLE_LINKS + ADDED + 4);
     assert_eq!(asm.parts.len(), 74 + 4);
@@ -281,11 +281,9 @@ fn every_instance_matches_occt() {
 /// The kernel's exact B-rep volume of the placed solid (no tessellation), for parts it
 /// computes in seconds, 0.1 % against OCCT; the others are covered by the mesh volumes.
 #[test]
+#[ignore = "needs INTUICAM_MODULATHE_PARTS"]
 fn kernel_volume_of_simple_parts_matches_occt() {
-    let Some(dir) = parts_dir() else {
-        eprintln!("INTUICAM_MODULATHE_PARTS not set: skipped");
-        return;
-    };
+    let dir = parts_dir();
     let asm = shared(&dir);
     for label in [
         "M12Washer",
@@ -318,11 +316,9 @@ fn kernel_volume_of_simple_parts_matches_occt() {
 /// The tool-tip reference equals the simplified collision model's pose convention, and the
 /// groups move as they should at pose zero.
 #[test]
+#[ignore = "needs INTUICAM_MODULATHE_PARTS"]
 fn pose_zero_puts_the_tool_tip_on_the_axis_at_the_jaw_face() {
-    let Some(dir) = parts_dir() else {
-        eprintln!("INTUICAM_MODULATHE_PARTS not set: skipped");
-        return;
-    };
+    let dir = parts_dir();
     let mut asm = shared(&dir);
     // Reference: the B-rep collision model's model pose (toolpost box 20 mm from the tip)
     let simple = modulathe_v2(15.0).expect("simple").model_pose;

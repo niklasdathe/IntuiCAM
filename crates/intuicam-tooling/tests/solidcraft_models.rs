@@ -1,6 +1,6 @@
 //! The SolidCraft tool models, built by SolidCraft's own CLI and measured by its kernel.
 //!
-//! Needs `SOLIDCRAFT_CLI` (a `solidcraft-cli` of [`SOLIDCRAFT_VERSION`]); skips without it.
+//! Needs `SOLIDCRAFT_CLI` (a `solidcraft-cli` of [`SOLIDCRAFT_VERSION`]), ignored by default.
 //! CI fetches the release's CLI, checked against its `SHA256SUMS.txt`.
 //!
 //! - The insert's volume against the closed form of a drafted, corner-rounded tangential
@@ -23,15 +23,15 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::process::Command;
 
-fn cli() -> Option<PathBuf> {
-    let p = PathBuf::from(std::env::var_os("SOLIDCRAFT_CLI")?);
-    let v = Command::new(&p).arg("--version").output().ok()?;
+fn cli() -> PathBuf {
+    let p = PathBuf::from(std::env::var_os("SOLIDCRAFT_CLI").expect("set SOLIDCRAFT_CLI"));
+    let v = Command::new(&p).arg("--version").output().unwrap();
     let v = String::from_utf8_lossy(&v.stdout);
     assert!(
         v.contains(SOLIDCRAFT_VERSION),
         "SOLIDCRAFT_CLI is {v}, the scripts are written for {SOLIDCRAFT_VERSION}"
     );
-    Some(p)
+    p
 }
 
 /// `solidcraft-cli eval` of a model, with parameters overridden.
@@ -122,11 +122,9 @@ fn tool(id: &str) -> Tool {
 }
 
 #[test]
+#[ignore = "needs SOLIDCRAFT_CLI"]
 fn every_model_builds_inserts_match_iso_and_the_frame_holds() {
-    let Some(cli) = cli() else {
-        eprintln!("SOLIDCRAFT_CLI not set: skipped");
-        return;
-    };
+    let cli = cli();
     let lib = ToolLibrary::paulimot_12mm();
     let generated = lib.tools.len() - OWNER_MODELS.len();
     let mut models = library_models(&lib);
@@ -247,11 +245,9 @@ fn every_model_builds_inserts_match_iso_and_the_frame_holds() {
 }
 
 #[test]
+#[ignore = "needs SOLIDCRAFT_CLI"]
 fn a_measured_length_moves_only_the_shank_end() {
-    let Some(cli) = cli() else {
-        eprintln!("SOLIDCRAFT_CLI not set: skipped");
-        return;
-    };
+    let cli = cli();
     let m = library_models(&ToolLibrary::paulimot_12mm())
         .into_iter()
         .find(|m| m.id == "sclcl-1212")
@@ -318,11 +314,9 @@ fn committed_scripts_and_measurement_files_are_current() {
 /// Reference: owner's caliper-measured SolidCraft assemblies (`OWNER_MODELS`, #373) and
 /// the tool corner frame (`y_tip = 0`, `z_top = 0`, holder body matching `library.rs`).
 #[test]
+#[ignore = "needs SOLIDCRAFT_CLI"]
 fn measurement_files_build() {
-    let Some(cli) = cli() else {
-        eprintln!("SOLIDCRAFT_CLI not set: skipped");
-        return;
-    };
+    let cli = cli();
     for m in library_models(&ToolLibrary::paulimot_12mm()) {
         let out = Command::new(&cli)
             .arg("eval")

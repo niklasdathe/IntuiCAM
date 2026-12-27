@@ -269,13 +269,11 @@ fn the_drawn_chuck_is_the_checked_one_with_details_cut_out() {
 
 /// The same differential on the third-party file itself: IntuiCAM's STEP reader meshes the
 /// VEVOR chuck (body, three jaws) and the native solids are compared with those meshes.
-/// Needs `INTUICAM_CHUCK125_STEP` (`klauw 125 vevor v4.step`); skipped without it.
+/// Needs `INTUICAM_CHUCK125_STEP` (`klauw 125 vevor v4.step`), ignored by default.
 #[test]
+#[ignore = "needs INTUICAM_CHUCK125_STEP"]
 fn chuck_agrees_with_the_vevor_step_read_by_the_solidcore_reader() {
-    let Ok(path) = std::env::var("INTUICAM_CHUCK125_STEP") else {
-        eprintln!("INTUICAM_CHUCK125_STEP not set: VEVOR chuck test skipped");
-        return;
-    };
+    let path = std::env::var("INTUICAM_CHUCK125_STEP").expect("set INTUICAM_CHUCK125_STEP");
     let text = std::fs::read_to_string(path).expect("readable STEP");
     let read = read_step(&text, &StepOptions::default()).expect("read");
     let vol_of = |b: &intuicam_io::Body| b.mesh.volume();

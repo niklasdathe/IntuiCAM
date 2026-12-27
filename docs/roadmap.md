@@ -474,7 +474,7 @@ only through cleared stock; turret station findings (`station_findings`, DIN ISO
 10889-1); drilled-only bores judged by drilled-hole capability
 (`apply_drilling_capability`, by each drill's own `ToolKind::Drill::material`: HSS IT12, solid carbide IT9); Sample 2 acceptance test
 (`tests/sleeve_acceptance.rs`, grooving and parting tools as test fixtures);
-posted-program readback of the stepped drilling (LinuxCNC part skips without
+posted-program readback of the stepped drilling (LinuxCNC part is ignored without
 `LINUXCNC_RS274`); the LinuxCNC differential run: live LinuxCNC on the bench lathe runs
 the Paulimot-with-drills sleeve and its servo-rate trace puts each drill's tip at the
 closed-form depth (`stepped_drilled_sleeve_runs_in_virtual_linuxcnc`).

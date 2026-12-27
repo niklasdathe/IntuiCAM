@@ -572,28 +572,17 @@ mod tests {
     }
 
     /// The graphics card, or the software one of Mesa. `None` where there is neither, unless
-    /// `INTUICAM_NEEDS_GPU` says that there must be one (CI on Linux). `plain`: without what
+    /// `plain`: without what
     /// [`ask_for`] asks for, as in a browser.
-    fn card(plain: bool) -> Option<RenderState> {
-        let state = std::panic::catch_unwind(|| {
-            let mut options = egui_wgpu::WgpuConfiguration {
-                wgpu_setup: kittest::default_wgpu_setup(),
-                ..egui_wgpu::WgpuConfiguration::default()
-            };
-            if !plain {
-                ask_for(&mut options);
-            }
-            kittest::create_render_state(
-                options.wgpu_setup,
-                egui_wgpu::RendererOptions::PREDICTABLE,
-            )
-        })
-        .ok();
-        assert!(
-            state.is_some() || std::env::var_os("INTUICAM_NEEDS_GPU").is_none(),
-            "no graphics card"
-        );
-        state
+    fn card(plain: bool) -> RenderState {
+        let mut options = egui_wgpu::WgpuConfiguration {
+            wgpu_setup: kittest::default_wgpu_setup(),
+            ..egui_wgpu::WgpuConfiguration::default()
+        };
+        if !plain {
+            ask_for(&mut options);
+        }
+        kittest::create_render_state(options.wgpu_setup, egui_wgpu::RendererOptions::PREDICTABLE)
     }
 
     type Surface = ([u8; 3], [i32; 3]);
@@ -702,22 +691,21 @@ mod tests {
     // turned and one stretched like a bellows. Pixels whose neighbours within two pixels lie on
     // another surface are left out: silhouettes are drawn there.
     #[test]
+    #[ignore = "needs a graphics card"]
     fn every_pixel_shows_the_nearest_surface() {
         nearest_surfaces(false);
     }
 
     // Reference: as `every_pixel_shows_the_nearest_surface`.
     #[test]
+    #[ignore = "needs a graphics card"]
     fn every_pixel_shows_the_nearest_surface_on_a_plain_card() {
         nearest_surfaces(true);
     }
 
     fn nearest_surfaces(plain: bool) {
         let _alone = alone();
-        let Some(state) = card(plain) else {
-            eprintln!("no graphics card: skipped");
-            return;
-        };
+        let state = card(plain);
         let v = DVec3::new;
         let slide = cuboid(
             v(-60., -30., -90.),
@@ -853,12 +841,9 @@ mod tests {
     // whose normals are off by 0.05° at most. The same 32 sides with their own normals do not.
     // The bar's end is an edge, drawn as a dark line.
     #[test]
+    #[ignore = "needs a graphics card"]
     fn a_curved_face_is_lit_as_the_surface_it_stands_for() {
         let _alone = alone();
-        if card(false).is_none() {
-            eprintln!("no graphics card: skipped");
-            return;
-        }
         let rest = Orbit {
             yaw: 0.0,
             pitch: 0.0,
@@ -868,7 +853,7 @@ mod tests {
             let transform = DMat4::IDENTITY;
             let part = &part;
             // a test renderer takes a fresh card each time
-            let state = card(false).expect("there was one before");
+            let state = card(false);
             picture(&state, &[Placed { part, transform }], &[rest]).remove(0)
         };
         let (coarse, fine) = (seen(bar(32, true)), seen(bar(4000, true)));

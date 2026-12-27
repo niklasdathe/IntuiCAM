@@ -18,13 +18,13 @@ loop=tests/reference/closed_loop
 play=tests/reference/playback
 
 INTUICAM_KEEP_C3_TRACES="$out/c3" cargo test --locked -p intuicam-nc --test linuxcnc_sim \
-  sabotage_runs_are_refused_at_the_right_line_live
+  -- --ignored sabotage_runs_are_refused_at_the_right_line_live
 # the sabotage programs are written by hand: only the posted one changes with the planner
 cp "$out/c3/chamfered_shaft_twin_setup.ngc" "$loop/"
 gzip -9 -n -c "$out/c3/chamfered_shaft_twin_setup.csv" >"$loop/chamfered_shaft_twin_setup.csv.gz"
 
 INTUICAM_KEEP_C4_TRACES="$PWD/$loop" cargo test --locked -p intuicam-project \
-  --test closed_loop_part _live
+  --test closed_loop_part -- --ignored _live
 occ_python=${OCC_PYTHON:-python3}
 if "$occ_python" -c 'import OCP' 2>/dev/null; then
   INTUICAM_C4_DUMP="$out/c4" cargo test --locked -p intuicam-project --test closed_loop_part \

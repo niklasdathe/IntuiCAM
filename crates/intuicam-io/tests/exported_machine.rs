@@ -76,14 +76,11 @@ fn every_group_moves_as_in_vismach() {
     eprintln!("{poses} poses, at most {worst:.6} mm off");
 }
 
-/// The machine from the simulator's checkout, `None` without one.
-fn intui_lathe() -> Option<ExportedMachine> {
-    let Some(sim) = std::env::var_os("LINUXCNC_LATHE_SIM_DIR") else {
-        eprintln!("skipped: set LINUXCNC_LATHE_SIM_DIR");
-        return None;
-    };
+/// The machine from the simulator's checkout.
+fn intui_lathe() -> ExportedMachine {
+    let sim = std::env::var_os("LINUXCNC_LATHE_SIM_DIR").expect("set LINUXCNC_LATHE_SIM_DIR");
     let m = ExportedMachine::from_sim(std::path::Path::new(&sim), "intui-lathe").unwrap();
-    Some(m.expect("the simulator has the Intui lathe's STEP model"))
+    m.expect("the simulator has the Intui lathe's STEP model")
 }
 
 /// Every part is read from its STEP file whole.
@@ -92,8 +89,9 @@ fn intui_lathe() -> Option<ExportedMachine> {
 /// `mechanics/design/sim_model.py`). Those meshes stand off the surfaces by at most 0.1 mm
 /// (0.3 mm on the outside), so the volumes differ by at most that on the part's surface.
 #[test]
+#[ignore = "needs LINUXCNC_LATHE_SIM_DIR"]
 fn every_part_has_the_volume_its_cad_states() {
-    let Some(m) = intui_lathe() else { return };
+    let m = intui_lathe();
     let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
     let stated: std::collections::BTreeMap<String, f64> = manifest["parts"]
         .as_array()
@@ -127,8 +125,9 @@ fn every_part_has_the_volume_its_cad_states() {
 /// of revolution about the spindle axis: at a point of its outside the normal of the exact
 /// surface points straight away from the axis, whatever the chord.
 #[test]
+#[ignore = "needs LINUXCNC_LATHE_SIM_DIR"]
 fn a_surface_has_the_exact_normals() {
-    let Some(m) = intui_lathe() else { return };
+    let m = intui_lathe();
     let quill = m
         .parts
         .iter()
@@ -182,10 +181,11 @@ fn grid(r: [f64; 2], step: f64) -> Vec<f64> {
 /// (`design.fit`) finds no other contact. Inside its travel the machine has to move freely,
 /// the lid shut. The slides against the chuck and the tailstock are left out: how close
 /// they may come depends on the program and the setup. Needs a `linuxcnc-lathe-sim`
-/// checkout (`LINUXCNC_LATHE_SIM_DIR`) with the lathe's model; skips otherwise.
+/// checkout (`LINUXCNC_LATHE_SIM_DIR`) with the lathe's model.
 #[test]
+#[ignore = "needs LINUXCNC_LATHE_SIM_DIR"]
 fn only_designed_contacts_across_the_travel() {
-    let Some(m) = intui_lathe() else { return };
+    let m = intui_lathe();
     let started = std::time::Instant::now();
     let bodies: Vec<Body> = m
         .parts

@@ -238,14 +238,10 @@ fn the_spindle_never_starts() {
 /// true ones. The cup sits 0.12 mm beside the axis and its rim 0.3 mm in front of where it
 /// should be.
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn seven_tools_are_set_on_linuxcnc() {
-    let (Some(lcnc), Some(sim)) = (
-        std::env::var_os("LINUXCNC_DIR"),
-        std::env::var_os("LINUXCNC_LATHE_SIM_DIR"),
-    ) else {
-        eprintln!("skipped: LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR are not set");
-        return;
-    };
+    let lcnc = std::env::var_os("LINUXCNC_DIR").expect("set LINUXCNC_DIR");
+    let sim = std::env::var_os("LINUXCNC_LATHE_SIM_DIR").expect("set LINUXCNC_LATHE_SIM_DIR");
     let sim = std::path::PathBuf::from(sim);
     let dir = std::env::temp_dir().join(format!("intuicam-touch-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

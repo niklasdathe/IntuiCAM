@@ -2,8 +2,8 @@
 //!
 //! Reference: LinuxCNC's `rs274` (see `docs/references.md`; set `LINUXCNC_RS274`): every
 //! motion `read_by_hand` returns must be LinuxCNC's canonical motion, and what LinuxCNC
-//! refuses must be refused. The reader may refuse more, never less. Without `rs274` only the
-//! closed forms are tested.
+//! refuses must be refused. The reader may refuse more, never less. The tests that
+//! need `rs274` are ignored by default: run them with `-- --include-ignored`.
 
 use std::process::Command;
 
@@ -45,8 +45,8 @@ struct Canon {
 
 const FOR_EVER: &str = "it does not end";
 
-fn rs274(text: &str) -> Option<Result<Vec<Canon>, String>> {
-    let exe = std::env::var("LINUXCNC_RS274").ok()?;
+fn rs274(text: &str) -> Result<Vec<Canon>, String> {
+    let exe = std::env::var("LINUXCNC_RS274").expect("set LINUXCNC_RS274");
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let k = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("intuicam-hand-{}-{k}", std::process::id()));
@@ -65,13 +65,13 @@ fn rs274(text: &str) -> Option<Result<Vec<Canon>, String>> {
         String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     let _ = std::fs::remove_dir_all(&dir);
     if out.status.code() == Some(124) {
-        return Some(Err(FOR_EVER.into()));
+        return Err(FOR_EVER.into());
     }
     let ended = all.contains("PROGRAM_END()") || all.contains("FINISH()");
     if !out.status.success() || !ended {
-        return Some(Err(all));
+        return Err(all);
     }
-    Some(Ok(canon(&all)))
+    Ok(canon(&all))
 }
 
 fn canon(out: &str) -> Vec<Canon> {
@@ -271,6 +271,7 @@ const RUNS: [(&str, &str); 36] = [
 
 // Reference: LinuxCNC's interpreter on the same programs (differential).
 #[test]
+#[ignore = "needs LINUXCNC_RS274"]
 fn linuxcnc_makes_the_same_moves() {
     let mut wrong = Vec::new();
     for (what, body) in RUNS {
@@ -282,10 +283,7 @@ fn linuxcnc_makes_the_same_moves() {
             }
         };
         assert_eq!(p.loose, [], "{what}");
-        let Some(lc) = rs274(&format!("{HEAD}{body}\nM2\n")) else {
-            eprintln!("skipped: set LINUXCNC_RS274");
-            return;
-        };
+        let lc = rs274(&format!("{HEAD}{body}\nM2\n"));
         if let Err(e) = lc.and_then(|lc| same(&ours(&p), &lc)) {
             wrong.push(format!("{what}: {e}"));
         }
@@ -335,12 +333,23 @@ const REFUSED: [&str; 35] = [
 // Reference: LinuxCNC's interpreter refuses them all, and so does the reader.
 #[test]
 fn what_linuxcnc_refuses_is_refused() {
+    refusals(false);
+}
+
+// Reference: LinuxCNC's interpreter, which must refuse the same bodies.
+#[test]
+#[ignore = "needs LINUXCNC_RS274"]
+fn linuxcnc_refuses_them_too() {
+    refusals(true);
+}
+
+fn refusals(linuxcnc: bool) {
     let mut wrong = Vec::new();
     for body in REFUSED {
         if by_hand(body).is_ok() {
             wrong.push(format!("{body:?} is read"));
         }
-        if let Some(Ok(_)) = rs274(&format!("{HEAD}{body}\nM2\n")) {
+        if linuxcnc && rs274(&format!("{HEAD}{body}\nM2\n")).is_ok() {
             wrong.push(format!("LinuxCNC runs {body:?}"));
         }
     }
@@ -355,17 +364,15 @@ fn what_linuxcnc_refuses_is_refused() {
     for (text, end) in ends {
         let text = text.replacen("G0", &format!("{}G0", HEAD.replace('\n', " ")), 1);
         assert_eq!(read_by_hand(&text, &start()).is_ok(), end, "{text:?}");
-        if let Some(lc) = rs274(&text) {
-            assert_eq!(lc.is_ok(), end, "{text:?}");
+        if linuxcnc {
+            assert_eq!(rs274(&text).is_ok(), end, "{text:?}");
         }
     }
 }
 
 /// The programs LinuxCNC ships and tests itself with.
 fn theirs() -> Vec<std::path::PathBuf> {
-    let Some(dir) = std::env::var_os("LINUXCNC_DIR") else {
-        return Vec::new();
-    };
+    let dir = std::env::var_os("LINUXCNC_DIR").expect("set LINUXCNC_DIR");
     let mut open = ["nc_files", "tests/interp"]
         .map(|d| std::path::Path::new(&dir).join(d))
         .to_vec();
@@ -387,6 +394,7 @@ fn theirs() -> Vec<std::path::PathBuf> {
 // Reference: LinuxCNC's own example and test programs, read by LinuxCNC. Most are for mills
 // and are refused; the others must be read alike. Read where they lie, never copied (GPL).
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_RS274"]
 fn linuxcnc_s_own_programs_are_read_alike() {
     let all = theirs();
     let (mut alike, mut refused, mut wrong) = (0, 0, Vec::new());
@@ -406,12 +414,11 @@ fn linuxcnc_s_own_programs_are_read_alike() {
             continue;
         };
         match rs274(&text) {
-            None => return,
-            Some(Ok(lc)) => match same(&ours(&p), &lc) {
+            Ok(lc) => match same(&ours(&p), &lc) {
                 Ok(()) => alike += 1,
                 Err(e) => wrong.push(format!("{}: {e}", path.display())),
             },
-            Some(Err(_)) => wrong.push(format!("{}: LinuxCNC refuses it", path.display())),
+            Err(_) => wrong.push(format!("{}: LinuxCNC refuses it", path.display())),
         }
     }
     eprintln!(
@@ -471,7 +478,7 @@ fn mutants(seed: u64, n: usize) -> Mutants {
         }
         let body: Vec<String> = lines.iter().map(|l| l.join(" ")).collect();
         let body = body.join("\n");
-        let lc = rs274(&format!("{HEAD}{body}\nM2\n")).unwrap();
+        let lc = rs274(&format!("{HEAD}{body}\nM2\n"));
         match (by_hand(&body), lc) {
             (_, Err(e)) if e == FOR_EVER => {}
             // what is only half known (after a tool change) is not compared
@@ -492,15 +499,12 @@ fn mutants(seed: u64, n: usize) -> Mutants {
 // taken out or changed: what LinuxCNC refuses, the reader must refuse; what both accept,
 // they must read alike.
 #[test]
+#[ignore = "needs LINUXCNC_RS274"]
 fn mutated_programs_are_read_alike_or_refused() {
     let n: usize = std::env::var("INTUICAM_MUTANTS")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(2000);
-    if rs274("M2\n").is_none() {
-        eprintln!("skipped: set LINUXCNC_RS274");
-        return;
-    }
     let threads = 4;
     let parts: Vec<Mutants> = std::thread::scope(|s| {
         let run: Vec<_> = (0..threads)

@@ -167,20 +167,14 @@ mod sim_tests {
     /// (`tests/reference/machines/modulathe_v2/full_assembly_occt.json`, copied into the
     /// sim repo as its STEP manifest), and for the chuck Hare & Forbes C202: body Ø125, with
     /// 57.3 mm depth and the jaws 26.0 mm proud (measured, `chuck125_vevor_occt.json`). Needs a `linuxcnc-lathe-sim`
-    /// checkout with its STEP models (`LINUXCNC_LATHE_SIM_DIR`) and a release build;
-    /// skipped otherwise.
+    /// checkout with its STEP models (`LINUXCNC_LATHE_SIM_DIR`) and a release build.
     #[test]
+    #[ignore = "needs LINUXCNC_LATHE_SIM_DIR and a release build"]
     fn modulathe_reads_from_the_sim_checkout() {
-        let Some(sim) = std::env::var_os("LINUXCNC_LATHE_SIM_DIR").map(std::path::PathBuf::from)
-        else {
-            eprintln!("LINUXCNC_LATHE_SIM_DIR not set: skipped");
-            return;
-        };
-        if cfg!(debug_assertions) {
-            // the B-rep kernel is built unoptimised in the dev profile (Cargo.toml): minutes
-            eprintln!("debug build: run with --release");
-            return;
-        }
+        let sim = std::path::PathBuf::from(
+            std::env::var_os("LINUXCNC_LATHE_SIM_DIR").expect("set LINUXCNC_LATHE_SIM_DIR"),
+        );
+        // the B-rep kernel is built unoptimised in the dev profile (Cargo.toml): minutes
         let t = std::time::Instant::now();
         let m = load_modulathe(&sim, 15.0).expect("ModuLathe from STEP");
         let tris: usize = m

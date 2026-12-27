@@ -141,13 +141,11 @@ fn room_on_the_solids(m: &ExportedMachine, plan: &Plan, i: usize) -> (f64, Strin
 ///
 /// Reference: the solids of IntuiLATHE (`linuxcnc-lathe-sim`'s
 /// `vismach/models/intui_lathe`), an independent model in 3D; the planner checks in the
-/// lathe half-plane. Needs `LINUXCNC_LATHE_SIM_DIR`; skips otherwise.
+/// lathe half-plane. Needs `LINUXCNC_LATHE_SIM_DIR`, ignored by default.
 #[test]
+#[ignore = "needs LINUXCNC_LATHE_SIM_DIR"]
 fn turret_and_slides_stay_clear_of_the_tailstock_on_the_solids() {
-    let Some(sim) = std::env::var_os("LINUXCNC_LATHE_SIM_DIR") else {
-        eprintln!("skipped: set LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let sim = std::env::var_os("LINUXCNC_LATHE_SIM_DIR").expect("set LINUXCNC_LATHE_SIM_DIR");
     let m = ExportedMachine::from_sim(std::path::Path::new(&sim), "intui-lathe")
         .unwrap()
         .expect("the simulator has the Intui lathe's model");
