@@ -30,6 +30,7 @@ Which standard governs which part of IntuiCAM. ✔ = followed in code, ○ = pla
 | G-code | ISO 6983-1 / DIN 66025 | `intuicam-post` | ○ |
 | File of a part (`.intui`, draft) | ISO/IEC 21320-1:2015 (ZIP), RFC 8785 (JSON), RFC 9562 (UUID), JSON Schema 2020-12; words of ISO 14649, ISO 10303, ISO 23952 | `docs/format/`, `intui-model` | ✔ record and job file; ○ ZIP (#757); words **unverified** |
 | CAD exchange | ISO 10303-21 (Part 21), AP203/AP214/AP242 | `intuicam-io` via solidcore-step | ○; ✔ AP242 semantic PMI: ISO 286 classes on diameters (`limits_and_fits`, CAx-IF PMI practice 5.2.5) |
+| Which face is which after a change | ISO 10303-242 UUIDs, as in MBx-IF *Recommended Practices for Persistent IDs* 1.7, 4.3.2; comparison of shapes: no standard, rules are ours | `intuicam-analysis::identity`, `intuicam-io::pmi` | ✔ names of SolidCraft, UUIDs, shapes; ○ `UUID_RELATIONSHIP` (splits) |
 | 3D mouse: axes and their directions | USB HID Usage Tables 1.1, §4.2 | `intuicam-app::spacemouse`, `intuicam-view::view3d::Cap` | ✔ |
 | Technical drawings: principles, lines, views and sections | ISO 128-1:2020, ISO 128-2:2022, ISO 128-3:2022 | `intuicam-drawing` | ✔ lines (128-2 clauses 4 to 6 checked); ✔ view and half section, ○ 128-3 **unverified** |
 | Dimensioning and tolerance indication on drawings | ISO 129-1:2018, ISO 14405-1, ISO 8015 | drawing export | ○ |
