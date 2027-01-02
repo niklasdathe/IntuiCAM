@@ -61,7 +61,7 @@ fn read(p: &Path) -> Result<String, String> {
 
 /// `2026-12-21T21:19:07Z` (ISO 8601, UTC). The date from the day number is the usual
 /// civil-calendar arithmetic on 400-year cycles that start on 1 March.
-fn iso_8601(t: SystemTime) -> String {
+pub(crate) fn iso_8601(t: SystemTime) -> String {
     let s = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let (days, s) = (s / 86_400 + 719_468, s % 86_400);
     let (era, day) = (days / 146_097, days % 146_097);

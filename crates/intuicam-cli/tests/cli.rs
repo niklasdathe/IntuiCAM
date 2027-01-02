@@ -937,3 +937,172 @@ fn a_scanned_part_is_not_changed_before_its_bore_is_stated() {
     let text = std::fs::read_to_string(&program).unwrap();
     assert!(text.contains("T2 SDJCR1212-07 right"), "{text}");
 }
+
+/// The entities of a Part 21 file, as `id -> (name, arguments)`.
+fn part21_entities(text: &str) -> std::collections::HashMap<String, (String, Vec<String>)> {
+    text.lines()
+        .filter_map(|l| l.strip_suffix(");")?.split_once('='))
+        .filter(|(id, _)| id.starts_with('#'))
+        .map(|(id, rest)| {
+            let (name, inner) = rest.split_once('(').unwrap();
+            let (mut args, mut depth, mut quoted) = (vec![String::new()], 0, false);
+            for c in inner.chars() {
+                match c {
+                    '\'' => quoted = !quoted,
+                    '(' if !quoted => depth += 1,
+                    ')' if !quoted => depth -= 1,
+                    _ => {}
+                }
+                if c == ',' && depth == 0 && !quoted {
+                    args.push(String::new());
+                } else {
+                    args.last_mut().unwrap().push(c);
+                }
+            }
+            (id.to_string(), (name.to_string(), args))
+        })
+        .collect()
+}
+
+// Reference: the drawing of the collar shaft, from which the STEP file is made
+// (`assets/models/SOURCE.md`): Ø20 from z 0 to −30 with a 1 × 45° chamfer and a 3 mm groove
+// to Ø17 at z −21, Ø30 from −30 to −60, a Ø12 bore 10 mm deep with a 118° point.
+// DIN EN ISO 286-2:2019-09: h6 on Ø20 and H7 on Ø12 have the fundamental deviation 0.
+// ISO 2768-1 class m: ±0.1 mm up to 6 mm, ±0.2 mm up to 30 mm. ISO 14649-10:2004(E) §4.2.1.1 and
+// ISO 14649-12:2005(E) §4.2.3.2 for what each attribute says.
+#[test]
+fn step_nc_says_the_sizes_tolerances_and_material_of_the_part() {
+    let dir = out_dir();
+    let step = root().join("assets/models/collar_shaft.step");
+    let run = |file: &str, extra: &[&str]| {
+        let out = dir.join(file);
+        let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+            .args(["plan", step.to_str().unwrap(), "--material", "cuzn39pb3"])
+            .args(["--fit", "20h6", "--fit", "12H7"])
+            .args(extra)
+            .arg("--step-nc")
+            .arg(&out)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.success(), "{stderr}");
+        std::fs::read_to_string(out).unwrap()
+    };
+    for (file, extra) in [
+        ("collar_sizes.stpnc", &[][..]),
+        ("collar_sizes_two.stpnc", &["--multi-setup", "two"][..]),
+    ] {
+        let text = run(file, extra);
+        let all = part21_entities(&text);
+        let num = |s: &str| s.parse::<f64>().unwrap();
+        // size and tolerance of a toleranced_length_measure
+        let size = |id: &str| {
+            let (name, a) = &all[id];
+            assert_eq!(name, "TOLERANCED_LENGTH_MEASURE");
+            let (kind, t) = &all[&a[1]];
+            (num(&a[0]), format!("{kind}({})", t.join(",")))
+        };
+        // z of an axis2_placement_3d, or of a plane
+        let z = |id: &str| {
+            let mut e = &all[id];
+            if e.0 == "PLANE" {
+                e = &all[&e.1[1]];
+            }
+            let xyz = &all[&e.1[1]].1[1];
+            num(xyz.trim_matches(['(', ')']).split(',').nth(2).unwrap())
+        };
+        let close = |a: f64, b: f64| assert!((a - b).abs() < 2e-3, "{file}: {a} against {b}");
+
+        // the Ø32 bar is the raw piece and no feature
+        let cylinders = |name: &str| all.values().filter(|e| e.0 == name).collect::<Vec<_>>();
+        let mut outside: Vec<(f64, f64, String)> = Vec::new();
+        for (_, a) in cylinders("OUTER_DIAMETER") {
+            let ((d, tol), (length, general)) = (size(&a[4]), size(&a[5]));
+            let t = if length > 6.01 { "0.2000" } else { "0.1000" };
+            assert_eq!(general, format!("PLUS_MINUS_VALUE({t},{t},4)"), "{file}");
+            assert!(a[2] != "()", "a step cuts it");
+            outside.push((d, length, tol));
+        }
+        outside.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.total_cmp(&a.1)));
+        outside.dedup_by(|a, b| (a.0 - b.0).abs() < 2e-3 && (a.1 - b.1).abs() < 2e-3);
+        let (h6, m) = (
+            "LIMITS_AND_FITS(0.0000,6.,.SHAFT.)",
+            "PLUS_MINUS_VALUE(0.2000,0.2000,4)",
+        );
+        let drawn = [(20.0, 20.0, h6), (20.0, 6.0, h6), (30.0, 30.0, m)];
+        assert_eq!(outside.len(), drawn.len(), "{file}: {outside:?}");
+        for (got, want) in outside.iter().zip(drawn) {
+            close(got.0, want.0);
+            close(got.1, want.1);
+            assert_eq!(got.2, want.2, "{file}");
+        }
+
+        let holes = cylinders("ROUND_HOLE");
+        assert_eq!(holes.len(), 1, "{file}");
+        let a = &holes[0].1;
+        let (d, tol) = size(&a[5]);
+        close(d, 12.0);
+        assert_eq!(tol, "LIMITS_AND_FITS(0.0000,7.,.HOLE.)");
+        close(z(&a[3]), 0.0);
+        close(z(&a[4]), -10.0);
+        let (bottom, angle) = &all[&a[7]];
+        assert_eq!(bottom, "CONICAL_HOLE_BOTTOM");
+        close(num(&angle[0]), 118.0);
+
+        // every point of every contour and groove lies on the drawing's section
+        let section = [
+            (0.0, 6.0),
+            (0.0, 9.0),
+            (-1.0, 10.0),
+            (-21.0, 10.0),
+            (-21.0, 8.5),
+            (-24.0, 8.5),
+            (-24.0, 10.0),
+            (-30.0, 10.0),
+            (-30.0, 15.0),
+            (-60.0, 15.0),
+            (-10.0, 6.0),
+        ];
+        let mut points = 0;
+        for (name, a) in all.values() {
+            if name == "CARTESIAN_POINT" && a[0] == "'PROFILE'" {
+                let c: Vec<f64> = a[1].trim_matches(['(', ')']).split(',').map(num).collect();
+                let on = |&(z, r): &(f64, f64)| {
+                    let here = |z: f64| (c[0] - z).abs() < 2e-3 && (c[1] - r).abs() < 2e-3;
+                    // the second setup sees the part turned end for end
+                    here(z) || here(-60.0 - z)
+                };
+                assert!(section.iter().any(on), "{file}: {a:?}");
+                points += 1;
+            }
+        }
+        assert!(points > 0);
+
+        let faces = cylinders("REVOLVED_FLAT");
+        assert!(!faces.is_empty());
+        for (_, a) in faces {
+            let width = num(&all[&all[&a[6]].1[1]].1[1]);
+            let outer = num(&a[5]) + width;
+            assert!(
+                (outer - 9.0).abs() < 2e-3 || (outer - 15.0).abs() < 2e-3,
+                "{a:?}"
+            );
+        }
+
+        assert!(
+            text.contains("CuZn39Pb3") && !text.contains("STEEL"),
+            "{file}"
+        );
+        assert!(text.contains("DESCRIPTIVE_PARAMETER('ISO 513 GROUP','N')"));
+        // ISO 8601, UTC, and not the day the writer was written
+        let stamp = text
+            .split_once(".stpnc','")
+            .unwrap()
+            .1
+            .split('\'')
+            .next()
+            .unwrap();
+        assert_eq!((stamp.len(), stamp.ends_with('Z')), (20, true), "{stamp}");
+        assert!(stamp > "2027-01-01", "{stamp}");
+    }
+}

@@ -44,8 +44,8 @@ use intuicam_cam::{
 pub use intuicam_cam::{
     AxialDatum, Characteristic, DatumTransfer, Decision, DimensionCheck, DimensionKind,
     DimensionOptions, DimensionalReport, FitRequest, MultiSetupOptions, MultiSetupPlan,
-    OperationOverride, PlanOverrides, SetupPlan, SetupStrategy, StepNcProject, ThreadRequest,
-    ToleranceSource, ToleranceZone, WorkOffset,
+    OperationOverride, PlanOverrides, SetupPlan, SetupStrategy, StepNcPart, StepNcProject,
+    ThreadRequest, ToleranceSource, ToleranceZone, WorkOffset,
 };
 use intuicam_geom::exact::{ExactFace, GeometricSpecification, ToleranceCallout};
 use intuicam_geom::mesh::TriMesh;
@@ -971,22 +971,49 @@ impl Job {
         &mut self,
         options: Option<MultiSetupOptions>,
     ) -> Result<StepNcProject, JobError> {
+        match options {
+            Some(opts) => {
+                let multi = self.multi_setup_plan(opts)?;
+                self.step_nc_of(&multi)
+            }
+            None => {
+                let plan = self.plan()?.clone();
+                self.with_step_nc_part(|name, part| StepNcProject::from_plan(name, &plan, part))
+            }
+        }
+    }
+
+    /// As [`Job::step_nc`], for a plan this job has already made
+    /// ([`Job::multi_setup_plan`]).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Job::analysis`].
+    pub fn step_nc_of(&mut self, multi: &MultiSetupPlan) -> Result<StepNcProject, JobError> {
+        self.with_step_nc_part(|name, part| StepNcProject::from_multi_setup(name, multi, part))
+    }
+
+    fn with_step_nc_part(
+        &mut self,
+        make: impl FnOnce(&str, &StepNcPart<'_>) -> StepNcProject,
+    ) -> Result<StepNcProject, JobError> {
+        let a = self.analysis()?.clone();
+        let s = &self.settings;
         let name = if self.part_name.is_empty() {
             "INTUICAM_PART"
         } else {
             self.part_name.as_str()
-        }
-        .to_string();
-        match options {
-            Some(opts) => {
-                let multi = self.multi_setup_plan(opts)?;
-                Ok(StepNcProject::from_multi_setup(&name, &multi))
-            }
-            None => {
-                let p = self.plan()?;
-                Ok(StepNcProject::from_plan(&name, p))
-            }
-        }
+        };
+        Ok(make(
+            name,
+            &StepNcPart {
+                profile: &a.profile,
+                material: &s.material,
+                quality: s.quality,
+                fits: &resolve_fits(&s.fits, &a),
+                tools: &s.tools,
+            },
+        ))
     }
 
     /// The G-code program, re-posted if the plan, the dialect or the post options
