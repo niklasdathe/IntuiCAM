@@ -37,7 +37,7 @@ use intuicam_cam::{
 use intuicam_post::{Dialect, Program, ToolEntry};
 use intuicam_project::part_off::{part_off_file, Step};
 use intuicam_project::{
-    post_setup, CheckReport, Job, MultiSetupOptions, Project, Settings, SetupStrategy,
+    post_setup, CheckReport, Job, JobError, MultiSetupOptions, Project, Settings, SetupStrategy,
     StepNcProject,
 };
 use intuicam_tooling::{
@@ -887,6 +887,13 @@ fn print_analysis_summary(job: &Job, an: &PartAnalysis) {
     }
 }
 
+/// Writes the STEP-NC file with the time it is made.
+fn write_step_nc(out: &Path, made: Result<StepNcProject, JobError>) -> Result<(), String> {
+    let mut stepnc = made.map_err(|e| e.to_string())?;
+    stepnc.created = report_cmd::iso_8601(std::time::SystemTime::now());
+    write(out, &stepnc.to_part21())
+}
+
 fn run_single_setup(a: &PlanArgs, job: &mut Job) -> Result<(), String> {
     let p = job.plan().map_err(|e| e.to_string())?.clone();
     print_plan_table(&p);
@@ -921,8 +928,7 @@ fn run_single_setup(a: &PlanArgs, job: &mut Job) -> Result<(), String> {
         println!("wrote {}", out.display());
     }
     if let Some(out) = &a.step_nc {
-        let stepnc = job.step_nc(None).map_err(|e| e.to_string())?;
-        write(out, &stepnc.to_part21())?;
+        write_step_nc(out, job.step_nc(None))?;
         println!("wrote {}", out.display());
     }
     if let Some(out) = &a.project {
@@ -1021,13 +1027,7 @@ fn run_multi_setup(a: &PlanArgs, job: &mut Job, an: &PartAnalysis) -> Result<(),
         write_tool_table(out, &programs, job)?;
     }
     if let Some(out) = &a.step_nc {
-        let name = if job.part_name().is_empty() {
-            "INTUICAM_PART"
-        } else {
-            job.part_name()
-        };
-        let stepnc = StepNcProject::from_multi_setup(name, &multi);
-        write(out, &stepnc.to_part21())?;
+        write_step_nc(out, job.step_nc_of(&multi))?;
         println!("wrote {}", out.display());
     }
     if let Some(out) = &a.project {

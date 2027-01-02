@@ -879,7 +879,11 @@ fn groove_bottom(feat: &Feature) -> f64 {
     }
 }
 
-fn diameter_zone(feat: &Feature, fits: &[FitRequest], quality: Quality) -> Option<ToleranceZone> {
+pub(crate) fn diameter_zone(
+    feat: &Feature,
+    fits: &[FitRequest],
+    quality: Quality,
+) -> Option<ToleranceZone> {
     if let Some(fit) = fits.iter().find(|f| f.applies_to(feat)) {
         if let Some((lo, hi)) = fit.limits() {
             return Some(ToleranceZone {
@@ -896,7 +900,7 @@ fn diameter_zone(feat: &Feature, fits: &[FitRequest], quality: Quality) -> Optio
     general_zone(feat.d_front, quality)
 }
 
-fn general_zone(nominal_mm: f64, quality: Quality) -> Option<ToleranceZone> {
+pub(crate) fn general_zone(nominal_mm: f64, quality: Quality) -> Option<ToleranceZone> {
     let iso_t = quality.general_tolerance.linear(nominal_mm);
     match (iso_t, quality.tolerance_mm) {
         (Some(g), Some(t)) if t < g => Some(ToleranceZone {
@@ -921,7 +925,7 @@ fn general_zone(nominal_mm: f64, quality: Quality) -> Option<ToleranceZone> {
     }
 }
 
-fn overlaps_thread_zone(feat: &Feature, thread_zones: &[[f64; 4]]) -> bool {
+pub(crate) fn overlaps_thread_zone(feat: &Feature, thread_zones: &[[f64; 4]]) -> bool {
     let r = match feat.kind {
         FeatureKind::Groove => {
             let r_rim = feat.d_front.min(feat.d_back) * 0.5;

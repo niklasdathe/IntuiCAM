@@ -15,10 +15,10 @@ use intuicam_tooling::{builtin_material, MachineProfile, Quality, ToolKind, Tool
 
 const CANON: &str = include_str!("../../../tests/reference/linuxcnc/g71_stepped_shaft.canon");
 
-fn shaft_plan_with(tools: &ToolLibrary, quality: Quality, overrides: PlanOverrides) -> Plan {
+fn shaft_profile() -> TurnProfile {
     // the stepped shaft of tests/reference/linuxcnc/g71_stepped_shaft.ngc: Ø20 × 20 and
     // Ø26 × 20 from a Ø32 bar, as in tests/g71_linuxcnc.rs
-    let profile = TurnProfile {
+    TurnProfile {
         face_recesses: Vec::new(),
         outer: [
             (0.0, 0.0),
@@ -37,7 +37,11 @@ fn shaft_plan_with(tools: &ToolLibrary, quality: Quality, overrides: PlanOverrid
         through_bore: false,
         back_inner: Vec::new(),
         warnings: vec![],
-    };
+    }
+}
+
+fn shaft_plan_with(tools: &ToolLibrary, quality: Quality, overrides: PlanOverrides) -> Plan {
+    let profile = shaft_profile();
     let stock = StockSpec {
         form: intuicam_analysis::StockForm::RoundBar,
         diameter: 32.0,
@@ -277,7 +281,14 @@ fn transverse_roughing_runs_g72_passes_and_finishes_the_same_part() {
     // ISO 14649-12 unidirectional_turning: its fifth attribute, feed_direction, is −x
     // for the transverse roughing and −z for the longitudinal
     let strategy_feed = |plan: &Plan| -> Vec<String> {
-        let text = intuicam_cam::StepNcProject::from_plan("SHAFT", plan).to_part21();
+        let part = intuicam_cam::StepNcPart {
+            profile: &shaft_profile(),
+            material: &builtin_material("c45").unwrap(),
+            quality: Quality::default(),
+            fits: &[],
+            tools: &ToolLibrary::default_lathe(),
+        };
+        let text = intuicam_cam::StepNcProject::from_plan("SHAFT", plan, &part).to_part21();
         let dirs: std::collections::HashMap<String, String> = text
             .lines()
             .filter_map(|l| {
