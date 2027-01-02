@@ -362,7 +362,9 @@ fn draft(
     let (left, gone): (Vec<_>, Vec<_>) = (surfaces.iter())
         .filter(|(id, _)| !reached.contains(id))
         .partition(|(id, s)| planned.contains(id) || other(s));
-    let named = |missing: Vec<(&Id<Surface>, &JobSurface)>, f: fn(String) -> Finding, text| {
+    let named = |mut missing: Vec<(&Id<Surface>, &JobSurface)>, f: fn(String) -> Finding, text| {
+        // from the front on, as a person looks for them
+        missing.sort_by(|a, b| front(b.1).total_cmp(&front(a.1)));
         let names: Vec<String> = missing.iter().take(NAMED).map(|(_, s)| called(s)).collect();
         let more = match missing.len() - names.len() {
             0 => String::new(),
@@ -588,6 +590,18 @@ fn job_tools(p: &Posted<'_>) -> Vec<JobTool> {
             extensions: Extensions::new(),
         })
         .collect()
+}
+
+/// Where a surface begins (z); the far end for one that is not turned.
+fn front(s: &JobSurface) -> f64 {
+    match &s.shape {
+        Some(Shape::Cylinder { z_front_mm, .. }) => *z_front_mm,
+        Some(Shape::Face { z_mm, .. }) => *z_mm,
+        Some(
+            Shape::Cone { front, .. } | Shape::Round { front, .. } | Shape::Contour { front, .. },
+        ) => front.z_mm,
+        Some(Shape::Other(_)) | None => f64::NEG_INFINITY,
+    }
 }
 
 /// A surface in words for people: its name, or what it looks like.

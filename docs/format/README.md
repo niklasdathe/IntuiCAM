@@ -206,7 +206,7 @@ They are sorted by kind, from, to.
 ## The job file, version 3
 
 `.intuijob` is the checked program for one run, and the screen of the machine reads it without an
-`.intui` file. Version 2 is described in [job-handoff.md](../job-handoff.md); IntuiCAM writes that one until #755.
+`.intui` file. How IntuiCAM writes it and what the machine screen does with it: [job-handoff.md](../job-handoff.md).
 
 | New in version 3 | Why |
 |---|---|
@@ -301,7 +301,7 @@ closes, that programs are the ones that were checked.
 | 6 | part drawn in inches, made, scanned, then changed | a seat split by a new groove, one tolerance narrowed, old results |
 
 The programs of 1, 2, 3, 5 and 6 are IntuiCAM's own output; the one of 4 was written by hand to look like an old one.
-The maps from lines to surfaces were calculated by a throw-away script from the tool outline and the shape, until #755 does it.
+The maps from lines to surfaces were calculated by a throw-away script from the tool outline and the shape, before `intuicam-nc::surface_map` did it (#755), which is stricter in corners and at the tip of a drill.
 No part has been cut. The scans are simulated (1, 3) or calculated from known sizes (6), and the
 micrometer reading in 4 is made up.
 

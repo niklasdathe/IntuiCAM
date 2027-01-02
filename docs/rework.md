@@ -117,7 +117,7 @@ From code: `intuicam-project::scan_part`, `intuicam-project::rework` and
 ## 3. Run it
 
 The program passes the same simulation, read-back and release gate as any other, and
-`--job` writes the manifest IntuiGUI checks. This is an earlier program (two diameters and a
+`--job` writes the job file IntuiGUI checks. This is an earlier program (two diameters and a
 groove) on LinuxCNC (virtual ModuLathe v2), the part cut from LinuxCNC's own servo-rate
 positions:
 

@@ -13,6 +13,7 @@ name = "intuicam"
 path = "src/main.rs"
 
 [dependencies]
+intui-model.workspace = true
 intuicam-geom.workspace = true
 intuicam-io.workspace = true
 intuicam-project.workspace = true
@@ -30,4 +31,3 @@ toml.workspace = true
 intuicam-perf.workspace = true
 
 [dev-dependencies]
-intui-model.workspace = true
