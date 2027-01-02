@@ -1210,7 +1210,7 @@ fn the_program_passes_the_usual_gate_and_says_it_comes_from_a_simulation() {
     let r = six_changes();
     let (program, readback) = r.post(&settings).unwrap();
     assert!(program.text.contains("SIMULATED"));
-    let job = r.manifest(&settings, "part.ngc", &program, &readback);
+    let job = (r.job_file(&settings, "part.ngc", &program, &readback)).unwrap();
     assert!(job
         .gate("part.ngc", program.text.as_bytes())
         .unwrap()

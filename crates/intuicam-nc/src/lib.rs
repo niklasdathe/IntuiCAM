@@ -13,6 +13,7 @@
 //!   spindle stopped, a speed above the machine's, constant surface speed without a
 //!   clamp, a thread lead that differs from the plan.
 //!
+//! * [`surface_map`] works out which line gives which surface its final shape.
 //! * [`trace`] reads LinuxCNC's servo-rate run trace and maps it onto the machine twin.
 //! * [`closed_loop`] checks every collision along that run: the slides against the
 //!   machine in 3D, the tool and holder against the bar and chuck, the soft limits.
@@ -27,6 +28,7 @@ pub mod playback;
 pub mod probe;
 pub mod read;
 pub mod spindle;
+pub mod surface_map;
 pub mod timing;
 pub mod trace;
 
@@ -51,6 +53,7 @@ pub use probe::{
 };
 pub use read::{read, Dialect, FeedMode, Motion, MotionKind, NcProgram, ReadError, Stop, StopKind};
 pub use spindle::{spindle_load, SpindleLoad};
+pub use surface_map::{Finished, LineCuts, SurfaceMap};
 pub use timing::{
     css_linear_time, estimate_cycle_time, estimate_cycle_time_at, trapezoidal_time,
     CycleTimeReport, SegmentPath, SegmentTiming, WaitKind,

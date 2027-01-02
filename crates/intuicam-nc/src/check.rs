@@ -22,7 +22,7 @@ use intuicam_geom::lathe::Zr;
 use intuicam_tooling::{MachineProfile, Travel};
 use serde::{Deserialize, Serialize};
 
-use crate::read::{read, Dialect, FeedMode, Motion, MotionKind, NcProgram, SpindleSpeed};
+use crate::read::{read, Dialect, FeedMode, Motion, MotionKind, NcProgram, SpindleSpeed, G76};
 
 /// A tool as the control's tool table holds it.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -229,19 +229,7 @@ pub fn check(
             }
             MotionKind::ThreadCycle(c) => {
                 // the cycle in programmed coordinates, then moved like every other point
-                let cycle = ThreadCycle {
-                    pitch: c.pitch,
-                    z_start: m.from.z,
-                    z_end: c.z_end,
-                    drive_r: m.from.r,
-                    crest_r: m.from.r + c.crest_offset,
-                    depth: c.depth,
-                    first_depth: c.first_depth,
-                    degression: c.degression,
-                    compound_deg: c.compound_deg,
-                    spring_passes: c.spring_passes,
-                };
-                for mv in &cycle.path().moves {
+                for mv in &cycle_path(m.from, &c).moves {
                     let q = to_ref(mv.to);
                     match mv.kind {
                         intuicam_cam::MoveKind::Rapid => path.rapid(q),
@@ -428,6 +416,23 @@ pub(crate) fn reference(t: &ToolTableEntry) -> Option<impl Fn(Zr) -> Zr> {
         _ => return None,
     };
     Some(move |p: Zr| p + d)
+}
+
+/// The moves of LinuxCNC's `G76` begun at `from`, in programmed coordinates.
+pub(crate) fn cycle_path(from: Zr, c: &G76) -> Toolpath {
+    ThreadCycle {
+        pitch: c.pitch,
+        z_start: from.z,
+        z_end: c.z_end,
+        drive_r: from.r,
+        crest_r: from.r + c.crest_offset,
+        depth: c.depth,
+        first_depth: c.first_depth,
+        degression: c.degression,
+        compound_deg: c.compound_deg,
+        spring_passes: c.spring_passes,
+    }
+    .path()
 }
 
 /// Points along an arc from `a` to `b` about `c` (the end included), close enough for

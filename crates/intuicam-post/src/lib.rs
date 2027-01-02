@@ -177,6 +177,20 @@ pub struct Program {
     pub text: String,
     /// Tools used, in order of first use.
     pub tools: Vec<ToolEntry>,
+    /// Which lines were written for which operation of the plan, in the order of the file.
+    pub steps: Vec<StepLines>,
+}
+
+/// The lines written for one operation: from its comment to the last line before the next one,
+/// with what the operator has to do for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepLines {
+    /// Index in [`Plan::operations`].
+    pub operation: usize,
+    /// First line, counted from 1 in the file, as LinuxCNC's `motion_line` does.
+    pub first: usize,
+    /// Last line.
+    pub last: usize,
 }
 
 impl Program {
@@ -376,6 +390,11 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 }
 
 impl Writer<'_> {
+    /// Lines written so far.
+    fn lines(&self) -> usize {
+        self.out.matches('\n').count()
+    }
+
     fn line(&mut self, words: &str) {
         if self.opts.line_numbers {
             self.n += self.opts.line_step;
@@ -758,7 +777,9 @@ pub fn post_with_notes(
             }
         }
     }
+    let mut steps = Vec::with_capacity(plan.operations.len());
     for (i, op) in plan.operations.iter().enumerate() {
+        let first = w.lines() + 1;
         let point = opts.programmed_point;
         let o = orientation(op, point);
         if !tools.iter().any(|t| t.number == op.tool_number) {
@@ -903,6 +924,11 @@ pub fn post_with_notes(
         if machine.coolant {
             w.line("M09");
         }
+        steps.push(StepLines {
+            operation: i,
+            first,
+            last: w.lines(),
+        });
     }
     let last = &asks[plan.operations.len()];
     if !last.is_empty() {
@@ -933,6 +959,7 @@ pub fn post_with_notes(
         dialect,
         text: w.out.replace(PROGRAM_KEY, &key),
         tools,
+        steps,
     }
 }
 

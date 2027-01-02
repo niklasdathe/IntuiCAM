@@ -24,7 +24,6 @@ use intuicam_cam::{
     plan_setup, Finding, FitRequest, Plan, PlanRequest, SetupPlanOptions, Severity, ThreadRequest,
 };
 use intuicam_geom::Zr;
-use intuicam_job::Manifest;
 use intuicam_nc::CheckReport;
 use intuicam_post::{PostOptions, Program};
 use intuicam_tooling::thread::MetricThread;
@@ -813,33 +812,47 @@ impl Rework {
         )
     }
 
-    /// The manifest for the machine screen, for the program and read-back that
+    /// The job file for the machine screen, for the program and read-back that
     /// [`Rework::post`] returned, written to `file`.
-    #[must_use]
-    pub fn manifest(
+    ///
+    /// # Errors
+    ///
+    /// Those of [`handoff::job_file`].
+    pub fn job_file(
         &self,
         settings: &Settings,
         file: &str,
         program: &Program,
         readback: &CheckReport,
-    ) -> Manifest {
-        let mut m = Manifest::new(
-            handoff::GENERATOR,
-            "scanned part",
-            settings.machine.name.clone(),
-            settings.material.name.clone(),
-        );
-        m.setups.push(handoff::setup(
-            1,
-            settings.post.work_offset.map(|w| w.g_code()),
-            file,
-            &self.plan,
-            program,
-            readback,
-            self.blank.clone(),
-            settings.release_unverified,
-        ));
-        m
+    ) -> Result<intui_model::Job, JobError> {
+        let profile = intuicam_analysis::TurnProfile {
+            outer: behind(&self.contour, self.faced),
+            length: self.contour.last().map_or(0.0, |p| -p.z),
+            ..Default::default()
+        };
+        let mut part = crate::stand_in::record("scanned part", &recognize_features(&profile));
+        part.facts.material = Some(handoff::material(&settings.material));
+        part.facts.making.machine = Some(settings.machine.name.clone());
+        handoff::job_file(
+            handoff::Common {
+                part: &part,
+                findings: &[],
+                deviation: settings.post.deviation(),
+                release_unverified: settings.release_unverified,
+            },
+            &[handoff::Clamped {
+                number: 1,
+                part_frame: intui_model::Frame::default(),
+                work_offset: settings.post.work_offset.map(|w| w.g_code()),
+                programs: vec![handoff::Posted {
+                    file: file.into(),
+                    does: None,
+                    plan: &self.plan,
+                    program,
+                    readback,
+                }],
+            }],
+        )
     }
 }
 

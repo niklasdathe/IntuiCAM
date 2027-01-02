@@ -397,10 +397,9 @@ pub fn run(a: &ReworkArgs) -> Result<(), String> {
             return Err("--job has to be in the folder of --output".into());
         }
         let file = out.file_name().unwrap_or_default().to_string_lossy();
-        write(
-            p,
-            &r.manifest(&settings, &file, &program, &readback).to_json(),
-        )?;
+        let made = r.job_file(&settings, &file, &program, &readback);
+        let text = made.and_then(|j| intuicam_project::handoff::text(&j));
+        write(p, &text.map_err(|e| e.to_string())?)?;
     }
     Ok(())
 }

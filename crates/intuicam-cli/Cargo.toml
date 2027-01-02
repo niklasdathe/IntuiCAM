@@ -30,4 +30,4 @@ toml.workspace = true
 intuicam-perf.workspace = true
 
 [dev-dependencies]
-intuicam-job.workspace = true
+intui-model.workspace = true

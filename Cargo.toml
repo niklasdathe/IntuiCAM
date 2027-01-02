@@ -11,7 +11,6 @@ default-members = [
     "crates/intuicam-nc",
     "crates/intuicam-post",
     "crates/intuicam-project",
-    "crates/intuicam-job",
     "crates/intuicam-report",
     "crates/intuicam-words",
     "crates/intuicam-drawing",
@@ -28,6 +27,7 @@ repository = "https://github.com/niklasdathe/IntuiCAM"
 
 [workspace.dependencies]
 # Internal crates
+intui-model = { path = "crates/intui-model" }
 intuicam-geom = { path = "crates/intuicam-geom" }
 intuicam-io = { path = "crates/intuicam-io" }
 intuicam-analysis = { path = "crates/intuicam-analysis" }
@@ -39,7 +39,6 @@ intuicam-project = { path = "crates/intuicam-project" }
 intuicam-view = { path = "crates/intuicam-view" }
 intuicam-perf = { path = "crates/intuicam-perf" }
 intuicam-theme = { path = "crates/intuicam-theme" }
-intuicam-job = { path = "crates/intuicam-job" }
 intuicam-tips = { path = "crates/intuicam-tips" }
 intuicam-kernel-web = { path = "crates/intuicam-kernel-web" }
 intuicam-report = { path = "crates/intuicam-report" }

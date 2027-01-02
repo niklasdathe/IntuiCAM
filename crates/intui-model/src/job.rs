@@ -1,5 +1,5 @@
 //! The job file `.intuijob`, version 3: the checked programs of a part, and what each line
-//! cuts. Version 2 is in the crate `intuicam-job` until issue #755.
+//! cuts.
 
 use std::collections::BTreeMap;
 use std::ops::Deref;

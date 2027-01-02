@@ -14,11 +14,11 @@
 //! stays the last of them.
 
 use geo::MultiPolygon;
+use intui_model::Does;
 use intuicam_cam::multi_setup::multipolygon_to_rings;
 use intuicam_cam::plan::tool_changer_findings;
 use intuicam_cam::stations::tool_change_seconds;
 use intuicam_cam::{Finding, Operation, OperationKind, Plan};
-pub use intuicam_job::Step;
 use intuicam_post::{PostOptions, Program};
 use intuicam_tooling::{MachineProfile, ToolLibrary};
 
@@ -33,8 +33,8 @@ const STAYS: &str = "the part stays on its bar: a program of its own parts it of
 /// One program of a setup, with the plan it was posted from.
 #[derive(Debug, Clone)]
 pub struct StepProgram {
-    /// What it does of the setup.
-    pub step: Step,
+    /// What it does of the setup; `None`: all of it.
+    pub does: Option<Does>,
     /// The operations in it.
     pub plan: Plan,
     /// The program.
@@ -133,7 +133,7 @@ impl Job {
             .flatten();
         let Some((turn, cut)) = halves else {
             return Ok(vec![StepProgram {
-                step: Step::Whole,
+                does: None,
                 plan,
                 program: self.program()?.clone(),
                 readback: self.readback()?.clone(),
@@ -148,7 +148,7 @@ impl Job {
             ..s.post.clone()
         };
         let post =
-            |step, plan: Plan, options: &PostOptions, notes: &[String]| -> Result<_, JobError> {
+            |does, plan: Plan, options: &PostOptions, notes: &[String]| -> Result<_, JobError> {
                 let (program, readback) = post_checked(
                     &plan,
                     &s.machine,
@@ -158,15 +158,15 @@ impl Job {
                     s.release_unverified,
                 )?;
                 Ok(StepProgram {
-                    step,
+                    does: Some(does),
                     plan,
                     program,
                     readback,
                 })
             };
         Ok(vec![
-            post(Step::Turning, turn, &s.post, &notes)?,
-            post(Step::PartingOff, cut, &cut_options, &[])?,
+            post(Does::Turning, turn, &s.post, &notes)?,
+            post(Does::PartingOff, cut, &cut_options, &[])?,
         ])
     }
 }

@@ -5,13 +5,13 @@
 //! leave the same material. Both run on LinuxCNC in `tests/closed_loop_part.rs`.
 
 use geo::{Area, BooleanOps};
+use intui_model::{Does, Gate};
 use intuicam_cam::plan::COLLISION_DEPTH;
 use intuicam_cam::samples::{collar_shaft_mesh, threaded_sleeve_mesh};
 use intuicam_cam::simulate::depth_into;
 use intuicam_cam::{OperationKind, Plan};
 use intuicam_geom::mesh::{revolve, TriMesh};
 use intuicam_geom::{Frame, Zr};
-use intuicam_job::{Gate, Manifest, Step};
 use intuicam_nc::{read, Dialect, Motion, MotionKind};
 use intuicam_post::{tailstock_orders, Program};
 use intuicam_project::part_off::split;
@@ -67,7 +67,10 @@ fn the_two_programs_make_the_same_cuts_as_one() {
         let [turn, cut] = &steps[..] else {
             panic!("{name}: {} programs", steps.len())
         };
-        assert_eq!((turn.step, cut.step), (Step::Turning, Step::PartingOff));
+        assert_eq!(
+            (turn.does, cut.does),
+            (Some(Does::Turning), Some(Does::PartingOff))
+        );
 
         let both = [cuts(&turn.program), cuts(&cut.program)].concat();
         assert_eq!(both, cuts(&whole), "{name}");
@@ -105,7 +108,7 @@ fn without_the_setting_or_a_cut_there_is_one_program() {
     j.settings.part_off_separately = false;
     let steps = j.step_programs().unwrap();
     assert_eq!(steps.len(), 1);
-    assert_eq!(steps[0].step, Step::Whole);
+    assert_eq!(steps[0].does, None);
     assert_eq!(steps[0].program, *j.program().unwrap());
 
     j.settings.part_off_separately = true;
@@ -180,17 +183,17 @@ fn the_job_file_names_both_programs_in_order() {
     let files = j.machine_files("shaft").unwrap();
     let names: Vec<&str> = files.iter().map(|(f, _)| f.as_str()).collect();
     assert_eq!(names, ["shaft.ngc", "shaft_part_off.ngc", "shaft.intuijob"]);
-    let m = Manifest::from_json(&files[2].1).unwrap();
-    assert_eq!(m, j.manifest("shaft.ngc").unwrap());
-    let steps: Vec<Step> = m.setups.iter().map(|s| s.step).collect();
-    assert_eq!(steps, [Step::Turning, Step::PartingOff]);
+    let m = intui_model::Job::read(files[2].1.as_bytes()).unwrap();
+    assert_eq!(m, j.job_file("shaft.ngc").unwrap());
+    let steps: Vec<_> = m.setups[0].programs.iter().map(|p| p.does).collect();
+    assert_eq!(steps, [Some(Does::Turning), Some(Does::PartingOff)]);
     for (file, text) in &files[..2] {
         assert!(matches!(
             m.gate(file, text.as_bytes()),
             Some(Gate::Clear(_))
         ));
     }
-    let name = |s: Option<&intuicam_job::Setup>| s.map(|s| s.program.file.clone());
+    let name = |p: Option<&intui_model::Program>| p.map(|p| p.file.clone());
     let (turn, cut) = ("shaft.ngc", "shaft_part_off.ngc");
     assert_eq!(name(m.runs_after(cut)).as_deref(), Some(turn));
     assert_eq!(name(m.parted_off_by(turn)).as_deref(), Some(cut));
@@ -198,7 +201,7 @@ fn the_job_file_names_both_programs_in_order() {
 
     // one program: all of it
     j.settings.part_off_separately = false;
-    let one = j.manifest("shaft.ngc").unwrap();
-    assert_eq!(one.setups[0].step, Step::Whole);
-    assert_eq!(Manifest::from_json(&one.to_json()).unwrap(), one);
+    let one = j.job_file("shaft.ngc").unwrap();
+    assert_eq!(one.setups[0].programs[0].does, None);
+    assert_eq!(intui_model::Job::read(&one.write().unwrap()).unwrap(), one);
 }

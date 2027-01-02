@@ -30,12 +30,14 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use intui_model::Does;
 use intuicam_analysis::PartAnalysis;
 use intuicam_cam::{
     AxialDatum, DatumTransfer, FitRequest, MultiSetupPlan, Plan, SetupPlan, ThreadRequest,
 };
 use intuicam_post::{Dialect, Program, ToolEntry};
-use intuicam_project::part_off::{part_off_file, Step};
+use intuicam_project::handoff;
+use intuicam_project::part_off::part_off_file;
 use intuicam_project::{
     post_setup, CheckReport, Job, JobError, MultiSetupOptions, Project, Settings, SetupStrategy,
     StepNcProject,
@@ -894,6 +896,12 @@ fn write_step_nc(out: &Path, made: Result<StepNcProject, JobError>) -> Result<()
     write(out, &stepnc.to_part21())
 }
 
+/// Writes the job file for the machine screen.
+fn write_job(out: &Path, made: Result<intui_model::Job, JobError>) -> Result<(), String> {
+    let text = made.and_then(|j| handoff::text(&j));
+    write(out, &text.map_err(|e| e.to_string())?)
+}
+
 fn run_single_setup(a: &PlanArgs, job: &mut Job) -> Result<(), String> {
     let p = job.plan().map_err(|e| e.to_string())?.clone();
     print_plan_table(&p);
@@ -903,16 +911,15 @@ fn run_single_setup(a: &PlanArgs, job: &mut Job) -> Result<(), String> {
         println!("warning   the plan does not part off: there is one program");
     }
     for step in &steps {
-        let label = match step.step {
-            Step::Whole => None,
-            Step::Turning => Some("turning"),
-            Step::PartingOff => Some("parting off"),
-        };
+        let label = step.does.map(|d| match d {
+            Does::Turning => "turning",
+            Does::PartingOff => "parting off",
+        });
         print_readback(label, &step.readback);
         let Some(out) = &a.output else { continue };
-        let out = match step.step {
-            Step::PartingOff => out.with_file_name(part_off_file(&file_name(out)?)),
-            Step::Whole | Step::Turning => out.clone(),
+        let out = match step.does {
+            Some(Does::PartingOff) => out.with_file_name(part_off_file(&file_name(out)?)),
+            _ => out.clone(),
         };
         write_program(&out, &step.program)?;
     }
@@ -923,8 +930,8 @@ fn run_single_setup(a: &PlanArgs, job: &mut Job) -> Result<(), String> {
     }
     if let (Some(out), Some(prog)) = (&a.job, &a.output) {
         same_folder(out, prog)?;
-        let manifest = job.steps_manifest(&file_name(prog)?, &steps);
-        write(out, &manifest.to_json())?;
+        let made = job.steps_job_file(&file_name(prog)?, &steps);
+        write_job(out, made)?;
         println!("wrote {}", out.display());
     }
     if let Some(out) = &a.step_nc {
@@ -1011,7 +1018,7 @@ fn run_multi_setup(a: &PlanArgs, job: &mut Job, an: &PartAnalysis) -> Result<(),
                 rb2.clone(),
             ));
         }
-        write(out, &job.multi_setup_manifest(&multi, &programs).to_json())?;
+        write_job(out, job.multi_setup_job_file(&multi, &programs))?;
         println!("wrote {}", out.display());
     }
     let posted_op2 = posted_op2.map(|(p, _)| p);
@@ -1067,6 +1074,7 @@ fn write_tool_table(out: &Path, programs: &[&Program], job: &Job) -> Result<(), 
         dialect: programs[0].dialect,
         text: String::new(),
         tools,
+        steps: Vec::new(),
     };
     let stations = ToolStationMap::of_library(&job.settings.tools, &job.settings.machine);
     write(out, &merged.linuxcnc_tool_table_at(&stations))?;

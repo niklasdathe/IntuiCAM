@@ -1,49 +1,64 @@
-//! The job handed to the machine screen (IntuiGUI): an [`intuicam_job::Manifest`] built
-//! from the plans, the posted programs and what reading them back found (issue #343).
+//! The job handed to the machine screen (IntuiGUI): an [`intui_model::Job`] built from the
+//! plans, the posted programs, what reading them back found (issue #343) and which line cuts
+//! which surface (issue #755).
 //!
-//! Every finding of the plan and of the program read back goes into the manifest with
-//! its severity, so the screen applies the same rule as [`crate::release`]: a critical
-//! finding blocks the start. A program released on purpose with critical findings
-//! ([`crate::Settings::release_unverified`]) is marked so, and the screen still blocks
-//! it: releasing unverified is a CAM-side choice to write the file, not to run it
-//! unattended.
+//! Every finding of the plan and of the program read back goes into the job with its severity,
+//! so the screen applies the same rule as [`crate::release`]: a critical finding blocks the
+//! start. A program released on purpose with critical findings
+//! ([`crate::Settings::release_unverified`]) is marked so, and the screen still blocks it:
+//! releasing unverified is a CAM-side choice to write the file, not to run it unattended.
+//!
+//! Which surface a line finishes is worked out from the program read back
+//! ([`intuicam_nc::surface_map`]) and compared with what the paths of the plan touch. The plan
+//! only says which step a line was written for.
 
-use intuicam_cam::{Finding, Plan, Severity};
-use intuicam_geom::Zr;
-use intuicam_job::{
-    Action, Clamping, Manifest, Outline, ProgramFile, Setup, Source, Step, Stop, Tailstock, Tool,
-    When,
+use std::collections::{BTreeMap, BTreeSet};
+
+use intui_model::{
+    Action, Digest, Does, Expected, Extensions, FoundBy, Frame, Holding, Id, JobOrigin, JobSurface,
+    JobTool, Lines, Material, Operation, Part, Shape, Side, Stop, Surface, Tailstock, Want,
+    WantedThen, When, Writer,
 };
+use intuicam_cam::{Finding, FitRequest, OperationKind, Plan, Severity};
+use intuicam_geom::Zr;
 use intuicam_nc::playback::MaterialRun;
-use intuicam_nc::CheckReport;
+use intuicam_nc::{CheckReport, Finished, SurfaceMap};
 use intuicam_post::{Dialect, Program};
+use intuicam_tooling::fits::ToleranceClass;
 
-use crate::part_off::{part_off_file, StepProgram, PART_OFF_BLANK};
+use crate::part_off::{part_off_file, StepProgram};
 use crate::verify::tool_table;
 use crate::{Job, JobError, MultiSetupPlan};
 
-/// The `generator` this build writes.
-pub const GENERATOR: &str = concat!("IntuiCAM ", env!("CARGO_PKG_VERSION"));
+/// How far (mm) a cut may stand off the finished shape beyond what the post is allowed: the
+/// chords of the section the plan was made for (0.5 µm exact, 2 µm from a mesh).
+const SECTION_SAG: f64 = 0.002;
 
-/// The manifest's severity for IntuiCAM's (the same four classes; a new class in
+/// How many surfaces a finding names; it lists all.
+const NAMED: usize = 6;
+
+/// The model's severity for the planner's (the same four classes; a new class in
 /// `intuicam_cam` must be added here, which the exhaustive match enforces).
 #[must_use]
-pub fn severity(s: Severity) -> intuicam_job::Severity {
+pub fn severity(s: Severity) -> intui_model::Severity {
     match s {
-        Severity::Info => intuicam_job::Severity::Info,
-        Severity::Quality => intuicam_job::Severity::Quality,
-        Severity::Incomplete => intuicam_job::Severity::Incomplete,
-        Severity::Critical => intuicam_job::Severity::Critical,
+        Severity::Info => intui_model::Severity::Info,
+        Severity::Quality => intui_model::Severity::Quality,
+        Severity::Incomplete => intui_model::Severity::Incomplete,
+        Severity::Critical => intui_model::Severity::Critical,
     }
 }
 
-fn findings(source: Source, fs: &[Finding]) -> impl Iterator<Item = intuicam_job::Finding> + '_ {
-    fs.iter().map(move |f| intuicam_job::Finding {
+fn finding(source: FoundBy, f: &Finding) -> intui_model::Finding {
+    intui_model::Finding {
         source,
         severity: severity(f.severity),
         message: f.message.clone(),
         action: action(&f.message),
-    })
+        surfaces: Vec::new(),
+        steps: Vec::new(),
+        extensions: Extensions::new(),
+    }
 }
 
 /// What the operator is to do about the finding that says `message`, and when; `None` where
@@ -119,12 +134,13 @@ pub fn action(message: &str) -> Option<Action> {
     Some(Action {
         when,
         text: text.into(),
+        extensions: Extensions::new(),
     })
 }
 
 /// How the work of `plan` stands in the chuck when its program starts.
 #[must_use]
-pub fn clamping(plan: &Plan) -> Clamping {
+pub fn holding(plan: &Plan) -> Holding {
     let wp = &plan.workpiece;
     // work an earlier program cut is no longer as thick or as long as its bar was
     let (radius, front, length) = match &wp.initial_stock {
@@ -137,29 +153,41 @@ pub fn clamping(plan: &Plan) -> Clamping {
             (radius, front, front - back)
         }
     };
-    Clamping {
-        diameter_mm: 2.0 * radius,
-        bore_mm: 2.0 * wp.stock_inner_radius,
-        length_mm: length,
-        stick_out_mm: front - wp.chuck_face,
-        front_z_mm: front,
-        jaw_face_z_mm: wp.chuck_face,
+    Holding {
+        diameter_mm: Some(2.0 * radius),
+        bore_mm: (wp.stock_inner_radius > 0.0).then_some(2.0 * wp.stock_inner_radius),
+        length_mm: Some(length),
+        stick_out_mm: Some(front - wp.chuck_face),
+        front_z_mm: Some(front),
+        jaw_face_z_mm: Some(wp.chuck_face),
         stop: plan.bar_stop.as_ref().map(|b| Stop {
-            tool: b.stop.tool,
+            tool: u64::from(b.stop.tool),
             loose_stick_out_mm: b.loose_stick_out(),
+            extensions: Extensions::new(),
         }),
         tailstock: plan.tailstock.map(|t| Tailstock {
             reading_mm: t.reading,
             quill_out_mm: t.quill_out,
             supports: t.supports,
+            extensions: Extensions::new(),
         }),
+        extensions: Extensions::new(),
     }
 }
 
-/// `points` for the job file, to a tenth of a micrometre.
-fn outline(points: impl IntoIterator<Item = Zr>) -> Outline {
-    let round = |v: f64| (v * 1e4).round() / 1e4;
-    let mut out: Outline = points
+/// To a tenth of a micrometre.
+fn round(v: f64) -> f64 {
+    (v * 1e4).round() / 1e4
+}
+
+/// To the micrometre, the last digit of a program.
+fn round_um(v: f64) -> f64 {
+    (v * 1e3).round() / 1e3
+}
+
+/// `points` for the job file.
+fn outline(points: impl IntoIterator<Item = Zr>) -> Vec<[f64; 2]> {
+    let mut out: Vec<[f64; 2]> = points
         .into_iter()
         .map(|p| [round(p.z), round(p.r)])
         .collect();
@@ -170,75 +198,485 @@ fn outline(points: impl IntoIterator<Item = Zr>) -> Outline {
     out
 }
 
-/// The work of `plan` as its program finds it.
+/// The work of `plan` as its program finds it, one outline for each piece.
 #[must_use]
-pub fn work(plan: &Plan) -> Vec<Outline> {
+pub fn work(plan: &Plan) -> Vec<Vec<Zr>> {
     if let Some(rings) = &plan.workpiece.initial_stock {
-        return rings.iter().map(|r| outline(r.iter().copied())).collect();
+        return rings.clone();
     }
-    let stock = plan.workpiece.stock();
-    let points = |p: &geo::Polygon<f64>| outline(p.exterior().coords().map(|c| Zr::new(c.x, c.y)));
-    stock.iter().map(points).collect()
+    let points = |p: &geo::Polygon<f64>| p.exterior().coords().map(|c| Zr::new(c.x, c.y)).collect();
+    plan.workpiece.stock().iter().map(points).collect()
 }
 
-/// One setup's entry: `program` as written to `file`, the plan it was posted from and
-/// what reading it back found.
+/// A program as it was posted to `file`.
+#[derive(Debug, Clone)]
+pub struct Posted<'a> {
+    /// File name beside the job file.
+    pub file: String,
+    /// Where a clamping has two programs.
+    pub does: Option<Does>,
+    /// The plan it was posted from.
+    pub plan: &'a Plan,
+    /// The program.
+    pub program: &'a Program,
+    /// What reading it back found.
+    pub readback: &'a CheckReport,
+}
+
+/// One clamping with its programs, in the order they run.
+#[derive(Debug, Clone)]
+pub struct Clamped<'a> {
+    /// 1 for the first.
+    pub number: u8,
+    /// Where the part lies in the coordinates of its programs.
+    pub part_frame: Frame,
+    /// Work offset the programs select (ISO 6983-1 `G54` … `G59`).
+    pub work_offset: Option<&'a str>,
+    /// Its programs; at least one.
+    pub programs: Vec<Posted<'a>>,
+}
+
+/// What holds for every program of a job.
+#[derive(Debug, Clone, Copy)]
+pub struct Common<'a> {
+    /// The record of the part: its surfaces, and what a step is made from.
+    pub part: &'a Part,
+    /// Findings about the job as a whole.
+    pub findings: &'a [Finding],
+    /// How far (mm) the post may stand off the plan by design
+    /// ([`intuicam_post::PostOptions::deviation`]).
+    pub deviation: f64,
+    /// [`crate::Settings::release_unverified`].
+    pub release_unverified: bool,
+}
+
+/// The frame of a part that was turned round and is `length` long: z of the program counts from
+/// its other end.
 #[must_use]
-#[allow(clippy::too_many_arguments)]
-pub fn setup(
-    number: u8,
-    work_offset: Option<&str>,
-    file: &str,
-    plan: &Plan,
-    program: &Program,
-    readback: &CheckReport,
-    blank: String,
-    release_unverified: bool,
-) -> Setup {
-    let all: Vec<intuicam_job::Finding> = findings(Source::Plan, &plan.warnings)
-        .chain(findings(Source::Readback, &readback.findings))
+pub fn turned_round(length: f64) -> Frame {
+    Frame {
+        origin_mm: [0.0, 0.0, -length],
+        z_axis: [0.0, 0.0, -1.0],
+        ..Frame::default()
+    }
+}
+
+/// The job file of `setups`.
+///
+/// # Errors
+///
+/// [`JobError::JobFile`] when the record or the job does not hold together.
+pub fn job_file(common: Common<'_>, setups: &[Clamped<'_>]) -> Result<intui_model::Job, JobError> {
+    let bad = |e: intui_model::Refused| JobError::JobFile(e.to_string());
+    let facts = &common.part.facts;
+    let view = common.part.view().map_err(bad)?;
+    // IDs from what is in the job, so that the same job has the same ones: first any, then those
+    // of its fingerprint
+    let mut job = draft(&common, &view, setups, &[0; 32]);
+    let seed = Digest::of(&job.write().map_err(bad)?);
+    job = draft(&common, &view, setups, &seed.0);
+    debug_assert_eq!(job.record, Some(facts.id));
+    job.write().map_err(bad)?;
+    Ok(job)
+}
+
+fn draft(
+    common: &Common<'_>,
+    view: &intui_model::View<'_>,
+    setups: &[Clamped<'_>],
+    seed: &[u8; 32],
+) -> intui_model::Job {
+    let facts = &common.part.facts;
+    let mut surfaces: BTreeMap<Id<Surface>, JobSurface> = view
+        .surfaces()
+        .map(|(id, shape, _)| {
+            let surface = JobSurface {
+                name: facts.surfaces.get(&id).and_then(|s| s.name.clone()),
+                shape: Some(shape.clone()),
+                wanted: wanted(view, id, shape),
+                ..JobSurface::default()
+            };
+            (id, surface)
+        })
         .collect();
-    let critical = all
-        .iter()
-        .any(|f| f.severity == intuicam_job::Severity::Critical);
-    let shapes = MaterialRun::from_plan(plan, &tool_table(program));
-    let cuts = |number: u32| {
-        let shape = shapes.tools().iter().find(|t| t.number == number);
-        shape.map_or_else(Outline::new, |t| {
-            // about the programmed point, where the plan has it about its reference point
-            outline(t.outline.iter().map(|p| *p + t.offset))
+    let mut findings: Vec<_> = (common.findings.iter())
+        .map(|f| finding(FoundBy::Setup, f))
+        .collect();
+    let unsure: Vec<_> = view.to_check().collect();
+    for id in &unsure {
+        // a surface to check is not among those of the design
+        let name = facts.surfaces.get(id).and_then(|s| s.name.as_deref());
+        findings.push(finding(
+            FoundBy::Setup,
+            &Finding::critical(format!(
+                "{}: which surface of the drawing this is has to be said first",
+                name.unwrap_or("a surface")
+            )),
+        ));
+    }
+
+    let mut reached: BTreeSet<Id<Surface>> = BTreeSet::new();
+    let mut planned: BTreeSet<Id<Surface>> = BTreeSet::new();
+    let mut out = Vec::new();
+    for c in setups {
+        let mut programs = Vec::new();
+        let mut tools: Vec<JobTool> = Vec::new();
+        for (k, p) in c.programs.iter().enumerate() {
+            let (program, cuts) = program(common, view, c, p, &surfaces, seed);
+            for (id, diameter) in cuts.diameters {
+                if let Some(s) = surfaces.get_mut(&id) {
+                    s.expected = vec![Expected {
+                        characteristic: "diameter".into(),
+                        value_mm: diameter,
+                        extensions: Extensions::new(),
+                    }];
+                }
+            }
+            reached.extend(cuts.finished);
+            planned.extend(cuts.planned);
+            if out.is_empty() && k == 0 {
+                reached.extend(cuts.there);
+            }
+            programs.push(program);
+            for t in job_tools(p) {
+                if !tools.iter().any(|o| o.number == t.number) {
+                    tools.push(t);
+                }
+            }
+        }
+        let first = c.programs.first().map(|p| p.plan);
+        out.push(intui_model::Setup {
+            number: u64::from(c.number),
+            part_frame: c.part_frame.clone(),
+            programs,
+            holding: first.map(holding),
+            work_mm: first.map_or_else(Vec::new, |plan| {
+                work(plan).into_iter().map(outline).collect()
+            }),
+            tools,
+            extensions: Extensions::new(),
+        });
+    }
+    // nobody turns a surface of another kind, so no plan has one
+    let other = |s: &JobSurface| matches!(s.shape, Some(Shape::Other(_)));
+    let (left, gone): (Vec<_>, Vec<_>) = (surfaces.iter())
+        .filter(|(id, _)| !reached.contains(id))
+        .partition(|(id, s)| planned.contains(id) || other(s));
+    let named = |missing: Vec<(&Id<Surface>, &JobSurface)>, f: fn(String) -> Finding, text| {
+        let names: Vec<String> = missing.iter().take(NAMED).map(|(_, s)| called(s)).collect();
+        let more = match missing.len() - names.len() {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        (!missing.is_empty()).then(|| intui_model::Finding {
+            surfaces: missing.iter().map(|(id, _)| **id).collect(),
+            ..finding(
+                FoundBy::Readback,
+                &f(format!("{text}: {}{more}", names.join("; "))),
+            )
         })
     };
-    Setup {
-        number,
-        step: Step::Whole,
-        work_offset: work_offset.map(str::to_string),
-        program: ProgramFile::new(
-            file,
-            program.text.as_bytes(),
-            match program.dialect {
-                Dialect::LinuxCnc => "linuxcnc",
-                Dialect::Fanuc => "fanuc",
-            },
-        ),
-        blank,
-        clamping: clamping(plan),
-        work_mm: work(plan),
-        tools: program
-            .tools
-            .iter()
-            .map(|t| Tool {
-                number: t.number,
-                name: t.name.clone(),
-                nose_radius_mm: t.nose_radius,
-                orientation: t.orientation,
-                outline_mm: cuts(t.number),
-            })
-            .collect(),
-        cycle_time_s: plan.cycle_time_s,
-        released_unverified: release_unverified && critical,
-        findings: all,
+    findings.extend(named(
+        left,
+        Finding::incomplete,
+        "no line of the program gives its final shape to",
+    ));
+    findings.extend(named(
+        gone,
+        Finding::quality,
+        "the shape the program was planned for does not have this surface of the part, as where \
+         broken edges meet",
+    ));
+    intui_model::Job {
+        id: Id::of_import(seed, "job"),
+        writer: Writer {
+            name: "IntuiCAM".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            extensions: Extensions::new(),
+        },
+        part: facts.name.clone(),
+        origin: JobOrigin::Planned,
+        record: Some(facts.id),
+        design: view.design(),
+        machine: facts.making.machine.clone(),
+        material: facts.material.clone(),
+        surfaces,
+        setups: out,
+        findings,
+        extensions: Extensions::new(),
     }
+}
+
+/// What a program does to the surfaces.
+struct Cuts {
+    /// Given their final shape.
+    finished: BTreeSet<Id<Surface>>,
+    /// On the shape it was planned for.
+    planned: Vec<Id<Surface>>,
+    /// The work has them before the program starts.
+    there: Vec<Id<Surface>>,
+    /// What the last cut over each cylinder leaves (mm).
+    diameters: BTreeMap<Id<Surface>, f64>,
+}
+
+fn program(
+    common: &Common<'_>,
+    view: &intui_model::View<'_>,
+    setup: &Clamped<'_>,
+    p: &Posted<'_>,
+    surfaces: &BTreeMap<Id<Surface>, JobSurface>,
+    seed: &[u8; 32],
+) -> (intui_model::Program, Cuts) {
+    let tolerance = common.deviation + SECTION_SAG;
+    let shapes = surfaces
+        .iter()
+        .filter_map(|(id, s)| Some((*id, s.shape.as_ref()?)));
+    let finished = Finished::planned(&p.plan.workpiece.section, shapes, &setup.part_frame);
+    let (dialect, word) = match p.program.dialect {
+        Dialect::LinuxCnc => (intuicam_nc::Dialect::LinuxCnc, "linuxcnc"),
+        Dialect::Fanuc => (intuicam_nc::Dialect::Fanuc, "fanuc"),
+    };
+    let shapes = MaterialRun::from_plan(p.plan, &tool_table(p.program));
+    // a program that does not read back has a critical finding already
+    let map = intuicam_nc::read(&p.program.text, dialect).map_or_else(
+        |_| SurfaceMap::default(),
+        |nc| SurfaceMap::of(&nc, shapes.tools(), &finished, tolerance),
+    );
+
+    let mut findings: Vec<intui_model::Finding> = (p.plan.warnings.iter())
+        .map(|f| finding(FoundBy::Plan, f))
+        .chain((p.readback.findings.iter()).map(|f| finding(FoundBy::Readback, f)))
+        .collect();
+    let mut steps = Vec::new();
+    let mut lines: Vec<Lines> = Vec::new();
+    for s in &p.program.steps {
+        let op = &p.plan.operations[s.operation];
+        let id = Id::of_import(seed, &format!("{}/{}", p.file, s.operation + 1));
+        let operation = operation(op.kind);
+        let cut = || map.lines.range(s.first..=s.last);
+        let done: BTreeSet<_> = cut()
+            .flat_map(|(_, l)| l.finishes.keys().copied())
+            .collect();
+        let meant = SurfaceMap::of_path(&op.outline, &op.path, &finished, tolerance);
+        let mut said = BTreeSet::new();
+        let mut serves = BTreeSet::new();
+        for n in s.first..=s.last {
+            let (finishes, roughs) = map.lines.get(&n).map_or_else(Default::default, |l| {
+                // what the step finishes it does not rough as well
+                let near = l.near.iter().filter(|s| !done.contains(s));
+                (
+                    l.finishes.keys().copied().collect::<Vec<_>>(),
+                    near.copied().collect::<Vec<_>>(),
+                )
+            });
+            for surface in &finishes {
+                if !meant.finishes.contains_key(surface) && said.insert(*surface) {
+                    let mut f = finding(
+                        FoundBy::Readback,
+                        &Finding::quality(format!(
+                            "{}: cut to its final shape by operation {} ({}), which was not \
+                             planned to (line {n})",
+                            surfaces.get(surface).map_or_else(String::new, called),
+                            s.operation + 1,
+                            op.kind.label()
+                        )),
+                    );
+                    f.surfaces.push(*surface);
+                    f.steps.push(id);
+                    findings.push(f);
+                }
+            }
+            serves.extend(finishes.iter().chain(&roughs).copied());
+            let n = n as u64;
+            match lines.last_mut() {
+                Some(l)
+                    if l.step == Some(id)
+                        && l.last + 1 == n
+                        && l.finishes == finishes
+                        && l.roughs == roughs =>
+                {
+                    l.last = n;
+                }
+                _ => lines.push(Lines {
+                    first: n,
+                    last: n,
+                    step: Some(id),
+                    finishes,
+                    roughs,
+                    extensions: Extensions::new(),
+                }),
+            }
+        }
+        steps.push(intui_model::Step {
+            id,
+            made_from: view.made_from(&operation, &serves),
+            operation,
+            side: Some(if op.internal {
+                Side::Inner
+            } else {
+                Side::Outer
+            }),
+            tool: Some(u64::from(op.tool_number)),
+            time_s: Some(round(op.time_s)),
+            extensions: Extensions::new(),
+        });
+    }
+
+    let threads: BTreeSet<usize> = (p.program.steps.iter())
+        .filter(|s| p.plan.operations[s.operation].kind == OperationKind::Threading)
+        .flat_map(|s| s.first..=s.last)
+        .collect();
+    let mut diameters = BTreeMap::new();
+    for l in map.lines.iter().filter(|(n, _)| !threads.contains(n)) {
+        for (id, height) in &l.1.finishes {
+            let shape = surfaces.get(id).and_then(|s| s.shape.as_ref());
+            let (Some(Shape::Cylinder { side, .. }), Some(aim)) = (shape, finished.diameter(*id))
+            else {
+                continue;
+            };
+            let out = if *side == Side::Outer { 2.0 } else { -2.0 };
+            diameters.insert(*id, round_um(aim + out * height));
+        }
+    }
+    let work = work(p.plan);
+    let cuts = Cuts {
+        finished: map.finished(),
+        planned: finished.surfaces().collect(),
+        there: (finished.surfaces())
+            .filter(|s| finished.is_on(*s, &work))
+            .collect(),
+        diameters,
+    };
+    let critical = |f: &intui_model::Finding| f.severity == intui_model::Severity::Critical;
+    let program = intui_model::Program {
+        file: p.file.clone(),
+        sha256: Digest::of(p.program.text.as_bytes()),
+        bytes: p.program.text.len() as u64,
+        dialect: word.into(),
+        does: p.does,
+        work_offset: setup.work_offset.map(str::to_string),
+        steps,
+        lines,
+        cycle_time_s: Some(round(p.plan.cycle_time_s)),
+        released_unverified: common.release_unverified && findings.iter().any(critical),
+        findings,
+        extensions: Extensions::new(),
+    };
+    (program, cuts)
+}
+
+/// In the words of ISO 14649-12 and -11, and of the extension `turning` where they have none.
+fn operation(kind: OperationKind) -> Operation {
+    Operation::from_word(match kind {
+        OperationKind::BackTurning => "turning:back_turning",
+        OperationKind::RestBoring => "turning:rest_boring",
+        OperationKind::FaceGrooving => "turning:face_grooving",
+        other => other.iso_14649_name(),
+    })
+}
+
+/// The tools `p` calls.
+fn job_tools(p: &Posted<'_>) -> Vec<JobTool> {
+    let shapes = MaterialRun::from_plan(p.plan, &tool_table(p.program));
+    let cuts = |number: u32| {
+        let shape = shapes.tools().iter().find(|t| t.number == number);
+        shape.map_or_else(Vec::new, |t| {
+            // about the programmed point, where the plan has it about its reference point
+            outline(t.outline.iter().map(|q| *q + t.offset))
+        })
+    };
+    (p.program.tools.iter())
+        .map(|t| JobTool {
+            number: u64::from(t.number),
+            name: t.name.clone(),
+            nose_radius_mm: t.nose_radius,
+            // LinuxCNC user manual, "Tool Orientation": the ones the post writes
+            programmed_point: match t.orientation {
+                0 | 9 => Some([0, 0]),
+                1 => Some([1, -1]),
+                2 => Some([-1, -1]),
+                3 => Some([-1, 1]),
+                _ => None,
+            },
+            outline_mm: cuts(t.number),
+            extensions: Extensions::new(),
+        })
+        .collect()
+}
+
+/// A surface in words for people: its name, or what it looks like.
+fn called(s: &JobSurface) -> String {
+    if let Some(name) = &s.name {
+        return name.clone();
+    }
+    match &s.shape {
+        Some(Shape::Cylinder {
+            diameter_mm,
+            z_front_mm,
+            z_back_mm,
+            ..
+        }) => format!("Ø{diameter_mm:.3} at z {z_front_mm:.2}…{z_back_mm:.2}"),
+        Some(Shape::Face { z_mm, .. }) => format!("face at z {z_mm:.2}"),
+        Some(
+            Shape::Cone { front, back, .. }
+            | Shape::Round { front, back, .. }
+            | Shape::Contour { front, back, .. },
+        ) => format!("surface at z {:.2}…{:.2}", front.z_mm, back.z_mm),
+        Some(Shape::Other(u)) => format!("surface of the kind {}", u.kind),
+        None => "a surface".into(),
+    }
+}
+
+/// What is wanted of a surface, with the limits worked out.
+fn wanted(view: &intui_model::View<'_>, id: Id<Surface>, shape: &Shape) -> Vec<WantedThen> {
+    let diameter = match shape {
+        Shape::Cylinder { diameter_mm, .. } => Some(*diameter_mm),
+        _ => None,
+    };
+    (view.wanted(id).own.into_iter())
+        .map(|(requirement, r)| {
+            let mut limits = None;
+            let text = match &r.want {
+                Want::Size {
+                    characteristic: intui_model::SizeKind::Diameter,
+                    tolerance,
+                    nominal_mm,
+                    ..
+                } => {
+                    let d = nominal_mm.or(diameter);
+                    match (tolerance, d) {
+                        (intui_model::Tolerance::Class { class, .. }, Some(d)) => {
+                            limits = ToleranceClass::parse(class)
+                                .and_then(|c| FitRequest::new(d, c))
+                                .and_then(|f| f.limits())
+                                .map(|(lo, hi)| (d + lo, d + hi));
+                            format!("Ø{d} {class}")
+                        }
+                        (
+                            intui_model::Tolerance::Limits {
+                                lower_mm, upper_mm, ..
+                            },
+                            Some(d),
+                        ) => {
+                            limits = Some((d + lower_mm, d + upper_mm));
+                            format!("Ø{d} {lower_mm:+}/{upper_mm:+}")
+                        }
+                        _ => "diameter".into(),
+                    }
+                }
+                Want::Thread { designation, .. } => designation.clone(),
+                Want::Finish { parameter, max_um } => format!("{} {max_um}", parameter.word()),
+                other => other.kind().replace('_', " "),
+            };
+            WantedThen {
+                requirement,
+                text: r.as_written.clone().unwrap_or(text),
+                lower_mm: limits.map(|l| round(l.0)),
+                upper_mm: limits.map(|l| round(l.1)),
+                extensions: Extensions::new(),
+            }
+        })
+        .collect()
 }
 
 /// What a plan starts from, for people: the bar and the part's length.
@@ -251,104 +689,123 @@ pub fn bar_blank(plan: &Plan) -> String {
     )
 }
 
-impl Job {
-    fn manifest_head(&self) -> Manifest {
-        Manifest::new(
-            GENERATOR,
-            self.part_name(),
-            self.settings.machine.name.clone(),
-            self.settings.material.name.clone(),
-        )
+/// The material as the record has it.
+#[must_use]
+pub fn material(m: &intuicam_tooling::Material) -> Material {
+    Material {
+        name: m.name.clone(),
+        ..Material::default()
     }
+}
 
-    /// The manifest of the single-setup job, its program written to `file` (a file name
-    /// beside the manifest), and the one that parts it off to [`part_off_file`] when that is
-    /// a program of its own ([`Job::step_programs`]).
+impl Job {
+    /// The job file of the single-setup job, its program written to `file` (a file name beside
+    /// it), and the one that parts it off to [`part_off_file`] when that is a program of its own
+    /// ([`Job::step_programs`]).
     ///
     /// # Errors
     ///
-    /// Those of [`Job::program`]: a program that is not released is not handed on.
-    pub fn manifest(&mut self, file: &str) -> Result<Manifest, JobError> {
+    /// Those of [`Job::program`]: a program that is not released is not handed on. Those of
+    /// [`job_file`].
+    pub fn job_file(&mut self, file: &str) -> Result<intui_model::Job, JobError> {
         let programs = self.step_programs()?;
-        Ok(self.steps_manifest(file, &programs))
+        self.steps_job_file(file, &programs)
     }
 
-    /// [`Job::manifest`] of `programs`, from [`Job::step_programs`].
-    #[must_use]
-    pub fn steps_manifest(&self, file: &str, programs: &[StepProgram]) -> Manifest {
-        let mut m = self.manifest_head();
-        for p in programs {
-            let (file, blank) = match p.step {
-                Step::PartingOff => (part_off_file(file), PART_OFF_BLANK.to_string()),
-                Step::Whole | Step::Turning => (file.to_string(), bar_blank(&p.plan)),
-            };
-            m.setups.push(Setup {
-                step: p.step,
-                ..setup(
-                    1,
-                    self.settings.post.work_offset.map(|w| w.g_code()),
-                    &file,
-                    &p.plan,
-                    &p.program,
-                    &p.readback,
-                    blank,
-                    self.settings.release_unverified,
-                )
-            });
+    /// [`Job::job_file`] of `programs`, from [`Job::step_programs`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`job_file`].
+    pub fn steps_job_file(
+        &mut self,
+        file: &str,
+        programs: &[StepProgram],
+    ) -> Result<intui_model::Job, JobError> {
+        let part = self.stand_in()?;
+        let programs = programs
+            .iter()
+            .map(|p| Posted {
+                file: match p.does {
+                    Some(Does::PartingOff) => part_off_file(file),
+                    _ => file.to_string(),
+                },
+                does: p.does,
+                plan: &p.plan,
+                program: &p.program,
+                readback: &p.readback,
+            })
+            .collect();
+        job_file(
+            self.common(&part, &[]),
+            &[Clamped {
+                number: 1,
+                part_frame: Frame::default(),
+                work_offset: self.settings.post.work_offset.map(|w| w.g_code()),
+                programs,
+            }],
+        )
+    }
+
+    fn common<'a>(&self, part: &'a Part, findings: &'a [Finding]) -> Common<'a> {
+        Common {
+            part,
+            findings,
+            deviation: self.settings.post.deviation(),
+            release_unverified: self.settings.release_unverified,
         }
-        m
     }
 
-    /// The manifest of a multi-setup job: `programs` holds, per setup of `multi` in order,
-    /// the file name it was written to, the program and its read-back (as
-    /// [`crate::post_setup`] returns them). Findings of [`MultiSetupPlan::warnings`] that
-    /// no setup's plan holds concern the job as a whole.
-    #[must_use]
-    pub fn multi_setup_manifest(
-        &self,
+    /// The job file of a multi-setup job: `programs` holds, per setup of `multi` in order, the
+    /// file name it was written to, the program and its read-back (as [`crate::post_setup`]
+    /// returns them). Findings of [`MultiSetupPlan::warnings`] that no setup's plan holds
+    /// concern the job as a whole.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`job_file`].
+    pub fn multi_setup_job_file(
+        &mut self,
         multi: &MultiSetupPlan,
         programs: &[(String, Program, CheckReport)],
-    ) -> Manifest {
-        let mut m = self.manifest_head();
+    ) -> Result<intui_model::Job, JobError> {
+        let part = self.stand_in()?;
+        let setups = || std::iter::once(&multi.op1).chain(multi.op2.as_ref());
         // `warnings` repeats each setup's plan findings; keep only what is not in a setup
-        let in_setup = |f: &&Finding| {
-            std::iter::once(&multi.op1)
-                .chain(multi.op2.as_ref())
-                .any(|s| s.plan.warnings.contains(f))
-        };
+        let in_setup = |f: &&Finding| setups().any(|s| s.plan.warnings.contains(f));
         let job_wide: Vec<Finding> = multi
             .warnings
             .iter()
             .filter(|f| !in_setup(f))
             .cloned()
             .collect();
-        m.findings = findings(Source::Setup, &job_wide).collect();
-        let setups = std::iter::once(&multi.op1).chain(multi.op2.as_ref());
-        for (s, (file, program, readback)) in setups.zip(programs) {
-            let blank = if s.setup_number == 1 {
-                bar_blank(&s.plan)
-            } else {
-                crate::setup2_blank(multi)
-            };
-            m.setups.push(setup(
-                s.setup_number,
-                Some(s.work_offset.g_code()),
-                file,
-                &s.plan,
-                program,
-                readback,
-                blank,
-                self.settings.release_unverified,
-            ));
-        }
-        m
+        let clamped: Vec<Clamped<'_>> = setups()
+            .zip(programs)
+            .map(|(s, (file, program, readback))| Clamped {
+                number: s.setup_number,
+                part_frame: if s.setup_number == 1 {
+                    Frame::default()
+                } else {
+                    turned_round(multi.op1.plan.workpiece.length)
+                },
+                work_offset: Some(s.work_offset.g_code()),
+                programs: vec![Posted {
+                    file: file.clone(),
+                    does: None,
+                    plan: &s.plan,
+                    program,
+                    readback,
+                }],
+            })
+            .collect();
+        job_file(self.common(&part, &job_wide), &clamped)
     }
 
     /// Everything the machine needs, named after `stem`: the program of each setup the
     /// part is made in (`<stem>.ngc`, and `<stem>_op2.ngc` for a second setup; `.nc`
     /// for Fanuc), `<stem>_part_off.ngc` when parting off is a program of its own
-    /// ([`crate::Settings::part_off_separately`]), and the job manifest `<stem>.intuijob` naming them (issue #353). The
-    /// files are meant to be written into one folder, as the manifest names its
+    /// ([`crate::Settings::part_off_separately`]), and the job file `<stem>.intuijob` naming them (issue #353). The
+    /// files are meant to be written into one folder, as the job file names its
     /// programs by file name.
     ///
     /// These are the files the CLI writes with `plan --output <stem>.ngc --job
@@ -365,7 +822,7 @@ impl Job {
             Dialect::LinuxCnc => "ngc",
         };
         let first = format!("{stem}.{ext}");
-        let (programs, manifest) = if self.has_second_setup() {
+        let (programs, job) = if self.has_second_setup() {
             let mut posted = Vec::new();
             for (n, file) in [(1u8, first), (2, format!("{stem}_op2.{ext}"))] {
                 let program = self.setup_program(n)?.clone();
@@ -373,7 +830,7 @@ impl Job {
                 posted.push((file, program, readback));
             }
             let multi = self.setups()?.clone();
-            let m = self.multi_setup_manifest(&multi, &posted);
+            let m = self.multi_setup_job_file(&multi, &posted)?;
             (
                 posted
                     .into_iter()
@@ -383,13 +840,24 @@ impl Job {
             )
         } else {
             let steps = self.step_programs()?;
-            let m = self.steps_manifest(&first, &steps);
-            let files = m.setups.iter().map(|s| s.program.file.clone());
+            let m = self.steps_job_file(&first, &steps)?;
+            let programs = m.setups.iter().flat_map(|s| &s.programs);
+            let files: Vec<String> = programs.map(|p| p.file.clone()).collect();
             let texts = steps.into_iter().map(|s| s.program.text);
-            (files.zip(texts).collect(), m)
+            (files.into_iter().zip(texts).collect(), m)
         };
         let mut files = programs;
-        files.push((format!("{stem}.intuijob"), manifest.to_json()));
+        files.push((format!("{stem}.{}", intui_model::EXTENSION), text(&job)?));
         Ok(files)
     }
+}
+
+/// `job` as it is written to a file.
+///
+/// # Errors
+///
+/// [`JobError::JobFile`] when it does not hold together.
+pub fn text(job: &intui_model::Job) -> Result<String, JobError> {
+    let bytes = job.write().map_err(|e| JobError::JobFile(e.to_string()))?;
+    String::from_utf8(bytes).map_err(|e| JobError::JobFile(e.to_string()))
 }

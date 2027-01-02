@@ -27,6 +27,7 @@ pub mod scan;
 pub mod scan_part;
 pub mod scan_stops;
 mod solved;
+mod stand_in;
 pub mod tool_setting;
 pub mod touch_setter;
 pub mod verdict;
@@ -216,6 +217,9 @@ pub enum JobError {
     /// No stops for the scan ([`Job::scan_stops`]).
     #[error(transparent)]
     ScanStops(#[from] scan_stops::StopError),
+    /// The job file does not hold together.
+    #[error("the job file: {0}")]
+    JobFile(String),
     /// The stages are being computed elsewhere ([`Job::set_pending`]).
     #[error("the part is being planned")]
     Pending,

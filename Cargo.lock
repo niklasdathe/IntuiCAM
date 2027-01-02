@@ -2219,6 +2219,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "geo",
+ "intui-model",
  "intuicam-analysis",
  "intuicam-cam",
  "intuicam-geom",
@@ -2255,11 +2256,11 @@ dependencies = [
  "clap",
  "flate2",
  "geo",
+ "intui-model",
  "intuicam-analysis",
  "intuicam-cam",
  "intuicam-geom",
  "intuicam-io",
- "intuicam-job",
  "intuicam-nc",
  "intuicam-perf",
  "intuicam-post",
@@ -2313,16 +2314,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "intuicam-job"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "intuicam-kernel-web"
 version = "0.1.0"
 dependencies = [
@@ -2340,6 +2331,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "geo",
+ "intui-model",
  "intuicam-analysis",
  "intuicam-cam",
  "intuicam-geom",
@@ -2400,11 +2392,11 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "geo",
+ "intui-model",
  "intuicam-analysis",
  "intuicam-cam",
  "intuicam-geom",
  "intuicam-io",
- "intuicam-job",
  "intuicam-nc",
  "intuicam-post",
  "intuicam-tooling",

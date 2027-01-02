@@ -605,8 +605,8 @@ fn a_cylinder_carries_one_thread() {
     assert!(other.contains("M20x1-6g replaces M20x1.5-6g"), "{other}");
 }
 
-// Reference: `intuicam-project`'s `Job::manifest` (itself checked against the release
-// gate in `tests/handoff.rs`) and FIPS 180-4 for the digest: the manifest the CLI
+// Reference: `intuicam-project`'s `Job::job_file` (itself checked against the release
+// gate in `tests/handoff.rs`) and FIPS 180-4 for the digest: the job file the CLI
 // writes must name the program file it wrote, by its SHA-256, and clear it.
 #[test]
 fn writes_the_job_for_the_machine_screen() {
@@ -628,21 +628,22 @@ fn writes_the_job_for_the_machine_screen() {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let m = intuicam_job::Manifest::from_json(&std::fs::read_to_string(&job).unwrap()).unwrap();
-        let files: Vec<&str> = m.setups.iter().map(|s| s.program.file.as_str()).collect();
+        let m = intui_model::Job::read(&std::fs::read(&job).unwrap()).unwrap();
+        let programs = || m.setups.iter().flat_map(|s| &s.programs);
+        let files: Vec<&str> = programs().map(|p| p.file.as_str()).collect();
         let want: &[&str] = if multi == "off" {
             &["c.ngc"]
         } else {
             &["c.ngc", "c_op2.ngc"]
         };
         assert_eq!(files, want);
-        for s in &m.setups {
-            let bytes = std::fs::read(dir.join(&s.program.file)).unwrap();
-            assert_eq!(s.program.sha256, intuicam_job::sha256_hex(&bytes));
-            assert!(m.gate(&s.program.file, &bytes).is_some());
+        for p in programs() {
+            let bytes = std::fs::read(dir.join(&p.file)).unwrap();
+            assert_eq!(p.sha256, intui_model::Digest::of(&bytes));
+            assert!(m.gate(&p.file, &bytes).is_some());
         }
     }
-    // the manifest names programs by file name, so it must lie beside them
+    // the job file names programs by file name, so it must lie beside them
     let other = out_dir().join("elsewhere.intuijob");
     let out = Command::new(env!("CARGO_BIN_EXE_intuicam"))
         .args(["plan", step.to_str().unwrap(), "--output"])
@@ -656,7 +657,7 @@ fn writes_the_job_for_the_machine_screen() {
 }
 
 // Reference: the CLI's own hand-off output (`plan --output --job`, checked above against
-// the manifest's SHA-256 and gate) for the same part and settings (issue #353). What the
+// the job file's SHA-256 and gate) for the same part and settings (issue #353). What the
 // app exports through `Job::machine_files` must be byte for byte the same files.
 #[test]
 fn the_app_export_writes_what_the_cli_writes() {

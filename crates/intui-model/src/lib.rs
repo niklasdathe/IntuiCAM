@@ -23,6 +23,7 @@
 mod canonical;
 mod convert;
 mod facts;
+mod gate;
 mod id;
 mod job;
 mod part;
@@ -36,6 +37,7 @@ mod words;
 
 pub use canonical::{canonical, Digest};
 pub use facts::*;
+pub use gate::{Block, Gate, EXTENSION};
 pub use id::{Id, Thing};
 pub use job::*;
 pub use part::{Part, Results, Written, DRAFT};
