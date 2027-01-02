@@ -105,7 +105,7 @@ fn a_surface_that_is_not_turned_is_named() {
     }
     let why = why(&with_hole);
     assert!(
-        why.contains("oil hole: milling:hole, which is not turned"),
+        why.contains("oil hole: it is not turned"),
         "{why}"
     );
     assert!(why.contains("free form: its shape is not known"), "{why}");

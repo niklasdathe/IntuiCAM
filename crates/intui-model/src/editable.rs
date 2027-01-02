@@ -89,6 +89,7 @@ fn describe(id: Id<Surface>, shape: Option<&Shape>) -> String {
         Some(Shape::Round {
             radius_mm, front, ..
         }) => format!("radius {radius_mm} mm at z {} mm", front.z_mm),
+        Some(Shape::Other(u)) => format!("{} {id}", u.kind),
         _ => format!("surface {id}"),
     }
 }
@@ -146,7 +147,7 @@ impl<'a> Drawn<'a> {
             Shape::Contour { .. } => {
                 return Err("neither a face, a cylinder, a cone nor a plain radius".to_owned())
             }
-            Shape::Other(u) => return Err(format!("{}, which is not turned", u.kind)),
+            Shape::Other(_) => return Err("it is not turned".to_owned()),
         };
         Ok(Self {
             id,

@@ -358,8 +358,8 @@ impl Profile {
                 if det.abs() < 1e-12 {
                     return no(format!(
                         "the {} and the {} beside each other never meet",
-                        name(a),
-                        name(b)
+                        label(a),
+                        label(b)
                     ));
                 }
                 let t = cross(sub(q.0, p.0), q.1) / det;
