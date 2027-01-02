@@ -232,6 +232,7 @@ fn short_stickout_drill_holder_stops_safely_and_forced_plunge_collides() {
         &[Cut {
             outline: drill_op.outline.clone(),
             holder: drill_op.holder.clone(),
+            bar: None,
             path: forced,
             centre: Vec::new(),
         }],

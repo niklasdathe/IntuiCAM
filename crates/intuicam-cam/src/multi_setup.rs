@@ -1910,7 +1910,8 @@ mod tests {
 
     // Reference: closed form. A 118° drill point (ISO 235 / DIN 338 type N) leaves the cone
     // z = −28 − (rb − |r|)/tan 59° on both sides of the axis; no feed move may run with the
-    // insert on the far one (issue #463: the pass turned back out along it).
+    // insert on the far one (issue #463: the pass turned back out along it), and the bar,
+    // which is round and so widest in its plan, stays off it too (issue #713).
     #[test]
     fn the_insert_does_not_feed_along_the_far_side_of_a_drilled_cone() {
         let rb = 11.0;
@@ -1928,9 +1929,11 @@ mod tests {
             .collect();
         assert!(bored.len() == 2, "{}", bored.len());
         for o in bored {
+            assert_eq!(o.bar, Some(0.0));
             let gap = |at: Zr| {
                 o.outline
                     .iter()
+                    .chain(o.holder.iter().flatten())
                     .map(|q| Zr::new(at.z + q.z, at.r + q.r))
                     .filter(|q| q.r < 0.0 && q.r > -rb)
                     .map(|q| q.z + 28.0 + (rb + q.r) / tan)
@@ -1950,7 +1953,7 @@ mod tests {
                 at = m.to;
                 reached = reached.min(gap(at));
             }
-            // the near wall is followed until the heel arrives at the far one
+            // the near wall is followed until the heel or the bar arrives at the far one
             assert!(!finishing || reached < 0.01, "{reached}");
         }
         let v = &plan.verification;

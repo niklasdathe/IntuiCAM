@@ -9,7 +9,7 @@
 //! smallest at `y = 0`: the holder's radial projection is its plan view at centre
 //! height, whatever its height `h`.
 
-use crate::iso::{Hand, HolderSpec};
+use crate::iso::{BarSpec, Hand, HolderSpec};
 use crate::tool::CuttingGeometry;
 use intuicam_geom::Zr;
 use serde::{Deserialize, Serialize};
@@ -68,7 +68,57 @@ pub fn offset_shank_f(b: f64) -> (f64, bool) {
         .map_or((1.25 * b, false), |&(_, f, ok)| (f, ok))
 }
 
+/// How far (mm) the front of a bar known by its code only stands behind the nose centre of
+/// its insert. No standard or catalogue read gives it: **assumed**, as in the tool models of
+/// the Intui lathe (`IntuiLATHE`, `mechanics/params/tools.yaml`).
+pub const BAR_FRONT: f64 = 0.5;
+
+/// `f` of a round boring bar by its diameter `d`: from the cutting corner to the bar's
+/// axis. Read from makers' data (Hoffmann Group, "centre-line offset"): 8 → 5
+/// (S08K-SCLCR 06), 10 → 7 (article 260342, A10K-SDUCR07), 16 → 11 (articles 250036 and
+/// 260724, A16). The other diameters follow the same series and are **unverified**.
+/// `None` for a diameter outside it.
+#[must_use]
+pub fn bar_f(d: f64) -> Option<f64> {
+    const TABLE: [(f64, f64); 8] = [
+        (8.0, 5.0),
+        (10.0, 7.0),
+        (12.0, 9.0),
+        (16.0, 11.0),
+        (20.0, 13.0),
+        (25.0, 17.0),
+        (32.0, 22.0),
+        (40.0, 27.0),
+    ];
+    let row = TABLE.iter().find(|(w, _)| (w - d).abs() < 1e-9);
+    row.map(|&(_, f)| f)
+}
+
 impl HolderBody {
+    /// The round bar a boring bar code names (`A16R-SCLCR09`), about the centre of a nose
+    /// of `nose_radius`: its diameter and length from the code, its axis `f` from the
+    /// cutting corner ([`bar_f`]). `None` where the code or the table gives no size. The
+    /// bar is taken to begin [`BAR_FRONT`] behind the nose centre and to be a whole circle
+    /// there, though real heads are cut away on the insert's side: that keeps more room
+    /// than the bar needs. What of the head stands out beside the insert is left out; it lies
+    /// behind the insert's edges.
+    #[must_use]
+    pub fn from_bar(bar: &BarSpec, nose_radius: f64) -> Option<Self> {
+        let (d, l1, f) = (bar.diameter, bar.length?, bar_f(bar.diameter)?);
+        let axis = f - nose_radius;
+        let row = |s: f64| [s, axis - d / 2.0, axis + d / 2.0];
+        Some(Self {
+            h: d,
+            b: d,
+            f,
+            l1,
+            l2: 0.0,
+            plan: vec![row(BAR_FRONT), row(l1 - nose_radius)],
+            round: true,
+            source: format!("from the boring bar code {}, f of its series", bar.code),
+        })
+    }
+
     /// The body of the holder an ISO 5608 code names, or `None` when the code gives no
     /// shank size. `f` comes from [`offset_shank_f`] (offset shank), `b` (straight shank,
     /// **unverified**) or `b/2` (either hand); `l1` from the length letter, or `8·b`
@@ -116,6 +166,35 @@ impl HolderBody {
         })
     }
 
+    /// The rows `[s, c_lo, c_hi]` of a bar's plan view: the measured [`HolderBody::plan`],
+    /// or the plain shank `[f − b, f]` over `l1`.
+    fn bar_rows(&self) -> Vec<[f64; 3]> {
+        if !self.plan.is_empty() {
+            return self.plan_rows(None);
+        }
+        if self.b <= 0.0 || self.l1 <= 0.0 {
+            return Vec::new();
+        }
+        let row = |s: f64| [s, self.f - self.b, self.f];
+        vec![row(0.0), row(self.l1)]
+    }
+
+    /// The plan view of a boring bar's body in convex parts `(z = s, r = c)`, counter-
+    /// clockwise, about the insert's nose centre and as if it cut outside.
+    #[must_use]
+    pub fn bar_parts(&self) -> Vec<Vec<Zr>> {
+        convex_runs(&self.bar_rows())
+            .into_iter()
+            .map(transposed)
+            .collect()
+    }
+
+    /// [`HolderBody::bar_parts`] as one polygon.
+    #[must_use]
+    pub fn bar_outline(&self) -> Vec<Zr> {
+        transposed(rows_outline(&self.bar_rows()))
+    }
+
     /// Conservative radial projection of a boring bar's body about the insert's nose
     /// centre, in convex parts `(z, r − r_tip)` of the planner's internal frame (the bar
     /// lies on the axis side of the tip, `r − r_tip < 0`; the shank runs towards `+z`,
@@ -134,17 +213,7 @@ impl HolderBody {
         if r_tip.is_nan() || r_tip <= 0.0 || self.h <= 0.0 {
             return Vec::new();
         }
-        let rows: Vec<[f64; 3]> = if self.plan.is_empty() {
-            if self.b <= 0.0 || self.l1 <= 0.0 {
-                return Vec::new();
-            }
-            vec![
-                [0.0, self.f - self.b, self.f],
-                [self.l1, self.f - self.b, self.f],
-            ]
-        } else {
-            self.plan_rows(None)
-        };
+        let rows = self.bar_rows();
         let hh = self.h / 2.0;
         // the radial position x = r_tip − c: the tip is at c = 0, the bar at c > 0
         let ends = |r: &[f64; 3]| {
@@ -307,15 +376,7 @@ impl HolderBody {
     /// turning tools, whose photographed head includes the insert. Empty without a plan.
     #[must_use]
     pub fn plan_outline(&self, edges: Option<(&CuttingGeometry, Hand)>) -> Vec<Zr> {
-        let rows = self.plan_rows(edges);
-        if rows.len() < 2 {
-            return Vec::new();
-        }
-        // up the c_hi side, down the c_lo side: counter-clockwise in (z, r)
-        let mut p: Vec<Zr> = rows.iter().map(|r| Zr::new(r[2], r[0])).collect();
-        p.extend(rows.iter().rev().map(|r| Zr::new(r[1], r[0])));
-        dedup(&mut p);
-        p
+        rows_outline(&self.plan_rows(edges))
     }
 
     /// [`HolderBody::plan_outline`] in convex parts, counter-clockwise: runs of rows over
@@ -323,34 +384,7 @@ impl HolderBody {
     /// broken at every step.
     #[must_use]
     pub fn plan_parts(&self, edges: Option<(&CuttingGeometry, Hand)>) -> Vec<Vec<Zr>> {
-        let rows = self.plan_rows(edges);
-        let slope =
-            |i: usize, c: usize| (rows[i + 1][c] - rows[i][c]) / (rows[i + 1][0] - rows[i][0]);
-        let mut out = Vec::new();
-        let mut i = 0;
-        while i + 1 < rows.len() {
-            if rows[i + 1][0] - rows[i][0] < 1e-9 {
-                i += 1;
-                continue;
-            }
-            // extend the run [i, j] while the next band keeps both sides convex
-            let mut j = i + 1;
-            while j + 1 < rows.len()
-                && rows[j + 1][0] - rows[j][0] >= 1e-9
-                && slope(j, 1) >= slope(j - 1, 1) - 1e-12
-                && slope(j, 2) <= slope(j - 1, 2) + 1e-12
-            {
-                j += 1;
-            }
-            let mut p: Vec<Zr> = rows[i..=j].iter().map(|r| Zr::new(r[2], r[0])).collect();
-            p.extend(rows[i..=j].iter().rev().map(|r| Zr::new(r[1], r[0])));
-            dedup(&mut p);
-            if p.len() >= 3 {
-                out.push(p);
-            }
-            i = j;
-        }
-        out
+        convex_runs(&self.plan_rows(edges))
     }
 
     /// The plan's rows, ordered along the shank, each with `c_lo ≤ c_hi`; with `edges`,
@@ -447,6 +481,53 @@ impl HolderBody {
     }
 }
 
+/// Plan rows `[s, c_lo, c_hi]` as one polygon, counter-clockwise in `(z = c, r = s)`.
+fn rows_outline(rows: &[[f64; 3]]) -> Vec<Zr> {
+    if rows.len() < 2 {
+        return Vec::new();
+    }
+    // up the c_hi side, down the c_lo side
+    let mut p: Vec<Zr> = rows.iter().map(|r| Zr::new(r[2], r[0])).collect();
+    p.extend(rows.iter().rev().map(|r| Zr::new(r[1], r[0])));
+    dedup(&mut p);
+    p
+}
+
+/// Plan rows in convex parts, see [`HolderBody::plan_parts`].
+fn convex_runs(rows: &[[f64; 3]]) -> Vec<Vec<Zr>> {
+    let slope = |i: usize, c: usize| (rows[i + 1][c] - rows[i][c]) / (rows[i + 1][0] - rows[i][0]);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 1 < rows.len() {
+        if rows[i + 1][0] - rows[i][0] < 1e-9 {
+            i += 1;
+            continue;
+        }
+        // extend the run [i, j] while the next band keeps both sides convex
+        let mut j = i + 1;
+        while j + 1 < rows.len()
+            && rows[j + 1][0] - rows[j][0] >= 1e-9
+            && slope(j, 1) >= slope(j - 1, 1) - 1e-12
+            && slope(j, 2) <= slope(j - 1, 2) + 1e-12
+        {
+            j += 1;
+        }
+        let mut p: Vec<Zr> = rows[i..=j].iter().map(|r| Zr::new(r[2], r[0])).collect();
+        p.extend(rows[i..=j].iter().rev().map(|r| Zr::new(r[1], r[0])));
+        dedup(&mut p);
+        if p.len() >= 3 {
+            out.push(p);
+        }
+        i = j;
+    }
+    out
+}
+
+/// `p` with `z` and `r` exchanged, its orientation kept.
+fn transposed(p: Vec<Zr>) -> Vec<Zr> {
+    p.into_iter().rev().map(|q| Zr::new(q.r, q.z)).collect()
+}
+
 struct Layout {
     head: Vec<Zr>,
     front: f64,
@@ -455,7 +536,7 @@ struct Layout {
     r_end: f64,
 }
 
-fn mirror_if_left(pts: Vec<Zr>, hand: Hand) -> Vec<Zr> {
+pub(crate) fn mirror_if_left(pts: Vec<Zr>, hand: Hand) -> Vec<Zr> {
     if hand == Hand::Left {
         pts.iter().rev().map(|p| Zr::new(-p.z, p.r)).collect()
     } else {
@@ -502,21 +583,6 @@ fn band(s0: f64, s1: f64, n: (f64, f64), f: (f64, f64), r_tip: f64, hand: Hand) 
         p = p.into_iter().rev().map(|q| Zr::new(-q.z, q.r)).collect();
     }
     p
-}
-
-/// Radial projection of a round boring bar of radius `a`, length `l1` from the insert's
-/// nose centre towards the clamping (`+z`; `−z` for a left hand), with the tip a radial
-/// offset `f` from the bar axis, the tip at radius `r_tip`: one convex part, about the
-/// nose centre as `(z, r − r_tip)`, the planner's internal frame (the bar lies on the
-/// axis side of the tip). The bar axis is `e = r_tip − f` from the spindle axis, the part
-/// spans `r ∈ [max(0, e − a), e + a]` ([`circle_radial_interval`]).
-#[must_use]
-pub fn round_bar_parts(a: f64, f: f64, l1: f64, r_tip: f64, hand: Hand) -> Vec<Vec<Zr>> {
-    if a <= 0.0 || l1 <= 0.0 {
-        return Vec::new();
-    }
-    let i = circle_radial_interval(r_tip - f, a);
-    vec![band(0.0, l1, (i.0, i.0), (i.1, i.1), r_tip, hand)]
 }
 
 /// Fallback when the head's top edge does not span the shank: the head, then the shank

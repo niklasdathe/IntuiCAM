@@ -135,7 +135,7 @@ fn simulation_leaves_only_the_corner_radii() {
         "{v:?}"
     );
     // inside corners: shoulder (VBMT rε 0.4, 90°), two groove corners (blade rc 0.2,
-    // 90°), bore bottom (DCMT 070202 rε 0.2; wall to 118° cone: 180° − 59° = 121°)
+    // 90°), bore bottom (CCMT 060202 rε 0.2; wall to 118° cone: 180° − 59° = 121°)
     let expected =
         corner_leftover(0.4, 90.0) + 2.0 * corner_leftover(0.2, 90.0) + corner_leftover(0.2, 121.0);
     // the circumscribed tool polygons may cut up to ARC_TOLERANCE deeper along each arc
@@ -449,6 +449,7 @@ fn a_cut_into_the_part_is_critical() {
     cuts.push(intuicam_cam::simulate::Cut {
         outline: square,
         holder: Vec::new(),
+        bar: None,
         path,
         centre: Vec::new(),
     });

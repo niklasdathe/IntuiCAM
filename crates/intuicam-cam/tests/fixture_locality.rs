@@ -49,10 +49,16 @@ fn opening_the_chuck_bore_leaves_setup_one_unchanged() {
     assert_eq!(solid.operations.len(), open.operations.len());
     for (s, o) in solid.operations.iter().zip(&open.operations) {
         assert_eq!(s.kind, o.kind);
-        assert_eq!(
-            s.path, o.path,
-            "{:?}: the toolpath must not depend on the chuck bore no tool reaches",
-            s.kind
+        // the polygon grid's step is 2.3e-10 mm (`intuicam_cam::grid`)
+        let same = s.path.moves.len() == o.path.moves.len()
+            && s.path
+                .segments()
+                .zip(o.path.segments())
+                .all(|(a, b)| a.1.kind == b.1.kind && a.1.to.distance(b.1.to) < 1e-9);
+        assert!(
+            same,
+            "{:?}: the toolpath must not depend on the chuck bore no tool reaches: {:?}, {:?}",
+            s.kind, s.path, o.path
         );
     }
 }

@@ -240,6 +240,50 @@ pub fn groove_bar_fits(tool: &Tool, rc: f64, inner: &[Zr], at: &[f64], r_floor: 
             .all(|&z| bar_wall_conflict(inner, &parts, r_tip, z).is_none())
 }
 
+/// The room (mm) a bar has in a bore of radius `r` with its tip on the wall: from its back,
+/// as deep as it goes in (`reach` mm behind the tip), to the far wall. Closed form: the bar
+/// is as wide as its plan from the tip to the back; a bar `2h` high that is not round meets
+/// the far wall with its top edge, where the bore is `√(r² − h²)` from the axis. `None` for
+/// a tool without a known bar.
+#[must_use]
+pub fn bar_room(tool: &Tool, r: f64, reach: f64) -> Option<f64> {
+    let half_height = tool.bar_half_height()?;
+    let mut back = 0.0_f64;
+    for part in tool.holder_parts() {
+        for (i, a) in part.iter().enumerate() {
+            let b = part[(i + 1) % part.len()];
+            if a.z < reach {
+                back = back.max(a.r);
+            }
+            if (a.z < reach) != (b.z < reach) {
+                back = back.max(a.r + (b.r - a.r) * (reach - a.z) / (b.z - a.z));
+            }
+        }
+    }
+    let far = (r * r - half_height * half_height).max(0.0).sqrt();
+    Some(r + far - tool.nose_radius() - back)
+}
+
+/// How far (mm) the tip of a bar pulls back from the wall of a bore of radius `r` it goes
+/// `reach` mm into: [`CLEARANCE`], or half its room ([`bar_room`]) in a narrow one, so that
+/// its back stays as far from the far wall. What of the bar is too wide for the bore (the
+/// sleeve it is held in) stays in front of it and does not count.
+#[must_use]
+pub fn bar_lift(tool: &Tool, r: f64, reach: f64) -> f64 {
+    if tool.bar_half_height().is_none() {
+        return CLEARANCE;
+    }
+    let parts = tool.holder_parts();
+    let steps = parts.iter().flatten().map(|p| p.z).filter(|z| *z < reach);
+    let mut depths: Vec<f64> = steps.chain([reach]).collect();
+    depths.sort_by(|a, b| b.total_cmp(a));
+    depths
+        .into_iter()
+        .filter_map(|s| bar_room(tool, r, s))
+        .find(|room| *room > 0.0)
+        .map_or(0.0, |room| (room / 2.0).min(CLEARANCE))
+}
+
 /// Smallest leftover (mm²) in a bore interval that is worth a rest operation: below it
 /// the standing material is boolean noise at the wall, not a corner.
 const CORNER_AREA_MIN: f64 = 5e-3;
@@ -281,7 +325,7 @@ pub fn corner_residuals(
                 continue;
             }
             let piece = MultiPolygon(vec![poly]);
-            if crate::simulate::depth_into(&piece, keep) > max_depth {
+            if crate::simulate::leftover_depth(&piece, keep) > max_depth {
                 continue;
             }
             // a piece can be joined by hair-thin filaments along the wall (boolean
@@ -332,8 +376,10 @@ pub fn rest_pass(
             q.z >= b[0] - margin && q.z <= b[1] + margin && r >= b[2] - margin && r <= b[3] + margin
         })
     };
+    // no further off the wall than home, as in `contour_pass`
+    let off = |q: Zr| Zr::new(q.z, (q.r + CLEARANCE).min(home.r).max(q.r));
     let rise = |q: Zr| {
-        let off = Zr::new(q.z, q.r + CLEARANCE);
+        let off = off(q);
         cs.segment_is_free(q, off) && cs.segment_is_free(off, Zr::new(q.z, home.r))
     };
     let whole = || crate::ops::contour_pass(cs, chain, feed, home);
@@ -380,11 +426,11 @@ pub fn rest_pass(
     let mut p = Toolpath::new(home);
     for (a, b) in runs {
         p.rapid(Zr::new(chain[a].z, home.r));
-        p.rapid(Zr::new(chain[a].z, chain[a].r + CLEARANCE));
+        p.rapid(off(chain[a]));
         for q in &chain[a..=b] {
             p.feed(*q, feed);
         }
-        p.feed(Zr::new(chain[b].z, chain[b].r + CLEARANCE), feed);
+        p.feed(off(chain[b]), feed);
         p.rapid(Zr::new(chain[b].z, home.r));
     }
     if !p.moves.is_empty() {

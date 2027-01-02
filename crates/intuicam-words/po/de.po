@@ -3216,8 +3216,8 @@ msgstr "Abstechklinge 3 mm"
 msgid "Boring bar 95° CCMT"
 msgstr "Bohrstange 95° CCMT"
 
-msgid "Boring bar 93° DCMT"
-msgstr "Bohrstange 93° DCMT"
+msgid "Boring bar 95° CCMT, small"
+msgstr "Bohrstange 95° CCMT, klein"
 
 msgid "ID threading 60°"
 msgstr "Innengewinde 60°"

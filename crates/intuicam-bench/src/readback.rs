@@ -11,7 +11,7 @@
 
 use geo::{Area, BooleanOps, BoundingRect, MultiPolygon, Polygon, Rect};
 use intuicam_cam::config::union_all;
-use intuicam_cam::simulate::sweep;
+use intuicam_cam::simulate::{holder_sweeps, sweep};
 use intuicam_cam::{Finding, Plan};
 use intuicam_geom::lathe::{point_segment_distance, Zr};
 use intuicam_nc::{MotionKind, ToolTableEntry};
@@ -85,8 +85,9 @@ fn nc_dialect(d: Dialect) -> intuicam_nc::Dialect {
     }
 }
 
-/// A tool's cutting outline and its holder's convex parts, about the reference point.
-pub type ToolShape = (Vec<Zr>, Vec<Vec<Zr>>);
+/// A tool's cutting outline and its holder's convex parts, about the reference point, and
+/// for an inside tool half the height of its bar ([`intuicam_cam::simulate::Cut::bar`]).
+pub type ToolShape = (Vec<Zr>, Vec<Vec<Zr>>, Option<f64>);
 
 /// One move of one tool, its reference point's start and end.
 #[derive(Debug, Clone, Copy)]
@@ -195,11 +196,14 @@ pub fn scan(
     let mut holder_hit: Option<Hit> = None;
     let mut chuck_hit: Option<Hit> = None;
     for (i, st) in steps.iter().enumerate() {
-        let Some((outline, holder)) = tools(st.tool) else {
+        let Some((outline, holder, bar)) = tools(st.tool) else {
             continue;
         };
         let s = sweep(&outline, st.from, st.to);
-        let hs: Vec<Polygon<f64>> = holder.iter().map(|k| sweep(k, st.from, st.to)).collect();
+        let hs: Vec<Polygon<f64>> = holder_sweeps(&holder, bar, st.from, st.to)
+            .into_iter()
+            .map(|h| h.region)
+            .collect();
         for p in std::iter::once(&s).chain(&hs) {
             if let Some((area, depth, at)) = overlap_with(p, fixture, fixture_box) {
                 if chuck_hit.is_none_or(|h| depth > h.depth) {
@@ -309,7 +313,7 @@ fn collision(
     hit: Hit,
     steps: &[Step],
     outline: Vec<Zr>,
-    holder: Vec<Vec<Zr>>,
+    (holder, bar): (Vec<Vec<Zr>>, Option<f64>),
     stock: &MultiPolygon<f64>,
     fixture: &MultiPolygon<f64>,
 ) -> Collision {
@@ -320,13 +324,13 @@ fn collision(
         Target::Chuck => fixture,
     };
     let area_at = |p: Zr| -> f64 {
-        let polys: Vec<Polygon<f64>> = match target {
-            Target::Material => holder.iter().map(|k| sweep(k, p, p)).collect(),
-            Target::Chuck => std::iter::once(&outline)
-                .chain(&holder)
-                .map(|k| sweep(k, p, p))
-                .collect(),
-        };
+        let mut polys: Vec<Polygon<f64>> = holder_sweeps(&holder, bar, p, p)
+            .into_iter()
+            .map(|h| h.region)
+            .collect();
+        if target == Target::Chuck {
+            polys.push(sweep(&outline, p, p));
+        }
         union_all(polys).intersection(inside).unsigned_area()
     };
     let pose = (0..=4)
@@ -425,14 +429,20 @@ pub fn read_back_dialect(
                 plan.operations
                     .iter()
                     .find(|o| o.tool_number == n)
-                    .map(|o| (o.outline.clone(), o.holder.clone()))
+                    .map(|o| (o.outline.clone(), o.holder.clone(), o.bar))
             };
             let (h, c) = scan(&stock, &fixture, &steps, &tools);
             let build = |target, hit: Option<Hit>| {
                 hit.and_then(|hit| {
-                    let (outline, parts) = tools(steps[hit.step].tool)?;
+                    let (outline, parts, bar) = tools(steps[hit.step].tool)?;
                     Some(collision(
-                        target, hit, &steps, outline, parts, &stock, &fixture,
+                        target,
+                        hit,
+                        &steps,
+                        outline,
+                        (parts, bar),
+                        &stock,
+                        &fixture,
                     ))
                 })
             };
@@ -653,6 +663,7 @@ mod tests {
                 (
                     box_outline(-0.1, 0.1, 0.0, 0.1),
                     vec![box_outline(-2.0, 2.0, 0.0, 1.0)],
+                    None,
                 )
             })
         };

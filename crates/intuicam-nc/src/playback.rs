@@ -793,6 +793,7 @@ impl Timeline {
                     Cut {
                         outline: shape.outline,
                         holder: shape.holder,
+                        bar: shape.bar,
                         path: Toolpath::new(from),
                         centre: plan.centre_for_tool(tool, centre_drilled),
                     },
