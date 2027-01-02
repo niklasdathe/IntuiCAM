@@ -1,0 +1,211 @@
+{
+ "front face": {
+  "is": "face at z 0",
+  "made_by": [
+   "roughed by facing rough with T1, collar-shaft.ngc line 40",
+   "roughed by contouring rough with T1, collar-shaft.ngc lines 116 to 117",
+   "finished by facing finish with T1, collar-shaft.ngc line 152",
+   "roughed by contouring rough with T7, collar-shaft.ngc lines 196 to 197",
+   "finished by contouring finish with T7, collar-shaft.ngc lines 218 to 219",
+   "finished by contouring finish with T1, collar-shaft.ngc lines 253 to 254"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "front chamfer": {
+  "is": "cone, Ø18 at z 0 to Ø20 at z -1",
+  "made_by": [
+   "roughed by contouring rough with T1, collar-shaft.ngc lines 118 to 120",
+   "finished by contouring finish with T1, collar-shaft.ngc line 256"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "front seat": {
+  "is": "Ø20, z -1 to -21",
+  "wanted": [
+   "diameter h6 (drawing)"
+  ],
+  "made_by": [
+   "roughed by contouring rough with T1, collar-shaft.ngc lines 91, 121",
+   "finished by contouring finish with T1, collar-shaft.ngc lines 258 to 259"
+  ],
+  "expected": [
+   "diameter 19.991 mm (calculated)"
+  ],
+  "measured": [
+   "diameter 20.012 ± 0.0027 mm (IntuiSCAN, simulated)"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "groove front wall": {
+  "is": "face at z -21",
+  "made_by": [
+   "finished by grooving finish with T3, collar-shaft.ngc lines 293, 298"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "groove floor": {
+  "is": "Ø17, z -21 to -24",
+  "made_by": [
+   "finished by contouring finish with T1, collar-shaft.ngc lines 262, 263 to 264",
+   "finished by grooving finish with T3, collar-shaft.ngc lines 293, 296, 298"
+  ],
+  "expected": [
+   "diameter 17 mm (calculated)"
+  ],
+  "measured": [
+   "diameter 16.97 ± 0.0034 mm (IntuiSCAN, simulated)"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "groove back wall": {
+  "is": "face at z -24",
+  "made_by": [
+   "roughed by contouring rough with T1, collar-shaft.ngc lines 99 to 100, 107 to 108, 124 to 127",
+   "finished by contouring finish with T1, collar-shaft.ngc lines 263 to 264",
+   "finished by grooving finish with T3, collar-shaft.ngc lines 296, 298"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "rear seat": {
+  "is": "Ø20, z -24 to -30",
+  "wanted": [
+   "bearing (typed)",
+   "diameter h6 (drawing)"
+  ],
+  "made_by": [
+   "roughed by contouring rough with T1, collar-shaft.ngc lines 91, 129",
+   "finished by contouring finish with T1, collar-shaft.ngc lines 267 to 268, 269 to 270"
+  ],
+  "expected": [
+   "diameter 19.991 mm (calculated)"
+  ],
+  "measured": [
+   "diameter 19.992 ± 0.0048 mm (IntuiSCAN, simulated)"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "collar front": {
+  "is": "face at z -30",
+  "made_by": [
+   "roughed by contouring rough with T1, collar-shaft.ngc lines 69 to 70, 75 to 76, 81 to 82, 87 to 88, 93 to 94, 131 to 132",
+   "finished by contouring finish with T1, collar-shaft.ngc lines 269 to 270"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "collar": {
+  "is": "Ø30, z -30 to -60",
+  "made_by": [
+   "roughed by contouring rough with T1, collar-shaft.ngc line 136",
+   "finished by contouring finish with T1, collar-shaft.ngc line 274"
+  ],
+  "expected": [
+   "diameter 30 mm (calculated)"
+  ],
+  "measured": [
+   "diameter 29.997 ± 0.0115 mm (IntuiSCAN, simulated)"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "back face": {
+  "is": "face at z -60",
+  "made_by": [
+   "finished by cutting in with T3, collar-shaft.ngc lines 311 to 312"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "bore bottom": {
+  "is": "cone, Ø12 at z -10 to Ø0 at z -13.6052",
+  "made_by": [
+   "finished by drilling with T6, collar-shaft.ngc line 170",
+   "roughed by contouring rough with T7, collar-shaft.ngc lines 202 to 203",
+   "finished by contouring finish with T7, collar-shaft.ngc lines 223 to 226"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "bore": {
+  "is": "bore Ø12, z 0 to -10",
+  "wanted": [
+   "diameter H7 (drawing)"
+  ],
+  "made_by": [
+   "roughed by contouring rough with T7, collar-shaft.ngc lines 188, 201",
+   "finished by contouring finish with T7, collar-shaft.ngc lines 222, 223 to 226"
+  ],
+  "expected": [
+   "diameter 12.012 mm (calculated)"
+  ],
+  "measured": [
+   "diameter not measured: not reached (IntuiSCAN, simulated)"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ }
+}

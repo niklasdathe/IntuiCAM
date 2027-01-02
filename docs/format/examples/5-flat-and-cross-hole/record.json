@@ -1,0 +1,191 @@
+{
+ "id": "889d6714-e145-521a-8bd2-3acada82ed91",
+ "name": "Lever shaft",
+ "material": {"name": "C45", "standard": "EN 10027-2", "designation": "1.0503"},
+ "surfaces": {
+  "f46b936d-b84c-5962-9ed1-784dcb8b7b6b": {
+   "name": "front face",
+   "seen": {
+    "672ed8c5-ce34-586d-b1f8-1e1fcd312112": {
+     "state": "certain",
+     "shape": {"kind": "face", "z_mm": 0, "towards": "front", "inner_diameter_mm": 0, "outer_diameter_mm": 16},
+     "evidence": [{"kind": "face_name", "value": "end_front"}, {"kind": "shape"}]
+    }
+   }
+  },
+  "c27e57ee-f97c-5774-8842-21152b52123f": {
+   "name": "journal",
+   "seen": {
+    "672ed8c5-ce34-586d-b1f8-1e1fcd312112": {
+     "state": "certain",
+     "shape": {"kind": "cylinder", "side": "outer", "diameter_mm": 16, "z_front_mm": 0, "z_back_mm": -30},
+     "evidence": [{"kind": "face_name", "value": "journal"}, {"kind": "shape"}]
+    }
+   }
+  },
+  "0ea2fdd3-a292-555e-8c02-48f29c309daf": {
+   "name": "shoulder",
+   "seen": {
+    "672ed8c5-ce34-586d-b1f8-1e1fcd312112": {
+     "state": "certain",
+     "shape": {"kind": "face", "z_mm": -30, "towards": "front", "inner_diameter_mm": 16, "outer_diameter_mm": 22},
+     "evidence": [{"kind": "face_name", "value": "shoulder"}, {"kind": "shape"}]
+    }
+   }
+  },
+  "54db0d5a-fdf9-5762-afb6-ec8a1ee62ca0": {
+   "name": "collar",
+   "seen": {
+    "672ed8c5-ce34-586d-b1f8-1e1fcd312112": {
+     "state": "certain",
+     "shape": {"kind": "cylinder", "side": "outer", "diameter_mm": 22, "z_front_mm": -30, "z_back_mm": -45},
+     "evidence": [{"kind": "face_name", "value": "collar"}, {"kind": "shape"}]
+    }
+   }
+  },
+  "dded3eb0-6e3c-5f3b-9b82-8be288238e27": {
+   "name": "back face",
+   "seen": {
+    "672ed8c5-ce34-586d-b1f8-1e1fcd312112": {
+     "state": "certain",
+     "shape": {"kind": "face", "z_mm": -45, "towards": "back", "inner_diameter_mm": 0, "outer_diameter_mm": 22},
+     "evidence": [{"kind": "face_name", "value": "end_back"}, {"kind": "shape"}]
+    }
+   }
+  },
+  "d2782217-efd3-521c-b455-d0c79d383a01": {
+   "name": "flat",
+   "seen": {
+    "672ed8c5-ce34-586d-b1f8-1e1fcd312112": {
+     "state": "certain",
+     "shape": {
+      "kind": "milling:flat",
+      "point_mm": [6.5, 0, -7],
+      "normal": [1, 0, 0],
+      "z_front_mm": 0,
+      "z_back_mm": -14
+     },
+     "evidence": [{"kind": "face_name", "value": "flat"}, {"kind": "shape"}]
+    }
+   }
+  },
+  "9cf1bfeb-9c0c-5537-a39f-d0a55b0cfa92": {
+   "name": "end of the flat",
+   "seen": {
+    "672ed8c5-ce34-586d-b1f8-1e1fcd312112": {
+     "state": "certain",
+     "shape": {
+      "kind": "milling:flat",
+      "point_mm": [7.25, 0, -14],
+      "normal": [0, 0, 1],
+      "z_front_mm": -14,
+      "z_back_mm": -14
+     },
+     "evidence": [{"kind": "face_name", "value": "flat_end"}, {"kind": "shape"}]
+    }
+   }
+  },
+  "14b9f19b-3939-5769-9f60-ba0a5245cbb6": {
+   "name": "cross hole",
+   "seen": {
+    "672ed8c5-ce34-586d-b1f8-1e1fcd312112": {
+     "state": "certain",
+     "shape": {
+      "kind": "milling:hole",
+      "point_mm": [0, 0, -22],
+      "direction": [0, 1, 0],
+      "diameter_mm": 5,
+      "through": true
+     },
+     "evidence": [{"kind": "face_name", "value": "cross_hole"}, {"kind": "shape"}]
+    }
+   }
+  }
+ },
+ "designs": {
+  "672ed8c5-ce34-586d-b1f8-1e1fcd312112": {
+   "kind": "file",
+   "file": "design/lever-shaft.step",
+   "part_frame": {"origin_mm": [0, 0, 0], "z_axis": [0, 0, 1], "x_axis": [1, 0, 0]}
+  }
+ },
+ "requirements": {
+  "071e7e7a-4e00-5f4a-8675-8cbf8597c1ad": {
+   "origin": "typed",
+   "since": "672ed8c5-ce34-586d-b1f8-1e1fcd312112",
+   "kind": "size",
+   "characteristic": "diameter",
+   "tolerance": {"class": "f7"}
+  },
+  "1e5f4dbe-059b-50ad-ae47-15d361f32eda": {
+   "origin": "typed",
+   "since": "672ed8c5-ce34-586d-b1f8-1e1fcd312112",
+   "kind": "size",
+   "characteristic": "diameter",
+   "tolerance": {"class": "H8"}
+  },
+  "f66f86bc-1212-5f72-8753-4b2203d6274d": {"origin": "typed", "since": "672ed8c5-ce34-586d-b1f8-1e1fcd312112", "kind": "datum", "label": "A"},
+  "695c2bb2-65bf-55e4-8b23-406568d27c12": {
+   "origin": "typed",
+   "since": "672ed8c5-ce34-586d-b1f8-1e1fcd312112",
+   "kind": "geometric",
+   "characteristic": "position",
+   "zone_mm": 0.1,
+   "zone_shape": "cylinder"
+  },
+  "d6023d43-79cd-5e7a-a9bb-197fbf5bedb7": {
+   "origin": "typed",
+   "since": "672ed8c5-ce34-586d-b1f8-1e1fcd312112",
+   "kind": "general_tolerance",
+   "standard": "ISO 2768-1",
+   "class": "m"
+  },
+  "aaf86545-e87c-5260-8534-08d822d29e1d": {
+   "origin": "typed",
+   "since": "672ed8c5-ce34-586d-b1f8-1e1fcd312112",
+   "kind": "finish",
+   "parameter": "Ra",
+   "max_um": 1.6
+  }
+ },
+ "making": {
+  "stock": {"kind": "bar", "diameter_mm": 24},
+  "machine": "Intui lathe (1.5 kW servo spindle)",
+  "choices": {
+   "90998284-9037-5743-8c35-6039c0ab188c": {"kind": "operation", "operation": "milling:plane_finish", "leave_out": true}
+  }
+ },
+ "links": [
+  {
+   "kind": "constrains",
+   "from": "071e7e7a-4e00-5f4a-8675-8cbf8597c1ad",
+   "to": "c27e57ee-f97c-5774-8842-21152b52123f"
+  },
+  {
+   "kind": "constrains",
+   "from": "1e5f4dbe-059b-50ad-ae47-15d361f32eda",
+   "to": "14b9f19b-3939-5769-9f60-ba0a5245cbb6"
+  },
+  {
+   "kind": "constrains",
+   "from": "695c2bb2-65bf-55e4-8b23-406568d27c12",
+   "to": "14b9f19b-3939-5769-9f60-ba0a5245cbb6"
+  },
+  {
+   "kind": "constrains",
+   "from": "f66f86bc-1212-5f72-8753-4b2203d6274d",
+   "to": "c27e57ee-f97c-5774-8842-21152b52123f"
+  },
+  {
+   "kind": "refers_to",
+   "from": "695c2bb2-65bf-55e4-8b23-406568d27c12",
+   "to": "f66f86bc-1212-5f72-8753-4b2203d6274d",
+   "order": 1
+  },
+  {
+   "kind": "steers",
+   "from": "90998284-9037-5743-8c35-6039c0ab188c",
+   "to": "d2782217-efd3-521c-b455-d0c79d383a01"
+  }
+ ]
+}

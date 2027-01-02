@@ -1,0 +1,125 @@
+{
+ "front face": {
+  "is": "face at z 0",
+  "made_by": [
+   "roughed by facing rough with T1, lever-shaft.ngc lines 39 to 40",
+   "finished by facing finish with T1, lever-shaft.ngc lines 110 to 111",
+   "finished by contouring finish with T1, lever-shaft.ngc lines 125 to 126"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "journal": {
+  "is": "Ø16, z 0 to -30",
+  "wanted": [
+   "datum A (typed)",
+   "diameter f7 (typed)"
+  ],
+  "made_by": [
+   "roughed by contouring rough with T1, lever-shaft.ngc lines 72, 87",
+   "finished by contouring finish with T1, lever-shaft.ngc lines 129 to 130, 131 to 132"
+  ],
+  "expected": [
+   "diameter 15.972 mm (calculated)"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "shoulder": {
+  "is": "face at z -30",
+  "made_by": [
+   "roughed by contouring rough with T1, lever-shaft.ngc lines 62 to 63, 68 to 69, 74 to 75, 89 to 90",
+   "finished by contouring finish with T1, lever-shaft.ngc lines 131 to 132"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "collar": {
+  "is": "Ø22, z -30 to -45",
+  "made_by": [
+   "roughed by contouring rough with T1, lever-shaft.ngc line 94",
+   "finished by contouring finish with T1, lever-shaft.ngc line 136"
+  ],
+  "expected": [
+   "diameter 22 mm (calculated)"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "back face": {
+  "is": "face at z -45",
+  "made_by": [
+   "finished by cutting in with T3, lever-shaft.ngc lines 154 to 155"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "flat": {
+  "is": "milling:flat, which this program does not know",
+  "made_by": [
+   "nothing"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "end of the flat": {
+  "is": "milling:flat, which this program does not know",
+  "made_by": [
+   "nothing"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "cross hole": {
+  "is": "milling:hole, which this program does not know",
+  "wanted": [
+   "position 0.1 A (typed)",
+   "diameter H8 (typed)"
+  ],
+  "made_by": [
+   "nothing"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ }
+}

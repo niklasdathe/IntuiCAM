@@ -1,0 +1,291 @@
+{
+ "id": "b1793b56-4167-5f59-80cf-09011e8c855b",
+ "name": "Bearing shaft with thread",
+ "material": {"name": "C45", "standard": "EN 10027-2", "designation": "1.0503"},
+ "surfaces": {
+  "9dd030a5-3ac7-53c1-aea1-c2747a1d4647": {
+   "name": "front face",
+   "seen": {
+    "5f5d8951-5e9f-59da-bf61-2942e85acfe8": {
+     "state": "certain",
+     "shape": {"kind": "face", "z_mm": 0, "towards": "front", "inner_diameter_mm": 12, "outer_diameter_mm": 28},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "20e9185b-054d-5cf8-a470-2e3e5b8a5d40": {
+   "name": "front chamfer",
+   "seen": {
+    "5f5d8951-5e9f-59da-bf61-2942e85acfe8": {
+     "state": "certain",
+     "shape": {
+      "kind": "cone",
+      "side": "outer",
+      "front": {"z_mm": 0, "diameter_mm": 28},
+      "back": {"z_mm": -1, "diameter_mm": 30}
+     },
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "db021e41-4464-5661-89e1-ea1f46bb494d": {
+   "name": "front collar",
+   "seen": {
+    "5f5d8951-5e9f-59da-bf61-2942e85acfe8": {
+     "state": "certain",
+     "shape": {"kind": "cylinder", "side": "outer", "diameter_mm": 30, "z_front_mm": -1, "z_back_mm": -14},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "1330324b-9aa2-5cd5-a246-297f4924334f": {
+   "name": "front shoulder",
+   "seen": {
+    "5f5d8951-5e9f-59da-bf61-2942e85acfe8": {
+     "state": "certain",
+     "shape": {"kind": "face", "z_mm": -14, "towards": "back", "inner_diameter_mm": 20, "outer_diameter_mm": 30},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "bc4b5a10-5990-5bd7-b6e0-49f7d3eacbed": {
+   "name": "bearing seat",
+   "seen": {
+    "5f5d8951-5e9f-59da-bf61-2942e85acfe8": {
+     "state": "certain",
+     "shape": {"kind": "cylinder", "side": "outer", "diameter_mm": 20, "z_front_mm": -14, "z_back_mm": -42},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "eab35bcc-1f26-57c2-b9cf-8e5b4ca444e7": {
+   "name": "middle shoulder",
+   "seen": {
+    "5f5d8951-5e9f-59da-bf61-2942e85acfe8": {
+     "state": "certain",
+     "shape": {"kind": "face", "z_mm": -42, "towards": "front", "inner_diameter_mm": 20, "outer_diameter_mm": 30},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "2d3c373c-2459-573a-a0f7-3b76bfb62da0": {
+   "name": "middle collar",
+   "seen": {
+    "5f5d8951-5e9f-59da-bf61-2942e85acfe8": {
+     "state": "certain",
+     "shape": {"kind": "cylinder", "side": "outer", "diameter_mm": 30, "z_front_mm": -42, "z_back_mm": -54},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "6483ef65-dfc9-5747-a11a-96d2973f4182": {
+   "name": "undercut wall",
+   "seen": {
+    "5f5d8951-5e9f-59da-bf61-2942e85acfe8": {
+     "state": "certain",
+     "shape": {"kind": "face", "z_mm": -54, "towards": "back", "inner_diameter_mm": 21.7, "outer_diameter_mm": 30},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "0c8d1a1c-7c2f-53bf-85e2-52b2e2f7ebca": {
+   "name": "thread undercut",
+   "seen": {
+    "5f5d8951-5e9f-59da-bf61-2942e85acfe8": {
+     "state": "certain",
+     "shape": {"kind": "cylinder", "side": "outer", "diameter_mm": 21.7, "z_front_mm": -54, "z_back_mm": -58.5},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "c9e77de3-d1ad-5960-a1f9-6a4c3421c431": {
+   "name": "thread end",
+   "seen": {
+    "5f5d8951-5e9f-59da-bf61-2942e85acfe8": {
+     "state": "certain",
+     "shape": {"kind": "face", "z_mm": -58.5, "towards": "front", "inner_diameter_mm": 21.7, "outer_diameter_mm": 24},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "4c9c53c2-db20-5b4c-a345-4866b05ffaba": {
+   "name": "thread",
+   "seen": {
+    "5f5d8951-5e9f-59da-bf61-2942e85acfe8": {
+     "state": "certain",
+     "shape": {"kind": "cylinder", "side": "outer", "diameter_mm": 24, "z_front_mm": -58.5, "z_back_mm": -72.5},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "79c8aa45-de33-5e9f-9520-d9367731f1ed": {
+   "name": "rear chamfer",
+   "seen": {
+    "5f5d8951-5e9f-59da-bf61-2942e85acfe8": {
+     "state": "certain",
+     "shape": {
+      "kind": "cone",
+      "side": "outer",
+      "front": {"z_mm": -72.5, "diameter_mm": 24},
+      "back": {"z_mm": -74, "diameter_mm": 21}
+     },
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "84108bd4-52ad-51e8-962d-76f21b58f494": {
+   "name": "back face",
+   "seen": {
+    "5f5d8951-5e9f-59da-bf61-2942e85acfe8": {
+     "state": "certain",
+     "shape": {"kind": "face", "z_mm": -74, "towards": "back", "inner_diameter_mm": 0, "outer_diameter_mm": 21},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "a14de267-98e2-50f3-b057-cfb3404de88a": {
+   "name": "hole bottom",
+   "seen": {
+    "5f5d8951-5e9f-59da-bf61-2942e85acfe8": {
+     "state": "certain",
+     "shape": {
+      "kind": "cone",
+      "side": "inner",
+      "front": {"z_mm": -16, "diameter_mm": 8.5},
+      "back": {"z_mm": -18.553658, "diameter_mm": 0}
+     },
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "8c82011c-c4ff-565b-8802-211770636616": {
+   "name": "hole",
+   "seen": {
+    "5f5d8951-5e9f-59da-bf61-2942e85acfe8": {
+     "state": "certain",
+     "shape": {"kind": "cylinder", "side": "inner", "diameter_mm": 8.5, "z_front_mm": -6, "z_back_mm": -16},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "e849d7a5-f0b9-56ea-917e-80339b9f5a3b": {
+   "name": "counterbore bottom",
+   "seen": {
+    "5f5d8951-5e9f-59da-bf61-2942e85acfe8": {
+     "state": "certain",
+     "shape": {"kind": "face", "z_mm": -6, "towards": "front", "inner_diameter_mm": 8.5, "outer_diameter_mm": 12},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "dbf7291c-b667-59c5-b49e-2d3b982a6f64": {
+   "name": "counterbore",
+   "seen": {
+    "5f5d8951-5e9f-59da-bf61-2942e85acfe8": {
+     "state": "certain",
+     "shape": {"kind": "cylinder", "side": "inner", "diameter_mm": 12, "z_front_mm": 0, "z_back_mm": -6},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  }
+ },
+ "designs": {
+  "5f5d8951-5e9f-59da-bf61-2942e85acfe8": {
+   "kind": "file",
+   "file": "design/bearing-shaft.step",
+   "original_name": "showcase_shaft.step",
+   "part_frame": {"origin_mm": [0, 0, 0], "z_axis": [0, 0, 1], "x_axis": [1, 0, 0]}
+  }
+ },
+ "requirements": {
+  "f8163ed9-71f7-5c7b-a92b-7a2fb70e048c": {
+   "origin": "drawing",
+   "since": "5f5d8951-5e9f-59da-bf61-2942e85acfe8",
+   "kind": "size",
+   "characteristic": "diameter",
+   "tolerance": {"class": "k5"}
+  },
+  "d0f46cb9-1a2b-5da9-ab92-c38a9520595f": {
+   "origin": "typed",
+   "since": "5f5d8951-5e9f-59da-bf61-2942e85acfe8",
+   "kind": "thread",
+   "standard": "ISO 965-1",
+   "designation": "M24x1.5-6g"
+  },
+  "66382278-e712-5757-b879-a8fff17d2987": {"origin": "typed", "since": "5f5d8951-5e9f-59da-bf61-2942e85acfe8", "kind": "datum", "label": "A"},
+  "e54fac25-72fe-546b-a7b4-8a432c1848b6": {
+   "origin": "typed",
+   "since": "5f5d8951-5e9f-59da-bf61-2942e85acfe8",
+   "kind": "geometric",
+   "characteristic": "coaxiality",
+   "zone_mm": 0.05,
+   "zone_shape": "cylinder"
+  },
+  "205cdfa7-3c14-5829-95cd-45098f6b3134": {
+   "origin": "typed",
+   "since": "5f5d8951-5e9f-59da-bf61-2942e85acfe8",
+   "kind": "finish",
+   "parameter": "Ra",
+   "max_um": 0.8
+  },
+  "be22496c-724d-5997-ac09-197f45299dbf": {
+   "origin": "typed",
+   "since": "5f5d8951-5e9f-59da-bf61-2942e85acfe8",
+   "kind": "edge",
+   "lower_mm": -0.3,
+   "upper_mm": -0.1
+  },
+  "c735db7d-f670-5127-8e83-b42f079812bf": {
+   "origin": "typed",
+   "since": "5f5d8951-5e9f-59da-bf61-2942e85acfe8",
+   "kind": "general_tolerance",
+   "standard": "ISO 2768-1",
+   "class": "m"
+  },
+  "39440cfb-f4fd-5f57-b3ea-4f5fa8430857": {
+   "origin": "typed",
+   "since": "5f5d8951-5e9f-59da-bf61-2942e85acfe8",
+   "kind": "finish",
+   "parameter": "Ra",
+   "max_um": 1.6
+  }
+ },
+ "making": {
+  "stock": {"kind": "bar", "diameter_mm": 32, "length_mm": 95},
+  "machine": "Intui lathe (1.5 kW servo spindle)",
+  "choices": {"b6ff1089-a7c8-5882-8390-91cb7d59da4e": {"kind": "clampings", "count": 2}}
+ },
+ "links": [
+  {
+   "kind": "constrains",
+   "from": "205cdfa7-3c14-5829-95cd-45098f6b3134",
+   "to": "db021e41-4464-5661-89e1-ea1f46bb494d"
+  },
+  {
+   "kind": "constrains",
+   "from": "66382278-e712-5757-b879-a8fff17d2987",
+   "to": "bc4b5a10-5990-5bd7-b6e0-49f7d3eacbed"
+  },
+  {
+   "kind": "constrains",
+   "from": "d0f46cb9-1a2b-5da9-ab92-c38a9520595f",
+   "to": "4c9c53c2-db20-5b4c-a345-4866b05ffaba"
+  },
+  {
+   "kind": "constrains",
+   "from": "e54fac25-72fe-546b-a7b4-8a432c1848b6",
+   "to": "4c9c53c2-db20-5b4c-a345-4866b05ffaba"
+  },
+  {
+   "kind": "constrains",
+   "from": "f8163ed9-71f7-5c7b-a92b-7a2fb70e048c",
+   "to": "bc4b5a10-5990-5bd7-b6e0-49f7d3eacbed"
+  },
+  {
+   "kind": "refers_to",
+   "from": "e54fac25-72fe-546b-a7b4-8a432c1848b6",
+   "to": "66382278-e712-5757-b879-a8fff17d2987",
+   "order": 1
+  }
+ ]
+}

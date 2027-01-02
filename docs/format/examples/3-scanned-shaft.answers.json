@@ -1,0 +1,127 @@
+{
+ "front face": {
+  "is": "face at z 0",
+  "wanted": [
+   "stays as it is (the part exists)"
+  ],
+  "made_by": [
+   "nothing"
+  ],
+  "measured": [
+   "nothing"
+  ]
+ },
+ "front chamfer": {
+  "is": "cone, Ø17.992 at z 0 to Ø20.012 at z -1.01",
+  "wanted": [
+   "stays as it is (the part exists)"
+  ],
+  "made_by": [
+   "nothing"
+  ],
+  "measured": [
+   "length not measured: unreliable (IntuiSCAN, simulated)"
+  ]
+ },
+ "front seat": {
+  "is": "Ø20.012, z -1.01 to -20.99",
+  "wanted": [
+   "press (typed)",
+   "stays as it is (the part exists)"
+  ],
+  "made_by": [
+   "nothing"
+  ],
+  "measured": [
+   "diameter 20.012 ± 0.0027 mm (IntuiSCAN, simulated)"
+  ]
+ },
+ "groove front wall": {
+  "is": "face at z -20.99",
+  "wanted": [
+   "stays as it is (the part exists)"
+  ],
+  "made_by": [
+   "nothing"
+  ],
+  "measured": [
+   "nothing"
+  ]
+ },
+ "groove floor": {
+  "is": "Ø16.97, z -20.99 to -24.01",
+  "wanted": [
+   "stays as it is (the part exists)"
+  ],
+  "made_by": [
+   "nothing"
+  ],
+  "measured": [
+   "diameter 16.97 ± 0.0034 mm (IntuiSCAN, simulated)"
+  ]
+ },
+ "groove back wall": {
+  "is": "face at z -24.01",
+  "wanted": [
+   "stays as it is (the part exists)"
+  ],
+  "made_by": [
+   "nothing"
+  ],
+  "measured": [
+   "nothing"
+  ]
+ },
+ "rear seat": {
+  "is": "Ø19, z -24.01 to -30",
+  "wanted": [
+   "diameter h6 (typed)"
+  ],
+  "made_by": [
+   "roughed by contouring rough with T1, rework.ngc line 61",
+   "finished by contouring finish with T1, rework.ngc lines 84 to 87"
+  ],
+  "expected": [
+   "diameter 18.993 mm (calculated)"
+  ],
+  "measured": [
+   "diameter 19.992 ± 0.0048 mm (IntuiSCAN, simulated)"
+  ]
+ },
+ "collar front": {
+  "is": "face at z -30",
+  "wanted": [
+   "stays as it is (the part exists)"
+  ],
+  "made_by": [
+   "nothing"
+  ],
+  "measured": [
+   "nothing"
+  ]
+ },
+ "collar": {
+  "is": "Ø29.997, z -30 to -60.1",
+  "wanted": [
+   "stays as it is (the part exists)"
+  ],
+  "made_by": [
+   "nothing"
+  ],
+  "measured": [
+   "diameter 29.997 ± 0.0115 mm (IntuiSCAN, simulated)"
+  ]
+ },
+ "back face": {
+  "is": "face at z -75",
+  "wanted": [
+   "stays as it is (the part exists)"
+  ],
+  "made_by": [
+   "nothing"
+  ],
+  "measured": [
+   "nothing"
+  ]
+ }
+}

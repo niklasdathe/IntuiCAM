@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niklasdathe/IntuiCAM/docs/format/extensions/milling.schema.json",
+  "title": "Extension milling: surfaces that are not turned",
+  "oneOf": [
+    {
+      "title": "milling:flat",
+      "description": "Plane that is no full ring about the axis; normal points out of the material.",
+      "type": "object",
+      "required": [
+        "kind",
+        "point_mm",
+        "normal",
+        "z_front_mm",
+        "z_back_mm"
+      ],
+      "properties": {
+        "kind": {
+          "const": "milling:flat"
+        },
+        "point_mm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "normal": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "z_front_mm": {
+          "type": "number"
+        },
+        "z_back_mm": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "milling:hole",
+      "description": "Round hole whose axis is not the part's; direction points into the material.",
+      "type": "object",
+      "required": [
+        "kind",
+        "point_mm",
+        "direction",
+        "diameter_mm"
+      ],
+      "properties": {
+        "kind": {
+          "const": "milling:hole"
+        },
+        "point_mm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "direction": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "diameter_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "through": {
+          "const": true
+        },
+        "depth_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "additionalProperties": false
+    }
+  ]
+}

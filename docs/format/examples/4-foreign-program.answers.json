@@ -1,0 +1,59 @@
+{
+ "front face": {
+  "is": "face at z 0",
+  "made_by": [
+   "finished by facing finish with T1, pin-7.ngc line 7"
+  ],
+  "measured": [
+   "nothing"
+  ]
+ },
+ "thin end": {
+  "is": "Ø16, z 0 to -20",
+  "wanted": [
+   "diameter h9 (typed)"
+  ],
+  "made_by": [
+   "roughed by contouring rough with T1, pin-7.ngc line 13",
+   "finished by contouring finish with T1, pin-7.ngc lines 17 to 18"
+  ],
+  "expected": [
+   "diameter 15.999 mm (calculated)"
+  ],
+  "measured": [
+   "diameter 15.98 ± 0.004 mm (micrometer, simulated)"
+  ]
+ },
+ "shoulder": {
+  "is": "face at z -20",
+  "made_by": [
+   "roughed by contouring rough with T1, pin-7.ngc lines 13, 14",
+   "finished by contouring finish with T1, pin-7.ngc lines 17 to 18"
+  ],
+  "measured": [
+   "nothing"
+  ]
+ },
+ "thick end": {
+  "is": "Ø20, z -20 to -30",
+  "made_by": [
+   "roughed by contouring rough with T1, pin-7.ngc line 9",
+   "finished by contouring finish with T1, pin-7.ngc line 19"
+  ],
+  "expected": [
+   "diameter 19.999 mm (calculated)"
+  ],
+  "measured": [
+   "nothing"
+  ]
+ },
+ "back face": {
+  "is": "face at z -30",
+  "made_by": [
+   "finished by cutting in with T3, pin-7.ngc line 24"
+  ],
+  "measured": [
+   "nothing"
+  ]
+ }
+}

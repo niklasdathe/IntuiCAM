@@ -1,0 +1,225 @@
+{
+ "id": "fd1f68fe-4485-5f42-b52d-9dda15e89075",
+ "name": "Shaft from the scrap box",
+ "material": {"name": "C45"},
+ "surfaces": {
+  "dab91792-9c27-5c8d-9de4-c03ec1eb2680": {"name": "front face"},
+  "a74efe15-2e31-5b60-ba65-5bb3f5fe19cd": {"name": "front chamfer"},
+  "88b75722-0ff8-54f4-a3cc-c14da2a7a7a2": {"name": "front seat"},
+  "8a7614e6-f40d-5a84-a768-a56752c7cecc": {"name": "groove front wall"},
+  "87d6841f-44e4-5a54-8c48-72225cb62918": {"name": "groove floor"},
+  "ca43f951-e030-524d-8562-6f739713a283": {"name": "groove back wall"},
+  "281dce70-edda-5107-9d05-1dc1c3f21547": {"name": "rear seat"},
+  "f47a5c69-61df-5bc1-93ef-5e2e7a06ae7d": {"name": "collar front"},
+  "c98888ad-a2f1-59c2-bdda-104e21863746": {"name": "collar"},
+  "c8f60ec6-832f-58df-8b39-4cc65712ae9e": {"name": "back face"}
+ },
+ "pieces": {"cf0e80da-915c-5607-94bb-e5e45ae4e678": {"label": "grey paint on the collar"}},
+ "inspections": {
+  "86cf5e7f-74e6-52ca-a038-bb4adc1225f0": {
+   "piece": "cf0e80da-915c-5607-94bb-e5e45ae4e678",
+   "origin": "simulated",
+   "instrument": "IntuiSCAN",
+   "at": "2027-01-02T10:00:00Z",
+   "file": "scans/before.json",
+   "part_frame": {"origin_mm": [0, 0, 0], "z_axis": [0, 0, 1], "x_axis": [1, 0, 0]},
+   "unseen": [{"side": "outer", "z_front_mm": -60.1, "z_back_mm": -75}]
+  }
+ },
+ "designs": {
+  "c7aa6d76-fdae-5825-a41b-0575c13705d2": {
+   "kind": "profile",
+   "pieces": [
+    {"kind": "face", "z_mm": 0, "surface": "dab91792-9c27-5c8d-9de4-c03ec1eb2680", "origin": "measured"},
+    {
+     "kind": "chamfer",
+     "width_mm": 1.01,
+     "angle_deg": 45,
+     "surface": "a74efe15-2e31-5b60-ba65-5bb3f5fe19cd",
+     "origin": "measured"
+    },
+    {
+     "kind": "cylinder",
+     "diameter_mm": 20.012,
+     "surface": "88b75722-0ff8-54f4-a3cc-c14da2a7a7a2",
+     "origin": "measured"
+    },
+    {"kind": "face", "z_mm": -20.99, "surface": "8a7614e6-f40d-5a84-a768-a56752c7cecc", "origin": "measured"},
+    {
+     "kind": "cylinder",
+     "diameter_mm": 16.97,
+     "surface": "87d6841f-44e4-5a54-8c48-72225cb62918",
+     "origin": "measured"
+    },
+    {"kind": "face", "z_mm": -24.01, "surface": "ca43f951-e030-524d-8562-6f739713a283", "origin": "measured"},
+    {
+     "kind": "cylinder",
+     "diameter_mm": 19.992,
+     "surface": "281dce70-edda-5107-9d05-1dc1c3f21547",
+     "origin": "measured"
+    },
+    {"kind": "face", "z_mm": -30, "surface": "f47a5c69-61df-5bc1-93ef-5e2e7a06ae7d", "origin": "measured"},
+    {
+     "kind": "cylinder",
+     "diameter_mm": 29.997,
+     "surface": "c98888ad-a2f1-59c2-bdda-104e21863746",
+     "origin": "measured"
+    },
+    {
+     "kind": "unseen",
+     "front": {"z_mm": -60.1, "diameter_mm": 29.997},
+     "back": {"z_mm": -75, "diameter_mm": 29.997}
+    },
+    {"kind": "face", "z_mm": -75, "surface": "c8f60ec6-832f-58df-8b39-4cc65712ae9e", "origin": "typed"},
+    {"kind": "axis"}
+   ]
+  },
+  "177f4071-e194-50b5-a6e8-72c01e950142": {
+   "kind": "profile",
+   "pieces": [
+    {"kind": "face", "z_mm": 0, "surface": "dab91792-9c27-5c8d-9de4-c03ec1eb2680", "origin": "measured"},
+    {
+     "kind": "chamfer",
+     "width_mm": 1.01,
+     "angle_deg": 45,
+     "surface": "a74efe15-2e31-5b60-ba65-5bb3f5fe19cd",
+     "origin": "measured"
+    },
+    {
+     "kind": "cylinder",
+     "diameter_mm": 20.012,
+     "surface": "88b75722-0ff8-54f4-a3cc-c14da2a7a7a2",
+     "origin": "measured"
+    },
+    {"kind": "face", "z_mm": -20.99, "surface": "8a7614e6-f40d-5a84-a768-a56752c7cecc", "origin": "measured"},
+    {
+     "kind": "cylinder",
+     "diameter_mm": 16.97,
+     "surface": "87d6841f-44e4-5a54-8c48-72225cb62918",
+     "origin": "measured"
+    },
+    {"kind": "face", "z_mm": -24.01, "surface": "ca43f951-e030-524d-8562-6f739713a283", "origin": "measured"},
+    {
+     "kind": "cylinder",
+     "diameter_mm": 19,
+     "surface": "281dce70-edda-5107-9d05-1dc1c3f21547",
+     "origin": "typed"
+    },
+    {"kind": "face", "z_mm": -30, "surface": "f47a5c69-61df-5bc1-93ef-5e2e7a06ae7d", "origin": "measured"},
+    {
+     "kind": "cylinder",
+     "diameter_mm": 29.997,
+     "surface": "c98888ad-a2f1-59c2-bdda-104e21863746",
+     "origin": "measured"
+    },
+    {
+     "kind": "unseen",
+     "front": {"z_mm": -60.1, "diameter_mm": 29.997},
+     "back": {"z_mm": -75, "diameter_mm": 29.997}
+    },
+    {"kind": "face", "z_mm": -75, "surface": "c8f60ec6-832f-58df-8b39-4cc65712ae9e", "origin": "typed"},
+    {"kind": "axis"}
+   ]
+  }
+ },
+ "measurements": {
+  "1789ea50-22f2-58d8-839f-af068d45ddfe": {
+   "inspection": "86cf5e7f-74e6-52ca-a038-bb4adc1225f0",
+   "characteristic": "diameter",
+   "value_mm": 20.012,
+   "expanded_uncertainty_mm": 0.0027,
+   "coverage_factor": 2,
+   "excludes": ["datum drift", "surface texture"]
+  },
+  "88859d88-0f4f-58e3-a883-ac28e24a7ce0": {
+   "inspection": "86cf5e7f-74e6-52ca-a038-bb4adc1225f0",
+   "characteristic": "diameter",
+   "value_mm": 16.97,
+   "expanded_uncertainty_mm": 0.0034,
+   "coverage_factor": 2,
+   "excludes": ["datum drift", "surface texture"]
+  },
+  "293ad175-88d6-5058-8ed4-52ac3d3b64b8": {
+   "inspection": "86cf5e7f-74e6-52ca-a038-bb4adc1225f0",
+   "characteristic": "diameter",
+   "value_mm": 19.992,
+   "expanded_uncertainty_mm": 0.0048,
+   "coverage_factor": 2,
+   "excludes": ["datum drift", "surface texture"]
+  },
+  "aef6cb4b-d5ff-53df-adbc-386a5bcaa055": {
+   "inspection": "86cf5e7f-74e6-52ca-a038-bb4adc1225f0",
+   "characteristic": "diameter",
+   "value_mm": 29.997,
+   "expanded_uncertainty_mm": 0.0115,
+   "coverage_factor": 2,
+   "excludes": ["datum drift", "surface texture"]
+  },
+  "4807b8c5-f706-5a57-898a-afdc85507335": {
+   "inspection": "86cf5e7f-74e6-52ca-a038-bb4adc1225f0",
+   "characteristic": "length",
+   "not_measured": "unreliable"
+  }
+ },
+ "requirements": {
+  "8a6a7018-f80c-5dd1-a668-7738f81c5c6b": {
+   "origin": "typed",
+   "since": "177f4071-e194-50b5-a6e8-72c01e950142",
+   "kind": "size",
+   "characteristic": "diameter",
+   "tolerance": {"class": "h6"}
+  },
+  "fca0492e-1889-55fb-b1e9-72345a70756a": {"origin": "typed", "since": "c7aa6d76-fdae-5825-a41b-0575c13705d2", "kind": "purpose", "purpose": "press"}
+ },
+ "making": {
+  "stock": {"kind": "part", "design": "c7aa6d76-fdae-5825-a41b-0575c13705d2"},
+  "machine": "Intui lathe (1.5 kW servo spindle)"
+ },
+ "links": [
+  {
+   "kind": "comes_from",
+   "from": "c7aa6d76-fdae-5825-a41b-0575c13705d2",
+   "to": "86cf5e7f-74e6-52ca-a038-bb4adc1225f0"
+  },
+  {
+   "kind": "constrains",
+   "from": "8a6a7018-f80c-5dd1-a668-7738f81c5c6b",
+   "to": "281dce70-edda-5107-9d05-1dc1c3f21547"
+  },
+  {
+   "kind": "constrains",
+   "from": "fca0492e-1889-55fb-b1e9-72345a70756a",
+   "to": "88b75722-0ff8-54f4-a3cc-c14da2a7a7a2"
+  },
+  {
+   "kind": "measures",
+   "from": "1789ea50-22f2-58d8-839f-af068d45ddfe",
+   "to": "88b75722-0ff8-54f4-a3cc-c14da2a7a7a2"
+  },
+  {
+   "kind": "measures",
+   "from": "293ad175-88d6-5058-8ed4-52ac3d3b64b8",
+   "to": "281dce70-edda-5107-9d05-1dc1c3f21547"
+  },
+  {
+   "kind": "measures",
+   "from": "4807b8c5-f706-5a57-898a-afdc85507335",
+   "to": "a74efe15-2e31-5b60-ba65-5bb3f5fe19cd"
+  },
+  {
+   "kind": "measures",
+   "from": "88859d88-0f4f-58e3-a883-ac28e24a7ce0",
+   "to": "87d6841f-44e4-5a54-8c48-72225cb62918"
+  },
+  {
+   "kind": "measures",
+   "from": "aef6cb4b-d5ff-53df-adbc-386a5bcaa055",
+   "to": "c98888ad-a2f1-59c2-bdda-104e21863746"
+  },
+  {
+   "kind": "replaces",
+   "from": "177f4071-e194-50b5-a6e8-72c01e950142",
+   "to": "c7aa6d76-fdae-5825-a41b-0575c13705d2"
+  }
+ ]
+}

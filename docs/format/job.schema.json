@@ -1,0 +1,483 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niklasdathe/IntuiCAM/docs/format/job.schema.json",
+  "title": "Job file (.intuijob), version 3",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "id",
+    "writer",
+    "part",
+    "origin",
+    "setups"
+  ],
+  "properties": {
+    "format": {
+      "const": "intuicam-job"
+    },
+    "version": {
+      "const": 3
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "writer": {
+      "$ref": "common.schema.json#/$defs/writer"
+    },
+    "part": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Name of the part."
+    },
+    "origin": {
+      "enum": [
+        "planned",
+        "foreign"
+      ],
+      "description": "foreign: the programs came from outside."
+    },
+    "setups": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/setup"
+      }
+    },
+    "draft": {
+      "const": 1,
+      "description": "As in manifest.json."
+    },
+    "record": {
+      "$ref": "common.schema.json#/$defs/id",
+      "description": "The record it belongs to."
+    },
+    "design": {
+      "$ref": "common.schema.json#/$defs/id",
+      "description": "The design it was made for."
+    },
+    "machine": {
+      "type": "string",
+      "minLength": 1
+    },
+    "material": {
+      "$ref": "common.schema.json#/$defs/material"
+    },
+    "surfaces": {
+      "description": "Copy of what the screen of the machine needs, as it was when the job was made.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "common.schema.json#/$defs/id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/surface"
+      }
+    },
+    "findings": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    },
+    "extensions": {
+      "$ref": "common.schema.json#/$defs/extensions"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "setup": {
+      "type": "object",
+      "description": "One clamping.",
+      "required": [
+        "number",
+        "part_frame",
+        "programs"
+      ],
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "part_frame": {
+          "$ref": "common.schema.json#/$defs/part_frame"
+        },
+        "programs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/program"
+          }
+        },
+        "holding": {
+          "$ref": "common.schema.json#/$defs/holding"
+        },
+        "work_mm": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "common.schema.json#/$defs/outline"
+          },
+          "description": "The work as the first program finds it, in the coordinates of the program."
+        },
+        "tools": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "description": "A tool the program calls.",
+            "required": [
+              "number",
+              "name",
+              "nose_radius_mm"
+            ],
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "nose_radius_mm": {
+                "type": "number",
+                "minimum": 0
+              },
+              "programmed_point": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    -1,
+                    0,
+                    1
+                  ]
+                },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "From the middle of the nose to the programmed point, [z, x] in nose radii."
+              },
+              "outline_mm": {
+                "$ref": "common.schema.json#/$defs/outline"
+              },
+              "extensions": {
+                "$ref": "common.schema.json#/$defs/extensions"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "extensions": {
+          "$ref": "common.schema.json#/$defs/extensions"
+        }
+      },
+      "additionalProperties": false
+    },
+    "program": {
+      "type": "object",
+      "required": [
+        "file",
+        "sha256",
+        "bytes",
+        "dialect"
+      ],
+      "properties": {
+        "file": {
+          "$ref": "common.schema.json#/$defs/file_name"
+        },
+        "sha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dialect": {
+          "type": "string",
+          "minLength": 1
+        },
+        "does": {
+          "enum": [
+            "turning",
+            "parting_off"
+          ],
+          "description": "Where a clamping has two programs."
+        },
+        "work_offset": {
+          "type": "string",
+          "minLength": 1,
+          "description": "In the words of the dialect."
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "description": "One workingstep.",
+            "required": [
+              "id",
+              "operation"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "common.schema.json#/$defs/id"
+              },
+              "operation": {
+                "$ref": "common.schema.json#/$defs/operation"
+              },
+              "side": {
+                "$ref": "common.schema.json#/$defs/side"
+              },
+              "tool": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "made_from": {
+                "description": "Fingerprint of each fact this was made from, by its ID, or by material, stock, machine.",
+                "type": "object",
+                "minProperties": 1,
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "$ref": "common.schema.json#/$defs/id"
+                    },
+                    {
+                      "enum": [
+                        "material",
+                        "stock",
+                        "machine"
+                      ]
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "$ref": "common.schema.json#/$defs/digest"
+                }
+              },
+              "time_s": {
+                "type": "number",
+                "minimum": 0
+              },
+              "extensions": {
+                "$ref": "common.schema.json#/$defs/extensions"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "lines": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/lines"
+          }
+        },
+        "cycle_time_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "released_unverified": {
+          "const": true
+        },
+        "findings": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/finding"
+          }
+        },
+        "extensions": {
+          "$ref": "common.schema.json#/$defs/extensions"
+        }
+      },
+      "additionalProperties": false
+    },
+    "lines": {
+      "type": "object",
+      "description": "Lines of the program file, counted from 1.",
+      "required": [
+        "first",
+        "last"
+      ],
+      "properties": {
+        "first": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "last": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "step": {
+          "$ref": "common.schema.json#/$defs/id"
+        },
+        "finishes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "description": "Surfaces that have their final shape where these lines cut."
+        },
+        "roughs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "description": "Surfaces these lines only come near."
+        },
+        "extensions": {
+          "$ref": "common.schema.json#/$defs/extensions"
+        }
+      },
+      "additionalProperties": false
+    },
+    "finding": {
+      "type": "object",
+      "required": [
+        "source",
+        "severity",
+        "message"
+      ],
+      "properties": {
+        "source": {
+          "enum": [
+            "plan",
+            "readback",
+            "setup"
+          ]
+        },
+        "severity": {
+          "enum": [
+            "info",
+            "quality",
+            "incomplete",
+            "critical"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "action": {
+          "type": "object",
+          "required": [
+            "when",
+            "text"
+          ],
+          "properties": {
+            "when": {
+              "enum": [
+                "before",
+                "during",
+                "after"
+              ]
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        "surfaces": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "common.schema.json#/$defs/id"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "common.schema.json#/$defs/id"
+          }
+        },
+        "extensions": {
+          "$ref": "common.schema.json#/$defs/extensions"
+        }
+      },
+      "additionalProperties": false
+    },
+    "surface": {
+      "type": "object",
+      "description": "A surface as the job was made for it.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "shape": {
+          "$ref": "common.schema.json#/$defs/shape"
+        },
+        "wanted": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "description": "A requirement as it stood then, with its limits worked out.",
+            "required": [
+              "requirement",
+              "text"
+            ],
+            "properties": {
+              "requirement": {
+                "$ref": "common.schema.json#/$defs/id"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "description": "For people: Ø20 h6."
+              },
+              "lower_mm": {
+                "type": "number"
+              },
+              "upper_mm": {
+                "type": "number"
+              },
+              "extensions": {
+                "$ref": "common.schema.json#/$defs/extensions"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "expected": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "description": "What the check of the program found the surface to become. Calculated.",
+            "required": [
+              "characteristic",
+              "value_mm"
+            ],
+            "properties": {
+              "characteristic": {
+                "type": "string",
+                "pattern": "^[a-z][a-z_]*$"
+              },
+              "value_mm": {
+                "type": "number"
+              },
+              "extensions": {
+                "$ref": "common.schema.json#/$defs/extensions"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "extensions": {
+          "$ref": "common.schema.json#/$defs/extensions"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

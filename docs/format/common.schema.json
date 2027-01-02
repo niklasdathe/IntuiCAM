@@ -1,0 +1,467 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niklasdathe/IntuiCAM/docs/format/common.schema.json",
+  "title": "Shared by the parts of an .intui file and by .intuijob",
+  "$defs": {
+    "id": {
+      "description": "A UUID (RFC 9562), lower case. Given once, never calculated again; its value says nothing.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "sha256": {
+      "description": "SHA-256 (FIPS 180-4), 64 lower-case hex digits.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "digest": {
+      "description": "Method and value, so that another method can follow.",
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "path": {
+      "description": "Name of an entry in the ZIP file, from its top.",
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+    },
+    "file_name": {
+      "description": "Name of a file in the same folder.",
+      "type": "string",
+      "maxLength": 120,
+      "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*$"
+    },
+    "time": {
+      "description": "RFC 3339, in UTC.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "extension_name": {
+      "description": "One word for an extension described beside this format, a reversed domain name (com.example.laser) for anybody else's.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+    },
+    "extensions": {
+      "description": "What extensions add to this object, by name. Kept when the file is saved, also by a program that does not know it.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "common.schema.json#/$defs/extension_name"
+      }
+    },
+    "unknown_kind": {
+      "title": "kind of an extension",
+      "description": "A kind this schema does not list: extension, colon, kind (milling:flat).",
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*:[a-z][a-z0-9_]*$"
+        }
+      }
+    },
+    "vector": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "point": {
+      "type": "object",
+      "description": "A place on the turned outline, in the part's frame.",
+      "required": [
+        "z_mm",
+        "diameter_mm"
+      ],
+      "properties": {
+        "z_mm": {
+          "type": "number"
+        },
+        "diameter_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "extensions": {
+          "$ref": "common.schema.json#/$defs/extensions"
+        }
+      },
+      "additionalProperties": false
+    },
+    "outline": {
+      "description": "Points [z, r] around a region of the half-plane, mm, r a radius, the first one not repeated.",
+      "type": "array",
+      "minItems": 3,
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        },
+        "minItems": 2,
+        "maxItems": 2
+      }
+    },
+    "part_frame": {
+      "type": "object",
+      "description": "Where the part's frame lies, in the coordinates of the thing that carries this (a drawing, a scan, a program). Unit vectors; y = z × x. A point (x, y, z) of the part is origin + x·x_axis + y·y + z·z_axis there.",
+      "required": [
+        "origin_mm",
+        "z_axis",
+        "x_axis"
+      ],
+      "properties": {
+        "origin_mm": {
+          "$ref": "common.schema.json#/$defs/vector"
+        },
+        "z_axis": {
+          "$ref": "common.schema.json#/$defs/vector"
+        },
+        "x_axis": {
+          "$ref": "common.schema.json#/$defs/vector"
+        },
+        "extensions": {
+          "$ref": "common.schema.json#/$defs/extensions"
+        }
+      },
+      "additionalProperties": false
+    },
+    "side": {
+      "description": "Seen from the material: outer is turned from outside, inner is a bore.",
+      "enum": [
+        "outer",
+        "inner"
+      ]
+    },
+    "writer": {
+      "type": "object",
+      "description": "The program that wrote this.",
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "extensions": {
+          "$ref": "common.schema.json#/$defs/extensions"
+        }
+      },
+      "additionalProperties": false
+    },
+    "shape": {
+      "description": "What a surface looked like where it was seen, in the part's frame. Kept to find the surface again, and for a reader without a CAD kernel.",
+      "oneOf": [
+        {
+          "title": "face",
+          "type": "object",
+          "description": "Plane square to the axis; towards is where its free side looks.",
+          "required": [
+            "kind",
+            "z_mm",
+            "towards"
+          ],
+          "properties": {
+            "kind": {
+              "const": "face"
+            },
+            "z_mm": {
+              "type": "number"
+            },
+            "towards": {
+              "enum": [
+                "front",
+                "back"
+              ]
+            },
+            "inner_diameter_mm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "outer_diameter_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "cylinder",
+          "type": "object",
+          "description": "Cylinder about the axis.",
+          "required": [
+            "kind",
+            "side",
+            "diameter_mm",
+            "z_front_mm",
+            "z_back_mm"
+          ],
+          "properties": {
+            "kind": {
+              "const": "cylinder"
+            },
+            "side": {
+              "$ref": "common.schema.json#/$defs/side"
+            },
+            "diameter_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "z_front_mm": {
+              "type": "number"
+            },
+            "z_back_mm": {
+              "type": "number"
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "cone",
+          "type": "object",
+          "description": "Cone about the axis, chamfers included.",
+          "required": [
+            "kind",
+            "side",
+            "front",
+            "back"
+          ],
+          "properties": {
+            "kind": {
+              "const": "cone"
+            },
+            "side": {
+              "$ref": "common.schema.json#/$defs/side"
+            },
+            "front": {
+              "$ref": "common.schema.json#/$defs/point"
+            },
+            "back": {
+              "$ref": "common.schema.json#/$defs/point"
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "round",
+          "type": "object",
+          "description": "Torus with a circular arc as outline; bulge out: the material is inside the arc (a rounded edge), in: a fillet.",
+          "required": [
+            "kind",
+            "side",
+            "radius_mm",
+            "bulge",
+            "front",
+            "back"
+          ],
+          "properties": {
+            "kind": {
+              "const": "round"
+            },
+            "side": {
+              "$ref": "common.schema.json#/$defs/side"
+            },
+            "radius_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "bulge": {
+              "enum": [
+                "out",
+                "in"
+              ]
+            },
+            "front": {
+              "$ref": "common.schema.json#/$defs/point"
+            },
+            "back": {
+              "$ref": "common.schema.json#/$defs/point"
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "contour",
+          "type": "object",
+          "description": "Any other surface of revolution; its exact shape is in the drawing.",
+          "required": [
+            "kind",
+            "side",
+            "front",
+            "back"
+          ],
+          "properties": {
+            "kind": {
+              "const": "contour"
+            },
+            "side": {
+              "$ref": "common.schema.json#/$defs/side"
+            },
+            "front": {
+              "$ref": "common.schema.json#/$defs/point"
+            },
+            "back": {
+              "$ref": "common.schema.json#/$defs/point"
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "$ref": "common.schema.json#/$defs/unknown_kind"
+        }
+      ]
+    },
+    "operation": {
+      "description": "Operation named as the entity of ISO 14649-12 or -11, or the kind of an extension.",
+      "anyOf": [
+        {
+          "enum": [
+            "facing_rough",
+            "facing_finish",
+            "contouring_rough",
+            "contouring_finish",
+            "grooving_rough",
+            "grooving_finish",
+            "threading_rough",
+            "threading_finish",
+            "cutting_in",
+            "center_drilling",
+            "drilling",
+            "boring",
+            "reaming",
+            "tapping",
+            "knurling"
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*:[a-z][a-z0-9_]*$"
+        }
+      ]
+    },
+    "material": {
+      "type": "object",
+      "description": "Material of the part: its usual name and, where it has one, the designation in a standard (EN 10027-2, 1.0503).",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "standard": {
+          "type": "string",
+          "minLength": 1
+        },
+        "designation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "extensions": {
+          "$ref": "common.schema.json#/$defs/extensions"
+        }
+      },
+      "additionalProperties": false
+    },
+    "holding": {
+      "type": "object",
+      "description": "How the work stands in the chuck: lengths in mm, z in the coordinates of the program.",
+      "properties": {
+        "diameter_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "bore_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "length_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "stick_out_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "front_z_mm": {
+          "type": "number"
+        },
+        "jaw_face_z_mm": {
+          "type": "number"
+        },
+        "stop": {
+          "type": "object",
+          "required": [
+            "tool",
+            "loose_stick_out_mm"
+          ],
+          "properties": {
+            "tool": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "loose_stick_out_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        "tailstock": {
+          "type": "object",
+          "required": [
+            "reading_mm",
+            "quill_out_mm"
+          ],
+          "properties": {
+            "reading_mm": {
+              "type": "number"
+            },
+            "quill_out_mm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "supports": {
+              "const": true
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        "extensions": {
+          "$ref": "common.schema.json#/$defs/extensions"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

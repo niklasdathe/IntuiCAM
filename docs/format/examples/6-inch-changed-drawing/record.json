@@ -1,0 +1,285 @@
+{
+ "id": "0525de85-6936-57a3-ab28-f3a8e3000b58",
+ "name": "Spacer, drawn in inches",
+ "part_number": "SP-0750",
+ "material": {"name": "C45", "standard": "EN 10027-2", "designation": "1.0503"},
+ "surfaces": {
+  "79975b93-883f-5e35-8010-e1c881de6dc3": {
+   "name": "front face",
+   "seen": {
+    "10431954-a20d-51a6-acba-6b631bb033be": {
+     "state": "certain",
+     "shape": {"kind": "face", "z_mm": 0, "towards": "front", "inner_diameter_mm": 0, "outer_diameter_mm": 19.05},
+     "evidence": [{"kind": "shape"}]
+    },
+    "e5deac79-30ee-53d2-8839-6caacd783d1e": {
+     "state": "certain",
+     "shape": {"kind": "face", "z_mm": 0, "towards": "front", "inner_diameter_mm": 0, "outer_diameter_mm": 19.05},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "4c9567e9-c7ff-59e8-9608-75df5c1d3bb2": {
+   "name": "groove front wall",
+   "seen": {
+    "e5deac79-30ee-53d2-8839-6caacd783d1e": {
+     "state": "certain",
+     "shape": {
+      "kind": "face",
+      "z_mm": -12.7,
+      "towards": "back",
+      "inner_diameter_mm": 16.764,
+      "outer_diameter_mm": 19.05
+     },
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "064d3df9-bcba-5d10-8470-6ce803fa3402": {
+   "name": "groove floor",
+   "seen": {
+    "e5deac79-30ee-53d2-8839-6caacd783d1e": {
+     "state": "certain",
+     "shape": {"kind": "cylinder", "side": "outer", "diameter_mm": 16.764, "z_front_mm": -12.7, "z_back_mm": -15.0876},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "e46d6f1f-f688-53f4-a749-5207c2b948e9": {
+   "name": "groove back wall",
+   "seen": {
+    "e5deac79-30ee-53d2-8839-6caacd783d1e": {
+     "state": "certain",
+     "shape": {
+      "kind": "face",
+      "z_mm": -15.0876,
+      "towards": "front",
+      "inner_diameter_mm": 16.764,
+      "outer_diameter_mm": 19.05
+     },
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "067043fa-eaf7-5e9d-8a3f-8bf73e4c75ee": {
+   "name": "rear part of the seat",
+   "seen": {
+    "e5deac79-30ee-53d2-8839-6caacd783d1e": {
+     "state": "certain",
+     "shape": {"kind": "cylinder", "side": "outer", "diameter_mm": 19.05, "z_front_mm": -15.0876, "z_back_mm": -25.4},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "d0717636-3bb5-52ec-bc63-3059748959ea": {
+   "name": "shoulder",
+   "seen": {
+    "10431954-a20d-51a6-acba-6b631bb033be": {
+     "state": "certain",
+     "shape": {
+      "kind": "face",
+      "z_mm": -25.4,
+      "towards": "front",
+      "inner_diameter_mm": 19.05,
+      "outer_diameter_mm": 25.4
+     },
+     "evidence": [{"kind": "shape"}]
+    },
+    "e5deac79-30ee-53d2-8839-6caacd783d1e": {
+     "state": "certain",
+     "shape": {
+      "kind": "face",
+      "z_mm": -25.4,
+      "towards": "front",
+      "inner_diameter_mm": 19.05,
+      "outer_diameter_mm": 25.4
+     },
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "9548ae87-9987-5bf2-a503-822c58e8b36b": {
+   "name": "flange",
+   "seen": {
+    "10431954-a20d-51a6-acba-6b631bb033be": {
+     "state": "certain",
+     "shape": {"kind": "cylinder", "side": "outer", "diameter_mm": 25.4, "z_front_mm": -25.4, "z_back_mm": -44.45},
+     "evidence": [{"kind": "shape"}]
+    },
+    "e5deac79-30ee-53d2-8839-6caacd783d1e": {
+     "state": "certain",
+     "shape": {"kind": "cylinder", "side": "outer", "diameter_mm": 25.4, "z_front_mm": -25.4, "z_back_mm": -44.45},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "0dedecc0-2686-5877-a788-eca11ff2fe9a": {
+   "name": "back face",
+   "seen": {
+    "10431954-a20d-51a6-acba-6b631bb033be": {
+     "state": "certain",
+     "shape": {"kind": "face", "z_mm": -44.45, "towards": "back", "inner_diameter_mm": 0, "outer_diameter_mm": 25.4},
+     "evidence": [{"kind": "shape"}]
+    },
+    "e5deac79-30ee-53d2-8839-6caacd783d1e": {
+     "state": "certain",
+     "shape": {"kind": "face", "z_mm": -44.45, "towards": "back", "inner_diameter_mm": 0, "outer_diameter_mm": 25.4},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "26ad5e57-5629-5cd3-8bc9-17bc2d07107b": {
+   "name": "seat",
+   "seen": {
+    "10431954-a20d-51a6-acba-6b631bb033be": {
+     "state": "certain",
+     "shape": {"kind": "cylinder", "side": "outer", "diameter_mm": 19.05, "z_front_mm": 0, "z_back_mm": -25.4},
+     "evidence": [{"kind": "shape"}]
+    },
+    "e5deac79-30ee-53d2-8839-6caacd783d1e": {"state": "gone"}
+   }
+  },
+  "3285f042-c529-5520-8296-6813ca28c37d": {
+   "name": "front part of the seat",
+   "seen": {
+    "e5deac79-30ee-53d2-8839-6caacd783d1e": {
+     "state": "certain",
+     "shape": {"kind": "cylinder", "side": "outer", "diameter_mm": 19.05, "z_front_mm": 0, "z_back_mm": -12.7},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  }
+ },
+ "designs": {
+  "10431954-a20d-51a6-acba-6b631bb033be": {
+   "kind": "file",
+   "file": "design/spacer-a.step",
+   "part_frame": {"origin_mm": [0, 0, 0], "z_axis": [0, 0, 1], "x_axis": [1, 0, 0]}
+  },
+  "e5deac79-30ee-53d2-8839-6caacd783d1e": {
+   "kind": "file",
+   "file": "design/spacer-b.step",
+   "part_frame": {"origin_mm": [0, 0, 0], "z_axis": [0, 0, 1], "x_axis": [1, 0, 0]}
+  }
+ },
+ "requirements": {
+  "6fa8c2bd-5d65-5fdb-b6ac-ea0eb42a929a": {
+   "origin": "typed",
+   "since": "10431954-a20d-51a6-acba-6b631bb033be",
+   "kind": "size",
+   "characteristic": "diameter",
+   "tolerance": {"lower_mm": -0.0127, "upper_mm": 0},
+   "as_written": "Ø.750 +.0000/-.0005"
+  },
+  "9df2def9-09d9-5542-b89b-b2d2e594c474": {
+   "origin": "typed",
+   "since": "10431954-a20d-51a6-acba-6b631bb033be",
+   "kind": "size",
+   "characteristic": "diameter",
+   "tolerance": {"lower_mm": -0.127, "upper_mm": 0.127},
+   "as_written": "Ø1.000 ±.005",
+   "until": "e5deac79-30ee-53d2-8839-6caacd783d1e"
+  },
+  "a4d4d7ac-11fa-599f-aba5-a249096e3e4f": {
+   "origin": "typed",
+   "since": "10431954-a20d-51a6-acba-6b631bb033be",
+   "kind": "finish",
+   "parameter": "Ra",
+   "max_um": 1.6,
+   "as_written": "63 µin"
+  },
+  "6fae9681-0960-5aad-9d45-e3330523b38a": {
+   "origin": "typed",
+   "since": "e5deac79-30ee-53d2-8839-6caacd783d1e",
+   "kind": "size",
+   "characteristic": "diameter",
+   "tolerance": {"lower_mm": -0.0508, "upper_mm": 0.0508},
+   "as_written": "Ø1.000 ±.002"
+  }
+ },
+ "making": {"stock": {"kind": "bar", "diameter_mm": 27}, "machine": "Intui lathe (1.5 kW servo spindle)"},
+ "pieces": {"6189d921-370f-5fc1-b380-c645b49d9df1": {"label": "A-1"}},
+ "runs": {
+  "f4b708d0-f70c-5231-a8b5-67347ae9e619": {
+   "piece": "6189d921-370f-5fc1-b380-c645b49d9df1",
+   "job": "7a1c1ed4-baa3-51d0-b4e4-cca27315617d",
+   "program": "spacer.ngc",
+   "origin": "simulated",
+   "started": "2027-01-02T09:00:00Z",
+   "ended": "2027-01-02T09:01:10Z",
+   "outcome": "completed"
+  }
+ },
+ "inspections": {
+  "b4044b69-d1ed-5406-9186-8ea92213cbe9": {
+   "piece": "6189d921-370f-5fc1-b380-c645b49d9df1",
+   "origin": "simulated",
+   "instrument": "IntuiSCAN",
+   "at": "2027-01-02T09:05:00Z",
+   "file": "scans/a-1.json",
+   "part_frame": {"origin_mm": [0, 0, 0], "z_axis": [0, 0, 1], "x_axis": [1, 0, 0]},
+   "after": "f4b708d0-f70c-5231-a8b5-67347ae9e619",
+   "unseen": [{"side": "outer", "z_front_mm": -40, "z_back_mm": -44.45}]
+  }
+ },
+ "measurements": {
+  "86fa0a4b-5590-5b5a-8cd5-f00ea7f276d5": {
+   "inspection": "b4044b69-d1ed-5406-9186-8ea92213cbe9",
+   "characteristic": "diameter",
+   "value_mm": 19.046,
+   "expanded_uncertainty_mm": 0.004,
+   "coverage_factor": 2,
+   "excludes": ["guideway", "datum drift", "surface texture"]
+  },
+  "cfd87e3a-6506-57a5-a89c-09fc29222a71": {
+   "inspection": "b4044b69-d1ed-5406-9186-8ea92213cbe9",
+   "characteristic": "diameter",
+   "value_mm": 25.41,
+   "expanded_uncertainty_mm": 0.004,
+   "coverage_factor": 2,
+   "excludes": ["guideway", "datum drift", "surface texture"]
+  }
+ },
+ "links": [
+  {
+   "kind": "constrains",
+   "from": "6fa8c2bd-5d65-5fdb-b6ac-ea0eb42a929a",
+   "to": "26ad5e57-5629-5cd3-8bc9-17bc2d07107b"
+  },
+  {
+   "kind": "constrains",
+   "from": "6fae9681-0960-5aad-9d45-e3330523b38a",
+   "to": "9548ae87-9987-5bf2-a503-822c58e8b36b"
+  },
+  {
+   "kind": "constrains",
+   "from": "9df2def9-09d9-5542-b89b-b2d2e594c474",
+   "to": "9548ae87-9987-5bf2-a503-822c58e8b36b"
+  },
+  {
+   "kind": "measures",
+   "from": "86fa0a4b-5590-5b5a-8cd5-f00ea7f276d5",
+   "to": "26ad5e57-5629-5cd3-8bc9-17bc2d07107b"
+  },
+  {
+   "kind": "measures",
+   "from": "cfd87e3a-6506-57a5-a89c-09fc29222a71",
+   "to": "9548ae87-9987-5bf2-a503-822c58e8b36b"
+  },
+  {
+   "kind": "replaces",
+   "from": "067043fa-eaf7-5e9d-8a3f-8bf73e4c75ee",
+   "to": "26ad5e57-5629-5cd3-8bc9-17bc2d07107b"
+  },
+  {
+   "kind": "replaces",
+   "from": "3285f042-c529-5520-8296-6813ca28c37d",
+   "to": "26ad5e57-5629-5cd3-8bc9-17bc2d07107b"
+  },
+  {
+   "kind": "replaces",
+   "from": "e5deac79-30ee-53d2-8839-6caacd783d1e",
+   "to": "10431954-a20d-51a6-acba-6b631bb033be"
+  }
+ ]
+}

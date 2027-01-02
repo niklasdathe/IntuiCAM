@@ -1,0 +1,171 @@
+{
+ "front face": {
+  "is": "face at z 0",
+  "made_by": [
+   "roughed by facing rough with T1, spacer.ngc lines 31 to 32",
+   "finished by facing finish with T1, spacer.ngc lines 99 to 100",
+   "finished by contouring finish with T1, spacer.ngc lines 121 to 122"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "check": [
+   "contouring finish is out of date: seat changed or is new",
+   "contouring finish is out of date: diameter -0.0508 to +0.0508 mm (typed) changed or is new",
+   "contouring finish is out of date: diameter -0.127 to +0.127 mm (typed) changed or is new"
+  ],
+  "for_the_whole_part": [
+   "Ra 1.6 (typed)"
+  ]
+ },
+ "groove front wall": {
+  "is": "face at z -12.7",
+  "made_by": [
+   "nothing"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "Ra 1.6 (typed)"
+  ]
+ },
+ "groove floor": {
+  "is": "Ø16.764, z -12.7 to -15.0876",
+  "made_by": [
+   "nothing"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "Ra 1.6 (typed)"
+  ]
+ },
+ "groove back wall": {
+  "is": "face at z -15.0876",
+  "made_by": [
+   "nothing"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "Ra 1.6 (typed)"
+  ]
+ },
+ "rear part of the seat": {
+  "is": "Ø19.05, z -15.0876 to -25.4",
+  "wanted": [
+   "diameter -0.0127 to +0 mm (typed)"
+  ],
+  "made_by": [
+   "roughed by contouring rough with T1, spacer.ngc lines 65, 78",
+   "finished by contouring finish with T1, spacer.ngc lines 124, 125 to 126"
+  ],
+  "expected": [
+   "diameter 19.041 mm (calculated, for the shape before the change)"
+  ],
+  "measured": [
+   "diameter 19.046 ± 0.004 mm (IntuiSCAN, simulated), before the change"
+  ],
+  "check": [
+   "contouring rough is out of date: seat changed or is new",
+   "contouring rough is out of date: diameter -0.0508 to +0.0508 mm (typed) changed or is new",
+   "contouring rough is out of date: diameter -0.127 to +0.127 mm (typed) changed or is new",
+   "contouring finish is out of date: seat changed or is new",
+   "contouring finish is out of date: diameter -0.0508 to +0.0508 mm (typed) changed or is new",
+   "contouring finish is out of date: diameter -0.127 to +0.127 mm (typed) changed or is new"
+  ],
+  "for_the_whole_part": [
+   "Ra 1.6 (typed)"
+  ]
+ },
+ "shoulder": {
+  "is": "face at z -25.4",
+  "made_by": [
+   "roughed by contouring rough with T1, spacer.ngc lines 55 to 56, 61 to 62, 67 to 68, 80 to 81",
+   "finished by contouring finish with T1, spacer.ngc lines 125 to 126"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "check": [
+   "contouring rough is out of date: seat changed or is new",
+   "contouring rough is out of date: diameter -0.0508 to +0.0508 mm (typed) changed or is new",
+   "contouring rough is out of date: diameter -0.127 to +0.127 mm (typed) changed or is new",
+   "contouring finish is out of date: seat changed or is new",
+   "contouring finish is out of date: diameter -0.0508 to +0.0508 mm (typed) changed or is new",
+   "contouring finish is out of date: diameter -0.127 to +0.127 mm (typed) changed or is new"
+  ],
+  "for_the_whole_part": [
+   "Ra 1.6 (typed)"
+  ]
+ },
+ "flange": {
+  "is": "Ø25.4, z -25.4 to -44.45",
+  "wanted": [
+   "diameter -0.0508 to +0.0508 mm (typed)"
+  ],
+  "made_by": [
+   "roughed by contouring rough with T1, spacer.ngc line 83",
+   "finished by contouring finish with T1, spacer.ngc line 128"
+  ],
+  "expected": [
+   "diameter 25.4 mm (calculated)"
+  ],
+  "measured": [
+   "diameter 25.41 ± 0.004 mm (IntuiSCAN, simulated)"
+  ],
+  "check": [
+   "contouring rough is out of date: seat changed or is new",
+   "contouring rough is out of date: diameter -0.0508 to +0.0508 mm (typed) changed or is new",
+   "contouring rough is out of date: diameter -0.127 to +0.127 mm (typed) changed or is new",
+   "contouring finish is out of date: seat changed or is new",
+   "contouring finish is out of date: diameter -0.0508 to +0.0508 mm (typed) changed or is new",
+   "contouring finish is out of date: diameter -0.127 to +0.127 mm (typed) changed or is new"
+  ],
+  "for_the_whole_part": [
+   "Ra 1.6 (typed)"
+  ]
+ },
+ "back face": {
+  "is": "face at z -44.45",
+  "made_by": [
+   "finished by cutting in with T3, spacer.ngc lines 146 to 147"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "Ra 1.6 (typed)"
+  ]
+ },
+ "front part of the seat": {
+  "is": "Ø19.05, z 0 to -12.7",
+  "wanted": [
+   "diameter -0.0127 to +0 mm (typed)"
+  ],
+  "made_by": [
+   "roughed by contouring rough with T1, spacer.ngc lines 65, 78",
+   "finished by contouring finish with T1, spacer.ngc lines 124, 125 to 126"
+  ],
+  "expected": [
+   "diameter 19.041 mm (calculated, for the shape before the change)"
+  ],
+  "measured": [
+   "diameter 19.046 ± 0.004 mm (IntuiSCAN, simulated), before the change"
+  ],
+  "check": [
+   "contouring rough is out of date: seat changed or is new",
+   "contouring rough is out of date: diameter -0.0508 to +0.0508 mm (typed) changed or is new",
+   "contouring rough is out of date: diameter -0.127 to +0.127 mm (typed) changed or is new",
+   "contouring finish is out of date: seat changed or is new",
+   "contouring finish is out of date: diameter -0.0508 to +0.0508 mm (typed) changed or is new",
+   "contouring finish is out of date: diameter -0.127 to +0.127 mm (typed) changed or is new"
+  ],
+  "for_the_whole_part": [
+   "Ra 1.6 (typed)"
+  ]
+ }
+}
