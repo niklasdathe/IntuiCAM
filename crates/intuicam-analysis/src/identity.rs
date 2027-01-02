@@ -987,6 +987,18 @@ fn compare_as_marked(old: &Before, found: &Found, tol: f64) -> Answer {
     if answer.kept == old.len() && new.len() == old.len() {
         return answer;
     }
+    // what moved elsewhere leaves the rest where it was: what nothing else claims and is still the
+    // same in the same place of the drawing
+    for a in rivals.iter().filter(|a| !a.untouched.is_empty()) {
+        for &(o, n) in a.pairs.iter().filter(|p| a.untouched.contains(&p.1)) {
+            if answer.news_of(o).is_empty() && answer.olds_of(n).is_empty() {
+                answer.open_old.remove(&o);
+                answer.open_new.remove(&n);
+                answer.pairs.insert((o, n));
+                answer.untouched.insert(n);
+            }
+        }
+    }
     for rival in rivals {
         for o in 0..old.len() {
             let (here, there) = (answer.news_of(o), rival.news_of(o));
