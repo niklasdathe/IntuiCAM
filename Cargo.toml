@@ -3,6 +3,7 @@ resolver = "2"
 members = ["crates/*"]
 exclude = ["third_party"]
 default-members = [
+    "crates/intui-model",
     "crates/intuicam-geom",
     "crates/intuicam-tooling",
     "crates/intuicam-analysis",
