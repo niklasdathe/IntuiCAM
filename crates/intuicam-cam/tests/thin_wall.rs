@@ -57,7 +57,8 @@ fn asked(message: &str) -> f64 {
 
 // Regression (no outside reference): the 0.3 mm wall of #209 is critical, a 2 mm wall
 // passes, and the minimum the finding names is the guard's own threshold: 0.05 mm above
-// it passes, 0.05 mm below it does not.
+// it passes, 0.05 mm below it only with the lighter cuts of #590, which a 2 mm wall is not
+// given.
 #[test]
 fn a_thin_wall_is_refused_and_a_thick_one_is_not() {
     let thin = tube_plan(0.3);
@@ -65,7 +66,13 @@ fn a_thin_wall_is_refused_and_a_thick_one_is_not() {
     assert!(m.contains("wall 0.30 mm"), "{m}");
     let t_min = asked(&m);
     assert!(t_min > 0.3 && t_min < 2.0, "{m}");
-    assert!(wall_finding(&tube_plan(2.0)).is_none());
-    assert!(wall_finding(&tube_plan(t_min + 0.05)).is_none());
-    assert!(wall_finding(&tube_plan(t_min - 0.05)).is_some());
+    for (wall, lighter) in [(2.0, false), (t_min + 0.05, false), (t_min - 0.05, true)] {
+        let p = tube_plan(wall);
+        assert!(wall_finding(&p).is_none(), "{wall}");
+        let says = p
+            .warnings
+            .iter()
+            .any(|w| w.message.starts_with("thin wall:"));
+        assert_eq!(says, lighter, "{wall}");
+    }
 }

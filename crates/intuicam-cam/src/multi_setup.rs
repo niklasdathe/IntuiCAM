@@ -869,43 +869,67 @@ pub fn plan_multi_setup_finished(
         SetupStrategy::TwoSetup => true,
     };
 
-    let mut warnings = Vec::new();
-
     if !two_setup {
-        let op1_plan = match neutral {
-            Some(p) => p,
-            None => plan_setup(req, &single_opts)?,
-        };
-        let wh = opts
-            .workholding
-            .unwrap_or_else(|| req.machine.chuck.workholding_or_default());
-        let clamping =
-            evaluate_plan_clamping(&op1_plan, req, &wh, 2.0 * op1_plan.workpiece.stock_radius);
-        let rem = op1_plan.remaining_material();
-        let rem_rings = multipolygon_to_rings(&rem);
-        let gouge = op1_plan.verification.gouge_area;
-        let left = op1_plan.verification.leftover_area;
-        let cycle = op1_plan.cycle_time_s;
-        warnings.extend(op1_plan.warnings.clone());
-        return Ok(MultiSetupPlan {
-            op1: SetupPlan {
-                setup_number: 1,
-                work_offset: WorkOffset::G54,
-                plan: op1_plan,
-                clamping,
-                note: "Single setup (G54) — full part turned & parted off".to_string(),
-            },
-            op2: None,
-            datum_transfer: None,
-            carried_stock_op2: Vec::new(),
-            final_remaining_material: rem_rings,
-            final_gouge_area: gouge,
-            final_leftover_area: left,
-            total_cycle_time_s: cycle,
-            warnings,
-        });
+        let plan = neutral.map_or_else(|| plan_setup(req, &single_opts), Ok)?;
+        return Ok(in_one_setup(plan, req, opts));
     }
+    let two = in_two_setups(req, opts, op1, op2, edges);
+    if opts.strategy != SetupStrategy::Auto {
+        return two;
+    }
+    // what stops the second setup stops the whole part: then one setup that can be run, and
+    // says what it leaves, is worth more (#590)
+    let why = match &two {
+        Ok(m) => match m.warnings.iter().find(|w| w.is_critical()) {
+            Some(f) => f.message.clone(),
+            None => return two,
+        },
+        Err(e) => e.to_string(),
+    };
+    match plan_setup(req, &single_opts) {
+        Ok(mut plan) if !plan.warnings.iter().any(Finding::is_critical) => {
+            plan.warnings.push(Finding::info(format!(
+                "made in one setup, as a second one that turns the rest is not possible: {why}"
+            )));
+            Ok(in_one_setup(plan, req, opts))
+        }
+        _ => two,
+    }
+}
 
+/// `plan` as the only setup of a part.
+fn in_one_setup(plan: Plan, req: &PlanRequest<'_>, opts: &MultiSetupOptions) -> MultiSetupPlan {
+    let wh = opts
+        .workholding
+        .unwrap_or_else(|| req.machine.chuck.workholding_or_default());
+    let clamping = evaluate_plan_clamping(&plan, req, &wh, 2.0 * plan.workpiece.stock_radius);
+    MultiSetupPlan {
+        datum_transfer: None,
+        carried_stock_op2: Vec::new(),
+        final_remaining_material: multipolygon_to_rings(&plan.remaining_material()),
+        final_gouge_area: plan.verification.gouge_area,
+        final_leftover_area: plan.verification.leftover_area,
+        total_cycle_time_s: plan.cycle_time_s,
+        warnings: plan.warnings.clone(),
+        op1: SetupPlan {
+            setup_number: 1,
+            work_offset: WorkOffset::G54,
+            plan,
+            clamping,
+            note: "Single setup (G54) — full part turned & parted off".to_string(),
+        },
+        op2: None,
+    }
+}
+
+/// The part in two setups, the better of both ways where its end would hang on its tip.
+fn in_two_setups(
+    req: &PlanRequest<'_>,
+    opts: &MultiSetupOptions,
+    op1: &crate::PlanOverrides,
+    op2: &crate::PlanOverrides,
+    edges: Option<&EdgeFinish>,
+) -> Result<MultiSetupPlan, PlanError> {
     let first = two_setups(req, opts, op1, op2, edges, false)?;
     if !hangs_on_its_tip(req.profile) {
         return Ok(first);
@@ -1906,6 +1930,55 @@ mod tests {
             let ap = rough.unwrap().cutting.depth_of_cut;
             assert_eq!(ap <= 1.0, lighter, "{wall}: {ap}");
         }
+    }
+
+    // Reference: statics. The shape is Curta part 10064 made plain, a Ø3 pin of 44 mm with a
+    // relief behind a shoulder (issue #590): the second setup that reaches the relief can only
+    // hold on to the pin, which slips or bends, so the first alone is the plan that can be run.
+    // Which of both is planned is our choice, no outside reference.
+    #[test]
+    fn a_second_setup_that_cannot_hold_the_part_is_not_planned() {
+        let p = Zr::new;
+        let prof = TurnProfile {
+            face_recesses: Vec::new(),
+            outer: vec![p(0.0, 1.5), p(-40.0, 1.5), p(-40.0, 1.0), p(-44.0, 1.0)],
+            inner: Vec::new(),
+            length: 44.0,
+            max_radius: 1.5,
+            through_bore: false,
+            back_inner: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let features = recognize_features(&prof);
+        assert!(needs_second_setup(&prof, &features).is_some());
+        let machine = MachineProfile::intui_lathe();
+        let req = PlanRequest {
+            profile: &prof,
+            features: &features,
+            stock: &intuicam_analysis::size_stock(&prof, &machine.chuck, &Default::default()),
+            material: &builtin_material("c45").unwrap(),
+            machine: &machine,
+            tools: &ToolLibrary::intui_standard(),
+            quality: Quality::default(),
+            threads: &[],
+            fits: &[],
+        };
+        let planned = |strategy| {
+            let opts = MultiSetupOptions {
+                strategy,
+                ..Default::default()
+            };
+            plan_multi_setup(&req, &opts).unwrap()
+        };
+        let worst = |m: &MultiSetupPlan| m.warnings.iter().map(|w| w.severity).max();
+        let asked_for = planned(SetupStrategy::TwoSetup);
+        assert!(asked_for.op2.is_some());
+        assert_eq!(worst(&asked_for), Some(Severity::Critical));
+        let auto = planned(SetupStrategy::Auto);
+        assert!(auto.op2.is_none());
+        assert_eq!(worst(&auto), Some(Severity::Incomplete));
+        let why = |w: &Finding| w.message.starts_with("made in one setup, as a second");
+        assert!(auto.warnings.iter().any(why));
     }
 
     // Reference: closed form. A 118° drill point (ISO 235 / DIN 338 type N) leaves the cone

@@ -225,3 +225,61 @@ fn a_tube_with_the_finished_bore_is_only_broken_at_its_edge() {
     assert!(p.verification.gouge_area < 1e-4, "{:?}", p.verification);
     assert!(p.warnings.iter().any(|w| w.contains("it stays as bought")));
 }
+
+// Reference: closed form. Kienzle's force falls with depth and feed, F = kc1.1 · ap · f^(1 − mc)
+// (VDI-Z 94, 1952), so a wall the usual finishing cut bends beyond the 340 N/mm² of C45
+// (EN ISO 683-1) stands a lighter one. The shape is that of Curta part 10026: Ø14, 0.75 mm wall
+// (issue #590). The guard is the plate-on-shell model of `intuicam_tooling::wall`, unverified.
+#[test]
+fn a_thin_wall_is_finished_with_lighter_cuts_on_both_sides() {
+    let tube = |wall: f64| {
+        let (r, bore, length) = (7.0, 7.0 - wall, 4.0);
+        let mut s: Vec<Zr> = [(0.0, bore), (0.0, r), (-length, r), (-length, bore)]
+            .iter()
+            .map(|(z, r)| Zr::new(*z, *r))
+            .collect();
+        s.reverse();
+        let mesh = revolve(&s, 160, &Frame::from_z(DVec3::ZERO, DVec3::Z, DVec3::X));
+        let machine = MachineProfile::intui_lathe();
+        let a = analyze(&mesh, &machine.chuck, &AnalysisOptions::default()).expect("analysis");
+        plan(&PlanRequest {
+            profile: &a.profile,
+            features: &a.features,
+            stock: &a.stock,
+            material: &builtin_material("c45").unwrap(),
+            machine: &machine,
+            tools: &ToolLibrary::intui_standard(),
+            quality: Quality::default(),
+            fits: &[],
+            threads: &[],
+        })
+        .unwrap()
+    };
+    let heaviest = |p: &Plan| {
+        let kinds = [OperationKind::FinishTurning, OperationKind::FinishBoring];
+        kinds.map(|k| {
+            let o = p.operations.iter().find(|o| o.kind == k).expect("finished");
+            let c = o.cutting;
+            force(
+                &builtin_material("c45").unwrap(),
+                c.depth_of_cut,
+                c.feed_per_rev,
+            )
+        })
+    };
+    let (thin, thick) = (tube(0.75), tube(1.0));
+    for p in [&thin, &thick] {
+        assert!(critical(p).is_empty(), "{:#?}", critical(p));
+    }
+    let (light, usual) = (heaviest(&thin), heaviest(&thick));
+    assert!(
+        light[0] < 0.6 * usual[0] && light[1] < 0.6 * usual[1],
+        "{light:?} {usual:?}"
+    );
+    let says = |p: &Plan| {
+        p.warnings
+            .iter()
+            .any(|w| w.message.starts_with("thin wall:"))
+    };
+    assert!(says(&thin) && !says(&thick));
+}

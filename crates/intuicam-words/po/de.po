@@ -421,6 +421,12 @@ msgstr "Die zweite Aufspannung erreicht das Ende des Teils nicht"
 msgid "thin part: the outside is turned with lighter cuts, roughing at most {} mm deep at {} mm/rev and finishing {} mm at {} mm/rev, so that it does not bend away from the tool"
 msgstr "Dünnes Teil: außen wird mit leichteren Schnitten gedreht, Schruppen höchstens {} mm tief mit {} mm/U und Schlichten {} mm mit {} mm/U, damit es sich nicht vom Werkzeug wegbiegt"
 
+msgid "thin wall: lighter cuts, roughing the outside at most {} mm deep at {} mm/rev and finishing both sides of the wall {} mm at {} mm/rev, so that it does not bend; whether it sings (chatters) is not checked"
+msgstr "Dünne Wand: leichtere Schnitte, außen Schruppen höchstens {} mm tief mit {} mm/U und beide Seiten der Wand Schlichten {} mm mit {} mm/U, damit sie sich nicht biegt; ob sie singt (rattert), ist nicht geprüft"
+
+msgid "made in one setup, as a second one that turns the rest is not possible: {why}"
+msgstr "in einer Aufspannung gefertigt, da eine zweite, die den Rest dreht, nicht möglich ist: {why}"
+
 msgid "slender part: "
 msgstr "schlankes Teil: "
 
