@@ -23,6 +23,11 @@ and cycle time. The digital twin should respond as settings change, without
 perceptible waiting; uncertain or unvalidated predictions must be explicit.
 See the [chip-control vision and research plan](docs/plans/chip-control.md).
 
+The program is not the goal, the finished part is. IntuiCAM is to keep a lasting record of
+each part (what is wanted, what should be there, what was measured) and plan from it until the
+part is right: see the [product vision](https://github.com/niklasdathe/IntuiDATHE/blob/main/docs/vision.md) and its share here in the
+[roadmap](docs/roadmap.md#direction-since-january-2027-the-part-at-the-centre).
+
 Four principles guide it:
 
 - **Correct by reference.** Every result is checked against an outside authority: an
