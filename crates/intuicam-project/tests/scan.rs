@@ -15,9 +15,7 @@ use intuicam_geom::Zr;
 use intuicam_project::scan::{
     compare, Axial, MeasuredProfile, ProfileError, Sample, Source, Surface, Use,
 };
-use intuicam_project::{
-    Decision, FitRequest, Job, Settings, ThreadRequest, ToleranceSource,
-};
+use intuicam_project::{Decision, FitRequest, Job, Settings, ThreadRequest, ToleranceSource};
 use intuicam_tooling::{MetricThread, Quality, ToolKind};
 
 mod saved;

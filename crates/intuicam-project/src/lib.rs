@@ -48,7 +48,7 @@ pub use intuicam_cam::{
     OperationOverride, PlanOverrides, SetupPlan, SetupStrategy, StepNcPart, StepNcProject,
     ThreadRequest, ToleranceSource, ToleranceZone, WorkOffset,
 };
-use intuicam_geom::exact::{ExactFace, GeometricSpecification, ToleranceCallout};
+use intuicam_geom::exact::{ExactFace, FaceLabel, GeometricSpecification, ToleranceCallout};
 use intuicam_geom::mesh::TriMesh;
 pub use intuicam_nc::CheckReport;
 use intuicam_nc::ToolTableEntry;
@@ -512,6 +512,7 @@ pub struct Job {
     exact_faces: Vec<ExactFace>,
     callouts: Vec<ToleranceCallout>,
     gdt: GeometricSpecification,
+    labels: Vec<FaceLabel>,
     /// The file the part was read from.
     original: Option<Arc<record::Original>>,
     /// The part as it was opened or last saved, with what other programs wrote into it.
@@ -539,6 +540,7 @@ impl Job {
         self.part_name = name.into();
         self.part = Some(mesh);
         self.exact_faces.clear();
+        self.labels.clear();
         // it names faces of the part before
         self.gdt = GeometricSpecification::default();
         self.original = None;
@@ -1219,6 +1221,7 @@ impl Job {
             exact_faces: self.exact_faces.clone(),
             callouts: self.callouts.clone(),
             gdt: self.gdt.clone(),
+            labels: self.labels.clone(),
         }
     }
 
@@ -1231,6 +1234,7 @@ impl Job {
         }
         job.callouts = p.callouts;
         job.gdt = p.gdt;
+        job.labels = p.labels;
         job
     }
 }
@@ -1253,6 +1257,8 @@ pub struct Project {
     pub callouts: Vec<ToleranceCallout>,
     /// Geometrical tolerances and datums from the model's PMI.
     pub gdt: GeometricSpecification,
+    /// Name, UUIDs and free side of every face.
+    pub labels: Vec<FaceLabel>,
 }
 
 /// The fits with the axial ranges of the faces their PMI callouts name, from the exact

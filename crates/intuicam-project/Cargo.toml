@@ -28,3 +28,4 @@ thiserror.workspace = true
 intuicam-io.workspace = true
 geo.workspace = true
 flate2 = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }

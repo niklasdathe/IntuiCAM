@@ -13,6 +13,7 @@
 //!    chamfers and roundovers, and edits of the planner's operations.
 
 use intuicam_cam::samples::{showcase_shaft_section, showcase_sleeve_section};
+use intuicam_project::record::Model;
 use intuicam_project::samples::{showcase_shaft_settings, showcase_sleeve_settings};
 use intuicam_project::{FitRequest, Job, Settings};
 use intuicam_tooling::MachineProfile;
@@ -77,9 +78,14 @@ fn project(file: &str, mut settings: Settings) -> Vec<u8> {
     assert!(!fits.is_empty(), "{name}: no PMI fit read");
     settings.fits = fits;
     let mut job = Job::new(settings);
-    job.set_part_with_faces(file, m.merged(), m.faces.clone());
-    job.set_callouts(m.callouts.clone());
-    job.set_gdt(m.gdt.clone());
+    let model = Model {
+        mesh: m.merged(),
+        faces: m.faces,
+        labels: m.labels,
+        callouts: m.callouts,
+        gdt: m.gdt,
+    };
+    job.set_model(file, model);
     job.set_drawing(name, bytes);
     let saved = job.save().expect("save");
     assert!(saved.notes.is_empty(), "{:?}", saved.notes);

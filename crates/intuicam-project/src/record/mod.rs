@@ -16,12 +16,15 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use intui_model::{
-    canonical, Design, Digest, Drawing, Extensions, Facts, Frame, Id, Link, Part, Refused, Stock,
-    Thing,
+    canonical, Design, Digest, Drawing, Extensions, Facts, Frame, Id, Part, Problem, Refused,
+    Stock, Thing,
 };
 use intui_package::{entry_name, Limits, Package, PREVIEW};
-use intuicam_analysis::{placement, AnalysisError, AnalysisOptions, LatheSetup, StockOptions};
-use intuicam_geom::exact::{ExactFace, GeometricSpecification, ToleranceCallout};
+use intuicam_analysis::{
+    add_drawing, placement, surfaces, AnalysisError, AnalysisOptions, Found, Recognised,
+    StockOptions,
+};
+use intuicam_geom::exact::{ExactFace, FaceLabel, GeometricSpecification, ToleranceCallout};
 use intuicam_geom::mesh::TriMesh;
 use intuicam_geom::DVec3;
 use intuicam_tooling::material::{builtin_materials, material_designated};
@@ -46,7 +49,9 @@ const LIBRARY_VERSION: u32 = 1;
 const UNDERSTOOD: [&str; 1] = [choices::TURNING];
 
 /// Two axes closer than this (the sine of their angle) are the same.
-const SAME_AXIS: f64 = 1e-9;
+const SAME_AXIS: f64 = 1e-6;
+/// The axis found from the mesh may be this far from the one of the exact faces.
+const FOUND_AXIS: f64 = 1e-3;
 /// Two places closer than this (mm) are the same: what a model is accurate to.
 const SAME_PLACE: f64 = 1e-3;
 
@@ -65,6 +70,12 @@ pub enum RecordError {
     /// The file holds no drawing that could be worked with.
     #[error("{0}")]
     Design(String),
+}
+
+impl From<Problem> for RecordError {
+    fn from(p: Problem) -> Self {
+        Self::Refused(Refused(vec![p]))
+    }
 }
 
 impl From<AnalysisError> for RecordError {
@@ -183,23 +194,12 @@ fn vector(v: [f64; 3]) -> DVec3 {
 /// Whether two parts' frames are the same but for the turn about the axis, which turning does
 /// not see.
 fn same_frame(a: &Frame, b: &Frame) -> bool {
-    same_axis(vector(a.z_axis), vector(b.z_axis))
+    same_axis(vector(a.z_axis), vector(b.z_axis), SAME_AXIS)
         && (vector(a.origin_mm) - vector(b.origin_mm)).length() <= SAME_PLACE
 }
 
-fn same_axis(a: DVec3, b: DVec3) -> bool {
-    a.dot(b) > 0.0 && a.cross(b).length() <= SAME_AXIS
-}
-
-fn frame_of(setup: &LatheSetup) -> Frame {
-    // no -0, which means the same and is written differently
-    let plain = |v: DVec3| v.to_array().map(|c| c + 0.0);
-    Frame {
-        origin_mm: plain(setup.frame.origin),
-        z_axis: plain(setup.frame.z),
-        x_axis: plain(setup.frame.x),
-        extensions: Extensions::new(),
-    }
+fn same_axis(a: DVec3, b: DVec3, within: f64) -> bool {
+    a.dot(b) > 0.0 && a.cross(b).length() <= within
 }
 
 /// The newest design, if there is one.
@@ -284,7 +284,30 @@ fn material_of(m: &Material) -> intui_model::Material {
     }
 }
 
+/// The cutting data for a material of the record: `own`, if it has that name, or what is built in.
+fn known_material(m: &intui_model::Material, own: Option<Material>) -> Option<Material> {
+    own.filter(|o| o.name == m.name)
+        .or_else(|| builtin_materials().into_iter().find(|b| b.name == m.name))
+        .or_else(|| m.designation.as_deref().and_then(material_designated))
+        .or_else(|| material_designated(&m.name))
+}
+
 impl Job {
+    /// Loads a part as its drawing was read; every stage starts over.
+    pub fn set_model(&mut self, name: impl Into<String>, model: Model) {
+        let Model {
+            mesh,
+            faces,
+            labels,
+            callouts,
+            gdt,
+        } = model;
+        self.set_part_with_faces(name, mesh, faces);
+        self.labels = labels;
+        self.callouts = callouts;
+        self.gdt = gdt;
+    }
+
     /// Says which file the part was read from, as it is: what [`Job::save`] keeps of the part.
     /// To be called after the part is set.
     pub fn set_drawing(&mut self, name: impl Into<String>, bytes: Vec<u8>) {
@@ -326,9 +349,7 @@ impl Job {
         let notes = self.write_record()?;
         let preview = picture::preview(&self.analysis()?.profile);
         let package = Arc::make_mut(self.package.as_mut().expect("written above"));
-        package
-            .put(PREVIEW, preview)
-            .map_err(|p| Refused(vec![p]))?;
+        package.put(PREVIEW, preview)?;
         let bytes = package.write("IntuiCAM", env!("CARGO_PKG_VERSION"))?;
         Ok(Saved { bytes, notes })
     }
@@ -366,10 +387,8 @@ impl Job {
             // the results come from elsewhere and are not there yet; this one is needed now
             self.analysis = None;
         }
-        let (frame, features, section) = {
-            let a = self.analysis()?;
-            (frame_of(&a.setup), a.all_features(), a.exact.clone())
-        };
+        let features = self.analysis()?.all_features();
+        let found = self.found()?;
         let sha = Digest::of(&original.bytes).0;
         let mut package = match &self.package {
             Some(p) => Package::clone(p),
@@ -378,7 +397,7 @@ impl Job {
                 self.part_name.clone(),
             ))),
         };
-        let design = place_drawing(&mut package, &original, frame, &sha)?;
+        let (design, seen) = place_drawing(&mut package, &original, &found, &sha)?;
 
         let mut library = package.file(LIBRARY).and_then(Library::read);
         let mut tool_ids = library.take().map(|l| l.tool_ids).unwrap_or_default();
@@ -387,11 +406,10 @@ impl Job {
         if facts.name.is_empty() {
             facts.name = "part".into();
         }
-        if facts
-            .material
-            .as_ref()
-            .is_none_or(|m| m.name != material.name)
-        {
+        // the name somebody gave it stays as long as it is this material
+        let same = |m| known_material(m, None).is_some_and(|k| k.name == material.name);
+        let there = facts.material.as_ref();
+        if !there.is_some_and(|m| m.name == material.name || same(m)) {
             facts.material = Some(material_of(&material));
         }
         facts.making.machine = Some(machine.name.clone()).filter(|n| !n.is_empty());
@@ -412,7 +430,7 @@ impl Job {
         let notes = wants::write(
             facts,
             design,
-            section.as_ref(),
+            (&found, &seen),
             &features,
             &self.callouts,
             &wanted,
@@ -449,11 +467,19 @@ impl Job {
             tool_ids,
         };
         let library = serde_json::to_value(library).expect("settings are JSON");
-        package
-            .put(LIBRARY, canonical(&library).into_bytes())
-            .map_err(|p| Refused(vec![p]))?;
+        package.put(LIBRARY, canonical(&library).into_bytes())?;
         self.package = Some(Arc::new(package));
         Ok(notes)
+    }
+}
+
+impl Job {
+    /// The surfaces of the part as it is drawn.
+    fn found(&mut self) -> Result<Found, RecordError> {
+        self.analysis()?;
+        let cached = self.analysis.as_ref().and_then(|c| c.value.as_ref().ok());
+        let analysis = cached.expect("analysed above");
+        Ok(surfaces(analysis, &self.exact_faces, &self.labels))
     }
 }
 
@@ -463,44 +489,41 @@ impl Job {
 fn place_drawing(
     package: &mut Package,
     original: &Original,
-    frame: Frame,
+    found: &Found,
     sha: &[u8; 32],
-) -> Result<Id<Design>, RecordError> {
+) -> Result<(Id<Design>, Recognised), RecordError> {
     let facts = &package.part.facts;
-    let last = newest(facts)?;
     let mut entry = format!("design/{}", entry_name(&original.name));
     let mut extensions = Extensions::new();
-    if let Some((id, Design::Drawing(d))) = last {
-        if same_frame(&d.part_frame, &frame) {
-            return Ok(id);
+    let mut there = None;
+    if let Some((id, Design::Drawing(d))) = newest(facts)? {
+        if same_frame(&d.part_frame, &found.frame) {
+            there = Some((id, d.clone()));
         }
         entry.clone_from(&d.file);
         extensions.clone_from(&d.extensions);
     }
-    let old = last.map(|(id, _)| id);
+    let facts = &mut package.part.facts;
+    if let Some((id, drawing)) = there {
+        // changes nothing, and says which surface is which
+        let seen = add_drawing(facts, id, drawing, found, sha)?;
+        return Ok((id, seen));
+    }
     let id = (facts.designs.len() + 1..)
         .map(|n| Id::of_import(sha, &format!("{n}")))
         .find(|id| !facts.designs.contains_key(id))
         .expect("there is always a next number");
     let stl = original.name.to_ascii_lowercase().ends_with(".stl");
-    package
-        .put(&entry, original.bytes.clone())
-        .map_err(|p| Refused(vec![p]))?;
-    let facts = &mut package.part.facts;
-    facts.designs.insert(
-        id,
-        Design::Drawing(Drawing {
-            file: entry,
-            part_frame: frame,
-            original_name: Some(original.name.clone()).filter(|n| !n.is_empty()),
-            unit_mm: stl.then_some(1.0),
-            extensions,
-        }),
-    );
-    if let Some(old) = old {
-        facts.link(Link::ReplacesDesign { new: id, old });
-    }
-    Ok(id)
+    package.put(&entry, original.bytes.clone())?;
+    let drawing = Drawing {
+        file: entry,
+        part_frame: found.frame.clone(),
+        original_name: Some(original.name.clone()).filter(|n| !n.is_empty()),
+        unit_mm: stl.then_some(1.0),
+        extensions,
+    };
+    let seen = add_drawing(&mut package.part.facts, id, drawing, found, sha)?;
+    Ok((id, seen))
 }
 
 /// What the reader of drawings found in one.
@@ -510,6 +533,8 @@ pub struct Model {
     pub mesh: TriMesh,
     /// Its exact faces, empty for a mesh.
     pub faces: Vec<ExactFace>,
+    /// Name, UUIDs and free side of every face, empty for a mesh.
+    pub labels: Vec<FaceLabel>,
     /// Tolerances the drawing gives its sizes.
     pub callouts: Vec<ToleranceCallout>,
     /// Its geometrical tolerances and datums.
@@ -586,6 +611,7 @@ impl Opened {
             drawing,
             design,
         } = self;
+        let mut package = package;
         let facts = &package.part.facts;
         let mut settings = Settings::for_new_part();
         let mut notes = Vec::new();
@@ -616,20 +642,13 @@ impl Opened {
         }
         // the record counts; the library only has the data of what it names
         match &facts.material {
-            Some(m) => {
-                let found = own_material
-                    .filter(|o| o.name == m.name)
-                    .or_else(|| builtin_materials().into_iter().find(|b| b.name == m.name))
-                    .or_else(|| m.designation.as_deref().and_then(material_designated))
-                    .or_else(|| material_designated(&m.name));
-                match found {
-                    Some(found) => settings.material = found,
-                    None => notes.push(format!(
-                        "no cutting data for the material {}: {} is used, choose another one",
-                        m.name, settings.material.name
-                    )),
-                }
-            }
+            Some(m) => match known_material(m, own_material) {
+                Some(found) => settings.material = found,
+                None => notes.push(format!(
+                    "no cutting data for the material {}: {} is used, choose another one",
+                    m.name, settings.material.name
+                )),
+            },
             None => notes.push(format!(
                 "the file names no material: {} is used",
                 settings.material.name
@@ -699,13 +718,14 @@ impl Opened {
             }),
             package.file(&drawing.file).unwrap_or_default().to_vec(),
         );
+        let sha = Digest::of(&bytes).0;
         let mut job = Job::new(settings);
-        job.set_part_with_faces(name, model.mesh, model.faces);
-        job.callouts = model.callouts;
-        job.gdt = model.gdt;
+        job.set_model(name, model);
         job.set_drawing(file, bytes);
-        let section = job.analysis()?.exact.clone();
-        let (wanted, left) = Surfaces::new(&package.part.facts, design, section.as_ref()).wanted();
+        let found = job.found()?;
+        let facts = &mut package.part.facts;
+        let seen = add_drawing(facts, design, drawing, &found, &sha)?;
+        let (wanted, left) = Surfaces::new(facts, design, (&found, &seen)).wanted();
         notes.extend(left);
         let Wanted {
             quality,
@@ -731,7 +751,7 @@ fn placed(mesh: &TriMesh, frame: &Frame) -> Result<(Option<DVec3>, bool), Record
             continue;
         };
         for (flip, found) in [(false, setup.frame.z), (true, -setup.frame.z)] {
-            if same_axis(found, z) {
+            if same_axis(found, z, FOUND_AXIS) {
                 return Ok((axis, flip));
             }
         }

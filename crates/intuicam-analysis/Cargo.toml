@@ -9,10 +9,13 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+intui-model.workspace = true
 intuicam-geom.workspace = true
 intuicam-tooling.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+intuicam-io.workspace = true
 glam.workspace = true

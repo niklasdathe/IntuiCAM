@@ -637,6 +637,7 @@ fn open(bytes: &[u8]) -> Result<Job, String> {
     let model = Model {
         mesh: m.merged(),
         faces: m.faces,
+        labels: m.labels,
         callouts: m.callouts,
         gdt: m.gdt,
     };
@@ -695,9 +696,16 @@ fn build_job(a: &PlanArgs) -> Result<Job, String> {
             .input
             .file_stem()
             .map_or(name.clone(), |s| s.to_string_lossy().to_string());
-        job.set_part_with_faces(stem, model.merged(), model.faces.clone());
-        job.set_callouts(model.callouts.clone());
-        job.set_gdt(model.gdt.clone());
+        job.set_model(
+            stem,
+            Model {
+                mesh: model.merged(),
+                faces: model.faces,
+                labels: model.labels,
+                callouts: model.callouts,
+                gdt: model.gdt,
+            },
+        );
         let file = a.input.file_name().unwrap_or_default();
         job.set_drawing(file.to_string_lossy(), bytes);
         // the material the file names; --material can replace it

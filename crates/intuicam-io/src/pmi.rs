@@ -484,91 +484,54 @@ fn faces_of_aspect(ex: &Exchange, aspect: u64) -> Vec<u64> {
     faces
 }
 
-/// The position of the `VERTEX_POINT` `e`, in file units.
-fn vertex_point(ex: &Exchange, e: &Entity) -> Option<[f64; 3]> {
-    let point = e.record("VERTEX_POINT")?.get(1)?.as_ref_id()?;
-    let c = ex
-        .get(point)?
-        .record("CARTESIAN_POINT")?
-        .get(1)?
-        .as_list()?;
-    Some([
-        c.first()?.as_f64()?,
-        c.get(1)?.as_f64()?,
-        c.get(2)?.as_f64()?,
-    ])
-}
-
-/// The positions of all `VERTEX_POINT`s of the file, in file units.
+/// The UUIDs of the entities that have any, lower case: the `uuid_attribute`s of ISO 10303-242
+/// edition 4 in the DATA section, one UUID for an entity or for a set of them (MBx-IF
+/// Recommended Practices for Persistent IDs 1.7, 4.3.2: `V5_UUID_ATTRIBUTE('...',
+/// UUID_SET_ITEM((#4,#5)))`). UUIDs in the ANCHOR section do not count (4.3.3), nor does a text
+/// that is no UUID.
 #[must_use]
-pub fn vertex_points(ex: &Exchange) -> Vec<[f64; 3]> {
-    let all = ex.entities.values();
-    all.filter_map(|e| vertex_point(ex, e)).collect()
-}
-
-/// The positions of the `VERTEX_POINT`s on the boundary loops of `ADVANCED_FACE` `face`,
-/// in file units, and the radius of its `CYLINDRICAL_SURFACE` if it has one.
-#[must_use]
-pub fn face_vertices(ex: &Exchange, face: u64) -> (Vec<[f64; 3]>, Option<f64>) {
-    let mut pts: Vec<[f64; 3]> = Vec::new();
-    let Some(f) = ex.get(face).and_then(|f| f.record("ADVANCED_FACE")) else {
-        return (pts, None);
+pub fn uuids(ex: &Exchange) -> std::collections::HashMap<u64, Vec<String>> {
+    fn refs(p: &Param, out: &mut Vec<u64>) {
+        match p {
+            Param::Ref(id) => out.push(*id),
+            Param::List(l) | Param::Typed(_, l) => l.iter().for_each(|i| refs(i, out)),
+            _ => {}
+        }
+    }
+    const KINDS: [&str; 3] = [
+        "V5_UUID_ATTRIBUTE",
+        "V4_UUID_ATTRIBUTE",
+        "HASH_BASED_V5_UUID_ATTRIBUTE",
+    ];
+    let is_uuid = |u: &str| {
+        let groups: Vec<&str> = u.split('-').collect();
+        groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12])
+            && groups.concat().bytes().all(|b| b.is_ascii_hexdigit())
     };
-    let radius = f
-        .get(2)
-        .and_then(Param::as_ref_id)
-        .and_then(|s| ex.get(s))
-        .and_then(|s| s.record("CYLINDRICAL_SURFACE"))
-        .and_then(|s| s.get(2))
-        .and_then(Param::as_f64);
-    let vertex = |v: u64| vertex_point(ex, ex.get(v)?);
-    for b in f.get(1).and_then(Param::as_list).unwrap_or(&[]) {
-        let Some(l) = b
-            .as_ref_id()
-            .and_then(|b| ex.get(b))
-            .and_then(|b| {
-                b.record("FACE_BOUND")
-                    .or_else(|| b.record("FACE_OUTER_BOUND"))
-            })
-            .and_then(|b| b.get(1))
-            .and_then(Param::as_ref_id)
-            .and_then(|l| ex.get(l))
+    let mut out: std::collections::HashMap<u64, Vec<String>> = std::collections::HashMap::new();
+    for e in ex.entities.values() {
+        // in a complex instance the attributes stand with the supertype
+        let Some(p) = KINDS
+            .iter()
+            .filter(|k| e.has(k))
+            .find_map(|k| e.record("UUID_ATTRIBUTE").or_else(|| e.record(k)))
         else {
             continue;
         };
-        if let Some(edges) = l
-            .record("EDGE_LOOP")
-            .and_then(|l| l.get(1))
-            .and_then(Param::as_list)
-        {
-            for oe in edges {
-                let Some(ec) = oe
-                    .as_ref_id()
-                    .and_then(|o| ex.get(o))
-                    .and_then(|o| o.record("ORIENTED_EDGE"))
-                    .and_then(|o| o.get(3))
-                    .and_then(Param::as_ref_id)
-                    .and_then(|e| ex.get(e))
-                    .and_then(|e| e.record("EDGE_CURVE"))
-                else {
-                    continue;
-                };
-                for k in [1, 2] {
-                    if let Some(p) = ec.get(k).and_then(Param::as_ref_id).and_then(vertex) {
-                        pts.push(p);
-                    }
-                }
+        let Some(uuid) = p.first().and_then(Param::as_str).filter(|u| is_uuid(u)) else {
+            continue;
+        };
+        let mut items = Vec::new();
+        p.iter().skip(1).for_each(|i| refs(i, &mut items));
+        for id in items {
+            let of = out.entry(id).or_default();
+            let uuid = uuid.to_ascii_lowercase();
+            if !of.contains(&uuid) {
+                of.push(uuid);
             }
-        } else if let Some(v) = l
-            .record("VERTEX_LOOP")
-            .and_then(|l| l.get(1))
-            .and_then(Param::as_ref_id)
-            .and_then(vertex)
-        {
-            pts.push(v);
         }
     }
-    (pts, radius)
+    out
 }
 
 #[cfg(test)]

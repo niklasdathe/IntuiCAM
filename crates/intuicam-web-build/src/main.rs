@@ -11,6 +11,7 @@
 use std::hash::Hasher;
 use std::path::{Path, PathBuf};
 
+use intuicam_project::record::Model;
 use intuicam_project::{samples, FitRequest, Job, Settings, SolvedJob};
 
 type Error = Box<dyn std::error::Error>;
@@ -47,9 +48,14 @@ fn solve(name: &str, step: &[u8], settings: Setup) -> Result<SolvedJob, Error> {
     let m = intuicam_io::read_model(&format!("{name}.step"), step)?;
     let (fits, _, _) = FitRequest::from_linked_callouts(&m.callouts, &m.faces);
     let mut job = Job::new(Settings { fits, ..settings() });
-    job.set_part_with_faces(name, m.merged(), m.faces);
-    job.set_callouts(m.callouts);
-    job.set_gdt(m.gdt);
+    let model = Model {
+        mesh: m.merged(),
+        faces: m.faces,
+        labels: m.labels,
+        callouts: m.callouts,
+        gdt: m.gdt,
+    };
+    job.set_model(name, model);
     Ok(job.solve()?)
 }
 

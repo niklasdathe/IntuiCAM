@@ -12,8 +12,8 @@ use intuicam_analysis::{FeatureKind, LatheSetup, PartAnalysis};
 use intuicam_cam::{FitRequest, OperationKind, OperationOverride, RoughingStrategy, ThreadRequest};
 use intuicam_geom::lathe::Zr;
 use intuicam_post::{Dialect, PostOptions, Program};
-use intuicam_project::{ChamferRequest, RoundRequest};
 use intuicam_project::record::{Model, Opened, Reopened, EXTENSION};
+use intuicam_project::{ChamferRequest, RoundRequest};
 use intuicam_project::{Job, Settings, SetupStrategy};
 use intuicam_tips::TipId;
 use intuicam_tooling::fits::{
@@ -115,8 +115,7 @@ const SAMPLES: [Sample; 2] = [
 
 /// A sample part being fetched.
 #[cfg(target_arch = "wasm32")]
-type FetchedSample =
-    std::rc::Rc<std::cell::RefCell<Option<Result<Job, String>>>>;
+type FetchedSample = std::rc::Rc<std::cell::RefCell<Option<Result<Job, String>>>>;
 
 /// A file to open: on the desktop its path, read when its turn comes, in the browser its
 /// name and content.
@@ -3356,9 +3355,8 @@ enum Read {
 /// Reads a STEP/STL model or a saved `.intui` file.
 #[cfg(not(target_arch = "wasm32"))]
 fn read_part(name: &str, bytes: Vec<u8>) -> Result<Read, String> {
-    let read = |name: &str, bytes: &[u8]| {
-        intuicam_io::read_model(name, bytes).map_err(|e| e.to_string())
-    };
+    let read =
+        |name: &str, bytes: &[u8]| intuicam_io::read_model(name, bytes).map_err(|e| e.to_string());
     if is_intui(name) {
         let opened = Opened::read(&bytes).map_err(|e| e.to_string())?;
         let (drawing, bytes) = opened.drawing();
@@ -3403,6 +3401,7 @@ fn load_opened(opened: Opened, m: intuicam_io::Model) -> Result<Loaded, String> 
     let model = Model {
         mesh: m.merged(),
         faces: m.faces,
+        labels: m.labels,
         callouts: m.callouts,
         gdt: m.gdt,
     };
@@ -3422,9 +3421,14 @@ fn load_model(settings: &Settings, name: &str, m: intuicam_io::Model, bytes: Vec
     let file = file_name(name);
     let stem = file.rsplit_once('.').map_or(file, |(s, _)| s).to_string();
     let mut job = Job::new(settings.clone());
-    job.set_part_with_faces(stem, m.merged(), m.faces.clone());
-    job.set_callouts(m.callouts.clone());
-    job.set_gdt(m.gdt.clone());
+    let model = Model {
+        mesh: m.merged(),
+        faces: m.faces.clone(),
+        labels: m.labels,
+        callouts: m.callouts.clone(),
+        gdt: m.gdt,
+    };
+    job.set_model(stem, model);
     job.set_drawing(file, bytes);
     // chamfers and threads are picked on one part's edges/cylinders: a new part has none
     job.settings.edges.chamfers.clear();

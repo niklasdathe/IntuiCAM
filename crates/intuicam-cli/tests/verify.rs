@@ -977,13 +977,13 @@ fn showcase_shaft_multi_setup_through_the_cli() {
     );
 
     // Prepare programs and synthetic traces from the project.
-    let opened =
-        intuicam_project::record::Opened::read(&std::fs::read(&part).unwrap()).unwrap();
+    let opened = intuicam_project::record::Opened::read(&std::fs::read(&part).unwrap()).unwrap();
     let (name, drawing) = opened.drawing();
     let m = intuicam_io::read_model(name, drawing).unwrap();
     let model = intuicam_project::record::Model {
         mesh: m.merged(),
         faces: m.faces,
+        labels: m.labels,
         callouts: m.callouts,
         gdt: m.gdt,
     };

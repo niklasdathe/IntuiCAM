@@ -9,6 +9,7 @@ pub fn model(name: &str, bytes: &[u8]) -> Model {
     Model {
         mesh: m.merged(),
         faces: m.faces,
+        labels: m.labels,
         callouts: m.callouts,
         gdt: m.gdt,
     }

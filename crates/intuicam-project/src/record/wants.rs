@@ -8,9 +8,9 @@ use intui_model::{
     Surface, Texture, Tolerance, Unknown, Want, WantedBy,
 };
 use intuicam_analysis::edges::MATCH_TOL;
-use intuicam_analysis::{features, Feature};
+use intuicam_analysis::{features, Feature, Found, Recognised};
 use intuicam_cam::fit::MATCH;
-use intuicam_geom::exact::{ExactSection, SectionShape, ToleranceCallout};
+use intuicam_geom::exact::ToleranceCallout;
 use intuicam_geom::lathe::Zr;
 use intuicam_tooling::thread::MetricThread;
 use intuicam_tooling::{GeneralTolerance, Quality};
@@ -55,7 +55,8 @@ enum Meaning {
 /// The surfaces as the newest design has them.
 pub struct Surfaces<'a> {
     shapes: Vec<(Id<Surface>, &'a Shape)>,
-    section: Option<&'a ExactSection>,
+    /// What is in the drawing, and which surface each of it is.
+    seen: (&'a Found, &'a Recognised),
     facts: &'a Facts,
 }
 
@@ -114,14 +115,14 @@ fn side(of: features::Side) -> Side {
 }
 
 impl<'a> Surfaces<'a> {
-    pub fn new(facts: &'a Facts, design: Id<Design>, section: Option<&'a ExactSection>) -> Self {
+    pub fn new(facts: &'a Facts, design: Id<Design>, seen: (&'a Found, &'a Recognised)) -> Self {
         let shape = |(id, s): (&Id<Surface>, &'a Surface)| {
             let seen = s.seen.get(&Place::Design(design))?;
             (seen.state != Certainty::Gone).then_some((*id, seen.shape.as_ref()?))
         };
         Self {
             shapes: facts.surfaces.iter().filter_map(shape).collect(),
-            section,
+            seen,
             facts,
         }
     }
@@ -221,25 +222,16 @@ impl<'a> Surfaces<'a> {
             .map(|(a, b)| On::from([a, b]))
     }
 
-    /// The drawing's faces that the cylinders `on` are.
+    /// The drawing's faces that the surfaces `on` are.
     fn faces(&self, on: &On) -> Vec<usize> {
-        let ours = |a: Zr, b: Zr| {
-            on.iter()
-                .filter_map(|id| cylinder(self.shape(*id)?))
-                .any(|(_, d, z_front, z_back)| {
-                    let (lo, hi) = (a.z.min(b.z), a.z.max(b.z));
-                    (2.0 * a.r - d).abs() <= MATCH
-                        && (2.0 * b.r - d).abs() <= MATCH
-                        && lo >= z_back - MATCH
-                        && hi <= z_front + MATCH
-                })
-        };
-        let pieces = self.section.iter().flat_map(|s| &s.pieces);
-        let faces: BTreeSet<usize> = pieces
-            .filter(|p| matches!(p.shape, SectionShape::Line { a, b } if ours(a, b)))
-            .map(|p| p.face_index)
+        let (found, recognised) = self.seen;
+        let of = found.surfaces.iter().zip(&recognised.ids);
+        let mut faces: Vec<usize> = of
+            .filter(|(_, id)| id.is_some_and(|id| on.contains(&id)))
+            .flat_map(|(s, _)| s.faces.iter().copied())
             .collect();
-        faces.into_iter().collect()
+        faces.sort_unstable();
+        faces
     }
 
     /// What `want` on the surfaces `on` says to IntuiCAM; `None` if it has no use for it.
@@ -494,19 +486,9 @@ impl<'a> Surfaces<'a> {
         for fit in fits {
             let side = fit.side().map(side);
             let mut on = self.cylinders(fit.diameter(), side);
-            let ranges = fit.resolved(self.section).on_um;
-            if !ranges.is_empty() {
-                #[allow(clippy::cast_precision_loss)] // µm of a part
-                let inside = |z_front: f64, z_back: f64| {
-                    ranges.iter().any(|[lo, hi]| {
-                        z_back <= *hi as f64 / 1000.0 - MATCH
-                            && z_front >= *lo as f64 / 1000.0 + MATCH
-                    })
-                };
-                on.retain(|id| {
-                    let c = self.shape(*id).and_then(cylinder);
-                    c.is_some_and(|(_, _, front, back)| inside(front, back))
-                });
+            let named = self.seen.1.of_faces(self.seen.0, &fit.faces);
+            if !named.is_empty() {
+                on.retain(|id| named.contains(id));
             }
             let Some((_, d)) = self.one_cylinder(&on) else {
                 notes.push(format!(
@@ -635,13 +617,13 @@ fn words(r: &Requirement) -> String {
 pub fn write(
     facts: &mut Facts,
     design: Id<Design>,
-    section: Option<&ExactSection>,
+    seen: (&Found, &Recognised),
     features: &[Feature],
     callouts: &[ToleranceCallout],
     wanted: &Wanted,
     file: &[u8; 32],
 ) -> Vec<String> {
-    let surfaces = Surfaces::new(facts, design, section);
+    let surfaces = Surfaces::new(facts, design, seen);
     let (wishes, notes) = surfaces.wishes(wanted, callouts, features);
     let (used, _) = surfaces.read();
     let Settled { set, gone } = settle(

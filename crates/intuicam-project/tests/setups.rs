@@ -12,9 +12,7 @@ use intuicam_geom::lathe::Zr;
 use intuicam_geom::mesh::revolve;
 use intuicam_geom::Frame;
 use intuicam_project::samples::showcase_shaft_settings;
-use intuicam_project::{
-    FitRequest, Job, MultiSetupOptions, Settings, SetupStrategy, WorkOffset,
-};
+use intuicam_project::{FitRequest, Job, MultiSetupOptions, Settings, SetupStrategy, WorkOffset};
 
 /// Ø20 × 15, Ø36 collar over z ∈ [-35, -15], Ø24 × 15 behind it: the collar's back
 /// face looks towards the chuck whichever end is first, so the part needs two setups.
@@ -319,4 +317,3 @@ fn two_setup_strategy_forces_second_setup_without_rear_step() {
     plain.settings.setup_strategy = SetupStrategy::SingleSetup;
     assert!(!plain.has_second_setup());
 }
-

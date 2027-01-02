@@ -60,11 +60,7 @@ fn a_machine_is_planned_with_its_own_tools() {
 fn plans_the_sample_step_part() {
     let step = root().join("assets/models/collar_shaft.step");
     let dir = out_dir();
-    let (ngc, tbl, proj) = (
-        dir.join("a.ngc"),
-        dir.join("tool.tbl"),
-        dir.join("a.intui"),
-    );
+    let (ngc, tbl, proj) = (dir.join("a.ngc"), dir.join("tool.tbl"), dir.join("a.intui"));
     let out = Command::new(env!("CARGO_BIN_EXE_intuicam"))
         .args([
             "plan",
