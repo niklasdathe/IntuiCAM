@@ -10,6 +10,8 @@ repository.workspace = true
 
 [dependencies]
 tracing.workspace = true
+intui-model.workspace = true
+intui-package.workspace = true
 intuicam-geom.workspace = true
 intuicam-analysis.workspace = true
 intuicam-tooling.workspace = true

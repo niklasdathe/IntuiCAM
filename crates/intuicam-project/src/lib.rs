@@ -21,6 +21,7 @@ pub mod gdt;
 pub mod handoff;
 pub mod hollow;
 pub mod part_off;
+pub mod record;
 pub mod rework;
 pub mod samples;
 pub mod scan;
@@ -57,6 +58,7 @@ use intuicam_tooling::{
 };
 use serde::{Deserialize, Serialize};
 pub use solved::{Results, SolvedJob, SolvedProgram};
+use std::sync::Arc;
 
 /// Version of the project file format this build writes, and the only one it reads.
 pub const FORMAT_VERSION: u32 = 3;
@@ -513,6 +515,10 @@ pub struct Job {
     exact_faces: Vec<ExactFace>,
     callouts: Vec<ToleranceCallout>,
     gdt: GeometricSpecification,
+    /// The file the part was read from.
+    original: Option<Arc<record::Original>>,
+    /// The part as it was opened or last saved, with what other programs wrote into it.
+    package: Option<Arc<intui_package::Package>>,
     analysis: Option<Cached<AnalysisKey, PartAnalysis>>,
     plan: Option<Cached<PlanKey, Plan>>,
     setups: Option<Cached<SetupsKey, MultiSetupPlan>>,
@@ -538,6 +544,8 @@ impl Job {
         self.exact_faces.clear();
         // it names faces of the part before
         self.gdt = GeometricSpecification::default();
+        self.original = None;
+        self.package = None;
         self.analysis = None;
         self.plan = None;
         self.setups = None;

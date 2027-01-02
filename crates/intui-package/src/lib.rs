@@ -11,6 +11,7 @@
 //! - The same content gives the same bytes from this writer, and the same
 //!   [`fingerprint`](Package::fingerprint) from every one.
 
+mod png;
 mod zip;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,6 +20,7 @@ use intui_model::saved::{Manifest, ManifestEntries, Writer};
 use intui_model::{
     canonical, schema, Design, Digest, Extensions, Id, Job, Part, Problem, Refused, Schema, DRAFT,
 };
+pub use png::png;
 use serde_json::Value;
 
 /// Ending of the file's name.

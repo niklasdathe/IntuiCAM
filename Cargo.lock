@@ -2431,6 +2431,8 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "geo",
+ "intui-model",
+ "intui-package",
  "intuicam-analysis",
  "intuicam-cam",
  "intuicam-geom",
