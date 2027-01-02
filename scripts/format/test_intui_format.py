@@ -166,6 +166,30 @@ class Shapes(unittest.TestCase):
         self.assertAlmostEqual(f.volume(pieces), want, delta=1e-3)
         self.assertLess(f.volume(pieces[::-1]), 0)
 
+    def test_an_unseen_stretch_of_a_tube(self):
+        # Reference: geometry. On the way back through the bore its rear place comes first.
+        p = {"z_mm": -5, "diameter_mm": 8}, {"z_mm": -25, "diameter_mm": 8}
+        loop = f.outline([
+            {"kind": "face", "z_mm": 0}, {"kind": "cylinder", "diameter_mm": 20},
+            {"kind": "face", "z_mm": -30}, {"kind": "cylinder", "diameter_mm": 8},
+            {"kind": "unseen", "front": p[0], "back": p[1]}, {"kind": "cylinder", "diameter_mm": 8}])
+        self.assertEqual(loop[4][1:3], ((-25, 8), (-5, 8)))
+
+    def test_without_a_drawing_the_latest_counts(self):
+        # Reference: docs/format/README.md, "Surfaces"
+        job, scan = "55ecfaf5-566a-5ac6-93e0-62826efad10d", "2cfe2534-a25d-5031-8bb2-181b3ce40208"
+        def scanned(r):
+            seen = r["surfaces"][named(r, "thin end")]["seen"]
+            seen[scan] = copy.deepcopy(seen[job])
+            seen[scan]["shape"]["diameter_mm"] = 15.98
+        def rerun(r):
+            scanned(r)
+            r["inspections"][scan]["at"] = "2027-01-02T10:00:00Z"
+            next(iter(r["runs"].values()))["ended"] = "2027-01-02T11:00:00Z"
+        for change, want in ((scanned, 15.98), (rerun, 16)):
+            p = f.Part(entries(FOREIGN, change))
+            self.assertEqual(p.now()[named(p.record, "thin end")]["diameter_mm"], want)
+
     def test_a_diameter_changes_and_the_rest_follows(self):
         # Reference: the drawing. Only the number of the rear seat differs between the two
         # designs; the faces beside it reach down to the new diameter by themselves.

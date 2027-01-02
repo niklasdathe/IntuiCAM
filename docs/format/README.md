@@ -3,7 +3,8 @@
 One file holds a turned part with everything that belongs to it: the drawing, what each surface
 has to be, how it is made, what was run and what was measured.
 
-**State: draft 1 of version 1.** Nothing reads or writes it yet. It is written down first because
+**State: draft 1 of version 1.** The crate `intui-model` reads and writes the record and the job;
+the file as a whole follows with #757. It was written down first because
 code can be changed later and saved files cannot (issue #767). Files are marked `"draft": 1`, and
 a reader takes only the draft it was written for, until version 1 is fixed
 ([when](#when-version-1-is-fixed)). From then on it is always readable.
@@ -115,8 +116,9 @@ through the bores back to the front.
 
 **A piece says only what it is itself. Where it ends follows from its neighbours:** two of them
 end where their lines cross, and a chamfer or radius takes its share from that corner. To make a seat
-smaller, one number changes; the shoulder beside it grows and the chamfer stays. Refused:
-neighbours that never cross, a chamfer or radius that does not fit, an outline beyond the axis, a loop
+smaller, one number changes; the shoulder beside it grows and the chamfer stays. An `unseen` piece
+reaches its neighbours with its two places. Refused:
+neighbours that never cross or reach each other, a chamfer or radius that does not fit, an outline beyond the axis, a loop
 that runs the wrong way round (its volume is negative).
 
 Each piece names its surface and where its size comes from (`drawing`, `typed`, `template`,
@@ -135,7 +137,8 @@ surface. In a drawing, a scan or a program it has to be found, and `seen` says f
 | `evidence` | why it was taken for this surface: `face_name` or `uuid` in the drawing, `shape`, or `person` |
 
 So recognising can get better without touching a saved file: the ID stays and only evidence is
-added. Where there is no drawing, a surface is as it was last seen. A surface that is split or
+added. Where there is no drawing, a surface is as it was last seen: in the latest scan or run by its
+time, and where no time is known in a scan rather than a job. A surface that is split or
 merged gets new IDs, joined to the old ones by `replaces`.
 
 ## Requirements

@@ -150,6 +150,27 @@ def meet(a, b):
     return (p[0] + t * u[0], p[1] + t * u[1])
 
 
+def unseen_ends(pieces, main, i):
+    """The places of the unseen piece `i` in the order of the loop. Each lies on the neighbour it
+    touches; if both lie on both, as in the middle of a cylinder, the faces before and after say
+    which way the loop runs."""
+    def off(p, q):
+        if q["kind"] == "unseen":
+            return 0.0
+        (z, d), (uz, ud) = line_of(q)
+        return abs(uz * (p[1] - d) - ud * (p[0] - z)) / math.hypot(uz, ud)
+
+    k = main.index(i)
+    around = [pieces[main[(k + j) % len(main)]] for j in range(1, len(main))]
+    f, b = point(pieces[i]["front"]), point(pieces[i]["back"])
+    onward = off(f, around[-1]) + off(b, around[0])
+    back = off(b, around[-1]) + off(f, around[0])
+    if abs(onward - back) < TOL:
+        faces = [p["z_mm"] for p in around if p["kind"] == "face"]
+        return (b, f) if faces and faces[0] > faces[-1] else (f, b)
+    return (f, b) if onward < back else (b, f)
+
+
 def outline(pieces):
     """`[(piece, start, end, centre)]` in order, points as (z, d); `centre` only of arcs."""
     known = [p for p in pieces if ":" not in p["kind"]]
@@ -159,13 +180,9 @@ def outline(pieces):
     ends = {}
     for a, b in zip(main, main[1:] + main[:1]):
         pa, pb = pieces[a], pieces[b]
-        going_back = [i for i in main if i <= a]
         if pa["kind"] == "unseen" or pb["kind"] == "unseen":
-            u = pa if pa["kind"] == "unseen" else pb
-            f, k = point(u["front"]), point(u["back"])
-            # on the outside the loop comes to its front place first, in a bore to its back
-            outside = not any(pieces[i]["kind"] == "axis" for i in going_back)
-            c = (k if u is pa else f) if outside else (f if u is pa else k)
+            i, first = (b, True) if pb["kind"] == "unseen" else (a, False)
+            c = unseen_ends(pieces, main, i)[0 if first else 1]
         else:
             c = meet(pa, pb)
         ends[a, b] = c
@@ -349,8 +366,21 @@ class Part:
         ds = self.designs()
         if ds:
             return self.shapes(ds[-1])
-        return {i: list(s["seen"].values())[-1]["shape"]
-                for i, s in self.maps["surfaces"].items() if s.get("seen")}
+        out = {}
+        for i, s in self.maps["surfaces"].items():
+            seen = [w for w, x in s.get("seen", {}).items()
+                    if x["state"] == "certain" and "shape" in x]
+            if seen:
+                out[i] = s["seen"][max(seen, key=self.when)]["shape"]
+        return out
+
+    def when(self, place):
+        """The later a scan or run, the more it says; without a time a scan before a job."""
+        scan = self.maps["inspections"].get(place)
+        times = [scan.get("at", "")] if scan else [
+            r.get("ended", r.get("started", "")) for r in self.maps["runs"].values()
+            if r["job"] == place]
+        return max(times, default=""), scan is not None, place
 
     def family(self, surface):
         """The surface and those it replaced: requirements and choices on them hold for it."""
