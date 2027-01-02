@@ -147,7 +147,7 @@ fn jobs_are_judged_as_by_an_independent_validator() {
 #[test]
 fn manifests_are_judged_as_by_an_independent_validator() {
     let sha = "0".repeat(64);
-    let doc = json!({"format": "intui", "version": 1, "draft": 1,
+    let doc = json!({"format": "intui", "version": 1, "draft": 2,
         "writer": {"name": "x", "version": "1"}, "extensions_used": ["milling", "com.example"],
         "entries": {"design/a.step": {"sha256": sha, "bytes": 3, "media_type": "model/step"}}});
     same_verdicts("manifest", Schema::Manifest, &[doc]);
@@ -172,6 +172,99 @@ fn objects_of_a_described_extension_are_checked() {
         bad[0].0.ends_with("shape: diameter_mm is missing"),
         "{bad:?}"
     );
+}
+
+#[test]
+fn words_of_a_described_extension_are_checked() {
+    // Reference: docs/format/extensions/turning.schema.json, judged by the jsonschema crate
+    let text = std::fs::read(common::format_dir().join("extensions/turning.schema.json")).unwrap();
+    let schema: Value = serde_json::from_slice(&text).unwrap();
+    let id = "00000000-0000-4000-8000-000000000001";
+    let choice = |v: Value| json!({"making": {"choices": {id: v}}});
+    let want = |v: Value| json!({"requirements": {id: v}});
+    let turning = |v: Value| {
+        choice(json!({"kind": "operation", "operation": "contouring_rough",
+            "extensions": {"turning": v}}))
+    };
+    let operation = |o: &str| choice(json!({"kind": "operation", "operation": o}));
+    for (part, doc, at, good) in [
+        (
+            "/$defs/operation",
+            operation("turning:back_turning"),
+            "operation",
+            true,
+        ),
+        (
+            "/$defs/operation",
+            operation("turning:back_turing"),
+            "operation",
+            false,
+        ),
+        (
+            "/$defs/extension",
+            turning(json!({"roughing": "transverse"})),
+            "extensions/turning",
+            true,
+        ),
+        (
+            "/$defs/extension",
+            turning(json!({"roughing": "across"})),
+            "extensions/turning",
+            false,
+        ),
+        (
+            "",
+            want(
+                json!({"kind": "turning:chamfer", "width_mm": 1, "angle_deg": 45,
+            "origin": "typed"}),
+            ),
+            "",
+            true,
+        ),
+        (
+            "",
+            want(
+                json!({"kind": "turning:chamfer", "width_mm": 1, "angle_deg": 90,
+            "origin": "typed"}),
+            ),
+            "",
+            false,
+        ),
+        (
+            "",
+            want(json!({"kind": "turning:round", "origin": "typed"})),
+            "",
+            false,
+        ),
+        (
+            "",
+            want(json!({"kind": "turning:groove", "origin": "typed"})),
+            "",
+            false,
+        ),
+    ] {
+        let mut record = json!({"id": "00000000-0000-4000-8000-000000000002", "name": "x"});
+        for (k, v) in doc.as_object().unwrap() {
+            record[k] = v.clone();
+        }
+        let top = if part.is_empty() {
+            "/requirements"
+        } else {
+            "/making/choices"
+        };
+        let object = format!("{top}/{id}");
+        let value = doc.pointer(&object).unwrap();
+        let value = if at.is_empty() {
+            value
+        } else {
+            value.pointer(&format!("/{at}")).unwrap()
+        };
+        let judge = jsonschema::validator_for(schema.pointer(part).unwrap()).unwrap();
+        assert_eq!(judge.is_valid(value), good, "{value}");
+        let bad = schema::problems(Schema::Record, &record);
+        assert_eq!(bad.is_empty(), good, "{value}: {bad:?}");
+        assert!(bad.iter().all(|b| b.0.starts_with(&object[1..])), "{bad:?}");
+    }
 }
 
 #[test]

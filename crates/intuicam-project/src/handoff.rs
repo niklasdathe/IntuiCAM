@@ -16,8 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use intui_model::{
     Action, Digest, Does, Expected, Extensions, FoundBy, Frame, Holding, Id, JobOrigin, JobSurface,
-    JobTool, Lines, Material, Operation, Part, Shape, Side, Stop, Surface, Tailstock, Want,
-    WantedThen, When, Writer,
+    JobTool, Lines, Part, Shape, Side, Stop, Surface, Tailstock, Want, WantedThen, When, Writer,
 };
 use intuicam_cam::{Finding, FitRequest, OperationKind, Plan, Severity};
 use intuicam_geom::Zr;
@@ -27,6 +26,7 @@ use intuicam_post::{Dialect, Program};
 use intuicam_tooling::fits::ToleranceClass;
 
 use crate::part_off::{part_off_file, StepProgram};
+use crate::unrecorded::Known;
 use crate::verify::tool_table;
 use crate::{Job, JobError, MultiSetupPlan};
 
@@ -239,8 +239,10 @@ pub struct Clamped<'a> {
 /// What holds for every program of a job.
 #[derive(Debug, Clone, Copy)]
 pub struct Common<'a> {
-    /// The record of the part: its surfaces, and what a step is made from.
+    /// The part: its surfaces, and what a step is made from.
     pub part: &'a Part,
+    /// Whether it is a record that can be looked up, and not only what stands for one.
+    pub recorded: bool,
     /// Findings about the job as a whole.
     pub findings: &'a [Finding],
     /// How far (mm) the post may stand off the plan by design
@@ -268,14 +270,12 @@ pub fn turned_round(length: f64) -> Frame {
 /// [`JobError::JobFile`] when the record or the job does not hold together.
 pub fn job_file(common: Common<'_>, setups: &[Clamped<'_>]) -> Result<intui_model::Job, JobError> {
     let bad = |e: intui_model::Refused| JobError::JobFile(e.to_string());
-    let facts = &common.part.facts;
     let view = common.part.view().map_err(bad)?;
     // IDs from what is in the job, so that the same job has the same ones: first any, then those
     // of its fingerprint
     let mut job = draft(&common, &view, setups, &[0; 32]);
     let seed = Digest::of(&job.write().map_err(bad)?);
     job = draft(&common, &view, setups, &seed.0);
-    debug_assert_eq!(job.record, Some(facts.id));
     job.write().map_err(bad)?;
     Ok(job)
 }
@@ -396,8 +396,8 @@ fn draft(
         },
         part: facts.name.clone(),
         origin: JobOrigin::Planned,
-        record: Some(facts.id),
-        design: view.design(),
+        record: common.recorded.then_some(facts.id),
+        design: view.design().filter(|_| common.recorded),
         machine: facts.making.machine.clone(),
         material: facts.material.clone(),
         surfaces,
@@ -452,7 +452,7 @@ fn program(
     for s in &p.program.steps {
         let op = &p.plan.operations[s.operation];
         let id = Id::of_import(seed, &format!("{}/{}", p.file, s.operation + 1));
-        let operation = operation(op.kind);
+        let (operation, side) = crate::record::operation(op.kind);
         let cut = || map.lines.range(s.first..=s.last);
         let done: BTreeSet<_> = cut()
             .flat_map(|(_, l)| l.finishes.keys().copied())
@@ -511,11 +511,7 @@ fn program(
             id,
             made_from: view.made_from(&operation, &serves),
             operation,
-            side: Some(if op.internal {
-                Side::Inner
-            } else {
-                Side::Outer
-            }),
+            side,
             tool: Some(u64::from(op.tool_number)),
             time_s: Some(round(op.time_s)),
             extensions: Extensions::new(),
@@ -563,16 +559,6 @@ fn program(
         extensions: Extensions::new(),
     };
     (program, cuts)
-}
-
-/// In the words of ISO 14649-12 and -11, and of the extension `turning` where they have none.
-fn operation(kind: OperationKind) -> Operation {
-    Operation::from_word(match kind {
-        OperationKind::BackTurning => "turning:back_turning",
-        OperationKind::RestBoring => "turning:rest_boring",
-        OperationKind::FaceGrooving => "turning:face_grooving",
-        other => other.iso_14649_name(),
-    })
 }
 
 /// The tools `p` calls.
@@ -689,15 +675,6 @@ pub fn bar_blank(plan: &Plan) -> String {
     )
 }
 
-/// The material as the record has it.
-#[must_use]
-pub fn material(m: &intuicam_tooling::Material) -> Material {
-    Material {
-        name: m.name.clone(),
-        ..Material::default()
-    }
-}
-
 impl Job {
     /// The job file of the single-setup job, its program written to `file` (a file name beside
     /// it), and the one that parts it off to [`part_off_file`] when that is a program of its own
@@ -722,7 +699,7 @@ impl Job {
         file: &str,
         programs: &[StepProgram],
     ) -> Result<intui_model::Job, JobError> {
-        let part = self.stand_in()?;
+        let known = self.known()?;
         let programs = programs
             .iter()
             .map(|p| Posted {
@@ -737,7 +714,7 @@ impl Job {
             })
             .collect();
         job_file(
-            self.common(&part, &[]),
+            self.common(&known, &[]),
             &[Clamped {
                 number: 1,
                 part_frame: Frame::default(),
@@ -747,9 +724,10 @@ impl Job {
         )
     }
 
-    fn common<'a>(&self, part: &'a Part, findings: &'a [Finding]) -> Common<'a> {
+    fn common<'a>(&self, known: &'a Known, findings: &'a [Finding]) -> Common<'a> {
         Common {
-            part,
+            part: &known.part,
+            recorded: known.recorded,
             findings,
             deviation: self.settings.post.deviation(),
             release_unverified: self.settings.release_unverified,
@@ -769,7 +747,7 @@ impl Job {
         multi: &MultiSetupPlan,
         programs: &[(String, Program, CheckReport)],
     ) -> Result<intui_model::Job, JobError> {
-        let part = self.stand_in()?;
+        let known = self.known()?;
         let setups = || std::iter::once(&multi.op1).chain(multi.op2.as_ref());
         // `warnings` repeats each setup's plan findings; keep only what is not in a setup
         let in_setup = |f: &&Finding| setups().any(|s| s.plan.warnings.contains(f));
@@ -798,7 +776,7 @@ impl Job {
                 }],
             })
             .collect();
-        job_file(self.common(&part, &job_wide), &clamped)
+        job_file(self.common(&known, &job_wide), &clamped)
     }
 
     /// Everything the machine needs, named after `stem`: the program of each setup the

@@ -288,6 +288,27 @@ impl Material {
     pub fn specific_cutting_force(&self, h: f64) -> f64 {
         self.kc11 * h.max(0.01).powf(-self.mc)
     }
+
+    /// `(standard, designation)` of a built-in material that goes by its standard's name: the
+    /// number of EN 10027-2 for steel, EN 573-1 for aluminium, EN 1412 for brass and EN 1560
+    /// for cast iron.
+    #[must_use]
+    pub fn standard_designation(&self) -> Option<(&'static str, &'static str)> {
+        if builtin_material(&self.id)?.name != self.name {
+            return None;
+        }
+        let (_, all) = DESIGNATIONS.iter().find(|(id, _)| *id == self.id)?;
+        all.iter().find_map(|d| {
+            let standard = match *d {
+                d if d.starts_with("1.") => "EN 10027-2",
+                d if d.starts_with("EN AW-") => "EN 573-1",
+                d if d.starts_with("CW") => "EN 1412",
+                d if d.starts_with("EN-GJL-") => "EN 1560",
+                _ => return None,
+            };
+            Some((standard, *d))
+        })
+    }
 }
 
 /// Built-in materials covering every ISO group.

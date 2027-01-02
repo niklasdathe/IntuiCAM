@@ -15,7 +15,9 @@
 
 use geo::Area;
 use intuicam_analysis::edges::SHARP_ANGLE_DEG;
-use intuicam_analysis::{recognize_features, FeatureKind, StockSpec, TurnProfile};
+use intuicam_analysis::{
+    recognize_features, surfaces_of_outline, FeatureKind, StockSpec, TurnProfile,
+};
 use intuicam_cam::config::polygon;
 use intuicam_cam::grid::GridOps;
 use intuicam_cam::multi_setup::pappus_volume_mm3;
@@ -825,17 +827,16 @@ impl Rework {
         program: &Program,
         readback: &CheckReport,
     ) -> Result<intui_model::Job, JobError> {
-        let profile = intuicam_analysis::TurnProfile {
-            outer: behind(&self.contour, self.faced),
-            length: self.contour.last().map_or(0.0, |p| -p.z),
-            ..Default::default()
-        };
-        let mut part = crate::stand_in::record("scanned part", &recognize_features(&profile));
-        part.facts.material = Some(handoff::material(&settings.material));
-        part.facts.making.machine = Some(settings.machine.name.clone());
+        let outer = behind(&self.contour, self.faced);
+        let found = surfaces_of_outline(&outer, &[], intui_model::Frame::default());
+        let mut known = crate::unrecorded::of("scanned part", &found)?;
+        let facts = &mut known.part.facts;
+        facts.material = Some(crate::record::material_of(&settings.material));
+        facts.making.machine = Some(settings.machine.name.clone());
         handoff::job_file(
             handoff::Common {
-                part: &part,
+                part: &known.part,
+                recorded: false,
                 findings: &[],
                 deviation: settings.post.deviation(),
                 release_unverified: settings.release_unverified,

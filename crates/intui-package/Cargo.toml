@@ -1,0 +1,20 @@
+[package]
+name = "intui-package"
+description = "The .intui file: a part with its record, drawings, scans, programs and resources in one ZIP (docs/format)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+intui-model.workspace = true
+serde_json.workspace = true
+# the same bytes from every build, whichever deflate other crates switch on
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+crc32fast = "1"
+
+[dev-dependencies]
+# an independent reader and writer of ZIP files (MIT)
+zip = { version = "2", default-features = false, features = ["deflate"] }

@@ -194,6 +194,82 @@ impl PartAnalysis {
     }
 }
 
+/// How the part lies on the lathe, without the rest of the analysis: what
+/// [`analyze_with_faces`] finds for the same axis and flip. Opening a saved part compares it with
+/// the frame that was saved.
+///
+/// # Errors
+///
+/// As [`analyze`].
+pub fn placement(
+    mesh: &TriMesh,
+    axis_direction: Option<intuicam_geom::DVec3>,
+    flip: bool,
+) -> Result<LatheSetup, AnalysisError> {
+    placed(mesh, axis_direction, flip).map(|(_, setup, _)| setup)
+}
+
+/// The axis, the placement and the profile of the mesh in it.
+fn placed(
+    mesh: &TriMesh,
+    axis_direction: Option<intuicam_geom::DVec3>,
+    flip: bool,
+) -> Result<(AxisFit, LatheSetup, TurnProfile), AnalysisError> {
+    if mesh.is_empty() {
+        return Err(AnalysisError::Empty);
+    }
+    let not_finite = mesh.positions.iter().filter(|p| !p.is_finite()).count();
+    if not_finite > 0 {
+        return Err(AnalysisError::NotFinite(not_finite));
+    }
+    let extent = mesh.bounds().size().max_element();
+    if extent > MAX_EXTENT {
+        return Err(AnalysisError::TooLarge(extent));
+    }
+    let axis = match axis_direction {
+        Some(d) => axis::fit_axis_with_direction(mesh, d),
+        None => detect_axis(mesh)?,
+    };
+    // the automatic choice first, all of its rules; the user's flip turns that round
+    // (#298: flipping an intermediate rule's choice was undone by the next rule)
+    let (mut setup, basis) = setup::orient_with_basis(mesh, &axis, false);
+    let mut profile = extract_profile(&mesh.to_local(&setup.frame));
+    if matches!(basis, setup::Basis::Shape | setup::Basis::Alike) {
+        // shoulders must face the tailstock, where a tool cutting towards the chuck
+        // reaches them: turn the part round when that hides less of it
+        let here = setup::undercut_area(&profile.outer, profile.length);
+        let back = setup::reversed_profile(&profile.outer, profile.length);
+        let there = setup::undercut_area(&back, profile.length);
+        // the areas are sampled: below 1 % apart the ends are alike, and the size rule stands
+        let margin = 0.01 * here.max(there) + 1e-6;
+        let reason =
+            "the diameters grow towards the chuck this way round, so every shoulder faces the \
+                      tailstock, where a tool cutting towards the chuck reaches it";
+        if there < here - margin {
+            setup = setup.reversed(reason.into());
+            profile = extract_profile(&mesh.to_local(&setup.frame));
+        } else if here < there - margin {
+            setup.reason = reason.into();
+        } else if basis == setup::Basis::Alike {
+            // alike in size and undercut: the finer profile decides, never the sign of
+            // the fitted axis, which a rigid motion of the model can flip (#257)
+            match setup::front_first(&profile.outer, profile.length) {
+                Some(false) => {
+                    setup = setup.reversed(FINER_REASON.into());
+                    profile = extract_profile(&mesh.to_local(&setup.frame));
+                }
+                Some(true) => setup.reason = FINER_REASON.into(),
+                None => {}
+            }
+        }
+    }
+    if flip {
+        setup = setup.reversed("turned end for end".into());
+        profile = extract_profile(&mesh.to_local(&setup.frame));
+    }
+    Ok((axis, setup, profile))
+}
+
 /// Runs axis detection, orientation, profile extraction, feature recognition and stock
 /// sizing on a part mesh given in world (model) coordinates.
 ///
@@ -254,58 +330,7 @@ pub fn analyze_with_faces(
         .stock
         .check(MAX_EXTENT)
         .map_err(AnalysisError::Setting)?;
-    if mesh.is_empty() {
-        return Err(AnalysisError::Empty);
-    }
-    let not_finite = mesh.positions.iter().filter(|p| !p.is_finite()).count();
-    if not_finite > 0 {
-        return Err(AnalysisError::NotFinite(not_finite));
-    }
-    let extent = mesh.bounds().size().max_element();
-    if extent > MAX_EXTENT {
-        return Err(AnalysisError::TooLarge(extent));
-    }
-    let axis = match options.axis_direction {
-        Some(d) => axis::fit_axis_with_direction(mesh, d),
-        None => detect_axis(mesh)?,
-    };
-    // the automatic choice first, all of its rules; the user's flip turns that round
-    // (#298: flipping an intermediate rule's choice was undone by the next rule)
-    let (mut setup, basis) = setup::orient_with_basis(mesh, &axis, false);
-    let mut profile = extract_profile(&mesh.to_local(&setup.frame));
-    if matches!(basis, setup::Basis::Shape | setup::Basis::Alike) {
-        // shoulders must face the tailstock, where a tool cutting towards the chuck
-        // reaches them: turn the part round when that hides less of it
-        let here = setup::undercut_area(&profile.outer, profile.length);
-        let back = setup::reversed_profile(&profile.outer, profile.length);
-        let there = setup::undercut_area(&back, profile.length);
-        // the areas are sampled: below 1 % apart the ends are alike, and the size rule stands
-        let margin = 0.01 * here.max(there) + 1e-6;
-        let reason =
-            "the diameters grow towards the chuck this way round, so every shoulder faces the \
-                      tailstock, where a tool cutting towards the chuck reaches it";
-        if there < here - margin {
-            setup = setup.reversed(reason.into());
-            profile = extract_profile(&mesh.to_local(&setup.frame));
-        } else if here < there - margin {
-            setup.reason = reason.into();
-        } else if basis == setup::Basis::Alike {
-            // alike in size and undercut: the finer profile decides, never the sign of
-            // the fitted axis, which a rigid motion of the model can flip (#257)
-            match setup::front_first(&profile.outer, profile.length) {
-                Some(false) => {
-                    setup = setup.reversed(FINER_REASON.into());
-                    profile = extract_profile(&mesh.to_local(&setup.frame));
-                }
-                Some(true) => setup.reason = FINER_REASON.into(),
-                None => {}
-            }
-        }
-    }
-    if options.flip {
-        setup = setup.reversed("turned end for end".into());
-        profile = extract_profile(&mesh.to_local(&setup.frame));
-    }
+    let (axis, setup, mut profile) = placed(mesh, options.axis_direction, options.flip)?;
     let mut exact_warning = None;
     let mut exact_section = None;
     if !faces.is_empty() {

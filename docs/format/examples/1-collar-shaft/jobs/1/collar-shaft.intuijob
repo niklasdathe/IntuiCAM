@@ -1,7 +1,7 @@
 {
  "format": "intuicam-job",
  "version": 3,
- "draft": 1,
+ "draft": 2,
  "id": "b77ec2fe-6783-59d9-9df9-5f4b8f873e54",
  "writer": {"name": "IntuiCAM", "version": "0.1.0"},
  "part": "Collar shaft",

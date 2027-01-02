@@ -1,7 +1,7 @@
 {
  "format": "intuicam-job",
  "version": 3,
- "draft": 1,
+ "draft": 2,
  "id": "7a1c1ed4-baa3-51d0-b4e4-cca27315617d",
  "writer": {"name": "IntuiCAM", "version": "0.1.0"},
  "part": "Spacer",

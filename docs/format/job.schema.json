@@ -45,7 +45,7 @@
       }
     },
     "draft": {
-      "const": 1,
+      "const": 2,
       "description": "As in manifest.json."
     },
     "record": {

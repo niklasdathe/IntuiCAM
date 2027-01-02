@@ -20,7 +20,7 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
 SCHEMAS = Path(__file__).resolve().parents[2] / "docs" / "format"
-DRAFT = 1  # the state of version 1 the schemas describe
+DRAFT = 2  # the state of version 1 the schemas describe
 WRITER = {"name": "intui_format.py", "version": "1"}
 MEDIA = {".json": "application/json", ".intuijob": "application/json", ".ngc": "text/plain",
          ".step": "model/step", ".png": "image/png"}
@@ -519,13 +519,29 @@ def schema_errors(validator, doc, name):
         yield f"{name}: {'/'.join(map(str, e.absolute_path))}: {e.message[:200]}"
 
 
+def extension_schema(name, part=None):
+    """The schema of an extension that is described beside the format, or one of its $defs."""
+    path = SCHEMAS / "extensions" / f"{name}.schema.json"
+    if not path.exists():
+        return None
+    schema = json.loads(path.read_text())
+    return schema["$defs"].get(part) if part and "$defs" in schema else None if part else schema
+
+
 def extension_errors(value, name):
-    """Objects of an extension that is described beside the format, against its own schema."""
+    """What extensions described beside the format add, against their own schemas: objects of
+    their kinds, operations, and what stands under `extensions`."""
     if isinstance(value, dict):
-        ext, _, kind = str(value.get("kind", "")).partition(":")
-        schema = SCHEMAS / "extensions" / f"{ext}.schema.json"
-        if kind and schema.exists():
-            yield from schema_errors(Draft202012Validator(json.loads(schema.read_text())), value, name)
+        found = []
+        for key, part in (("kind", None), ("operation", "operation")):
+            ext, _, word = str(value.get(key, "")).partition(":")
+            if word:
+                found.append((extension_schema(ext, part), value if part is None else value[key]))
+        for ext, added in value.get("extensions", {}).items():
+            found.append((extension_schema(ext, "extension"), added))
+        for schema, v in found:
+            if schema:
+                yield from schema_errors(Draft202012Validator(schema), v, name)
         value = value.values()
     for v in value if not isinstance(value, (str, int, float, type(None))) else ():
         yield from extension_errors(v, name)
@@ -543,7 +559,7 @@ def check(entries):
     for n, b in entries.items():
         if n.endswith(".intuijob"):
             bad += schema_errors(v["job"], json.loads(b), n)
-        elif n == "record.json":
+        if n.endswith(".intuijob") or n == "record.json":
             bad += extension_errors(json.loads(b), n)
     if bad:
         return bad

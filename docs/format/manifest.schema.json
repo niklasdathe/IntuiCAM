@@ -53,7 +53,7 @@
       }
     },
     "draft": {
-      "const": 1,
+      "const": 2,
       "description": "Version 1 is not fixed yet. A reader takes only the draft it was written for, so this file may become unreadable. Left out once version 1 is fixed."
     },
     "extensions_used": {
