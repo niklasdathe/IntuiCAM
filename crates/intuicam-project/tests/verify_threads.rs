@@ -49,6 +49,7 @@ fn recorded_thread_is_not_a_gouge() {
         program: &program,
         trace: Some(&csv),
         run_errors: &[],
+        load_peak_percent: None,
         work_zero: twin_work_zero(&kin, plan.workpiece.chuck_face),
         kinematics: kin,
         scene: None,

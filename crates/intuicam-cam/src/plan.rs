@@ -2107,10 +2107,7 @@ fn plan_setup_with_relief(
         };
         let mut c = *c;
         let mut limited = load(&c).limit(path, standing);
-        let base = req
-            .machine
-            .spindle_envelope
-            .map_or(f64::INFINITY, |e| e.base_rpm);
+        let base = req.machine.spindle_envelope.base_rpm;
         if base < c.max_rpm && load(&c).overloaded_s(&limited, standing) > INERTIA_S {
             c.max_rpm = base;
             limited = load(&c).limit(path, standing);

@@ -37,7 +37,7 @@ pub use intuicam_cam::load::INERTIA_S;
 /// The spindle's load along a run.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SpindleLoad {
-    /// Largest power over net power among the cuts above it; 0 when none is.
+    /// Largest power over the spindle's net power at that speed among the cuts; 0 without a cut.
     pub worst_ratio: f64,
 }
 
@@ -86,11 +86,9 @@ impl Overload {
 
 /// The spindle's net torque at `rpm` over the largest it has at any lower speed. Above its
 /// base speed a spindle gives constant power, so its torque rises as a cut slows it down
-/// (closed form, M = P/ω). 1 for a machine whose torque curve is not known.
+/// (closed form, M = P/ω).
 fn torque_reserve(machine: &MachineProfile, rpm: f64) -> f64 {
-    machine
-        .spindle_envelope
-        .map_or(1.0, |e| (e.base_rpm / rpm.max(1e-9)).min(1.0))
+    (machine.spindle_envelope.base_rpm / rpm.max(1e-9)).min(1.0)
 }
 
 /// The feed moves of `trace`, a run of `program`, whose cutting power is above the net
@@ -219,10 +217,14 @@ pub fn spindle_load(
                     (rpm, machine.available_power_kw(rpm))
                 })
                 .collect();
-            let weakest = steps.iter().fold(f64::INFINITY, |m, s| m.min(s.1));
             let mut powers = cut.powers_kw(w[0], w[1], feed, n, &wp);
             // material already cut only adds load: it is taken off where that matters
-            if powers.iter().any(|&k| k > weakest) && !done.is_empty() {
+            let known = load.worst_ratio.min(1.0);
+            let matters = |powers: &[f64]| {
+                let mut at = powers.windows(2).zip(&steps);
+                at.any(|(p, s)| p[0].min(p[1]) > known * s.1)
+            };
+            if matters(&powers) && !done.is_empty() {
                 wp = wp.difference(&union_all(std::mem::take(&mut done)));
                 powers = cut.powers_kw(w[0], w[1], feed, n, &wp);
             }
@@ -232,12 +234,12 @@ pub fn spindle_load(
             for (k, (pair, &(rpm, net))) in powers.windows(2).zip(&steps).enumerate() {
                 let step_s = step / (feed * rpm / 60.0);
                 let power = pair[0].min(pair[1]);
-                if power <= net || net <= 0.0 {
+                let ratio = if net > 0.0 { power / net } else { 0.0 };
+                load.worst_ratio = load.worst_ratio.max(ratio);
+                if ratio <= 1.0 {
                     close(&mut run, tool, &mut worst);
                     continue;
                 }
-                let ratio = power / net;
-                load.worst_ratio = load.worst_ratio.max(ratio);
                 let o = run.get_or_insert(Overload {
                     seconds: 0.0,
                     stall: (0.0, 0.0),

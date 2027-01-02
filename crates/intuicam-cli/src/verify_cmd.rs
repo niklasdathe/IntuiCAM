@@ -451,6 +451,7 @@ pub fn run(
                 program: &prog1,
                 trace: run1.trace.as_deref(),
                 run_errors: &run1.errors,
+                load_peak_percent: run1.load_peak,
                 work_zero,
                 kinematics: kin,
                 scene: scene.as_ref(),
@@ -459,11 +460,12 @@ pub fn run(
                 program: p2,
                 trace: run2.trace.as_deref(),
                 run_errors: &run2.errors,
+                load_peak_percent: run2.load_peak,
                 work_zero: g55,
                 kinematics: kin,
                 scene: scene2.as_ref(),
             });
-            let mut report = verify_multi_setup(
+            let report = verify_multi_setup(
                 &mut job,
                 &multi,
                 &op1_input,
@@ -471,7 +473,6 @@ pub fn run(
                 &VerifyOptions::default(),
                 &mut clock,
             );
-            report.spindle_load_peak_percent = run1.load_peak;
             (
                 report,
                 work_zero,
@@ -528,12 +529,12 @@ pub fn run(
                 program: &program,
                 trace: run.trace.as_deref(),
                 run_errors: &run.errors,
+                load_peak_percent: run.load_peak,
                 work_zero,
                 kinematics: kin,
                 scene: scene.as_ref(),
             };
-            let mut report = verify(&mut job, &input, &VerifyOptions::default(), &mut clock);
-            report.spindle_load_peak_percent = run.load_peak;
+            let report = verify(&mut job, &input, &VerifyOptions::default(), &mut clock);
             (report, work_zero, None, plan.workpiece, None, twin, None)
         };
 
@@ -650,7 +651,7 @@ fn load_text(percent: f64) -> String {
     if percent > 1000.0 {
         "more than it can turn".into()
     } else {
-        format!("up to {percent:.0} % of its rated torque")
+        format!("up to {percent:.0} % of the torque it holds")
     }
 }
 
@@ -670,7 +671,7 @@ fn summary(r: &VerifyReport) -> String {
     if let Some(p) = r.spindle_load_peak_percent {
         let _ = writeln!(
             s,
-            "load      spindle motor: {} (simulator's estimate)",
+            "load      spindle motor: {} (simulator's estimate, coarser than the check above)",
             load_text(p)
         );
     }
@@ -747,7 +748,7 @@ fn markdown(
         let _ = writeln!(
             s,
             "\nLoad on the spindle motor: **{}** (the \
-             simulator's estimate for the bar in the chuck, not measured; drilling and \
+             simulator's estimate for the bar in the chuck, coarser than the check of the machine stage and not measured; drilling and \
              threading are not in it{}).",
             load_text(p),
             if r.setups == Some(2) {

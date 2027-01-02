@@ -234,7 +234,7 @@ fn the_shaft_is_released_at_every_spindle_power() {
         let mut job = open("showcase_shaft.step", showcase_shaft_settings);
         let machine = &mut job.settings.machine;
         machine.spindle_power_kw = power_kw;
-        let motor = machine.spindle_envelope.as_mut().unwrap();
+        let motor = &mut machine.spindle_envelope;
         motor.max_torque_nm *= power_kw / 1.35;
         assert!(job.setups().is_ok(), "{power_kw} kW");
     }

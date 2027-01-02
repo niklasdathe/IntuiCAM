@@ -167,6 +167,9 @@ pub struct RunInput<'a> {
     pub trace: Option<&'a str>,
     /// Errors LinuxCNC reported during the run (from the runner).
     pub run_errors: &'a [String],
+    /// Highest load on the spindle motor (% of the torque it holds at that speed) the
+    /// simulator estimated in the run; `None` where it estimates none.
+    pub load_peak_percent: Option<f64>,
     /// The setup the program ran with: `G54` (setup `z` of the work zero in machine `Z`,
     /// work `X0` as a machine radius).
     pub work_zero: Zr,
@@ -318,11 +321,38 @@ fn in_time<'a>(a: &'a [RunFinding], b: &'a [RunFinding]) -> Vec<&'a RunFinding> 
 
 /// The spindle's part of the machine stage's summary.
 fn spindle_summary(ratio: f64) -> String {
-    if ratio > 0.0 {
-        format!("spindle load up to {ratio:.1} times its power for a moment")
-    } else {
-        "spindle load within its power".into()
-    }
+    let percent = 100.0 * ratio;
+    let moment = if ratio > 1.0 { " for a moment" } else { "" };
+    format!("spindle load up to {percent:.0} % of what the motor holds{moment}")
+}
+
+/// How far the simulator's estimate of the spindle's load may stand above this check's own.
+/// Both use Kienzle's law with the same values, but the simulator takes a sharp corner and a
+/// profile in steps of 0.1 mm. An assumption, no standard.
+const LOAD_TOLERANCE: f64 = 1.25;
+
+/// The simulator says that the motor is overloaded and this check (`ratio`) does not: one of
+/// them is wrong about a cut, so neither proves it.
+fn load_disagreement(setup: Option<u8>, peak: Option<f64>, ratio: f64) -> Option<VerifyFinding> {
+    let peak = peak.filter(|p| *p > 100.0 && *p > 100.0 * ratio * LOAD_TOLERANCE)?;
+    Some(VerifyFinding {
+        setup,
+        stage: StageId::Machine,
+        severity: Severity::Quality,
+        kind: "spindle_load".into(),
+        message: format!(
+            "the simulator estimates a cut at {peak:.0} % of the torque the spindle motor holds, \
+             this check finds {:.0} % at most: the load on the spindle is not proven",
+            100.0 * ratio
+        ),
+        line: None,
+        block: None,
+        t_s: None,
+        sample: None,
+        machine_xz: None,
+        at: None,
+        run: None,
+    })
 }
 
 /// The text of program line `line` (1-based).
@@ -691,6 +721,12 @@ fn verify_plan(
             run: Some(f.clone()),
         });
     }
+    r.spindle_load_peak_percent = input.load_peak_percent;
+    r.findings.extend(load_disagreement(
+        None,
+        input.load_peak_percent,
+        peak.worst_ratio,
+    ));
     let t1 = clock();
     let summary = match &run.machine {
         Some(m) => format!(
@@ -1252,6 +1288,13 @@ pub fn verify_multi_setup(
             run: Some(f.clone()),
         });
     }
+    // the simulator knows the round bar of the first setup only
+    r.spindle_load_peak_percent = op1.load_peak_percent;
+    r.findings.extend(load_disagreement(
+        Some(1),
+        op1.load_peak_percent,
+        peak1.worst_ratio,
+    ));
     let t1 = clock();
     let machine_ran = run1.machine.is_some() && run2.machine.is_some();
     let summary = match (&run1.machine, &run2.machine) {
@@ -1633,5 +1676,33 @@ mod tests {
         assert_eq!(block(t, 3).as_deref(), Some("G0 X1 Z2"));
         assert_eq!(block(t, 0), None);
         assert_eq!(block(t, 9), None);
+    }
+
+    // No outside reference: regression test of when the two estimates of the load disagree
+    // (issue #724: 354 % from the simulator beside "within its power").
+    #[test]
+    fn a_simulator_that_sees_an_overload_alone_is_a_finding() {
+        let f = load_disagreement(None, Some(354.0), 0.88).expect("a finding");
+        assert_eq!(
+            (f.severity, f.kind.as_str()),
+            (Severity::Quality, "spindle_load")
+        );
+        assert!(
+            f.message.contains("354 %") && f.message.contains("88 %"),
+            "{}",
+            f.message
+        );
+        for (peak, ratio) in [
+            (None, 0.0),
+            (Some(99.0), 0.2),
+            (Some(109.0), 0.93),
+            (Some(150.0), 1.4),
+        ] {
+            assert_eq!(
+                load_disagreement(None, peak, ratio),
+                None,
+                "{peak:?} {ratio}"
+            );
+        }
     }
 }

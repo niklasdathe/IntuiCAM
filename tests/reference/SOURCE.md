@@ -524,9 +524,9 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 
 - **What:** the program IntuiCAM posts for the C2 shaft on the Intui lathe (tool library
   `paulimot-12mm`, no edge break) with two last rapids added by hand: to machine Z 120, then
-  across to machine X −35, where the X slide's sheet runs into the parked tailstock
-  (`(EXPECT)`), and the 1 kHz trace of its run. Replayed by
-  `a_crash_into_the_tailstock_of_the_intui_lathe_is_refused` in
+  across to machine X −35 beside the parked tailstock (`(EXPECT)`): the lathe of 24 December
+  touched it there, the one of 27 December passes it closer than the 1 mm margin, and the 1 kHz trace of its run. Replayed by
+  `a_rapid_close_to_the_tailstock_of_the_intui_lathe_is_reported` in
   `crates/intuicam-cli/tests/verify.rs`.
 - **Source:** `intuicam verify c2_shaft.stl --machine intui-lathe --edge-break 0 --program …
   --linuxcnc … --lathe-sim …` on `niklasdathe/linuxcnc-lathe-sim` at sim PR 53, LinuxCNC
@@ -563,7 +563,8 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **Source:** `runner/run_sim.py --trace` of `niklasdathe/linuxcnc-lathe-sim` at 24404ab on
   LinuxCNC `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), feed override 100 (`--feed-override 100`) (feed moves capped at the axes' 50 mm/s, so not valid for timing; issue #376), 2026-12-24
   (recorded again after tall shoulders were faced first, issue #536; the collar shaft once more
-  at sim ee5822b on 2026-12-26, after the remark on IT6 joined its header, issue #641),
+  at sim ee5822b on 2026-12-26, after the remark on IT6 joined its header, issue #641, and at sim 7a0ab93
+  on 2026-12-27, after every machine got a torque curve (issue #728)),
   saved by the live tests `collar_shaft_runs_live` and `fillet_head_runs_live` with
   `INTUICAM_KEEP_C4_TRACES=<dir>` (gzip level 9).
 - **Licence:** LinuxCNC is GPL-2.0; the traces are program *output* for our input. The
@@ -582,8 +583,9 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   --lathe-sim <sim> --out <dir>` (its `program.ngc`, `tool.tbl`, `trace.csv`, then
   `gzip -9 -n`), `niklasdathe/linuxcnc-lathe-sim` at ee5822b on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-26, recorded again after
-  threads were cut to the middle of their tolerance (issue #640) with an infeed of 27° (#642), and at sim a57d390
-  on 2026-12-27, after the bar kept off the far wall of its hole (#713). A run of 58.1 s.
+  threads were cut to the middle of their tolerance (issue #640) with an infeed of 27° (#642), and at sim c70ef4a
+  on 2027-01-02, after the bar kept off the far wall of its hole (#713) and every machine got a torque
+  curve (#728). A run of 58.5 s.
 - **Licence:** LinuxCNC is GPL-2.0; the trace is program *output* for our input. The
   program is IntuiCAM output (proprietary, see `LICENSE`).
 - **Regenerate** when the sleeve or the post changes its program (the test says so).
@@ -615,11 +617,13 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
   --trace <part>.csv` (the runs last longer than the runner's default limit of 30 s, #490)
   of `niklasdathe/linuxcnc-lathe-sim` at 24404ab on LinuxCNC
   `f6d2c4efbe7be7a5d8fd3aef4f9cd42fc2ee022f` (uspace), 2026-12-24, recorded again after
-  tall shoulders were faced first, issue #536 (then `gzip -9 -n`). Runs of 145.2 s and 72.5 s.
+  tall shoulders were faced first, issue #536 (then `gzip -9 -n`). and with
+  `recessed_disc` at sim 7a0ab93 on 2026-12-27, after every machine got a torque curve (issue #728).
+  Runs of 151.1 s and 85.0 s.
 - **`recessed_disc`** (issue #571): the same for a disc with a ring recess in its face, cut
   with a 3 mm face grooving tool as T10. Its tool table comes from the program, so the
   simulator needs no tool of its own for it. Recorded 2026-12-25 with linuxcnc-lathe-sim at
-  a4ebe6d on the same LinuxCNC; a run of 78.6 s.
+  a4ebe6d on the same LinuxCNC, last at 7a0ab93; a run of 96.1 s.
 - **`thin_pin`** (issue #578): the same for a pin Ø3 × 30 turned in sections out of Ø10 bar.
   Recorded in the same way with linuxcnc-lathe-sim at a57d390, 2026-12-27, after the last
   contour stopped lifting past its clearance height (#713); a run of 122.9 s.

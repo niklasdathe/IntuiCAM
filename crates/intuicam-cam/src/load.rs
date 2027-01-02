@@ -567,6 +567,13 @@ impl Load<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A spindle that gives 0.8 of its motor's power at every speed.
+    const CONSTANT_POWER: intuicam_tooling::SpindleEnvelope = intuicam_tooling::SpindleEnvelope {
+        base_rpm: 1.0,
+        max_torque_nm: 1e9,
+        efficiency: 0.8,
+    };
     use crate::config::rect;
     use intuicam_tooling::material::builtin_material;
 
@@ -578,7 +585,7 @@ mod tests {
     fn the_feed_drops_only_in_front_of_a_shoulder_and_to_the_closed_form() {
         let material = builtin_material("c45").unwrap();
         let mut machine = MachineProfile::generic_fanuc();
-        machine.spindle_envelope = None;
+        machine.spindle_envelope = CONSTANT_POWER;
         machine.spindle_power_kw = 5.0; // 80 % net: 4 kW
         let rpm = 3000.0;
         let edges = [Zr::new(0.0, 0.0), Zr::new(20.0, 1.0), Zr::new(0.0, 20.0)];
@@ -622,7 +629,7 @@ mod tests {
     fn a_plunge_with_the_whole_trailing_edge_becomes_a_ramp_down_to_the_floor() {
         let material = builtin_material("c45").unwrap();
         let mut machine = MachineProfile::generic_fanuc();
-        machine.spindle_envelope = None;
+        machine.spindle_envelope = CONSTANT_POWER;
         machine.spindle_power_kw = 1.0;
         let (s, c) = 32.0_f64.to_radians().sin_cos();
         let edges = [
@@ -669,7 +676,7 @@ mod tests {
             / 60.0
             / 1e6;
         let mut machine = MachineProfile::generic_fanuc();
-        machine.spindle_envelope = None; // net power is 0.8 of the motor's
+        machine.spindle_envelope = CONSTANT_POWER; // net power is 0.8 of the motor's
         let edges = [Zr::new(0.0, 0.0), Zr::new(20.0, 1.0), Zr::new(0.0, 20.0)];
         let stock = MultiPolygon(vec![rect(-19.6, 0.0, 0.0, 10.4)]);
         let mut path = Toolpath::new(Zr::new(2.0, 10.0));
@@ -705,7 +712,7 @@ mod tests {
         let along = 0.95 * 0.15;
         let force = material.kc11 * 0.4 * f64::powf(along, 1.0 - material.mc);
         let mut machine = MachineProfile::generic_fanuc();
-        machine.spindle_envelope = None; // net power is 0.8 of the motor's
+        machine.spindle_envelope = CONSTANT_POWER; // net power is 0.8 of the motor's
         machine.spindle_power_kw = force * 10.2 * TAU * rpm / 60.0 / 1e6 / 0.9 / 0.8;
         let edges = [Zr::new(0.0, 0.0), Zr::new(20.0, 1.0), Zr::new(0.0, 20.0)];
         let load = Load {

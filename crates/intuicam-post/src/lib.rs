@@ -28,6 +28,7 @@
 //!
 //! The crate does no I/O: it returns text.
 
+use intuicam_cam::shape::edge_directions;
 use intuicam_cam::{
     BarStopUse, Finding, MoveKind, Operation, OperationKind, Plan, Spindle, Toolpath,
 };
@@ -161,6 +162,12 @@ pub struct ToolEntry {
     /// LinuxCNC lathe tool orientation (0–9; Fanuc's imaginary tip numbers differ
     /// with the turret position, so only this geometric one is given).
     pub orientation: u8,
+    /// The edge that leads along `Z` and the one that trails: LinuxCNC's front and back
+    /// angle, degrees from `Z+`, clockwise with `X+` downwards (Lathe User Information,
+    /// "Tool Orientation"). `None` for a tool on the spindle axis.
+    pub edges: Option<[f64; 2]>,
+    /// Diameter of a drill (mm).
+    pub drill_diameter: Option<f64>,
     /// Tool name.
     pub name: String,
     /// The turret station it stands in, for a tool no tool set places: the bar stop.
@@ -195,19 +202,50 @@ impl Program {
         let mut s = String::new();
         for t in &self.tools {
             s.push_str(&format!(
-                "T{n} P{p} X0 Z0 D{d} Q{q} ;{name}\n",
+                "T{n} P{p} X0 Z0 D{d}{edges} Q{q} ;{name}\n",
                 n = t.number,
                 p = t
                     .station
                     .or_else(|| stations.pocket_of(t.number))
                     .unwrap_or(t.number),
-                d = format_number(2.0 * t.nose_radius, 4),
+                d = format_number(t.drill_diameter.unwrap_or(2.0 * t.nose_radius), 4),
+                edges = t.edges.map_or_else(String::new, |[front, back]| format!(
+                    " I{} J{}",
+                    format_number(front, 3),
+                    format_number(back, 3)
+                )),
                 q = t.orientation,
                 name = ascii(&t.name)
             ));
         }
         s
     }
+}
+
+/// LinuxCNC's front and back angle of an operation's tool ([`ToolEntry::edges`]).
+fn edges(op: &Operation) -> Option<[f64; 2]> {
+    use OperationKind as K;
+    let angles = match op.kind {
+        K::Drilling | K::CentreDrilling => return None,
+        K::Grooving | K::FaceGrooving | K::PartingOff if op.internal => [270.0, 0.0],
+        K::Grooving | K::FaceGrooving | K::PartingOff => [90.0, 0.0],
+        _ => {
+            let [first, second] = edge_directions(&op.outline, op.nose_radius)?;
+            // an inside and a left-hand tool stand mirrored: their other edge comes first
+            if op.internal == (op.kind == K::BackTurning) {
+                [first, second]
+            } else {
+                [second, first]
+            }
+        }
+    };
+    Some(angles.map(|a| a.rem_euclid(360.0)))
+}
+
+/// Diameter of the drill of an operation; a centre drill has no single one.
+fn drill_diameter(op: &Operation) -> Option<f64> {
+    (op.kind == OperationKind::Drilling)
+        .then(|| 2.0 * op.outline.iter().map(|p| p.r).fold(0.0, f64::max))
 }
 
 /// LinuxCNC lathe tool orientation of an operation's tool.
@@ -737,6 +775,8 @@ pub fn post_with_notes(
             number: b.stop.tool,
             nose_radius: 0.0,
             orientation: 0,
+            edges: None,
+            drill_diameter: None,
             name: b.stop.name.clone(),
             station: Some(b.stop.station),
         });
@@ -766,6 +806,8 @@ pub fn post_with_notes(
                 number: op.tool_number,
                 nose_radius: op.nose_radius,
                 orientation: o,
+                edges: edges(op),
+                drill_diameter: drill_diameter(op),
                 name: op.tool_name.clone(),
                 station: None,
             });

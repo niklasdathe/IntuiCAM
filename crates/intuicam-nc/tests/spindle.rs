@@ -101,7 +101,6 @@ fn pass(p: &Plan, tool: i32, rpm: f64) -> MachineTrace {
 fn a_cut_beyond_the_spindle_is_reported_with_its_power() {
     let material = builtin_material("c45").unwrap();
     let mut machine = MachineProfile::modulathe_v2();
-    machine.spindle_envelope = None; // net power is 0.8 of the motor's
     let p = shaft(&machine);
     let op = p
         .operations
@@ -119,7 +118,10 @@ fn a_cut_beyond_the_spindle_is_reported_with_its_power() {
         material.kc11 * FEED.powf(-material.mc) * DEPTH * FEED * vc / 60_000.0
     };
     let mut check = |rpm: f64, ratio: f64| {
+        // rated at this speed: the net power is 0.8 of the motor's, and no torque in reserve
         machine.spindle_power_kw = power(rpm) / ratio / 0.8;
+        machine.spindle_envelope =
+            SpindleEnvelope::from_base_rpm(machine.spindle_power_kw, rpm, 0.8);
         let trace = pass(&p, tool, rpm);
         let nc = program(&p, op.tool_number, rpm);
         let zero = Zr::new(0.0, 0.0);
@@ -140,13 +142,14 @@ fn a_cut_beyond_the_spindle_is_reported_with_its_power() {
     assert_eq!(f[0].severity, Severity::Quality);
     // within its power
     let (f, load) = check(500.0, 0.9);
-    assert!(f.is_empty() && load.worst_ratio == 0.0, "{f:#?}");
+    assert!(f.is_empty(), "{f:#?}");
+    assert!((load.worst_ratio / 0.9 - 1.0).abs() < 0.05, "{load:?}");
     // twice the power at 1000 rpm, on a spindle with constant power above 400 rpm: it has
     // 1000/400 of that torque there, so the cut needs 0.8 of the largest torque and only
     // slows the spindle down
     let net = power(1000.0) / 2.0;
     machine.spindle_power_kw = net;
-    machine.spindle_envelope = Some(SpindleEnvelope::from_base_rpm(net, 400.0, 1.0));
+    machine.spindle_envelope = SpindleEnvelope::from_base_rpm(net, 400.0, 1.0);
     let nc = program(&p, op.tool_number, 1000.0);
     let trace = pass(&p, tool, 1000.0);
     let (f, _) = spindle_load(

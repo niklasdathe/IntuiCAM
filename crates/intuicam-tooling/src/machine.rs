@@ -534,9 +534,9 @@ pub struct MachineProfile {
     /// Turret or toolpost clearance envelope, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turret_envelope: Option<TurretEnvelope>,
-    /// Spindle torque–speed envelope, when known (`None` uses the fixed 80% power fraction).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub spindle_envelope: Option<SpindleEnvelope>,
+    /// Torque of the spindle over its speed. Where the maker publishes none it is an
+    /// assumption, stated beside the machine's data.
+    pub spindle_envelope: SpindleEnvelope,
     /// Axis and trajectory velocity/acceleration limits, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dynamics: Option<MachineDynamics>,
@@ -598,12 +598,18 @@ impl MachineProfile {
             chuck_max_rpm: None,
             tool_change_position: None,
             turret_envelope: None,
-            spindle_envelope: None,
+            // Assumed, no maker: rated from 1500 rpm, as the main motors of turning centres of
+            // this size are. The Haas ST-10 (11.2 kW) states 102 N·m at 1300 rpm, a peak.
+            spindle_envelope: SpindleEnvelope::from_base_rpm(11.0, 1500.0, Self::DRIVE_EFFICIENCY),
             dynamics: None,
             post: "fanuc".into(),
             coolant: true,
         }
     }
+
+    /// Share of the motor's power that reaches the cut on machines whose drive losses are not
+    /// known: 0.8, the usual rule for lathes with gears or belts. An assumption.
+    pub const DRIVE_EFFICIENCY: f64 = 0.8;
 
     /// A small bench lathe converted to CNC, controlled by LinuxCNC.
     #[must_use]
@@ -641,7 +647,9 @@ impl MachineProfile {
             chuck_max_rpm: None,
             tool_change_position: None,
             turret_envelope: None,
-            spindle_envelope: None,
+            // Assumed, no maker: a four-pole induction motor (1440 rpm on 50 Hz) straight on the
+            // spindle, on a frequency inverter
+            spindle_envelope: SpindleEnvelope::from_base_rpm(1.1, 1440.0, Self::DRIVE_EFFICIENCY),
             dynamics: None,
             post: "linuxcnc".into(),
             coolant: false,
@@ -814,11 +822,11 @@ impl MachineProfile {
             // The position is `toolchange_gui.inc`'s `TOOL_CHANGE_POSITION = 60 0 120`
             tool_change_position: Some(Zr::new(120.0, 60.0)),
             turret_envelope: None,
-            spindle_envelope: Some(SpindleEnvelope::from_max_torque(
+            spindle_envelope: SpindleEnvelope::from_max_torque(
                 Self::INTUI_MOTOR_KW * Self::INTUI_MOTOR_OIL_SEAL,
                 Self::INTUI_MOTOR_NM * Self::INTUI_MOTOR_OIL_SEAL * Self::INTUI_BELT_RATIO,
                 Self::INTUI_BELT_EFFICIENCY,
-            )),
+            ),
             // an axis needs at most 0.51 of its motor's rated 1.27 N·m for this. The spindle
             // ramp is what 6.13 N·m still give at 3500 rpm with a Ø100 x 100 steel bar.
             dynamics: Some(MachineDynamics {
@@ -932,7 +940,9 @@ impl MachineProfile {
             chuck_max_rpm: None,
             tool_change_position: None,
             turret_envelope: None,
-            spindle_envelope: None,
+            // Haas states no torque. Assumed: the rated power is reached at the top speed only,
+            // the least torque this power allows
+            spindle_envelope: SpindleEnvelope::from_base_rpm(1.1, 3000.0, Self::DRIVE_EFFICIENCY),
             dynamics: None,
             // Haas controls read Fanuc-style ISO 6983 G-code (system A): unverified
             post: "fanuc".into(),
@@ -1027,7 +1037,15 @@ impl MachineProfile {
             // not known. The start pose in the part frame is `MODULATHE_START_Z/_X`.
             tool_change_position: None,
             turret_envelope: None,
-            spindle_envelope: None,
+            // 1100 W brushless motors for small lathes are rated 3.55 N·m (VXB, "1100W Permanent
+            // Magnet Brushless Servo Motor", read 2026-12-27), so 1100 W at 2959 rpm; that this
+            // one is such a motor is assumed. The assembly's pulleys, 30 and 60 teeth, halve
+            // the speed and double the torque.
+            spindle_envelope: SpindleEnvelope::from_max_torque(
+                1.1,
+                3.55 * 60.0 / 30.0,
+                Self::DRIVE_EFFICIENCY,
+            ),
             dynamics: None,
             // run from a PC: LinuxCNC
             post: "linuxcnc".into(),
@@ -1170,26 +1188,18 @@ impl MachineProfile {
         (1000.0 * vc / (std::f64::consts::PI * d)).min(self.effective_max_rpm())
     }
 
-    /// Net cutting power (kW) available at `rpm`. Uses [`Self::spindle_envelope`] when
-    /// configured, or falls back to `0.8 * self.spindle_power_kw`.
+    /// Net cutting power (kW) available at `rpm`.
     #[must_use]
     pub fn available_power_kw(&self, rpm: f64) -> f64 {
         self.spindle_envelope
-            .map_or(self.spindle_power_kw * 0.8, |e| {
-                e.available_power_kw(rpm, self.spindle_power_kw)
-            })
+            .available_power_kw(rpm, self.spindle_power_kw)
     }
 
     /// Net spindle torque (N·m) available at `rpm` (0 when stopped).
     #[must_use]
     pub fn available_torque_nm(&self, rpm: f64) -> f64 {
-        if rpm <= 0.0 || !rpm.is_finite() {
-            return 0.0;
-        }
-        self.spindle_envelope.map_or_else(
-            || (self.spindle_power_kw * 0.8) * 60_000.0 / (2.0 * std::f64::consts::PI * rpm),
-            |e| e.available_torque_nm(rpm, self.spindle_power_kw),
-        )
+        self.spindle_envelope
+            .available_torque_nm(rpm, self.spindle_power_kw)
     }
 }
 
@@ -1292,7 +1302,7 @@ mod tests {
 
         let mut m = MachineProfile::bench_linuxcnc();
         m.spindle_power_kw = 1.5;
-        m.spindle_envelope = Some(e1);
+        m.spindle_envelope = e1;
         assert_eq!(m.available_power_kw(0.0), 0.0);
         // Half of base RPM -> half of net rated power (0.5 * 1.5 * 0.8 = 0.6 kW), full net torque.
         assert!((m.available_power_kw(720.0) - 0.6).abs() < 1e-9);
@@ -1300,6 +1310,37 @@ mod tests {
         // Above base RPM -> constant net power (1.5 * 0.8 = 1.2 kW) and inversely falling torque.
         assert!((m.available_power_kw(2880.0) - 1.2).abs() < 1e-9);
         assert!((m.available_torque_nm(2880.0) - 0.5 * e1.max_torque_nm * 0.8).abs() < 1e-9);
+
+        // a profile without the curve is refused
+        let mut json = serde_json::to_value(&m).unwrap();
+        json.as_object_mut().unwrap().remove("spindle_envelope");
+        assert!(serde_json::from_value::<MachineProfile>(json).is_err());
+    }
+
+    // Reference: ISO 80000-4 (`P = 2π·n·M`), the pulleys of the ModuLathe v2 assembly (30 and
+    // 60 teeth) and the 3.55 N·m of a 1100 W brushless lathe motor (VXB):
+    // below its base speed no machine gives more than its largest torque (issue #728: 1.1 kW
+    // gave 168 N·m at 50 rpm).
+    #[test]
+    fn no_machine_has_unlimited_torque_at_low_speed() {
+        for m in MachineProfile::builtin() {
+            let e = m.spindle_envelope;
+            let rated = e.max_torque_nm * e.base_rpm * 2.0 * std::f64::consts::PI / 60_000.0;
+            assert!(
+                (rated / m.spindle_power_kw - 1.0).abs() < 0.12,
+                "{}: {rated} kW",
+                m.id
+            );
+            assert!(e.base_rpm <= m.effective_max_rpm(), "{}", m.id);
+            let slow = m.available_torque_nm(50.0);
+            assert!(
+                (slow - e.max_torque_nm * e.efficiency).abs() < 1e-9,
+                "{}: {slow}",
+                m.id
+            );
+        }
+        let modulathe = MachineProfile::modulathe_v2();
+        assert!((modulathe.available_torque_nm(50.0) - 0.8 * 2.0 * 3.55).abs() < 1e-9);
     }
 
     // Reference: StepperOnline datasheet A6M100-1500H2A1-M17 (drawing A5981): 1500 W,
@@ -1311,7 +1352,7 @@ mod tests {
         let m = MachineProfile::intui_lathe();
         let ratio = MachineProfile::INTUI_BELT_RATIO;
         let eta = MachineProfile::INTUI_BELT_EFFICIENCY;
-        let e = m.spindle_envelope.unwrap();
+        let e = m.spindle_envelope;
         // rated power and torque meet at the motor's rated speed
         assert!((e.base_rpm * ratio - 3000.0).abs() < 5.0, "{}", e.base_rpm);
         for rpm in [100.0, 1000.0, 1900.0] {
