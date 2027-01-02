@@ -25,7 +25,8 @@ an outside reference as before; it is named in the issue.
 | | cut only the place that is too big ([#738](https://github.com/niklasdathe/IntuiCAM/issues/738)) | `rework`, scan decisions |
 | | *proved*, *predicted*, *experimental* on every plan ([#746](https://github.com/niklasdathe/IntuiCAM/issues/746)) | cutting data, [#668](https://github.com/niklasdathe/IntuiCAM/issues/668) |
 | | straight to the lathe ([#676](https://github.com/niklasdathe/IntuiCAM/issues/676)) | `.intuijob` |
-| **2 Change parts** | the record: `intui-model` ([#735](https://github.com/niklasdathe/IntuiCAM/issues/735)), **first, the others build on it** | `Job`, `ScannedPart`, `Rework` |
+| **2 Change parts** | the file format on paper, with six example parts ([#767](https://github.com/niklasdathe/IntuiCAM/issues/767)), **before any code** | ISO 14649, AP242, QIF |
+| | the record: `intui-model` ([#735](https://github.com/niklasdathe/IntuiCAM/issues/735)), **first, the others build on it** | `Job`, `ScannedPart`, `Rework` |
 | | surfaces keep their identity ([#754](https://github.com/niklasdathe/IntuiCAM/issues/754)), program lines know their surface ([#755](https://github.com/niklasdathe/IntuiCAM/issues/755)) | `Feature`, `intuicam-nc`, `.intuijob` |
 | | requirements ([#736](https://github.com/niklasdathe/IntuiCAM/issues/736)) and measured sizes ([#759](https://github.com/niklasdathe/IntuiCAM/issues/759)) belong to a surface | PMI, fits, gouge check, `scan` |
 | | the `.intui` file ([#757](https://github.com/niklasdathe/IntuiCAM/issues/757)), editable profile and templates ([#758](https://github.com/niklasdathe/IntuiCAM/issues/758)) | `.intuicam`, `revolved_section_step` |
