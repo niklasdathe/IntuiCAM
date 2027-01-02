@@ -74,36 +74,36 @@ Written down before, found wrong while filling in the parts:
 10. **A new requirement has to make a step out of date too.** Comparing only the fingerprints in the list would miss it, so
     the list itself is made again.
 
-## Where today's project file goes
+## Where IntuiCAM's settings go
 
-Everything in `Project` and `Settings` of `intuicam-project`, format 3 (`.intuicam`):
+Everything in `Job` and `Settings` of `intuicam-project`. `record.rs` names every setting, so that a new one
+cannot be forgotten: it does not compile.
 
-| Today | In `.intui` |
+| In IntuiCAM | In `.intui` |
 |---|---|
 | `part` (mesh), `exact_faces` | the original file in `design/`; the mesh is made again |
 | `part_name` | `name`, `original_name` |
 | `callouts`, `gdt`, `fits`, `threads` | requirements on surfaces |
 | `edges`: break | requirement `edge` for the whole part |
-| `edges`: chamfers, rounds | pieces of a profile |
+| `edges`: chamfers, rounds | requirements `turning:chamfer` and `turning:round` on the two surfaces that meet; in a profile, pieces |
 | `quality` | requirements `finish`, `general_tolerance`, `size` without a link |
 | `material` | `material`; cutting data of the material: `resources/` |
 | `machine`, `tools` | `making.machine`, `making.tools`; all else: `resources/` |
 | `analysis`: axis, flip | `part_frame` of the design |
-| `analysis`: stock | `making.stock` |
+| `analysis`: stock | `making.stock` if a person gave its size; the rules for choosing a bar: `resources/` |
 | `overrides`, `op2_overrides` | choice `operation`, with `clamping` and a link to the surface |
 | `setup_strategy`, `tailstock`, `bar_stop` | choices `clampings`, `tailstock`, `bar_stop` |
 | `partial_parting`, `part_off_separately` | choice `part_off` |
 | `dialect`, `post` | choice `program` |
-| `release_unverified` | `released_unverified` of the program in the job |
+| `release_unverified` | `released_unverified` of the program in the job; asked again after opening |
 | `part.changes.json` (IntuiGUI) | a profile that replaces the scanned one |
 
 ## Not settled
 
-- **Chamfers and radii on a drawing that no profile explains** (a spline, a flat). Today they can be
-  asked for; here only a profile can have them.
 - **Arcs that do not touch their neighbours**, such as a ball end, have no piece yet.
-- **The same results without `results/`** (#757) need the files in `resources/`, whose format belongs to
-  IntuiCAM and can change. The facts stay readable either way.
+- **The same results without `results/`** need `resources/intuicam/library.json`, whose format belongs to
+  IntuiCAM and can change. The facts stay readable either way, and IntuiCAM says that machine and tools have
+  to be chosen again.
 - **The words** have to be checked against the texts of the standards.
 
 ## Sources

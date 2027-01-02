@@ -1,7 +1,7 @@
 //! The setups of the app's sample parts (`assets/models/showcase_*.step`): what a user
 //! would set up on each part after opening its STEP file. The ISO 286 classes are not
 //! here: they come with the file, as semantic PMI. `examples/write_showcase.rs` saves
-//! each part with these settings as an `.intuicam` project; the app applies them when it
+//! each part with these settings as an `.intui` file; the app applies them when it
 //! opens a sample.
 //!
 //! Together the two parts use every feature of the planner: facing, turning, drawn and

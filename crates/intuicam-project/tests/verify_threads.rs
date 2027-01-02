@@ -14,16 +14,15 @@
 use intuicam_cam::Severity;
 use intuicam_nc::MachineKinematics;
 use intuicam_project::verify::{twin_work_zero, verify, RunInput, VerifyOptions};
-use intuicam_project::{Job, Project};
 use std::io::Read;
+
+mod saved;
 
 #[test]
 fn recorded_thread_is_not_a_gouge() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    // the project file the CLI verifies (`assets/models/showcase_sleeve.intuicam`)
-    let text =
-        std::fs::read_to_string(root.join("assets/models/showcase_sleeve.intuicam")).unwrap();
-    let mut job = Job::from_project(Project::from_json(&text).unwrap());
+    // the file the CLI verifies (`assets/models/showcase_sleeve.intui`)
+    let mut job = saved::sample("showcase_sleeve");
     // named as `intuicam verify` names it, after the part
     job.settings.post.program_name = job.part_name().to_ascii_uppercase();
     let plan = job.plan().unwrap().clone();

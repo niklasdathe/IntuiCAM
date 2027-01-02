@@ -166,9 +166,6 @@ fn a_chamfer_asked_for_replaces_the_break() {
     j.settings.edges.deburr = false;
     let only = j.finished().unwrap();
     assert_eq!(only.changes.len(), 1);
-    // and a project keeps the edge finish
-    let back = intuicam_project::Project::from_json(&j.to_project().to_json()).expect("project");
-    assert_eq!(back.settings.edges, j.settings.edges);
 }
 
 /// Radii (`√(I² + K²)`) of the circular moves of a program.
@@ -242,9 +239,6 @@ fn a_roundover_asked_for_replaces_the_break_and_is_cut_as_an_arc() {
         .findings
         .iter()
         .all(|f| !f.is_critical()));
-    // a project keeps the roundover
-    let back = intuicam_project::Project::from_json(&j.to_project().to_json()).expect("project");
-    assert_eq!(back.settings.edges, j.settings.edges);
 }
 
 // Reference: ISO 965-1 (M20x1.5-6g crest 19.732 to 19.968 mm, middle 19.850 mm) vs DIN EN ISO 286-2:2019-09

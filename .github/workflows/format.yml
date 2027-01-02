@@ -3,7 +3,7 @@ name: Format
 # The .intui format (docs/format): schemas, example parts and the program that checks them.
 on:
   push:
-    paths: &files ["docs/format/**", "scripts/format/**", "tests/reference/step/**", ".github/workflows/format.yml"]
+    paths: &files ["docs/format/**", "scripts/format/**", "tests/reference/step/**", "assets/models/*.intui", ".github/workflows/format.yml"]
   pull_request:
     paths: *files
 
@@ -15,4 +15,6 @@ jobs:
       - uses: actions/checkout@v7
       - run: pip install jsonschema==4.26.0 rfc8785==0.1.4
       - run: python3 scripts/format/intui_format.py check docs/format/examples/*/
+      # files that IntuiCAM saved
+      - run: python3 scripts/format/intui_format.py check assets/models/*.intui
       - run: python3 -m unittest discover -s scripts/format

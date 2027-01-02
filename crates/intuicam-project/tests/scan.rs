@@ -16,9 +16,11 @@ use intuicam_project::scan::{
     compare, Axial, MeasuredProfile, ProfileError, Sample, Source, Surface, Use,
 };
 use intuicam_project::{
-    Decision, FitRequest, Job, Project, Settings, ThreadRequest, ToleranceSource,
+    Decision, FitRequest, Job, Settings, ThreadRequest, ToleranceSource,
 };
 use intuicam_tooling::{MetricThread, Quality, ToolKind};
+
+mod saved;
 
 const SIMULATED: &str = include_str!("../../../tests/reference/scan/collar_shaft_profile.json");
 
@@ -433,8 +435,7 @@ fn every_size_of_the_part_is_listed() {
 // The showcase shaft's thread is at its back end and only the second setup cuts it.
 #[test]
 fn a_thread_the_second_setup_cuts_is_not_judged_as_a_diameter() {
-    let text = include_str!("../../../assets/models/showcase_shaft.intuicam");
-    let mut job = Job::from_project(Project::from_json(text).unwrap());
+    let mut job = saved::sample("showcase_shaft");
     let on_thread = |i: i32| sample(-60.0 - 0.1 * f64::from(i), 23.75, 1.0);
     let r = job
         .compare_scan(&profile((0..100).map(on_thread).collect()))

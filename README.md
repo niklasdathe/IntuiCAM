@@ -67,7 +67,7 @@ linuxcnc-lathe-sim, with the slides in the start pose
 
 **Two sample parts that use every feature.** The app offers them until a part is open (Sample 1, Sample 2):
 each a STEP file whose ISO 286 class comes in as semantic PMI, set up as a user would set
-it up (`intuicam_project::samples`; saved as `.intuicam` projects next to the STEP files).
+it up (`intuicam_project::samples`; saved as `.intui` files next to the STEP files).
 The **shaft** is made in two setups: a stepped blind bore (Ø12 then Ø8.5 drill), Ø20 k5
 from the PMI, R1 roundovers, a DIN 76 undercut and M24×1.5 cut in setup 2 after the flip
 into bored soft jaws, and an edited finishing feed. It is planned **with a warning**: its
@@ -75,7 +75,7 @@ k5 bearing seat is IT5, finer than finish turning holds, so the plan asks for a 
 finishing or grinding step. The **sleeve** has no warning of that kind: a stepped through bore
 with M24×1 inside, a groove, chamfers on the front edges and on the back edge (made in
 setup 2), Ø30 g6 from the PMI, an edited roughing depth, and a program of straight moves.
-(`cargo run --release -p intuicam-cli -- plan assets/models/showcase_shaft.intuicam --multi-setup auto`;
+(`cargo run --release -p intuicam-cli -- plan assets/models/showcase_shaft.intui --multi-setup auto`;
 the CLI's default single setup shows the shaft's back turning instead.) Both are also flagged
 for needing more clamping force than the chuck gives with VDI 3106's safety factors.
 

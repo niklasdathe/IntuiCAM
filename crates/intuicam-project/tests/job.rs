@@ -13,7 +13,7 @@ use intuicam_analysis::{
 use intuicam_cam::samples::collar_shaft_mesh;
 use intuicam_cam::{plan, OperationKind, PlanRequest, ThreadRequest};
 use intuicam_post::{post, Dialect};
-use intuicam_project::{Job, JobError, Project, Runs, Settings, FORMAT_VERSION};
+use intuicam_project::{Job, JobError, Project, Runs, Settings};
 use intuicam_tooling::MetricThread;
 
 /// These tests are about the pipeline, and expect Fanuc G-code (G32 threading, `M30`):
@@ -187,9 +187,6 @@ fn threads_are_a_planning_setting() {
             .any(|l| l.starts_with("G32") && l.ends_with("F1.5")),
         "{text}"
     );
-    // and a project keeps them
-    let back = Project::from_json(&j.to_project().to_json()).unwrap();
-    assert_eq!(back.settings.threads, j.settings.threads);
 }
 
 #[test]
@@ -198,42 +195,18 @@ fn no_part_is_an_error() {
     assert_eq!(j.program().unwrap_err(), JobError::NoPart);
 }
 
+// Reference: the job itself (differential): what goes to the planner of the web app as JSON and
+// back must not change.
 #[test]
-fn project_round_trips_through_json() {
+fn a_job_crosses_to_another_process_unchanged() {
     let mut j = job();
     j.settings.quality.roughness_ra_um = 3.2;
     j.settings.dialect = Some(Dialect::LinuxCnc);
-    let text = j.to_project().to_json();
-    let p = Project::from_json(&text).unwrap();
+    let text = serde_json::to_string(&j.to_project()).unwrap();
+    let p: Project = serde_json::from_str(&text).unwrap();
     assert_eq!(p, j.to_project());
     let mut k = Job::from_project(p);
     assert_eq!(k.program().unwrap(), j.program().unwrap());
-
-    // another format is refused by its number, a file that leaves something out or has
-    // something unknown by the name of it
-    let refused = |text: &str| Project::from_json(text).unwrap_err().to_string();
-    for other in [FORMAT_VERSION - 1, FORMAT_VERSION + 1] {
-        let e = refused(&format!(r#"{{"format":{other}}}"#));
-        assert!(e.contains(&format!("format {other}")), "{e}");
-    }
-    let good: serde_json::Value = serde_json::from_str(&text).unwrap();
-    for key in good["settings"].as_object().unwrap().keys() {
-        if key == "dialect" {
-            continue; // `null` as well: the machine's own
-        }
-        let mut bad = good.clone();
-        bad["settings"].as_object_mut().unwrap().remove(key);
-        assert!(
-            refused(&bad.to_string()).contains(&format!("`{key}`")),
-            "{key}"
-        );
-        let mut bad = good.clone();
-        bad["settings"][format!("{key}x")] = true.into();
-        assert!(
-            refused(&bad.to_string()).contains(&format!("`{key}x`")),
-            "{key}"
-        );
-    }
 }
 
 // Reference: ISO 12100 (risk reduction comes before use) for the rule, ISO 6983-1 for
@@ -464,28 +437,6 @@ fn an_override_replans_reposts_and_is_read_back_again() {
             post: 3
         }
     );
-}
-
-// Reference: none outside; regression: edits of the plan survive a round trip.
-#[test]
-fn overrides_round_trip() {
-    use intuicam_project::{OperationOverride, PlanOverrides};
-
-    let mut j = job();
-    j.settings.overrides = PlanOverrides {
-        operations: vec![OperationOverride {
-            kind: OperationKind::Grooving,
-            enabled: false,
-            tool_id: Some("x".into()),
-            cutting_speed: Some(90.0),
-            feed_per_rev: Some(0.05),
-            depth_of_cut: None,
-        }],
-        finish_allowance: Some(0.3),
-        roughing: Some(intuicam_cam::RoughingStrategy::Transverse),
-    };
-    let p = Project::from_json(&j.to_project().to_json()).unwrap();
-    assert_eq!(p.settings.overrides, j.settings.overrides);
 }
 
 // Reference: ISO 6983-1 for the words (G95 feed per revolution, F in mm/rev; G97 spindle

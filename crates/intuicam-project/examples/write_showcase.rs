@@ -9,7 +9,7 @@
 //!    `assets/models/showcase_*.step`.
 //! 3. `cargo run -p intuicam-project --example write_showcase -- project` reads those
 //!    STEP files as the app reads a part (exact faces and PMI included) and saves each as
-//!    an `.intuicam` project with what a user would set up on it: threads, single-edge
+//!    an `.intui` file with what a user would set up on it: threads, single-edge
 //!    chamfers and roundovers, and edits of the planner's operations.
 
 use intuicam_cam::samples::{showcase_shaft_section, showcase_sleeve_section};
@@ -54,7 +54,7 @@ fn main() {
                     machine: MachineProfile::modulathe_v2(),
                     ..settings
                 };
-                let path = format!("{MODELS}/{file}.intuicam");
+                let path = format!("{MODELS}/{file}.intui");
                 std::fs::write(&path, project(file, settings)).unwrap();
                 println!("wrote {path}");
             }
@@ -64,8 +64,8 @@ fn main() {
 }
 
 /// The part read from its STEP file as the app reads it (exact faces, PMI fits), planned
-/// with `settings`, as project JSON.
-fn project(file: &str, mut settings: Settings) -> String {
+/// with `settings`, as an `.intui` file.
+fn project(file: &str, mut settings: Settings) -> Vec<u8> {
     let name = format!("{file}.step");
     let bytes = std::fs::read(format!("{MODELS}/{name}")).expect("run build_samples.sh first");
     let m = intuicam_io::read_model(&name, &bytes).expect("read STEP");
@@ -80,5 +80,8 @@ fn project(file: &str, mut settings: Settings) -> String {
     job.set_part_with_faces(file, m.merged(), m.faces.clone());
     job.set_callouts(m.callouts.clone());
     job.set_gdt(m.gdt.clone());
-    job.to_project().to_json()
+    job.set_drawing(name, bytes);
+    let saved = job.save().expect("save");
+    assert!(saved.notes.is_empty(), "{:?}", saved.notes);
+    saved.bytes
 }

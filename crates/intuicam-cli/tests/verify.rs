@@ -955,14 +955,14 @@ fn synthetic_trace(program: &intuicam_post::Program, actual_work_zero: Zr) -> St
     out
 }
 
-// Reference: `assets/models/showcase_shaft.intuicam` (two setups: G54 + G55, rear M24×1.5-6g
+// Reference: `assets/models/showcase_shaft.intui` (two setups: G54 + G55, rear M24×1.5-6g
 // thread per ISO 965-1, Ø20 k5 bearing seat per ISO 286-2 Table 22, ISO 2768-1 class m,
 // ISO 14253-1:2017 §5). Without traces -> exit 3; with clean Op1+Op2 traces -> 0 critical
 // findings (exit 0 with twin meshes, exit 3 without) + report.json/report.md; with Op2 G55 Z
 // shifted −0.5 mm -> exit 4 (refused) with setup 2 face finding and render.
 #[test]
 fn showcase_shaft_multi_setup_through_the_cli() {
-    let part = root().join("assets/models/showcase_shaft.intuicam");
+    let part = root().join("assets/models/showcase_shaft.intui");
 
     // 1. No traces -> exit 3 (not_verified).
     let (code_none, r_none) = verify("multi_showcase_none", &part, &["--multi-setup", "auto"]);
@@ -977,10 +977,17 @@ fn showcase_shaft_multi_setup_through_the_cli() {
     );
 
     // Prepare programs and synthetic traces from the project.
-    let project_json = std::fs::read_to_string(&part).unwrap();
-    let mut job = intuicam_project::Job::from_project(
-        intuicam_project::Project::from_json(&project_json).unwrap(),
-    );
+    let opened =
+        intuicam_project::record::Opened::read(&std::fs::read(&part).unwrap()).unwrap();
+    let (name, drawing) = opened.drawing();
+    let m = intuicam_io::read_model(name, drawing).unwrap();
+    let model = intuicam_project::record::Model {
+        mesh: m.merged(),
+        faces: m.faces,
+        callouts: m.callouts,
+        gdt: m.gdt,
+    };
+    let mut job = opened.into_job(model).unwrap().job;
     let notes = job.analysis().unwrap().warnings.clone();
     let multi = job
         .multi_setup_plan(intuicam_project::MultiSetupOptions {
@@ -1087,7 +1094,7 @@ fn showcase_shaft_multi_setup_is_proven_live() {
     let _one = LIVE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let part = root().join("assets/models/showcase_shaft.intuicam");
+    let part = root().join("assets/models/showcase_shaft.intui");
     let out = out_dir("live_showcase_shaft");
     let o = Command::new(env!("CARGO_BIN_EXE_intuicam"))
         .arg("verify")

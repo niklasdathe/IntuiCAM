@@ -3,28 +3,20 @@
 
 use intui_model::{Choice, Design, Link, Want};
 use intuicam_cam::{OperationKind, OperationOverride, PlanOverrides, RoughingStrategy};
-use intuicam_project::record::{Model, Opened, Saved, EXTENSION};
+use intuicam_project::record::{Opened, Saved, EXTENSION};
 use intuicam_project::samples::showcase_shaft_settings;
 use intuicam_project::{EdgeFinish, Job, Settings, SetupStrategy};
 use intuicam_tooling::workholding::StockForm;
 use intuicam_tooling::{GeneralTolerance, MachineProfile, TailstockUse};
 
-const MODELS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/models");
+mod saved;
 
-fn read(name: &str, bytes: &[u8]) -> Model {
-    let m = intuicam_io::read_model(name, bytes).unwrap();
-    Model {
-        mesh: m.merged(),
-        faces: m.faces,
-        callouts: m.callouts,
-        gdt: m.gdt,
-    }
-}
+const MODELS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/models");
 
 /// A job as the front ends make it from a file.
 fn job(file: &str, settings: Settings) -> Job {
     let bytes = std::fs::read(format!("{MODELS}/{file}")).unwrap();
-    let m = read(file, &bytes);
+    let m = saved::model(file, &bytes);
     let mut job = Job::new(settings);
     job.set_part_with_faces(file.split('.').next().unwrap(), m.mesh, m.faces);
     job.set_callouts(m.callouts);
@@ -34,10 +26,7 @@ fn job(file: &str, settings: Settings) -> Job {
 }
 
 fn open(saved: &Saved) -> (Job, Vec<String>) {
-    let opened = Opened::read(&saved.bytes).unwrap();
-    let (name, bytes) = opened.drawing();
-    let model = read(name, bytes);
-    let r = opened.into_job(model).unwrap();
+    let r = saved::open(&saved.bytes);
     (r.job, r.notes)
 }
 

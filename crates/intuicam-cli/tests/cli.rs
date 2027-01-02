@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use intuicam_post::Dialect;
-use intuicam_project::{Job, Project, Settings};
+use intuicam_project::{Job, Settings};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -63,7 +63,7 @@ fn plans_the_sample_step_part() {
     let (ngc, tbl, proj) = (
         dir.join("a.ngc"),
         dir.join("tool.tbl"),
-        dir.join("a.intuicam"),
+        dir.join("a.intui"),
     );
     let out = Command::new(env!("CARGO_BIN_EXE_intuicam"))
         .args([
@@ -114,10 +114,17 @@ fn plans_the_sample_step_part() {
         program.linuxcnc_tool_table()
     );
 
-    // the saved project plans to the same program
-    let p = Project::from_json(&std::fs::read_to_string(&proj).unwrap()).unwrap();
-    let mut again = Job::from_project(p);
-    assert_eq!(again.program().unwrap().text, program.text);
+    // the saved part gives the same program, with nothing else said
+    let again = dir.join("again.ngc");
+    let out = Command::new(env!("CARGO_BIN_EXE_intuicam"))
+        .arg("plan")
+        .arg(&proj)
+        .arg("-o")
+        .arg(&again)
+        .output()
+        .unwrap();
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    assert_eq!(std::fs::read_to_string(&again).unwrap(), program.text);
 }
 
 #[test]

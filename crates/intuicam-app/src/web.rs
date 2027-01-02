@@ -1,6 +1,6 @@
 //! Browser glue: start the app on the page's canvas, download files.
 
-use intuicam_project::SolvedJob;
+use intuicam_project::{Job, SolvedJob};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
@@ -70,34 +70,44 @@ pub fn started() {
     crate::kernel::warm_up();
 }
 
-/// The sample part `name`, solved when the page was built (`intuicam-web-build`).
-pub async fn solved_sample(name: &str) -> Result<SolvedJob, String> {
+/// The sample part `name`, solved when the page was built (`intuicam-web-build`), with the
+/// drawing it was read from.
+pub async fn solved_sample(name: &str) -> Result<Job, String> {
+    let solved = fetched(&format!("samples/{name}.json")).await?;
+    let drawing = format!("{name}.step");
+    let bytes = fetched(&format!("samples/{drawing}")).await?;
+    let solved: SolvedJob = serde_json::from_slice(&solved)
+        .map_err(|e| format!("could not read the sample part: {e}"))?;
+    let mut job = Job::from_solved(solved);
+    job.set_drawing(drawing, bytes);
+    Ok(job)
+}
+
+/// A file of the sample parts.
+async fn fetched(file: &str) -> Result<Vec<u8>, String> {
     let read = async {
-        let url = versioned(&format!("samples/{name}.json"));
         let window = web_sys::window().ok_or("no window")?;
-        let response: web_sys::Response = JsFuture::from(window.fetch_with_str(&url))
+        let response: web_sys::Response = JsFuture::from(window.fetch_with_str(&versioned(file)))
             .await?
             .dyn_into()?;
         if !response.ok() {
             return Err(format!("HTTP status {}", response.status()).into());
         }
-        Ok::<_, JsValue>(JsFuture::from(response.text()?).await?.as_string())
+        let bytes = JsFuture::from(response.array_buffer()?).await?;
+        Ok::<_, JsValue>(js_sys::Uint8Array::new(&bytes).to_vec())
     };
-    let text = read
-        .await
-        .map_err(|e| format!("could not load the sample part: {e:?}"))?
-        .unwrap_or_default();
-    serde_json::from_str(&text).map_err(|e| format!("could not read the sample part: {e}"))
+    read.await
+        .map_err(|e| format!("could not load the sample part: {e:?}"))
 }
 
-/// Offers `text` as a download named `file`.
-pub fn download(file: &str, text: &str) {
+/// Offers `bytes` as a download named `file`.
+pub fn download(file: &str, bytes: &[u8]) {
     let run = || -> Option<()> {
         let document = web_sys::window()?.document()?;
-        let parts = js_sys_array(text);
+        let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
         let props = web_sys::BlobPropertyBag::new();
-        props.set_type("text/plain");
-        let blob = web_sys::Blob::new_with_str_sequence_and_options(&parts, &props).ok()?;
+        props.set_type("application/octet-stream");
+        let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &props).ok()?;
         let url = web_sys::Url::create_object_url_with_blob(&blob).ok()?;
         let a = document
             .create_element("a")
@@ -112,10 +122,4 @@ pub fn download(file: &str, text: &str) {
     if run().is_none() {
         log::error!("could not download {file}");
     }
-}
-
-fn js_sys_array(text: &str) -> wasm_bindgen::JsValue {
-    let array = js_sys::Array::new();
-    array.push(&wasm_bindgen::JsValue::from_str(text));
-    array.into()
 }

@@ -13,7 +13,7 @@
 //! The `edges` step applies the chamfers and roundovers asked for and the ISO 13715 edge break
 //! ([`intuicam_analysis::edges`]) to the analysed profile; the planner plans that.
 //!
-//! [`Project`] is what is saved: the settings and the part, as JSON. No I/O happens
+//! What is saved is the record of the part as an `.intui` file ([`record`]). No I/O happens
 //! here; front ends read and write the bytes.
 
 mod ends;
@@ -59,9 +59,6 @@ use intuicam_tooling::{
 use serde::{Deserialize, Serialize};
 pub use solved::{Results, SolvedJob, SolvedProgram};
 use std::sync::Arc;
-
-/// Version of the project file format this build writes, and the only one it reads.
-pub const FORMAT_VERSION: u32 = 3;
 
 /// Everything a part is planned with.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -566,14 +563,14 @@ impl Job {
         self.exact_faces = faces;
     }
 
-    /// Sets the ISO 286 callouts read from the model's PMI (kept in the project file;
-    /// they do not change any stage by themselves).
+    /// Sets the ISO 286 callouts read from the model's PMI (they do not change
+    /// any stage by themselves).
     pub fn set_callouts(&mut self, callouts: Vec<ToleranceCallout>) {
         self.callouts = callouts;
     }
 
-    /// Sets the geometrical tolerances and datums read from the model's PMI (kept in the
-    /// project file); [`Job::compare_scan`] judges them.
+    /// Sets the geometrical tolerances and datums read from the model's PMI;
+    /// [`Job::compare_scan`] judges them.
     pub fn set_gdt(&mut self, gdt: GeometricSpecification) {
         self.gdt = gdt;
     }
@@ -1212,11 +1209,10 @@ impl Job {
             .map_err(Clone::clone)
     }
 
-    /// The job as a project to save.
+    /// The job as it goes to another process.
     #[must_use]
     pub fn to_project(&self) -> Project {
         Project {
-            format: FORMAT_VERSION,
             part_name: self.part_name.clone(),
             part: self.part.clone(),
             settings: self.settings.clone(),
@@ -1226,7 +1222,7 @@ impl Job {
         }
     }
 
-    /// A job from a saved project.
+    /// The job again on the other side.
     #[must_use]
     pub fn from_project(p: Project) -> Self {
         let mut job = Self::new(p.settings);
@@ -1239,13 +1235,11 @@ impl Job {
     }
 }
 
-/// A saved job: the settings and the part's mesh (so a project opens without the CAD
-/// file it was made from).
+/// A part with its settings as it goes from one process to another, such as to the planner of
+/// the web app: without the drawing it was read from. What is saved is the record
+/// ([`Job::save`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Project {
-    /// File format version ([`FORMAT_VERSION`]).
-    pub format: u32,
     /// The part's name (its file name, usually).
     pub part_name: String,
     /// The part, in its model coordinates (mm).
@@ -1259,43 +1253,6 @@ pub struct Project {
     pub callouts: Vec<ToleranceCallout>,
     /// Geometrical tolerances and datums from the model's PMI.
     pub gdt: GeometricSpecification,
-}
-
-/// Why a project could not be opened.
-#[derive(Debug, thiserror::Error)]
-pub enum ProjectError {
-    /// Not a project file.
-    #[error("not an IntuiCAM project: {0}")]
-    Json(#[from] serde_json::Error),
-    /// Written in another format than [`FORMAT_VERSION`].
-    #[error("the project was written by another version of IntuiCAM (format {0}, this one reads format {FORMAT_VERSION}): make it again from the CAD file")]
-    Format(u32),
-}
-
-impl Project {
-    /// The project as JSON.
-    #[must_use]
-    pub fn to_json(&self) -> String {
-        serde_json::to_string(self).expect("project serialises")
-    }
-
-    /// A project from JSON.
-    ///
-    /// # Errors
-    ///
-    /// [`ProjectError`].
-    pub fn from_json(text: &str) -> Result<Self, ProjectError> {
-        // the format first: another one may have other fields
-        #[derive(Deserialize)]
-        struct Head {
-            format: u32,
-        }
-        let head: Head = serde_json::from_str(text)?;
-        if head.format != FORMAT_VERSION {
-            return Err(ProjectError::Format(head.format));
-        }
-        Ok(serde_json::from_str(text)?)
-    }
 }
 
 /// The fits with the axial ranges of the faces their PMI callouts name, from the exact

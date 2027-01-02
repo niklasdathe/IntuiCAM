@@ -13,7 +13,8 @@ use intuicam_cam::{FitRequest, OperationKind, OperationOverride, RoughingStrateg
 use intuicam_geom::lathe::Zr;
 use intuicam_post::{Dialect, PostOptions, Program};
 use intuicam_project::{ChamferRequest, RoundRequest};
-use intuicam_project::{Job, Project, Settings, SetupStrategy};
+use intuicam_project::record::{Model, Opened, Reopened, EXTENSION};
+use intuicam_project::{Job, Settings, SetupStrategy};
 use intuicam_tips::TipId;
 use intuicam_tooling::fits::{
     ToleranceClass, FIRST_CHOICE_HOLES, FIRST_CHOICE_SHAFTS, GENERAL_HOLES, GENERAL_SHAFTS,
@@ -115,7 +116,7 @@ const SAMPLES: [Sample; 2] = [
 /// A sample part being fetched.
 #[cfg(target_arch = "wasm32")]
 type FetchedSample =
-    std::rc::Rc<std::cell::RefCell<Option<Result<intuicam_project::SolvedJob, String>>>>;
+    std::rc::Rc<std::cell::RefCell<Option<Result<Job, String>>>>;
 
 /// A file to open: on the desktop its path, read when its turn comes, in the browser its
 /// name and content.
@@ -138,11 +139,22 @@ struct Importing {
     reply: crate::reader::Reply<Read>,
     #[cfg(target_arch = "wasm32")]
     reply: crate::kernel::Reply<intuicam_io::Model>,
+    /// The file its drawing is from.
+    #[cfg(target_arch = "wasm32")]
+    of: Source,
     /// The sample it is, whose setup is applied to it.
     #[cfg(not(target_arch = "wasm32"))]
     sample: Option<&'static Sample>,
     /// Since when it is read (egui's time, s), once a frame was drawn.
     since: Option<f64>,
+}
+
+/// The file whose drawing the kernel worker reads.
+#[cfg(target_arch = "wasm32")]
+enum Source {
+    /// The drawing itself.
+    Model(Vec<u8>),
+    Intui(Box<Opened>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -344,7 +356,7 @@ impl IntuiCamApp {
                 let file = file.clone();
                 move || {
                     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-                    read_part(&file, &bytes)
+                    read_part(&file, bytes)
                 }
             });
             self.importing = Some(Importing {
@@ -371,15 +383,28 @@ impl IntuiCamApp {
             return;
         }
         let name = file_name(&path).to_string();
-        if is_project(&name) {
-            let loaded = read_project(&bytes).map(load_project);
-            self.show_loaded(&name, loaded);
-            return;
-        }
-        let request = intuicam_kernel_web::Request::ReadModel { name: name.clone() };
+        let of = if is_intui(&name) {
+            match Opened::read(&bytes) {
+                Ok(opened) => Source::Intui(Box::new(opened)),
+                Err(e) => {
+                    self.message = Some((format!("{name}: {e}"), true));
+                    return;
+                }
+            }
+        } else {
+            Source::Model(bytes)
+        };
+        let (drawing, bytes) = match &of {
+            Source::Intui(opened) => opened.drawing(),
+            Source::Model(bytes) => (name.as_str(), bytes.as_slice()),
+        };
+        let request = intuicam_kernel_web::Request::ReadModel {
+            name: drawing.to_string(),
+        };
         self.importing = Some(Importing {
+            reply: crate::kernel::ask(ctx, &request, bytes),
             name,
-            reply: crate::kernel::ask(ctx, &request, &bytes),
+            of,
             since: None,
         });
     }
@@ -499,7 +524,7 @@ impl IntuiCamApp {
     fn load_sample(&mut self, ctx: &egui::Context, sample: &'static Sample) {
         self.importing = Some(Importing {
             name: sample.file.into(),
-            reply: crate::reader::start(ctx, || read_part(sample.file, sample.step)),
+            reply: crate::reader::start(ctx, || read_part(sample.file, sample.step.to_vec())),
             sample: Some(sample),
             since: None,
         });
@@ -519,9 +544,9 @@ impl IntuiCamApp {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn take_sample(&mut self, solved: Result<intuicam_project::SolvedJob, String>) {
-        let loaded = solved.map(|s| Loaded {
-            job: Job::from_solved(s),
+    fn take_sample(&mut self, sample: Result<Job, String>) {
+        let loaded = sample.map(|job| Loaded {
+            job,
             warnings: Vec::new(),
             material_note: None,
             choose_end: false,
@@ -548,7 +573,10 @@ impl IntuiCamApp {
         };
         let name = &import.name;
         #[cfg(target_arch = "wasm32")]
-        let loaded = read.map(|m| load_model(&self.settings, name, m));
+        let loaded = read.and_then(|m| match import.of {
+            Source::Model(bytes) => Ok(load_model(&self.settings, name, m, bytes)),
+            Source::Intui(opened) => load_opened(*opened, m),
+        });
         #[cfg(not(target_arch = "wasm32"))]
         let loaded = read.map(|r| {
             let loaded = load_read(&self.settings, name, r);
@@ -590,7 +618,7 @@ impl IntuiCamApp {
             #[cfg(target_arch = "wasm32")]
             ctx,
             "Parts and projects",
-            &["step", "stp", "stl", "intuicam"],
+            &["step", "stp", "stl", EXTENSION],
         );
     }
 
@@ -1829,10 +1857,21 @@ impl IntuiCamApp {
     }
 
     fn save_project(&mut self) {
-        let file = format!("{}.intuicam", self.job.part_name());
-        let mut project = self.job.to_project();
-        project.settings = self.settings.clone();
-        save_text(&file, &project.to_json());
+        // on a copy: the plan on the screen stays while new settings are planned
+        let mut job = self.job.clone();
+        job.settings = self.settings.clone();
+        match job.save() {
+            Ok(saved) => {
+                self.job.keep_record_of(&job);
+                let file = format!("{}.{EXTENSION}", self.job.part_name());
+                self.message = match save_file(&file, &saved.bytes) {
+                    Err(e) => Some((format!("Not saved: {e}"), true)),
+                    Ok(()) if saved.notes.is_empty() => None,
+                    Ok(()) => Some((saved.notes.join("\n"), false)),
+                };
+            }
+            Err(e) => self.message = Some((format!("Not saved: {e}"), true)),
+        }
     }
 
     /// What the window shows before a part is open: how to open one, and the samples (#682).
@@ -3184,21 +3223,21 @@ impl ExportTarget {
                 std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
             }
             #[cfg(target_arch = "wasm32")]
-            crate::web::download(file, text);
+            crate::web::download(file, text.as_bytes());
         }
         Ok(())
     }
 }
 
-fn save_text(file: &str, text: &str) {
+/// Saves a file where the user says, in the browser as a download.
+fn save_file(file: &str, bytes: &[u8]) -> Result<(), String> {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(path) = rfd::FileDialog::new().set_file_name(file).save_file() {
-        if let Err(e) = std::fs::write(&path, text) {
-            log::error!("{}: {e}", path.display());
-        }
+        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     #[cfg(target_arch = "wasm32")]
-    crate::web::download(file, text);
+    crate::web::download(file, bytes);
+    Ok(())
 }
 
 /// The tool changer: a turret (the standard), a toolpost changed by hand, or a gang
@@ -3309,42 +3348,48 @@ pub(crate) struct Loaded {
 /// What a part file holds.
 #[cfg(not(target_arch = "wasm32"))]
 enum Read {
-    Model(intuicam_io::Model),
-    Project(Box<Project>),
+    /// With the file it is from.
+    Model(Box<intuicam_io::Model>, Vec<u8>),
+    Intui(Box<Loaded>),
 }
 
-/// Reads a STEP/STL model or a saved `.intuicam` project.
+/// Reads a STEP/STL model or a saved `.intui` file.
 #[cfg(not(target_arch = "wasm32"))]
-fn read_part(name: &str, bytes: &[u8]) -> Result<Read, String> {
-    if is_project(name) {
-        return read_project(bytes).map(|p| Read::Project(Box::new(p)));
+fn read_part(name: &str, bytes: Vec<u8>) -> Result<Read, String> {
+    let read = |name: &str, bytes: &[u8]| {
+        intuicam_io::read_model(name, bytes).map_err(|e| e.to_string())
+    };
+    if is_intui(name) {
+        let opened = Opened::read(&bytes).map_err(|e| e.to_string())?;
+        let (drawing, bytes) = opened.drawing();
+        let model = read(drawing, bytes)?;
+        return load_opened(opened, model).map(|l| Read::Intui(Box::new(l)));
     }
-    intuicam_io::read_model(name, bytes)
-        .map(Read::Model)
-        .map_err(|e| e.to_string())
+    Ok(Read::Model(Box::new(read(name, &bytes)?), bytes))
 }
 
 /// The job of a file that was read, to be planned with `settings`.
 ///
 /// A new CAD part clears what was chosen for the part before (chamfers, threads, how it
 /// stands, its bar, edits of its operations) and adopts any
-/// semantic PMI fits from the file; a `.intuicam` project restores everything it saved.
+/// semantic PMI fits from the file; an `.intui` file restores everything it saved.
 #[cfg(not(target_arch = "wasm32"))]
 fn load_read(settings: &Settings, name: &str, read: Read) -> Loaded {
     match read {
-        Read::Model(m) => load_model(settings, name, m),
-        Read::Project(p) => load_project(*p),
+        Read::Model(m, bytes) => load_model(settings, name, *m, bytes),
+        Read::Intui(loaded) => *loaded,
     }
 }
 
 /// [`read_part`] and [`load_read`] in one.
 #[cfg(test)]
 pub(crate) fn load_bytes(settings: &Settings, name: &str, bytes: &[u8]) -> Result<Loaded, String> {
-    read_part(name, bytes).map(|r| load_read(settings, name, r))
+    read_part(name, bytes.to_vec()).map(|r| load_read(settings, name, r))
 }
 
-fn is_project(name: &str) -> bool {
-    name.to_ascii_lowercase().ends_with(".intuicam")
+fn is_intui(name: &str) -> bool {
+    let ending = name.rsplit_once('.').map_or("", |(_, e)| e);
+    ending.eq_ignore_ascii_case(EXTENSION)
 }
 
 /// The last part of a path, of whichever system it is.
@@ -3352,30 +3397,35 @@ fn file_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-fn read_project(bytes: &[u8]) -> Result<Project, String> {
-    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
-    Project::from_json(text).map_err(|e| e.to_string())
-}
-
-fn load_project(project: Project) -> Loaded {
-    let mut job = Job::from_project(project);
+/// The job of an `.intui` file whose drawing was read.
+fn load_opened(opened: Opened, m: intuicam_io::Model) -> Result<Loaded, String> {
+    let mut warnings = m.warnings.clone();
+    let model = Model {
+        mesh: m.merged(),
+        faces: m.faces,
+        callouts: m.callouts,
+        gdt: m.gdt,
+    };
+    let Reopened { mut job, notes } = opened.into_job(model).map_err(|e| e.to_string())?;
     job.set_pending();
-    Loaded {
+    warnings.extend(notes);
+    Ok(Loaded {
         job,
-        warnings: Vec::new(),
+        warnings,
         material_note: None,
         choose_end: false,
-    }
+    })
 }
 
 /// A job of the model read from the file `name`, with `settings`.
-fn load_model(settings: &Settings, name: &str, m: intuicam_io::Model) -> Loaded {
-    let stem = file_name(name);
-    let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s).to_string();
+fn load_model(settings: &Settings, name: &str, m: intuicam_io::Model, bytes: Vec<u8>) -> Loaded {
+    let file = file_name(name);
+    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s).to_string();
     let mut job = Job::new(settings.clone());
     job.set_part_with_faces(stem, m.merged(), m.faces.clone());
     job.set_callouts(m.callouts.clone());
     job.set_gdt(m.gdt.clone());
+    job.set_drawing(file, bytes);
     // chamfers and threads are picked on one part's edges/cylinders: a new part has none
     job.settings.edges.chamfers.clear();
     job.settings.edges.rounds.clear();
@@ -3614,7 +3664,7 @@ mod tests {
     fn a_file_is_opened_by_what_its_name_says() {
         for (name, kind) in [
             ("C:\\parts\\Shaft.STEP", FileKind::Part),
-            ("job.intuicam", FileKind::Part),
+            ("job.intui", FileKind::Part),
             ("run.csv", FileKind::Run),
             ("run.csv.gz", FileKind::Run),
             ("Profile.JSON", FileKind::Scan),
@@ -3649,7 +3699,7 @@ mod tests {
 
     // Reference: GitHub issue #185 — threads are picked on one part's cylinders, so
     // loading a new STEP/STL part must clear them just as it clears chamfers, while
-    // loading an .intuicam project restores the project's saved threads. Issue #434: the
+    // loading an .intui file restores the threads saved in it. Issue #434: the
     // same for the turn end for end, the bar and the edits of operations; the material stays.
     #[test]
     fn loading_new_part_clears_previous_threads_and_project_restores_them() {
@@ -3699,8 +3749,8 @@ mod tests {
             length: None,
         });
         job.settings.analysis.flip = true;
-        let saved = job.to_project().to_json();
-        let loaded = load_bytes(&Settings::default(), "sleeve.intuicam", saved.as_bytes());
+        let saved = job.save().unwrap().bytes;
+        let loaded = load_bytes(&Settings::default(), "sleeve.intui", &saved);
         let job = loaded.unwrap().job;
         assert_eq!(job.settings.threads.len(), 1);
         assert!(job.settings.analysis.flip);

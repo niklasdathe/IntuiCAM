@@ -2,7 +2,7 @@
 # Rebuilds the showcase sample parts in assets/models/ (see
 # crates/intuicam-project/examples/write_showcase.rs): the solids revolved by solidcore,
 # their ISO 286 classes added as AP242 semantic PMI by Open CASCADE's writer (offline,
-# `pip install cadquery-ocp`), and the .intuicam projects made from those files.
+# `pip install cadquery-ocp`), and the .intui files made from them.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 tmp=$(mktemp -d)

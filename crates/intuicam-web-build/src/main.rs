@@ -1,7 +1,7 @@
 //! Build steps of the web app, run by Trunk (`crates/intuicam-app/Trunk.toml`):
 //!
 //! - `samples` solves the app's sample parts into `samples/*.json` ([`SolvedJob`]), so the
-//!   page opens on a planned part without planning it;
+//!   page opens on a planned part without planning it, and puts their drawings beside them;
 //! - `finish` puts the safety notice (`assets/safety_notice.txt`, the desktop app's) and the
 //!   build's version into the page, and in a release build adds the service worker that
 //!   keeps the app for the next visit.
@@ -11,7 +11,7 @@
 use std::hash::Hasher;
 use std::path::{Path, PathBuf};
 
-use intuicam_project::{samples, Job, Project, Settings, SolvedJob};
+use intuicam_project::{samples, FitRequest, Job, Settings, SolvedJob};
 
 type Error = Box<dyn std::error::Error>;
 type Setup = fn() -> Settings;
@@ -41,23 +41,25 @@ fn main() -> Result<(), Error> {
     }
 }
 
-/// The sample solved: part, exact faces and PMI from its project file, settings as the app
-/// applies them ([`samples`]).
-fn solve(name: &str, settings: Setup) -> Result<SolvedJob, Error> {
-    let file = format!(
-        "{}/../../assets/models/{name}.intuicam",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let mut job = Job::from_project(Project::from_json(&std::fs::read_to_string(file)?)?);
-    let fits = std::mem::take(&mut job.settings.fits);
-    job.settings = Settings { fits, ..settings() };
+/// The sample solved: read as the app reads it, settings as the app applies them
+/// ([`samples`]).
+fn solve(name: &str, step: &[u8], settings: Setup) -> Result<SolvedJob, Error> {
+    let m = intuicam_io::read_model(&format!("{name}.step"), step)?;
+    let (fits, _, _) = FitRequest::from_linked_callouts(&m.callouts, &m.faces);
+    let mut job = Job::new(Settings { fits, ..settings() });
+    job.set_part_with_faces(name, m.merged(), m.faces);
+    job.set_callouts(m.callouts);
+    job.set_gdt(m.gdt);
     Ok(job.solve()?)
 }
 
 fn write_samples(dir: &Path) -> Result<(), Error> {
     std::fs::create_dir_all(dir)?;
     for (name, settings) in SAMPLES {
-        let solved = serde_json::to_vec(&solve(name, settings)?)?;
+        let models = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/models");
+        let step = std::fs::read(models.join(format!("{name}.step")))?;
+        let solved = serde_json::to_vec(&solve(name, &step, settings)?)?;
+        std::fs::write(dir.join(format!("{name}.step")), step)?;
         std::fs::write(dir.join(format!("{name}.json")), solved)?;
     }
     Ok(())

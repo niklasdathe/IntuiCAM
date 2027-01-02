@@ -2521,6 +2521,7 @@ dependencies = [
 name = "intuicam-web-build"
 version = "0.1.0"
 dependencies = [
+ "intuicam-io",
  "intuicam-project",
  "serde_json",
 ]

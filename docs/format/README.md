@@ -3,9 +3,9 @@
 One file holds a turned part with everything that belongs to it: the drawing, what each surface
 has to be, how it is made, what was run and what was measured.
 
-**State: draft 2 of version 1.** The crate `intui-model` reads and writes the record and the job;
-the file as a whole follows with #757. It was written down first because
-code can be changed later and saved files cannot (issue #767). Files are marked `"draft": 2`, and
+**State: draft 2 of version 1.** The crate `intui-model` reads and writes the record and the job,
+`intui-package` the file as a whole; IntuiCAM saves and opens its parts with them. It was written
+down first because code can be changed later and saved files cannot (issue #767). Files are marked `"draft": 2`, and
 a reader takes only the draft it was written for, until version 1 is fixed
 ([when](#when-version-1-is-fixed)). From then on it is always readable.
 

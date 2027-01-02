@@ -29,7 +29,7 @@ an outside reference as before; it is named in the issue.
 | | the record: `intui-model` ([#735](https://github.com/niklasdathe/IntuiCAM/issues/735)), **first, the others build on it** | `Job`, `ScannedPart`, `Rework` |
 | | surfaces keep their identity ([#754](https://github.com/niklasdathe/IntuiCAM/issues/754)), program lines know their surface ([#755](https://github.com/niklasdathe/IntuiCAM/issues/755)) | `Feature`, `intuicam-nc`, `.intuijob` |
 | | requirements ([#736](https://github.com/niklasdathe/IntuiCAM/issues/736)) and measured sizes ([#759](https://github.com/niklasdathe/IntuiCAM/issues/759)) belong to a surface | PMI, fits, gouge check, `scan` |
-| | the `.intui` file ([#757](https://github.com/niklasdathe/IntuiCAM/issues/757)), editable profile and templates ([#758](https://github.com/niklasdathe/IntuiCAM/issues/758)) | `.intuicam`, `revolved_section_step` |
+| | the `.intui` file ([#757](https://github.com/niklasdathe/IntuiCAM/issues/757)), editable profile and templates ([#758](https://github.com/niklasdathe/IntuiCAM/issues/758)) | `intui-package`, `intuicam_project::record`, `revolved_section_step` |
 | | pick a surface and see everything ([#761](https://github.com/niklasdathe/IntuiCAM/issues/761)), change its size ([#762](https://github.com/niklasdathe/IntuiCAM/issues/762)), names from SolidCraft ([#760](https://github.com/niklasdathe/IntuiCAM/issues/760)) | the rows above |
 | | STEP-NC: right values ([#756](https://github.com/niklasdathe/IntuiCAM/issues/756)), then real surfaces ([#763](https://github.com/niklasdathe/IntuiCAM/issues/763)) | `stepnc.rs` |
 | | find a part again after it was out ([#741](https://github.com/niklasdathe/IntuiCAM/issues/741)) | `scan_part`, `multi_setup` |

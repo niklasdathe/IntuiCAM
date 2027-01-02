@@ -7,9 +7,11 @@ use intuicam_cam::simulate::remove;
 use intuicam_cam::{OperationKind, Plan, Toolpath};
 use intuicam_geom::lathe::Zr;
 use intuicam_project::samples::showcase_shaft_settings;
-use intuicam_project::{FitRequest, Job, Project, Settings};
+use intuicam_project::{FitRequest, Job, Settings};
 use intuicam_tooling::material::builtin_material;
 use intuicam_tooling::ToolLibrary;
+
+mod saved;
 
 fn showcase_shaft() -> Job {
     let path = format!(
@@ -45,12 +47,7 @@ fn showcase_shaft_in_42crmo4() -> Job {
 }
 
 fn showcase_project() -> Job {
-    let path = format!(
-        "{}/../../assets/models/showcase_shaft.intuicam",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let project = Project::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
-    Job::from_project(project)
+    saved::sample("showcase_shaft")
 }
 
 /// Power over the spindle's net power that an overload must stay below, and how long (s) a

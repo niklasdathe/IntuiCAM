@@ -9,7 +9,7 @@ use intuicam_cam::{MoveKind, OperationKind};
 use intuicam_geom::exact::{SectionShape, ToleranceCallout, MERIDIAN_CHORD};
 use intuicam_geom::lathe::{revolved_volume, Zr};
 use intuicam_nc::{read, Dialect, MotionKind};
-use intuicam_project::{Job, Project, Settings, FORMAT_VERSION};
+use intuicam_project::{Job, Project, Settings};
 use intuicam_tooling::MissingTool;
 
 fn step_job(file: &str) -> Job {
@@ -212,7 +212,7 @@ fn turned_end_for_end_the_exact_section_stands_and_the_back_bore_is_named_once()
     }
 }
 
-// Reference: no outside reference for the file format itself (our own JSON); a regression
+// Reference: none outside (JSON between our own processes); a regression
 // test that exact faces and PMI callouts survive a round trip.
 #[test]
 fn project_keeps_exact_faces_and_callouts() {
@@ -227,9 +227,8 @@ fn project_keeps_exact_faces_and_callouts() {
     }]);
     let n = j.exact_faces().len();
     let p = j.to_project();
-    assert_eq!(p.format, FORMAT_VERSION);
     assert_eq!(p.exact_faces.len(), n);
-    let back = Project::from_json(&p.to_json()).unwrap();
+    let back: Project = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
     assert_eq!(back, p);
     let k = Job::from_project(back);
     assert_eq!(k.exact_faces(), j.exact_faces());

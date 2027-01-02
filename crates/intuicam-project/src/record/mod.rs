@@ -301,6 +301,11 @@ impl Job {
         self.original.is_some()
     }
 
+    /// Takes over the record of `job`, a copy of this one that was saved, so that the IDs stay.
+    pub fn keep_record_of(&mut self, job: &Self) {
+        self.package.clone_from(&job.package);
+    }
+
     /// The part with its settings as the record other programs read. The settings are written
     /// into the one there is, so the IDs stay the same from call to call.
     ///
@@ -357,6 +362,10 @@ impl Job {
             bar_stop,
         } = self.settings.clone();
         let original = self.original.clone().ok_or(RecordError::NoDrawing)?;
+        if self.is_pending() {
+            // the results come from elsewhere and are not there yet; this one is needed now
+            self.analysis = None;
+        }
         let (frame, features, section) = {
             let a = self.analysis()?;
             (frame_of(&a.setup), a.all_features(), a.exact.clone())

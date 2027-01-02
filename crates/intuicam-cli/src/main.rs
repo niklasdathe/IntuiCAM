@@ -34,10 +34,11 @@ use intuicam_analysis::PartAnalysis;
 use intuicam_cam::{
     AxialDatum, DatumTransfer, FitRequest, MultiSetupPlan, Plan, SetupPlan, ThreadRequest,
 };
-use intuicam_post::{Dialect, Program, ToolEntry};
+use intuicam_post::{Dialect, PostOptions, Program, ToolEntry};
 use intuicam_project::part_off::{part_off_file, Step};
+use intuicam_project::record::{Model, Opened, Reopened, EXTENSION};
 use intuicam_project::{
-    post_setup, CheckReport, Job, JobError, MultiSetupOptions, Project, Settings, SetupStrategy,
+    post_setup, CheckReport, Job, JobError, MultiSetupOptions, Settings, SetupStrategy,
     StepNcProject,
 };
 use intuicam_tooling::{
@@ -186,7 +187,7 @@ enum MultiSetupArg {
 
 #[derive(clap::Args)]
 struct PlanArgs {
-    /// The part: STEP (.stp, .step), STL (.stl) or an IntuiCAM project (.intuicam).
+    /// The part: STEP (.stp, .step), STL (.stl) or a saved part (.intui).
     input: PathBuf,
     /// Write the G-code program here (in two-setup mode, Op2 is written as `<stem>_op2.<ext>`).
     #[arg(short, long)]
@@ -276,7 +277,7 @@ struct PlanArgs {
     /// Write a LinuxCNC tool table for the program's tools here.
     #[arg(long)]
     tool_table: Option<PathBuf>,
-    /// Save the job as an IntuiCAM project here.
+    /// Save the part with its settings here (`.intui`).
     #[arg(long)]
     project: Option<PathBuf>,
     /// Write the plan as JSON here.
@@ -613,8 +614,37 @@ fn read(path: &PathBuf) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn write(path: &Path, text: &str) -> Result<(), String> {
+fn write(path: &Path, text: impl AsRef<[u8]>) -> Result<(), String> {
     std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Saves the job as an `.intui` file.
+fn save(path: &Path, job: &mut Job) -> Result<(), String> {
+    let saved = job.save().map_err(|e| format!("{}: {e}", path.display()))?;
+    for n in saved.notes {
+        eprintln!("warning: not saved: {n}");
+    }
+    write(path, saved.bytes)?;
+    println!("wrote {}", path.display());
+    Ok(())
+}
+
+/// The job of an `.intui` file.
+fn open(bytes: &[u8]) -> Result<Job, String> {
+    let opened = Opened::read(bytes).map_err(|e| e.to_string())?;
+    let (drawing, bytes) = opened.drawing();
+    let m = intuicam_io::read_model(drawing, bytes).map_err(|e| e.to_string())?;
+    let model = Model {
+        mesh: m.merged(),
+        faces: m.faces,
+        callouts: m.callouts,
+        gdt: m.gdt,
+    };
+    let Reopened { job, notes } = opened.into_job(model).map_err(|e| e.to_string())?;
+    for n in m.warnings.iter().chain(&notes) {
+        eprintln!("warning: {n}");
+    }
+    Ok(job)
 }
 
 fn plan(a: &PlanArgs) -> Result<(), String> {
@@ -632,10 +662,12 @@ fn plan(a: &PlanArgs) -> Result<(), String> {
 fn build_job(a: &PlanArgs) -> Result<Job, String> {
     let name = a.input.to_string_lossy().to_string();
     let bytes = read(&a.input)?;
-    let from_project = name.to_ascii_lowercase().ends_with(".intuicam");
-    let mut job = if from_project {
-        let text = String::from_utf8(bytes).map_err(|_| "the project is not UTF-8".to_string())?;
-        Job::from_project(Project::from_json(&text).map_err(|e| e.to_string())?)
+    let saved = a
+        .input
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION));
+    let mut job = if saved {
+        open(&bytes)?
     } else {
         let model = intuicam_io::read_model(&name, &bytes).map_err(|e| e.to_string())?;
         for w in &model.warnings {
@@ -666,6 +698,8 @@ fn build_job(a: &PlanArgs) -> Result<Job, String> {
         job.set_part_with_faces(stem, model.merged(), model.faces.clone());
         job.set_callouts(model.callouts.clone());
         job.set_gdt(model.gdt.clone());
+        let file = a.input.file_name().unwrap_or_default();
+        job.set_drawing(file.to_string_lossy(), bytes);
         // the material the file names; --material can replace it
         let stated = intuicam_tooling::material_from_file(&model.materials, &job.settings.material);
         if let (Some(m), None) = (stated, &a.material) {
@@ -682,7 +716,9 @@ fn build_job(a: &PlanArgs) -> Result<Job, String> {
     };
     let program_name = job.part_name().to_ascii_uppercase();
     let s = &mut job.settings;
-    s.post.program_name = program_name;
+    if s.post.program_name == PostOptions::default().program_name {
+        s.post.program_name = program_name;
+    }
     if let Some(id) = &a.material {
         s.material = builtin_material(id)
             .ok_or_else(|| format!("unknown material '{id}' (see `intuicam materials`)"))?;
@@ -749,7 +785,12 @@ fn build_job(a: &PlanArgs) -> Result<Job, String> {
             if a.stock_across_flats.is_some() {
                 return Err("--stock-across-flats requires `--stock-form hex`".into());
             }
-            StockForm::RoundBar
+            // the bar of a saved part stays unless another one is asked for
+            if saved {
+                s.analysis.stock.form
+            } else {
+                StockForm::RoundBar
+            }
         }
         StockFormArg::Tube => {
             if a.stock_across_flats.is_some() {
@@ -785,9 +826,11 @@ fn build_job(a: &PlanArgs) -> Result<Job, String> {
     };
     s.post.linuxcnc_g76 |= a.g76;
     s.release_unverified = a.release_unverified;
-    s.partial_parting = !a.no_partial_parting;
+    s.partial_parting &= !a.no_partial_parting;
     s.part_off_separately |= a.part_off_separately;
-    s.tailstock = a.tailstock;
+    if !saved || a.tailstock.wanted() {
+        s.tailstock = a.tailstock;
+    }
     s.bar_stop |= a.bar_stop;
     if let Some(t) = a.arc_tolerance {
         if !(t >= 0.0 && t.is_finite()) {
@@ -832,7 +875,7 @@ fn build_job(a: &PlanArgs) -> Result<Job, String> {
         });
         s.fits.push(fit);
     }
-    if !(from_project || a.flip || a.keep_end) {
+    if !(saved || a.flip || a.keep_end) {
         let strategy = job.settings.setup_strategy;
         job.settings.setup_strategy = match a.multi_setup {
             MultiSetupArg::Off => SetupStrategy::SingleSetup,
@@ -932,8 +975,7 @@ fn run_single_setup(a: &PlanArgs, job: &mut Job) -> Result<(), String> {
         println!("wrote {}", out.display());
     }
     if let Some(out) = &a.project {
-        write(out, &job.to_project().to_json())?;
-        println!("wrote {}", out.display());
+        save(out, job)?;
     }
     if let Some(out) = &a.json {
         write(
@@ -1031,8 +1073,7 @@ fn run_multi_setup(a: &PlanArgs, job: &mut Job, an: &PartAnalysis) -> Result<(),
         println!("wrote {}", out.display());
     }
     if let Some(out) = &a.project {
-        write(out, &job.to_project().to_json())?;
-        println!("wrote {}", out.display());
+        save(out, job)?;
     }
     if let Some(out) = &a.json {
         write(

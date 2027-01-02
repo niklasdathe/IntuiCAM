@@ -33,7 +33,7 @@ if "$occ_python" -c 'import OCP' 2>/dev/null; then
   cp "$out/volumes.json" "$loop/c4_occt_volumes.json"
 fi
 
-cargo run --locked -p intuicam-cli -- verify assets/models/showcase_sleeve.intuicam \
+cargo run --locked -p intuicam-cli -- verify assets/models/showcase_sleeve.intui \
   --linuxcnc "$LINUXCNC_DIR" --lathe-sim "$LINUXCNC_LATHE_SIM_DIR" --out "$out/sleeve" || true
 cp "$out/sleeve/program.ngc" "$loop/showcase_sleeve_thread.ngc"
 cp "$out/sleeve/tool.tbl" "$loop/showcase_sleeve_thread.tbl"

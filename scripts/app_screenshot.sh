@@ -2,7 +2,7 @@
 # Takes a real screenshot of the desktop app on a machine without a screen or graphics card.
 #
 #   cargo build --release -p intuicam-app
-#   scripts/app_screenshot.sh out.png assets/models/showcase_shaft.intuicam
+#   scripts/app_screenshot.sh out.png assets/models/showcase_shaft.intui
 #
 # Everything after the picture's name goes to the app. The safety notice opens first:
 #   CLICKS="876,1206 1800,1276" ticks its box and continues (positions at SCALE=2)

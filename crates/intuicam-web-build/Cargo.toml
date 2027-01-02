@@ -9,5 +9,6 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+intuicam-io.workspace = true
 intuicam-project.workspace = true
 serde_json.workspace = true

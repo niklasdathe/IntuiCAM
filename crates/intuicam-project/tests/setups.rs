@@ -13,7 +13,7 @@ use intuicam_geom::mesh::revolve;
 use intuicam_geom::Frame;
 use intuicam_project::samples::showcase_shaft_settings;
 use intuicam_project::{
-    FitRequest, Job, MultiSetupOptions, Project, Settings, SetupStrategy, WorkOffset,
+    FitRequest, Job, MultiSetupOptions, Settings, SetupStrategy, WorkOffset,
 };
 
 /// Ø20 × 15, Ø36 collar over z ∈ [-35, -15], Ø24 × 15 behind it: the collar's back
@@ -320,26 +320,3 @@ fn two_setup_strategy_forces_second_setup_without_rear_step() {
     assert!(!plain.has_second_setup());
 }
 
-// Reference: none outside; regression test for issue #390.
-#[test]
-fn setup_strategy_round_trips() {
-    for strategy in [
-        SetupStrategy::Auto,
-        SetupStrategy::SingleSetup,
-        SetupStrategy::TwoSetup,
-    ] {
-        let mut job = double_ended_shaft();
-        job.settings.setup_strategy = strategy;
-        let json = job.to_project().to_json();
-        let loaded = Project::from_json(&json).unwrap();
-        assert_eq!(loaded.settings.setup_strategy, strategy);
-    }
-
-    let showcase_path = format!(
-        "{}/../../assets/models/showcase_shaft.intuicam",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let showcase_json = std::fs::read_to_string(showcase_path).unwrap();
-    let showcase = Project::from_json(&showcase_json).unwrap();
-    assert_eq!(showcase.settings.setup_strategy, SetupStrategy::Auto);
-}

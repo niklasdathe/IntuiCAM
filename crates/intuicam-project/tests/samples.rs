@@ -18,6 +18,8 @@ use intuicam_cam::{OperationKind, Severity};
 use intuicam_project::samples::{showcase_shaft_settings, showcase_sleeve_settings};
 use intuicam_project::{FitRequest, Job, Settings};
 
+mod saved;
+
 fn open(file: &str, settings: fn() -> Settings) -> Job {
     let path = format!("{}/../../assets/models/{file}", env!("CARGO_MANIFEST_DIR"));
     let bytes = std::fs::read(path).unwrap();
@@ -202,12 +204,7 @@ fn a_solved_sample_opens_without_computing_anything() {
         ("showcase_sleeve", showcase_sleeve_settings),
     ] {
         let mut job = open(&format!("{name}.step"), settings);
-        let path = format!(
-            "{}/../../assets/models/{name}.intuicam",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        let saved =
-            intuicam_project::Project::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let saved = saved::sample(name).to_project();
         let read = job.to_project();
         assert_eq!(saved.part, read.part);
         assert_eq!(saved.exact_faces, read.exact_faces);
