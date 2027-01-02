@@ -8,6 +8,48 @@ for every step, **what outside authority it is verified against** (`CLAUDE.md`,
 rule 1): a standard, a closed form, a known working implementation compared on the same
 input, or trusted published data. A step without one is not done.
 
+## Direction since January 2027: the part at the centre
+
+The [product vision](https://github.com/niklasdathe/IntuiDATHE/blob/main/docs/vision.md) of all Intui repositories changes what comes first. A job is no longer
+the end product: the **part** is, with its requirements, its measured shape and its history, and
+programs are made for it as often as needed ([architecture](https://github.com/niklasdathe/IntuiDATHE/blob/main/docs/architecture.md)). The phases below
+stay as the record of how the planner was built; **new work follows this table.** Every piece needs
+an outside reference as before; it is named in the issue.
+
+![What the record of a part holds, and what exists today](https://raw.githubusercontent.com/niklasdathe/IntuiDATHE/main/docs/images/vision/record.png)
+
+| Vision phase | Here | Builds on |
+|---|---|---|
+| **1 Prove it** | parts complete in simulation, now 21 of 45 ([#632](https://github.com/niklasdathe/IntuiCAM/issues/632), [#606](https://github.com/niklasdathe/IntuiCAM/issues/606), [#590](https://github.com/niklasdathe/IntuiCAM/issues/590)) | planner, bench |
+| | which sizes can be proved, said before the start ([#740](https://github.com/niklasdathe/IntuiCAM/issues/740)) | `compare-scan`, `scan-stops`, report |
+| | cut only the place that is too big ([#738](https://github.com/niklasdathe/IntuiCAM/issues/738)) | `rework`, scan decisions |
+| | *proved*, *predicted*, *experimental* on every plan ([#746](https://github.com/niklasdathe/IntuiCAM/issues/746)) | cutting data, [#668](https://github.com/niklasdathe/IntuiCAM/issues/668) |
+| | straight to the lathe ([#676](https://github.com/niklasdathe/IntuiCAM/issues/676)) | `.intuijob` |
+| **2 Change parts** | the file format on paper, with six example parts ([#767](https://github.com/niklasdathe/IntuiCAM/issues/767)), **before any code** | ISO 14649, AP242, QIF |
+| | the record: `intui-model` ([#735](https://github.com/niklasdathe/IntuiCAM/issues/735)), **first, the others build on it** | `Job`, `ScannedPart`, `Rework` |
+| | surfaces keep their identity ([#754](https://github.com/niklasdathe/IntuiCAM/issues/754)), program lines know their surface ([#755](https://github.com/niklasdathe/IntuiCAM/issues/755)) | `Feature`, `intuicam-nc`, `.intuijob` |
+| | requirements ([#736](https://github.com/niklasdathe/IntuiCAM/issues/736)) and measured sizes ([#759](https://github.com/niklasdathe/IntuiCAM/issues/759)) belong to a surface | PMI, fits, gouge check, `scan` |
+| | the `.intui` file ([#757](https://github.com/niklasdathe/IntuiCAM/issues/757)), editable profile and templates ([#758](https://github.com/niklasdathe/IntuiCAM/issues/758)) | `.intuicam`, `revolved_section_step` |
+| | pick a surface and see everything ([#761](https://github.com/niklasdathe/IntuiCAM/issues/761)), change its size ([#762](https://github.com/niklasdathe/IntuiCAM/issues/762)), names from SolidCraft ([#760](https://github.com/niklasdathe/IntuiCAM/issues/760)) | the rows above |
+| | STEP-NC: right values ([#756](https://github.com/niklasdathe/IntuiCAM/issues/756)), then real surfaces ([#763](https://github.com/niklasdathe/IntuiCAM/issues/763)) | `stepnc.rs` |
+| | find a part again after it was out ([#741](https://github.com/niklasdathe/IntuiCAM/issues/741)) | `scan_part`, `multi_setup` |
+| | relative changes and *cut here* ([#743](https://github.com/niklasdathe/IntuiCAM/issues/743)), clean up a face ([#742](https://github.com/niklasdathe/IntuiCAM/issues/742)), copy ([#744](https://github.com/niklasdathe/IntuiCAM/issues/744)) | backlog 15 |
+| **3 Whole parts** | fits by purpose and to a measured partner ([#737](https://github.com/niklasdathe/IntuiCAM/issues/737)) | `fits`, ISO 286 |
+| | measure between roughing and finishing ([#739](https://github.com/niklasdathe/IntuiCAM/issues/739)) | part-off as a program of its own |
+| | smallest change that makes a part possible ([#747](https://github.com/niklasdathe/IntuiCAM/issues/747)) | findings, missing tool |
+| **4 Looks after itself** | what this lathe can hold ([#745](https://github.com/niklasdathe/IntuiCAM/issues/745)), go on from what is left ([#749](https://github.com/niklasdathe/IntuiCAM/issues/749)), bars and offcuts ([#748](https://github.com/niklasdathe/IntuiCAM/issues/748)), plain words ([#750](https://github.com/niklasdathe/IntuiCAM/issues/750)) | |
+
+**The shared model** has its own order of work in four stages, with the files split so that threads do
+not meet: [IntuiDATHE #48](https://github.com/niklasdathe/IntuiDATHE/issues/48). It ends in one test that takes the collar shaft
+from drawing to measured size ([#764](https://github.com/niklasdathe/IntuiCAM/issues/764)). Reading STEP-NC and AP238 wait for their new editions ([#765](https://github.com/niklasdathe/IntuiCAM/issues/765)).
+
+![Each program line and the surface it leaves, prototype](https://raw.githubusercontent.com/niklasdathe/IntuiDATHE/main/docs/images/model/surface-to-line.png)
+
+**Later than this:** threads as real geometry (backlog 5, [#627](https://github.com/niklasdathe/IntuiCAM/issues/627)), lifelike playback
+(backlog 13), the phone app (backlog 11, [#629](https://github.com/niklasdathe/IntuiCAM/issues/629)), cutting physics at slider speed (backlog 14,
+[#628](https://github.com/niklasdathe/IntuiCAM/issues/628)) beyond what the planner already uses, and more machines of other makers. They stay
+open and bring a finished real part less close than measuring, holding and correcting.
+
 ## Assessment
 
 Agreed, and taken over:
