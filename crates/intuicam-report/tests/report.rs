@@ -222,9 +222,8 @@ fn a_thread_needs_its_gauges() {
     ));
 }
 
-/// The output of a Poppler tool on `pdf`. `None` where Poppler is not installed; the Linux
-/// CI installs it.
-fn poppler(tool: &str, name: &str, pdf: &[u8]) -> Option<String> {
+/// The output of a Poppler tool on `pdf`. Linux needs it installed (`poppler-utils`).
+fn poppler(tool: &str, name: &str, pdf: &[u8]) -> String {
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     std::fs::write(&path, pdf).unwrap();
     let mut c = Command::new(tool);
@@ -233,24 +232,18 @@ fn poppler(tool: &str, name: &str, pdf: &[u8]) -> Option<String> {
     } else {
         c.arg(&path);
     }
-    let Ok(out) = c.output() else {
-        assert!(
-            !(cfg!(target_os = "linux") && std::env::var_os("CI").is_some()),
-            "{tool} is missing in CI"
-        );
-        eprintln!("skipped: {tool} is not installed");
-        return None;
-    };
+    let out = c.output().expect("install poppler-utils");
     assert!(out.status.success(), "{out:?}");
     assert!(
         out.stderr.is_empty(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    Some(String::from_utf8(out.stdout).unwrap())
+    String::from_utf8(out.stdout).unwrap()
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "needs Poppler")]
 fn the_pdf_says_what_the_standards_ask_for() {
     let scan = MeasuredProfile::from_json(SIMULATED).unwrap();
     let header = Header {
@@ -268,12 +261,10 @@ fn the_pdf_says_what_the_standards_ask_for() {
     let r = Report::new(&mut collar_shaft(), &scan, header, &[]).unwrap();
     assert_eq!(r.missing(), ["serial number of the scanner"]);
     let pdf = r.to_pdf();
-    let Some(info) = poppler("pdfinfo", "report.pdf", &pdf) else {
-        return;
-    };
+    let info = poppler("pdfinfo", "report.pdf", &pdf);
     assert!(info.contains("(A4)"), "{info}");
     assert!(info.contains("MR-0001"), "{info}");
-    let text = poppler("pdftotext", "report.pdf", &pdf).unwrap();
+    let text = poppler("pdftotext", "report.pdf", &pdf);
     let pages: Vec<&str> = text
         .split('\u{c}')
         .filter(|p| !p.trim().is_empty())
@@ -324,6 +315,7 @@ fn the_pdf_says_what_the_standards_ask_for() {
 // Reference: ISO 7200:2004 Table 3 asks for the language code of ISO 639; Poppler reads the
 // words. English is told by its commonest function words. The German wording is ours.
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "needs Poppler")]
 fn the_german_report_has_no_english_in_it() {
     for (mut job, scan) in [
         (
@@ -341,9 +333,7 @@ fn the_german_report_has_no_english_in_it() {
             let name = format!("{}.pdf", r.part.replace(' ', "-"));
             std::fs::write(std::path::Path::new(&dir).join(name), &pdf).unwrap();
         }
-        let Some(text) = poppler("pdftotext", "german.pdf", &pdf) else {
-            return;
-        };
+        let text = poppler("pdftotext", "german.pdf", &pdf);
         for s in ["Messbericht", "nicht angegeben", "Entscheidungsregel"] {
             assert!(text.contains(s), "{s}");
         }
@@ -361,6 +351,7 @@ fn the_german_report_has_no_english_in_it() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "needs Poppler")]
 fn the_title_block_is_lettered_and_can_be_searched() {
     let header = Header {
         owner: "Müller & Söhne, Straße 5, 12345 Beispielstadt".into(),
@@ -369,11 +360,9 @@ fn the_title_block_is_lettered_and_can_be_searched() {
     };
     let r = Report::new(&mut collar_shaft(), &good_scan(), header, &[]).unwrap();
     let pdf = r.to_pdf();
-    let Some(fonts) = poppler("pdffonts", "lettering.pdf", &pdf) else {
-        return;
-    };
+    let fonts = poppler("pdffonts", "lettering.pdf", &pdf);
     assert!(fonts.contains("Type 3"), "{fonts}");
-    let text = poppler("pdftotext", "lettering.pdf", &pdf).unwrap();
+    let text = poppler("pdftotext", "lettering.pdf", &pdf);
     // only the title block names the owner and the creator
     for s in [
         "Müller & Söhne, Straße 5, 12345 Beispielstadt",
@@ -404,6 +393,7 @@ fn simulated_data_is_marked() {
 
 // Regression test: many sizes, an empty scan and long texts neither panic nor lose a line.
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "needs Poppler")]
 fn a_long_report_keeps_every_line() {
     use intuicam_geom::Zr;
     let mut section = vec![Zr::new(-150.0, 0.0)];
@@ -433,11 +423,10 @@ fn a_long_report_keeps_every_line() {
     assert_eq!(r.decision(), Decision::Unmeasured);
     let sizes = r.items.iter().filter(|i| i.kind == Kind::Diameter).count();
     assert!(sizes >= 20, "{sizes}");
-    if let Some(text) = poppler("pdftotext", "long.pdf", &r.to_pdf()) {
-        assert_eq!(text.matches("not measured:").count(), r.items.len());
-        assert_eq!(text.matches("word").count(), 600);
-        assert!(text.contains("End of report"));
-    }
+    let text = poppler("pdftotext", "long.pdf", &r.to_pdf());
+    assert_eq!(text.matches("not measured:").count(), r.items.len());
+    assert_eq!(text.matches("word").count(), 600);
+    assert!(text.contains("End of report"));
 }
 
 // Reference: the tolerances write_gdt.py put into the STEP file, and the errors
@@ -445,6 +434,7 @@ fn a_long_report_keeps_every_line() {
 // datum A (coaxiality 10 µm of 8 allowed). A hand measurement (DIN EN ISO 14253-1) can
 // fill in what the scanner does not see.
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "needs Poppler")]
 fn geometrical_tolerances_of_the_model_are_reported() {
     let mut job = gdt_shaft();
     let scan = MeasuredProfile::from_json(GEOMETRY_SCAN).unwrap();
@@ -493,9 +483,7 @@ fn geometrical_tolerances_of_the_model_are_reported() {
     .unwrap();
     assert_eq!(by_hand.items[no - 1].decision, Conform);
 
-    let Some(text) = poppler("pdftotext", "geometry.pdf", &r.to_pdf()) else {
-        return;
-    };
+    let text = poppler("pdftotext", "geometry.pdf", &r.to_pdf());
     // the scan shows at most the total run-out of each section
     let run_out = r.items[geometry[4].no - 1].value.as_ref().unwrap().mean;
     let run_out = format!("≤ {run_out:.4}").replace('.', ",");

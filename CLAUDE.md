@@ -25,6 +25,9 @@ How to apply it:
 
 - Each test names its reference in a comment (`// Reference: ISO 1832:2017 §4`).
 - Expected values come from the reference, not from running the code.
+- A test that needs something from outside (LinuxCNC, the simulator, a file) is marked
+  `#[ignore = "needs X"]` and fails when it is run without X; it never returns early. The CI
+  step that has X runs it with `-- --include-ignored`.
 - Where no outside reference exists, say so in the test and keep it a
   regression test; open an item in `docs/references.md` to find one.
 - Reference data files live under `tests/reference/` with a `SOURCE.md`
@@ -72,7 +75,7 @@ guessing. Where no standard exists, say so.
   values only. Never commit the PDFs, their text or their tables; values transcribed
   into code, with the clause cited, are fine.
 - **Third-party models and photos stay out of the repository**: the Haas Desktop
-  Lathe STEP model (tests read it from `INTUICAM_HAAS_STEP` and skip without it) and
+  Lathe STEP model (tests read it from `INTUICAM_HAAS_STEP` and are ignored by default) and
   the seller's photo of the Paulimot set (only the numbers measured on it are in
   `tests/reference/tooling/`).
 - **GPL implementations** (LinuxCNC) are compared by output only, never copied.

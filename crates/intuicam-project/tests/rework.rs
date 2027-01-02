@@ -1222,14 +1222,14 @@ fn the_program_passes_the_usual_gate_and_says_it_comes_from_a_simulation() {
 // from its servo-rate positions stands off the wanted one by no more than the post's
 // deviation, LinuxCNC's blend (G64 P) and the trace's simplification.
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn the_change_is_cut_in_virtual_linuxcnc() {
-    let (Some(lcnc), Some(sim)) = (
-        std::env::var_os("LINUXCNC_DIR").map(std::path::PathBuf::from),
-        std::env::var_os("LINUXCNC_LATHE_SIM_DIR").map(std::path::PathBuf::from),
-    ) else {
-        eprintln!("skipped: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let lcnc = std::env::var_os("LINUXCNC_DIR").expect("set LINUXCNC_DIR");
+    let sim = std::env::var_os("LINUXCNC_LATHE_SIM_DIR").expect("set LINUXCNC_LATHE_SIM_DIR");
+    let (lcnc, sim) = (
+        std::path::PathBuf::from(lcnc),
+        std::path::PathBuf::from(sim),
+    );
     let settings = Settings::default();
     let r = six_changes();
     let (program, _) = r.post(&settings).unwrap();

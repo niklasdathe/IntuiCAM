@@ -3,7 +3,7 @@
 //!
 //! Reference: SolidCraft's CLI (`solidcraft-cli run <tool>.json --params-file
 //! measurements/<tool>.json --out <tool>.step`, the version pinned in CI), whose STEP files
-//! the CI job writes to `SOLIDCRAFT_OUT`. Skipped without it. The files are compared as
+//! the CI job writes to `SOLIDCRAFT_OUT`. Ignored by default. The files are compared as
 //! solids, not bytes: the CLI's last float digits may differ between machines.
 
 use std::path::{Path, PathBuf};
@@ -11,11 +11,9 @@ use std::path::{Path, PathBuf};
 use intuicam_io::{read_step, StepOptions};
 
 #[test]
+#[ignore = "needs SOLIDCRAFT_OUT"]
 fn committed_tool_models_are_solidcrafts_output() {
-    let Some(out) = std::env::var_os("SOLIDCRAFT_OUT").map(PathBuf::from) else {
-        eprintln!("SOLIDCRAFT_OUT not set: skipped");
-        return;
-    };
+    let out = PathBuf::from(std::env::var_os("SOLIDCRAFT_OUT").expect("set SOLIDCRAFT_OUT"));
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/tools/solidcraft");
     let mut checked = 0;
     for entry in std::fs::read_dir(&assets).unwrap() {

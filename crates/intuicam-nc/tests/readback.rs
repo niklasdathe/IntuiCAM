@@ -563,8 +563,8 @@ fn ours(text: &str) -> Vec<Canon> {
     v
 }
 
-fn rs274(text: &str, tools: &str) -> Option<Result<String, String>> {
-    let exe = std::env::var("LINUXCNC_RS274").ok()?;
+fn rs274(text: &str, tools: &str) -> Result<String, String> {
+    let exe = std::env::var("LINUXCNC_RS274").expect("set LINUXCNC_RS274");
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let k = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("intuicam-nc-{}-{k}", std::process::id()));
@@ -585,7 +585,11 @@ fn rs274(text: &str, tools: &str) -> Option<Result<String, String>> {
         || all.to_lowercase().contains("error")
         || !all.contains("PROGRAM_END()");
     let _ = std::fs::remove_dir_all(&dir);
-    Some(if failed { Err(all) } else { Ok(all) })
+    if failed {
+        Err(all)
+    } else {
+        Ok(all)
+    }
 }
 
 /// Same motions within the 4 decimals LinuxCNC prints (G76 passes: 1e-3, the cycle is
@@ -640,6 +644,7 @@ fn same(a: &[Canon], b: &[Canon]) -> Result<(), String> {
 
 // Reference: LinuxCNC's interpreter on the same programs (differential).
 #[test]
+#[ignore = "needs LINUXCNC_RS274"]
 fn linuxcnc_reads_what_we_read() {
     let machine = MachineProfile::bench_linuxcnc();
     for p in [shaft(&machine), sleeve(&machine)] {
@@ -648,10 +653,7 @@ fn linuxcnc_reads_what_we_read() {
                 continue;
             }
             let prog = post(&p, &machine, d, &opts);
-            let Some(lc) = rs274(&prog.text, &prog.linuxcnc_tool_table()) else {
-                eprintln!("skipped: set LINUXCNC_RS274");
-                return;
-            };
+            let lc = rs274(&prog.text, &prog.linuxcnc_tool_table());
             let lc = lc.expect("LinuxCNC reads the clean program");
             same(&ours(&prog.text), &canon(&lc)).unwrap_or_else(|e| panic!("{opts:?}: {e}"));
         }
@@ -663,7 +665,18 @@ fn linuxcnc_reads_what_we_read() {
 // reference, "G53 Move in Machine Coordinates". The interpreter starts at machine X0 Z0,
 // where the reader knows no position, so its first move is LinuxCNC's alone.
 #[test]
+fn tool_changes_are_made_clear_of_the_work() {
+    tool_change_moves(false);
+}
+
+// Reference: LinuxCNC's interpreter on the same program (differential).
+#[test]
+#[ignore = "needs LINUXCNC_RS274"]
 fn tool_change_moves_read_like_linuxcnc() {
+    tool_change_moves(true);
+}
+
+fn tool_change_moves(linuxcnc: bool) {
     let machine = MachineProfile::intui_lathe();
     let x = machine.tool_change_position.unwrap().r;
     for p in [shaft(&machine), sleeve(&machine)] {
@@ -702,10 +715,10 @@ fn tool_change_moves_read_like_linuxcnc() {
             "{:?}",
             r.findings
         );
-        let Some(lc) = rs274(&prog.text, &prog.linuxcnc_tool_table()) else {
-            eprintln!("skipped: set LINUXCNC_RS274");
+        if !linuxcnc {
             continue;
-        };
+        }
+        let lc = rs274(&prog.text, &prog.linuxcnc_tool_table());
         let lc = canon(&lc.expect("LinuxCNC reads the program"));
         assert_eq!(lc[0], (0, (0.0, x), None));
         same(&ours(&prog.text), &lc[1..]).unwrap();
@@ -717,7 +730,18 @@ fn tool_change_moves_read_like_linuxcnc() {
 // Reference: LinuxCNC's interpreter on the same program (differential). `rs274` starts without
 // a tool at machine zero, so blocks in front bring it to where the run before ended.
 #[test]
+fn a_program_started_again_goes_on_where_it_stopped() {
+    started_again(false);
+}
+
+// Reference: LinuxCNC's interpreter on the same program (differential).
+#[test]
+#[ignore = "needs LINUXCNC_RS274"]
 fn a_program_started_again_reads_like_linuxcnc() {
+    started_again(true);
+}
+
+fn started_again(linuxcnc: bool) {
     let machine = MachineProfile::intui_lathe();
     // the ends for the bar stop, whether two tools share a station, N words
     let cases = [
@@ -767,7 +791,7 @@ fn a_program_started_again_reads_like_linuxcnc() {
         begins.extend(&ends);
         let all = ours(&prog.text);
         assert_eq!(all.len(), nc.motions.len());
-        for (k, &from) in begins.iter().enumerate() {
+        for (k, &from) in begins.iter().enumerate().filter(|_| linuxcnc) {
             let to = ends.get(k).copied().unwrap_or(all.len());
             let (before, moves) = match from.checked_sub(1).map(|i| nc.motions[i]) {
                 Some(Motion {
@@ -787,10 +811,7 @@ fn a_program_started_again_reads_like_linuxcnc() {
                 _ => (String::new(), 1),
             };
             let text = before + prog.text.trim_start_matches("%\n");
-            let Some(lc) = rs274(&text, &prog.linuxcnc_tool_table()) else {
-                eprintln!("skipped: set LINUXCNC_RS274");
-                break;
-            };
+            let lc = rs274(&text, &prog.linuxcnc_tool_table());
             let lc = canon(&lc.expect("LinuxCNC reads the program"));
             same(&all[from..to], &lc[moves..])
                 .unwrap_or_else(|e| panic!("start {}, {for_the_bar}, {shared}: {e}", k + 1));
@@ -853,6 +874,7 @@ fn a_program_started_again_reads_like_linuxcnc() {
 // Reference: LinuxCNC's interpreter (differential). Programs mutated word by word: what
 // LinuxCNC refuses, the reader must refuse; what both accept, they must read alike.
 #[test]
+#[ignore = "needs LINUXCNC_RS274"]
 fn what_linuxcnc_refuses_we_refuse() {
     let machine = MachineProfile::bench_linuxcnc();
     let n: usize = std::env::var("INTUICAM_MUTANTS")
@@ -892,10 +914,6 @@ fn mutate_against_linuxcnc(
 ) {
     let prog = post(p, machine, intuicam_post::Dialect::LinuxCnc, opts);
     let tools = prog.linuxcnc_tool_table();
-    if rs274(&prog.text, &tools).is_none() {
-        eprintln!("skipped: set LINUXCNC_RS274");
-        return;
-    }
     let lines: Vec<&str> = prog.text.lines().collect();
     let code: Vec<usize> = (0..lines.len())
         .filter(|&i| !lines[i].starts_with('(') && lines[i] != "%")
@@ -935,7 +953,7 @@ fn mutate_against_linuxcnc(
             }
         }
         let text = with_line(&prog.text, i, &toks.join(" "));
-        let lc = rs274(&text, &tools).unwrap();
+        let lc = rs274(&text, &tools);
         // refused: not read, or a tool selected that the table lacks
         let table: Vec<u32> = prog.tools.iter().map(|t| t.number).collect();
         let us = read(&text, Dialect::LinuxCnc).and_then(|p| {
@@ -1019,9 +1037,20 @@ fn drill_depths(text: &str) -> Vec<(u32, f64)> {
 // -18.399 - 9/tan 59 deg = -23.807. D16 goes through the 30 mm part with 1 mm
 // breakthrough: tip -31 - 8/tan 59 deg = -35.807. X is a diameter (G7, ISO 6983 /
 // DIN 66217): the reader's radius is half the posted X. LinuxCNC part: the interpreter
-// (`rs274`) must accept the program and command the same depths (skips without it).
+// (`rs274`) must accept the program and command the same depths.
 #[test]
 fn stepped_drilling_reads_back() {
+    stepped_drilling(false);
+}
+
+// Reference: LinuxCNC's interpreter commands the same depths (differential).
+#[test]
+#[ignore = "needs LINUXCNC_RS274"]
+fn stepped_drilling_reads_back_in_linuxcnc() {
+    stepped_drilling(true);
+}
+
+fn stepped_drilling(linuxcnc: bool) {
     let machine = MachineProfile::bench_linuxcnc();
     let p = sleeve_drilled(&machine);
     assert!(
@@ -1088,10 +1117,10 @@ fn stepped_drilling_reads_back() {
         r.findings
     );
 
-    let Some(lc) = rs274(&prog.text, &prog.linuxcnc_tool_table()) else {
-        eprintln!("skipped: set LINUXCNC_RS274");
+    if !linuxcnc {
         return;
-    };
+    }
+    let lc = rs274(&prog.text, &prog.linuxcnc_tool_table());
     let lc = canon(&lc.expect("LinuxCNC reads the stepped drilling program"));
     same(&m, &lc).unwrap();
     for z in [z18, z16] {
@@ -1166,7 +1195,18 @@ fn a_dwell_lasts_the_turns_it_was_planned_for() {
 // overview, "Comments" (issue #348). The posted program with `;` comments on their own
 // lines, after the words, and inside a parenthesis comment must read as LinuxCNC reads it.
 #[test]
+fn semicolon_comments_change_nothing() {
+    semicolon_comments(false);
+}
+
+// Reference: LinuxCNC's interpreter on the same program (differential).
+#[test]
+#[ignore = "needs LINUXCNC_RS274"]
 fn semicolon_comments_read_as_linuxcnc_reads_them() {
+    semicolon_comments(true);
+}
+
+fn semicolon_comments(linuxcnc: bool) {
     let machine = MachineProfile::bench_linuxcnc();
     let p = shaft(&machine);
     let prog = post(
@@ -1191,10 +1231,10 @@ fn semicolon_comments_read_as_linuxcnc_reads_them() {
     }
     let ours_plain = ours(&prog.text);
     assert_eq!(ours(&text), ours_plain, "comments change nothing");
-    let Some(lc) = rs274(&text, &prog.linuxcnc_tool_table()) else {
-        eprintln!("skipped: set LINUXCNC_RS274");
+    if !linuxcnc {
         return;
-    };
+    }
+    let lc = rs274(&text, &prog.linuxcnc_tool_table());
     let lc = lc.expect("LinuxCNC reads the commented program");
     same(&ours(&text), &canon(&lc)).unwrap();
 }

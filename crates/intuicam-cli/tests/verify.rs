@@ -25,9 +25,12 @@ fn corpus() -> PathBuf {
 }
 
 fn sim() -> Option<PathBuf> {
-    std::env::var_os("LINUXCNC_LATHE_SIM_DIR")
-        .map(PathBuf::from)
-        .filter(|p| p.join("vismach/models/modulathe_v2").is_dir())
+    let p = PathBuf::from(std::env::var_os("LINUXCNC_LATHE_SIM_DIR")?);
+    assert!(
+        p.join("machines.json").exists(),
+        "LINUXCNC_LATHE_SIM_DIR={p:?} is not a linuxcnc-lathe-sim checkout"
+    );
+    Some(p)
 }
 
 fn out_dir(name: &str) -> PathBuf {
@@ -121,14 +124,22 @@ fn expect_line(program: &str) -> i64 {
 // form of the twin's geometry (jaw steps, toolpost faces, tailstock plate) on the line
 // marked `(EXPECT)`; the C3 gate checks the contact position against those closed forms.
 // Here the whole command must refuse the run (exit 4) for that error at that line, and no
-// critical finding of the run may come before it. The 3D cases need the meshes.
+// critical finding of the run may come before it.
 #[test]
 fn sabotage_runs_are_refused_through_the_cli() {
+    sabotage_runs_are_refused(false);
+}
+
+// Reference: as above, for the errors only the machine's 3D model shows.
+#[test]
+#[ignore = "needs LINUXCNC_LATHE_SIM_DIR"]
+fn sabotage_runs_into_the_machine_are_refused_through_the_cli() {
+    assert!(sim().is_some(), "set LINUXCNC_LATHE_SIM_DIR");
+    sabotage_runs_are_refused(true);
+}
+
+fn sabotage_runs_are_refused(meshes: bool) {
     let part = c2_shaft_stl();
-    let have_meshes = sim().is_some();
-    if !have_meshes {
-        eprintln!("3D cases skipped: set LINUXCNC_LATHE_SIM_DIR for the machine meshes");
-    }
     for (name, kind, a, b, needs_meshes) in [
         (
             "toolpost_into_jaws",
@@ -160,7 +171,7 @@ fn sabotage_runs_are_refused_through_the_cli() {
             false,
         ),
     ] {
-        if needs_meshes && !have_meshes {
+        if needs_meshes != meshes {
             continue;
         }
         let program = corpus().join(format!("{name}.ngc"));
@@ -219,19 +230,16 @@ fn sabotage_runs_are_refused_through_the_cli() {
     }
 }
 
-// Reference: the edge of the Intui lathe's X slide sheet (`cross_slide_x/x_lip`) meets the
-// tailstock's body, parked, at machine X -2.000 with Z 120: found by bisection with the
-// boolean intersection of the manifold library (4.0.0, a known working implementation) on the
-// same meshes. The program is the posted one for the chamfered shaft with a last rapid from
-// X 13 to X -35 there, run on LinuxCNC (`tests/reference/SOURCE.md`). Before that line
+// Reference: the housing of the Intui lathe's turret meets the tailstock's body, parked, at
+// machine X -8.000 with Z 155: Open CASCADE's exact distance between the STEP solids, bisected
+// (`tests/reference/closed_loop/occt_intui_tailstock.py`). The program is the posted one for
+// the chamfered shaft with a last rapid from X 20.9 to X -35 there, run on LinuxCNC (`tests/reference/SOURCE.md`). Before that line
 // nothing may touch, which is the clean run of this machine at the same time.
 #[test]
+#[ignore = "needs LINUXCNC_LATHE_SIM_DIR"]
 fn a_crash_into_the_tailstock_of_the_intui_lathe_is_refused() {
-    if sim().is_none() {
-        eprintln!("skipped: set LINUXCNC_LATHE_SIM_DIR for the machine's model");
-        return;
-    }
-    let name = "intui_x_slide_into_tailstock";
+    assert!(sim().is_some(), "set LINUXCNC_LATHE_SIM_DIR");
+    let name = "intui_turret_housing_into_tailstock";
     let program = corpus().join(format!("{name}.ngc"));
     let trace = corpus().join(format!("{name}.csv.gz"));
     let line = expect_line(&std::fs::read_to_string(&program).unwrap());
@@ -265,15 +273,15 @@ fn a_crash_into_the_tailstock_of_the_intui_lathe_is_refused() {
         .into_iter()
         .filter(|f| f["stage"] == "machine")
         .collect();
-    // The first contact is the reference; the rapid runs on, so the parts behind the sheet
-    // (the coolant tube) follow, all in the same line.
+    // The first contact is the reference; the rapid runs on, so the parts behind the
+    // housing (the turret's cover) follow, all in the same line.
     assert!(!contacts.is_empty());
     assert!(contacts.iter().all(|c| c["line"] == line), "{contacts:#?}");
     let run = &contacts[0]["run"];
-    assert_eq!(run["a"], "cross_slide_x/x_lip");
+    assert_eq!(run["a"], "cross_slide_x/turret_housing");
     assert_eq!(run["b"], "tailstock/tailstock");
     let x = run["x_mm"].as_f64().unwrap();
-    assert!((x + 2.0).abs() < 0.01, "contact at X {x}");
+    assert!((x + 8.0).abs() < 0.01, "contact at X {x}");
 }
 
 // The tailstock moved by the operator at a stop (issue #543). Reference: linuxcnc-lathe-sim's
@@ -283,11 +291,9 @@ fn a_crash_into_the_tailstock_of_the_intui_lathe_is_refused() {
 // rapid before the stop, with the tailstock parked, is free, and so is all of it with the
 // tailstock told to stand at 290 (contact at Z 77.5, the rapids end at Z 70 or before).
 #[test]
+#[ignore = "needs LINUXCNC_LATHE_SIM_DIR"]
 fn a_crash_into_the_tailstock_where_the_operator_put_it_is_refused() {
-    if sim().is_none() {
-        eprintln!("skipped: set LINUXCNC_LATHE_SIM_DIR for the machine's model");
-        return;
-    }
+    assert!(sim().is_some(), "set LINUXCNC_LATHE_SIM_DIR");
     let name = "intui_turret_into_tailstock";
     let trace = corpus().join(format!("{name}.csv.gz"));
     let text = std::fs::read_to_string(corpus().join(format!("{name}.ngc"))).unwrap();
@@ -458,11 +464,11 @@ fn collar_shaft_setup_errors_are_refused_through_the_cli() {
     }
 }
 
-fn live() -> Option<(PathBuf, PathBuf)> {
-    let l = PathBuf::from(std::env::var_os("LINUXCNC_DIR")?);
-    let s = sim()?;
+fn live() -> (PathBuf, PathBuf) {
+    let l = PathBuf::from(std::env::var_os("LINUXCNC_DIR").expect("set LINUXCNC_DIR"));
+    let s = sim().expect("set LINUXCNC_LATHE_SIM_DIR");
     assert!(l.join("scripts/linuxcnc").exists(), "LINUXCNC_DIR={l:?}");
-    Some((l, s))
+    (l, s)
 }
 
 /// One LinuxCNC at a time: two instances share their real-time shared memory.
@@ -475,11 +481,9 @@ static LIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 // plan's own simulation reports its findings (the partial parting web): the verdict is
 // proven with those findings at most, never refused, with the run complete.
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn fillet_head_is_proven_live() {
-    let Some((lcnc, sim)) = live() else {
-        eprintln!("skipped live verify: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let (lcnc, sim) = live();
     let _one = LIVE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -517,11 +521,9 @@ fn fillet_head_is_proven_live() {
 // Live sabotage: the C3 corpus's rapid into the bar, run on LinuxCNC now rather than
 // replayed. Reference: as `sabotage_runs_are_refused_through_the_cli` (the `(EXPECT)` line).
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn rapid_into_the_bar_is_refused_live() {
-    let Some((lcnc, sim)) = live() else {
-        eprintln!("skipped live verify: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let (lcnc, sim) = live();
     let _one = LIVE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -556,8 +558,8 @@ fn rapid_into_the_bar_is_refused_live() {
 
 /// Turns the Ø30 bar of [`c2_shaft_stl`] at the programmed feed on the simulated Intui lathe with `cut` and reads
 /// the report: (exit code, report.json).
-fn turn_on_the_intui_lathe(name: &str, cut: &str) -> Option<(Option<i32>, Value)> {
-    let (lcnc, sim) = live()?;
+fn turn_on_the_intui_lathe(name: &str, cut: &str) -> (Option<i32>, Value) {
+    let (lcnc, sim) = live();
     let _one = LIVE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -586,7 +588,7 @@ fn turn_on_the_intui_lathe(name: &str, cut: &str) -> Option<(Option<i32>, Value)
         String::from_utf8_lossy(&o.stderr)
     );
     let report = std::fs::read_to_string(out.join("report.json")).unwrap();
-    Some((o.status.code(), serde_json::from_str(&report).unwrap()))
+    (o.status.code(), serde_json::from_str(&report).unwrap())
 }
 
 // The other side of the recorded crash: a Ø20 x 120 shaft held in the tailstock centre runs as
@@ -595,11 +597,9 @@ fn turn_on_the_intui_lathe(name: &str, cut: &str) -> Option<(Option<i32>, Value)
 // lugs of the turret's disc pass the quill by their hollow only, so the disc counts as it
 // stands, not as the solid it sweeps when it turns.
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn a_shaft_in_the_tailstock_centre_is_not_refused_live() {
-    let Some((lcnc, sim)) = live() else {
-        eprintln!("skipped live tailstock: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let (lcnc, sim) = live();
     let _one = LIVE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -641,12 +641,10 @@ fn a_shaft_in_the_tailstock_centre_is_not_refused_live() {
 // of VDI 3323: kc1.1 1500 N/mm², mc 0.22) at the middle of the chip, r = 14.5 mm, against the
 // 6.13 Nm the Intui lathe's motor holds at the spindle up to 2000 rpm.
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn the_simulator_reports_the_spindle_load_of_the_bar_live() {
     let cut = "G97 S1000 M03\nG0 X28. Z2.\nG1 Z-10. F100.\n";
-    let Some((_, r)) = turn_on_the_intui_lathe("live_load", cut) else {
-        eprintln!("skipped live load: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let (_, r) = turn_on_the_intui_lathe("live_load", cut);
     let want = 100.0 * 1500.0 * 0.1_f64.powf(1.0 - 0.22) * 14.5e-3 / 6.13;
     let got = r["spindle_load_peak_percent"].as_f64().expect("a load");
     assert!((got / want - 1.0).abs() < 0.05, "{got} % against {want} %");
@@ -656,12 +654,10 @@ fn the_simulator_reports_the_spindle_load_of_the_bar_live() {
 // Kienzle's law as above (the ratio), and LinuxCNC's motion component documentation: an external
 // drive fault (`spindle.N.amp-fault-in`) stops the run, so it can not be proven.
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn a_cut_that_overloads_the_spindle_is_refused_live() {
     let cut = "G97 S1000 M03\nG0 X24. Z2.\nG1 Z-35. F250.\n";
-    let Some((code, r)) = turn_on_the_intui_lathe("live_overload", cut) else {
-        eprintln!("skipped live overload: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let (code, r) = turn_on_the_intui_lathe("live_overload", cut);
     assert_eq!(code, Some(4));
     assert!(
         critical(&r)
@@ -1079,11 +1075,9 @@ fn showcase_shaft_multi_setup_through_the_cli() {
 // Reference: live LinuxCNC multi-setup run of showcase_shaft using runner/run_sim.py --g55-x /
 // --g55-z (niklasdathe/linuxcnc-lathe-sim#30).
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn showcase_shaft_multi_setup_is_proven_live() {
-    let Some((lcnc, sim)) = live() else {
-        eprintln!("skipped live multi-setup verify: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let (lcnc, sim) = live();
     let _one = LIVE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);

@@ -4,8 +4,8 @@
 //! * LinuxCNC's own G-code interpreter (`rs274`, built from the LinuxCNC sources, see
 //!   `docs/references.md`): the program is run through it and the positions it
 //!   commands are compared with the plan. Set `LINUXCNC_RS274` to the interpreter
-//!   (a script that runs `bin/rs274` with `LD_LIBRARY_PATH` set) to run that test;
-//!   without it the test reports that it was skipped.
+//!   (a script that runs `bin/rs274` with `LD_LIBRARY_PATH` set) and add
+//!   `-- --include-ignored` to run those tests.
 //! * ISO 6983-1 modal word semantics, for the replay of both dialects.
 //! * The part carries an M20×1.5 thread, so the programs include thread cutting
 //!   (Fanuc G32, LinuxCNC G33), which LinuxCNC must run synchronised to the spindle.
@@ -319,12 +319,14 @@ fn canon_moves(out: &str) -> Vec<Step> {
 }
 
 #[test]
+#[ignore = "needs LINUXCNC_RS274"]
 fn linuxcnc_interprets_the_program_as_planned() {
     let machine = MachineProfile::bench_linuxcnc();
     run_in_linuxcnc("shaft", &sample(&machine), &machine);
 }
 
 #[test]
+#[ignore = "needs LINUXCNC_RS274"]
 fn linuxcnc_cuts_the_internal_thread_as_planned() {
     // an internal M24×1.5 (G76 with I > 0, the passes going outwards)
     let machine = MachineProfile::bench_linuxcnc();
@@ -339,10 +341,7 @@ fn linuxcnc_cuts_the_internal_thread_as_planned() {
 /// Runs the plan's LinuxCNC program, as G33 passes and as G76 cycles, for both
 /// programmed points, through LinuxCNC's interpreter and compares the motion.
 fn run_in_linuxcnc(name: &str, p: &Plan, machine: &MachineProfile) {
-    let Ok(rs274) = std::env::var("LINUXCNC_RS274") else {
-        eprintln!("skipped: set LINUXCNC_RS274 to LinuxCNC's rs274 interpreter");
-        return;
-    };
+    let rs274 = std::env::var("LINUXCNC_RS274").expect("set LINUXCNC_RS274");
     let dir = std::env::temp_dir().join(format!("intuicam-post-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let cases = [ProgrammedPoint::ImaginaryTip, ProgrammedPoint::NoseCentre]

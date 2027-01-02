@@ -134,11 +134,9 @@ fn modulathe_spindle_front_reads_like_open_cascade() {
 }
 
 #[test]
+#[ignore = "needs INTUICAM_HAAS_STEP"]
 fn haas_desktop_lathe_reads_like_open_cascade() {
-    let Ok(path) = std::env::var("INTUICAM_HAAS_STEP") else {
-        eprintln!("INTUICAM_HAAS_STEP not set: Haas test skipped");
-        return;
-    };
+    let path = std::env::var("INTUICAM_HAAS_STEP").expect("set INTUICAM_HAAS_STEP");
     let text = std::fs::read_to_string(path).expect("readable STEP");
     compare(&text, "haas_desktop_lathe_occt.json");
 }
@@ -149,15 +147,13 @@ fn haas_desktop_lathe_reads_like_open_cascade() {
 /// envelope). Reference: the solids of Haas's model, read alike by Open CASCADE (test
 /// above); the radial projection is `extract_profile`'s outer profile.
 #[test]
+#[ignore = "needs INTUICAM_HAAS_STEP"]
 fn haas_chuck_outline_holds_the_model() {
     use geo::{Contains, Point};
     use intuicam_analysis::profile::extract_profile;
     use intuicam_tooling::MachineProfile;
 
-    let Ok(path) = std::env::var("INTUICAM_HAAS_STEP") else {
-        eprintln!("INTUICAM_HAAS_STEP not set: Haas test skipped");
-        return;
-    };
+    let path = std::env::var("INTUICAM_HAAS_STEP").expect("set INTUICAM_HAAS_STEP");
     let text = std::fs::read_to_string(path).expect("readable STEP");
     let model = read_step(&text, &StepOptions::default()).expect("read");
     // spindle centre in the model and the jaw tips (Open CASCADE, SOURCE.md)

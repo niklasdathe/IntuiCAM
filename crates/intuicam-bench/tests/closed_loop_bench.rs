@@ -13,7 +13,7 @@
 //!   within `P + s`, and every ISO 286 / ISO 2768 size gets the same ISO 14253-1
 //!   decision.
 //!
-//! Needs `LINUXCNC_DIR` and `LINUXCNC_LATHE_SIM_DIR` (skips without). Seeds:
+//! Needs `LINUXCNC_DIR` and `LINUXCNC_LATHE_SIM_DIR` (ignored by default). Seeds:
 //! `INTUICAM_C4_BENCH_SEEDS` (default `0..12` of the `paulimot-ci` generator).
 
 use std::path::{Path, PathBuf};
@@ -27,15 +27,16 @@ use intuicam_geom::lathe::Zr;
 use intuicam_nc::{read, Dialect, MachineKinematics, MachineTrace, ToolTableEntry};
 use intuicam_post::{post, Dialect as PostDialect, PostOptions};
 
-fn live_env() -> Option<(PathBuf, PathBuf)> {
-    let l = PathBuf::from(std::env::var_os("LINUXCNC_DIR")?);
-    let s = PathBuf::from(std::env::var_os("LINUXCNC_LATHE_SIM_DIR")?);
+fn live_env() -> (PathBuf, PathBuf) {
+    let l = PathBuf::from(std::env::var_os("LINUXCNC_DIR").expect("set LINUXCNC_DIR"));
+    let s = std::env::var_os("LINUXCNC_LATHE_SIM_DIR").expect("set LINUXCNC_LATHE_SIM_DIR");
+    let s = PathBuf::from(s);
     assert!(l.join("scripts/linuxcnc").exists(), "LINUXCNC_DIR={l:?}");
     assert!(
         s.join("runner/run_sim.py").exists(),
         "LINUXCNC_LATHE_SIM_DIR={s:?}"
     );
-    Some((l, s))
+    (l, s)
 }
 
 /// One headless run on the sim's ModuLathe v2; `None` with LinuxCNC's errors when the run
@@ -102,11 +103,9 @@ fn seeds() -> Vec<u64> {
 }
 
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn bench_parts_cut_in_linuxcnc_match_the_readback_face_by_face() {
-    let Some((lcnc, sim)) = live_env() else {
-        eprintln!("skipped live C4 bench runs: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let (lcnc, sim) = live_env();
     let corpus = Corpus::builtin();
     let opts = CaseOptions {
         machine: "modulathe-v2".into(),
@@ -290,7 +289,7 @@ fn bench_parts_cut_in_linuxcnc_match_the_readback_face_by_face() {
         );
     }
     for s in &skipped {
-        eprintln!("skipped {s}");
+        eprintln!("left out: {s}");
     }
     eprintln!(
         "{ran} runs, {} skipped, {} failures",

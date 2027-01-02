@@ -3,7 +3,7 @@
 //!
 //! The standard is licensed, so its text is not in the repository: convert your copy
 //! with `pdftotext -layout DIN_EN_ISO_286-2.pdf iso286-2.txt` and set `ISO_286_2_TEXT`
-//! to that file to run this test; without it the test reports that it was skipped.
+//! to that file to run this test, which is ignored by default.
 //!
 //! The tables are read by column position. A cell counts only if its upper and lower
 //! deviations differ by exactly the grade's standard tolerance (ISO 286-1 Table 1,
@@ -229,13 +229,9 @@ const COVERED: [&str; 34] = [
 ];
 
 #[test]
+#[ignore = "needs ISO_286_2_TEXT"]
 fn limit_deviations_match_iso_286_2() {
-    let Ok(path) = std::env::var("ISO_286_2_TEXT") else {
-        eprintln!(
-            "skipped: set ISO_286_2_TEXT to the text of DIN EN ISO 286-2 (pdftotext -layout)"
-        );
-        return;
-    };
+    let path = std::env::var("ISO_286_2_TEXT").expect("set ISO_286_2_TEXT");
     let text = std::fs::read_to_string(path).expect("ISO 286-2 text");
     let mut tally = Tally::default();
     let mut letters: Option<Vec<String>> = None;

@@ -2,8 +2,8 @@
 //! `tests/reference/parts/parts.json`, measured by Open CASCADE.
 //!
 //! The files are not in the repository: `scripts/fetch_real_parts.py` puts them in
-//! `target/real-parts`, and the run is skipped where `INTUICAM_REAL_PARTS` does not name
-//! that folder. CI runs the same comparison with `intuicam-bench real`.
+//! `target/real-parts`, and `INTUICAM_REAL_PARTS` names that folder. The test is
+//! ignored by default. CI runs the same comparison with `intuicam-bench real`.
 
 use intuicam_bench::real::{run_all, Outcome, RealParts};
 
@@ -37,11 +37,9 @@ fn the_manifest_is_complete() {
 // Reference: Open CASCADE's volume, diameter and length of each file, and the references
 // of the bench's checks (`tests/reference/bench/SOURCE.md`).
 #[test]
+#[ignore = "needs INTUICAM_REAL_PARTS"]
 fn every_real_part_fares_as_recorded() {
-    let Some(dir) = std::env::var_os("INTUICAM_REAL_PARTS") else {
-        eprintln!("INTUICAM_REAL_PARTS is not set: real parts skipped");
-        return;
-    };
+    let dir = std::env::var_os("INTUICAM_REAL_PARTS").expect("set INTUICAM_REAL_PARTS");
     let m = RealParts::builtin();
     let runs = run_all(&m.parts, dir.as_ref(), &m.settings()).expect("the parts are fetched");
     let surprises: Vec<_> = m

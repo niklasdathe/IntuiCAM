@@ -10,8 +10,8 @@
 //!
 //! Set `LINUXCNC_DIR` to a built LinuxCNC checkout and `LINUXCNC_LATHE_SIM_DIR` to a
 //! checkout of `linuxcnc-lathe-sim` (CI pins its commit; see `docs/references.md`) to
-//! run the profile drift, live controller and `inivar` checks; without them, each
-//! test reports that it was skipped.
+//! run the profile drift, live controller and `inivar` checks. They are ignored by
+//! default: add `-- --include-ignored`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -36,11 +36,11 @@ use serde::Deserialize;
 
 static SIM_LOCK: Mutex<()> = Mutex::new(());
 
-fn linuxcnc_dir() -> Option<PathBuf> {
-    let p = std::env::var_os("LINUXCNC_DIR")?;
+fn linuxcnc_dir() -> PathBuf {
+    let p = std::env::var_os("LINUXCNC_DIR").expect("set LINUXCNC_DIR");
     let path = PathBuf::from(p);
     if path.join("bin/inivar").exists() && path.join("scripts/linuxcnc").exists() {
-        Some(path)
+        path
     } else {
         panic!("LINUXCNC_DIR={path:?} does not contain a built LinuxCNC tree");
     }
@@ -48,19 +48,19 @@ fn linuxcnc_dir() -> Option<PathBuf> {
 
 /// Checkout of `niklasdathe/linuxcnc-lathe-sim`, which owns the virtual machines and
 /// the `runner/run_sim.py` / `runner/read_ini.py` harness.
-fn sim_repo_dir() -> Option<PathBuf> {
-    let p = std::env::var_os("LINUXCNC_LATHE_SIM_DIR")?;
+fn sim_repo_dir() -> PathBuf {
+    let p = std::env::var_os("LINUXCNC_LATHE_SIM_DIR").expect("set LINUXCNC_LATHE_SIM_DIR");
     let path = PathBuf::from(p);
     if path.join("machines.json").exists() && path.join("runner/run_sim.py").exists() {
-        Some(path)
+        path
     } else {
         panic!("LINUXCNC_LATHE_SIM_DIR={path:?} is not a linuxcnc-lathe-sim checkout");
     }
 }
 
-/// Both external trees needed by the live tests, or `None` to skip.
-fn live_env() -> Option<(PathBuf, PathBuf)> {
-    Some((linuxcnc_dir()?, sim_repo_dir()?))
+/// Both external trees needed by the live tests.
+fn live_env() -> (PathBuf, PathBuf) {
+    (linuxcnc_dir(), sim_repo_dir())
 }
 
 /// Headless INI of an IntuiCAM machine profile id, from the sim repo's `machines.json`.
@@ -190,9 +190,7 @@ fn run_virtual_sim_with_args(
         p
     });
 
-    let script = sim_repo_dir()
-        .expect("LINUXCNC_LATHE_SIM_DIR")
-        .join("runner/run_sim.py");
+    let script = sim_repo_dir().join("runner/run_sim.py");
     let mut cmd = Command::new("python3");
     cmd.arg(&script)
         .arg("--linuxcnc-dir")
@@ -302,11 +300,9 @@ fn plan_part_with(
 // composed), plus a drift check of each one's machine values against
 // `generate_sim_ini` for the matching built-in `MachineProfile`.
 #[test]
-fn inivar_agrees_with_rust_ini_reader() {
-    let Some(sim) = sim_repo_dir() else {
-        eprintln!("skipped sim-repo drift and inivar checks: set LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+#[ignore = "needs LINUXCNC_LATHE_SIM_DIR"]
+fn the_simulators_ini_files_are_as_generated() {
+    let sim = sim_repo_dir();
     for m in MachineProfile::builtin() {
         let ini_path = sim_ini_path(&sim, &m.id);
         let disk = parse_ini_file(&ini_path)
@@ -345,11 +341,13 @@ fn inivar_agrees_with_rust_ini_reader() {
             ini_path.display()
         );
     }
+}
 
-    let Some(lcnc) = linuxcnc_dir() else {
-        eprintln!("skipped live inivar check: set LINUXCNC_DIR");
-        return;
-    };
+// Reference: LinuxCNC's own `inivar` on the same files (differential).
+#[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
+fn inivar_agrees_with_rust_ini_reader() {
+    let (lcnc, sim) = live_env();
 
     let mut ini_paths: Vec<PathBuf> = MachineProfile::builtin()
         .into_iter()
@@ -463,11 +461,9 @@ fn inivar_agrees_with_rust_ini_reader() {
 // Reference: live LinuxCNC (`uspace` controller) running posted programs for every
 // built-in IntuiCAM lathe configuration.
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn example_lathes_run_clean_in_virtual_linuxcnc() {
-    let Some((lcnc, sim)) = live_env() else {
-        eprintln!("skipped live virtual sim test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let (lcnc, sim) = live_env();
     let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
     let run_case = |machine_id: &str,
@@ -642,11 +638,9 @@ fn example_lathes_run_clean_in_virtual_linuxcnc() {
 // program without its moves to machine X must be refused. The time of each change is
 // compared with `MachineProfile::tool_change_s` (IntuiLATHE `turret/calc.py`).
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn intui_lathe_changes_tools_where_its_turret_may_turn() {
-    let Some((lcnc, sim)) = live_env() else {
-        eprintln!("skipped live virtual sim test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let (lcnc, sim) = live_env();
     let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let machine = MachineProfile::intui_lathe();
     let ini_path = sim_ini_path(&sim, &machine.id);
@@ -783,11 +777,9 @@ fn intui_lathe_changes_tools_where_its_turret_may_turn() {
 // Reference: live LinuxCNC and the simulator's own model of the tailstock
 // (`hal/tailstock.py`), whose sizes are tested against the lathe's solids there.
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn intui_lathe_turns_a_shaft_in_its_tailstock() {
-    let Some((lcnc, sim)) = live_env() else {
-        eprintln!("skipped live virtual sim test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let (lcnc, sim) = live_env();
     let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let machine = MachineProfile::intui_lathe();
     let ini_path = sim_ini_path(&sim, &machine.id);
@@ -883,11 +875,9 @@ fn intui_lathe_turns_a_shaft_in_its_tailstock() {
 // line, and only the step the program wrote down leads it past the drilling; `T n M6` turns the simulated turret to the tool's pocket), and the closed
 // form of the drill point (DIN 1897, 118°): the tip lies (D/2)/tan 59° below full diameter.
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn intui_lathe_ends_for_drills_that_share_a_station() {
-    let Some((lcnc, sim)) = live_env() else {
-        eprintln!("skipped live virtual sim test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let (lcnc, sim) = live_env();
     let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let machine = MachineProfile::intui_lathe();
     let ini_path = sim_ini_path(&sim, &machine.id);
@@ -998,11 +988,9 @@ fn intui_lathe_ends_for_drills_that_share_a_station() {
 // Reference 2, LinuxCNC's executed trajectory: with each tool's Z offset 0 in the tool
 // table, the deepest Z a drill reaches in the servo-rate trace is G54 Z plus its tip.
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn stepped_drilled_sleeve_runs_in_virtual_linuxcnc() {
-    let Some((lcnc, sim)) = live_env() else {
-        eprintln!("skipped live virtual sim test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let (lcnc, sim) = live_env();
     let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let machine_id = "bench-linuxcnc";
     let ini_path = sim_ini_path(&sim, machine_id);
@@ -1101,13 +1089,9 @@ fn stepped_drilled_sleeve_runs_in_virtual_linuxcnc() {
 // Reference: live LinuxCNC soft-limit enforcement (`MIN_LIMIT`/`MAX_LIMIT` in
 // `configs` / `motmod`) compared differentially against `intuicam_nc::check_limits`.
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn soft_limit_pass_and_fail_agree_with_live_linuxcnc_sim() {
-    let Some((lcnc, sim)) = live_env() else {
-        eprintln!(
-            "skipped live soft-limit oracle test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"
-        );
-        return;
-    };
+    let (lcnc, sim) = live_env();
     let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
     let ini_path = sim_ini_path(&sim, "bench-linuxcnc");
@@ -1251,13 +1235,9 @@ M2
 // Reference: live LinuxCNC `motmod` trajectory planner (trapezoidal / triangular
 // reversals, G2 circular arc, and G96 constant surface speed across spindle RPM clamp).
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn dynamic_cycle_time_matches_live_linuxcnc_trajectory_planner() {
-    let Some((lcnc, sim)) = live_env() else {
-        eprintln!(
-            "skipped live trajectory timing test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"
-        );
-        return;
-    };
+    let (lcnc, sim) = live_env();
     let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let ini_path = sim_ini_path(&sim, "bench-linuxcnc");
     let ini = parse_ini_file(&ini_path);
@@ -1434,11 +1414,9 @@ fn parse_probe_debug(messages: &[String]) -> Option<(f64, f64, f64)> {
 // `G38.2`–`G38.5`, `#5061`/`#5063`/`#5070` parameters, `s.probe_tripped` /
 // `s.probed_position`, and workpiece Z/OD touch-off cycles in `G7` diameter mode.
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn probing_g38_semantics_and_params_match_live_linuxcnc() {
-    let Some((lcnc, sim)) = live_env() else {
-        eprintln!("skipped live HAL probe test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let (lcnc, sim) = live_env();
     let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let ini_path = sim_ini_path(&sim, "bench-linuxcnc");
     let ini = parse_ini_file(&ini_path);
@@ -1859,11 +1837,9 @@ M2
 // trace against LinuxCNC's canonical path (`tests/test_trace.py`); here the posted
 // program must also set its path tolerance (#228) so that path is what the part gets.
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn posted_program_run_is_recorded_at_the_servo_rate() {
-    let Some((lcnc, sim)) = live_env() else {
-        eprintln!("skipped live virtual sim test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let (lcnc, sim) = live_env();
     let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let machine_id = "modulathe-v2";
     let ini_path = sim_ini_path(&sim, machine_id);
@@ -1983,11 +1959,9 @@ fn window(region: &geo::MultiPolygon<f64>, z0: f64, z1: f64, r_max: f64) -> geo:
 // (P + s)·L: the program's `G64 P` tolerance plus the trace simplification, times the
 // trace's feed length.
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn part_cut_from_the_trace_matches_closed_forms_and_the_readback() {
-    let Some((lcnc, sim)) = live_env() else {
-        eprintln!("skipped live virtual sim test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let (lcnc, sim) = live_env();
     let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let ini_path = sim_ini_path(&sim, "modulathe-v2");
     let (p, machine) = c2_part();
@@ -2622,11 +2596,9 @@ fn c3_gate(case: &C3Case, scene: &intuicam_nc::MachineScene, csv: &str) -> intui
 /// The C3 corpus run live on LinuxCNC, the traces kept with `INTUICAM_KEEP_C3_TRACES=dir`
 /// (`<name>.csv`, `<name>.ngc`) for the recorded replay below.
 #[test]
+#[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
 fn sabotage_runs_are_refused_at_the_right_line_live() {
-    let Some((lcnc, sim)) = live_env() else {
-        eprintln!("skipped live virtual sim test: set LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR");
-        return;
-    };
+    let (lcnc, sim) = live_env();
     let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let ini_path = sim_ini_path(&sim, "modulathe-v2");
     let (p, machine) = c2_part();
@@ -2670,11 +2642,9 @@ fn sabotage_runs_are_refused_at_the_right_line_live() {
 /// (`LINUXCNC_LATHE_SIM_DIR`), not LinuxCNC. `INTUICAM_C3_DUMP=dir` writes each run's
 /// findings and poses for the renders.
 #[test]
+#[ignore = "needs LINUXCNC_LATHE_SIM_DIR"]
 fn recorded_sabotage_runs_are_refused_at_the_right_line() {
-    let Some(sim) = std::env::var_os("LINUXCNC_LATHE_SIM_DIR").map(PathBuf::from) else {
-        eprintln!("skipped C3 recorded corpus: set LINUXCNC_LATHE_SIM_DIR for the machine meshes");
-        return;
-    };
+    let sim = sim_repo_dir();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/closed_loop");
     let (p, machine) = c2_part();
     let prog = post(&p, &machine, PostDialect::LinuxCnc, &PostOptions::default());
@@ -2819,11 +2789,9 @@ fn c3_clean_case(program: &str) -> C3Case {
 // meshes' chord (0.01 mm each)
 // plus 1 µm (the plan's C3 gate).
 #[test]
+#[ignore = "needs LINUXCNC_LATHE_SIM_DIR"]
 fn mesh_distances_agree_with_open_cascade() {
-    let Some(sim) = std::env::var_os("LINUXCNC_LATHE_SIM_DIR").map(PathBuf::from) else {
-        eprintln!("skipped C3 distance oracle: set LINUXCNC_LATHE_SIM_DIR for the machine meshes");
-        return;
-    };
+    let sim = sim_repo_dir();
     use intuicam_nc::{MachineBody, MachineScene};
     let refs: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(
@@ -2976,11 +2944,9 @@ fn recorded_playback_runs_stay_on_the_programmed_path() {
 // one-tool block reloaded by hand during the `M0` before each `M6` (the sim acknowledges
 // both at once), so the hand changes' 60 s must stay off the clock (#378).
 #[test]
+#[ignore = "needs LINUXCNC_LATHE_SIM_DIR"]
 fn recorded_playback_line_times_match_linuxcnc() {
-    let Some(sim) = sim_repo_dir() else {
-        eprintln!("skipping: LINUXCNC_LATHE_SIM_DIR not set");
-        return;
-    };
+    let sim = sim_repo_dir();
     let ini = parse_ini_file(&sim_ini_path(&sim, "modulathe-v2"));
     let ramp = ini.get_f64("SPINDLE_SIM", "RAMP_RPM_PER_S").unwrap();
     let mut machine = ini.to_machine_profile("modulathe-v2", None).unwrap();
