@@ -22,6 +22,7 @@
 
 mod canonical;
 mod convert;
+mod editable;
 mod facts;
 mod id;
 mod job;
@@ -31,6 +32,8 @@ mod profile;
 pub mod saved;
 pub mod schema;
 mod shape;
+mod template;
+mod touch;
 mod view;
 mod words;
 
@@ -39,10 +42,11 @@ pub use facts::*;
 pub use id::{Id, Thing};
 pub use job::*;
 pub use part::{Part, Results, Written, DRAFT};
-pub use profile::{Profile, Segment, SegmentKind, SizedBy, Stretch};
+pub use profile::{Profile, Segment, SegmentKind, Size, SizedBy, Stretch};
 pub use saved::Extensions;
 pub use schema::Schema;
 pub use shape::{Bulge, Frame, Point, Shape, Side, Towards};
+pub use template::{Chamfer, Collar, Corner, Groove, Seat, Step as ShaftStep, Template, Use};
 pub use view::{Event, ExpectedAt, MadeBy, MeasuredAt, Origin, StepAt, View, Wanted};
 
 /// One thing that is wrong, as a sentence.

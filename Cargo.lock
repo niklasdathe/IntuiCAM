@@ -2158,6 +2158,8 @@ dependencies = [
 name = "intui-model"
 version = "0.1.0"
 dependencies = [
+ "geo",
+ "intuicam-tooling",
  "jsonschema",
  "regex",
  "serde",
@@ -2296,6 +2298,7 @@ name = "intuicam-io"
 version = "0.1.0"
 dependencies = [
  "geo",
+ "intui-model",
  "intuicam-analysis",
  "intuicam-cam",
  "intuicam-geom",

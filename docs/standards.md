@@ -23,7 +23,7 @@ Which standard governs which part of IntuiCAM. ✔ = followed in code, ○ = pla
 | Turning tools in STEP-NC | ISO 14649-121:2005(E) | `stepnc.rs` | ✔ verified against Annex A EXPRESS schema |
 | Edges of undefined shape (edge breaks) | ISO 13715:2019 | `intuicam-analysis::edges`, default `−0.1 / −0.3` (0.2 mm break) on every sharp edge; chamfers (`0.5 × 45°`) and roundovers (`R0.5`) in ISO 129-1 notation as defined edges | ✔ applied; ○ values unverified against the standard's text |
 | Chamfer dimensioning (`0.5 × 45°`) | ISO 129-1 | `ChamferRequest::designation`; `C0.5` input as in JIS B 0001 | ✔ notation |
-| Undercuts | DIN 509 (forms E, F) | feature recognition | ○ |
+| Undercuts | DIN 509 (forms E, F) | `intui-model` templates; sizes from a control maker's table, **unverified** against the standard. Feature recognition | ○ |
 | Thread run-outs / undercuts | DIN 76-1 | feature recognition, threading | ○ |
 | Metric threads | ISO 68-1 (profile), DIN 13-1 (h3, d3), ISO 261 (pitches), ISO 965-1 (designation, g/G/h/H deviations, tolerance grades) | `intuicam-tooling::thread` | ✔ profile; ✔ ISO 261 pitches up to 100 mm (DIN ISO 261:1999-11 Table 2); ✔ ISO 965-1 g/G deviations (DIN ISO 965-1:2026-09 Table 1); ✔ tolerance grades 3 to 9 (Td, TD1, Td2, TD2), cut to the middle; ○ their values are from ISO 965-1:1998 (IS 14962-1:2001), unverified against DIN ISO 965-1:2026-09 |
 | Centre holes | ISO 6411 / DIN 332 | form A: `intuicam-tooling::centre`, centre drilling for a tailstock centre (`intuicam-cam::centre`) | ✔ designation and form A applied; ○ sizes from IS 2473:1975, unverified against ISO 6411; ○ forms B, R |

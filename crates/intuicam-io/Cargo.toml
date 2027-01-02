@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 tracing.workspace = true
+intui-model.workspace = true
 intuicam-geom.workspace = true
 intuicam-tooling.workspace = true
 solidcore-step.workspace = true
