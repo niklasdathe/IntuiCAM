@@ -70,7 +70,7 @@ jobs:
       - name: Semantic PMI of NIST's MBE PMI test models (not in the repository)
         if: runner.os == 'Linux'
         run: |
-          curl -sSfL --retry 5 -o nist-pmi.zip https://www.nist.gov/document/nist-pmi-step-files
+          curl -sSfL --retry 5 --retry-delay 5 --retry-all-errors -o nist-pmi.zip https://www.nist.gov/document/nist-pmi-step-files
           unzip -q nist-pmi.zip -d nist-pmi
           INTUICAM_NIST_PMI_DIR="$PWD/nist-pmi/NIST-PMI-STEP-Files" \
             cargo test --workspace --test nist_pmi --locked -- --nocapture
@@ -107,7 +107,7 @@ jobs:
       - name: Fetch SolidCraft's CLI (release asset, checked against its SHA-256)
         run: |
           f=solidcraft-cli-$SOLIDCRAFT-linux-x86_64.tar.gz
-          curl -sSfLO https://github.com/tangency-labs/solidcraft/releases/download/v$SOLIDCRAFT/$f
+          curl -sSfLO --retry 5 --retry-delay 5 --retry-all-errors https://github.com/tangency-labs/solidcraft/releases/download/v$SOLIDCRAFT/$f
           echo "$SOLIDCRAFT_SHA256  $f" | sha256sum -c
           tar xzf $f
           echo "SOLIDCRAFT_CLI=$PWD/solidcraft-cli-$SOLIDCRAFT-linux-x86_64/solidcraft-cli" >> "$GITHUB_ENV"
