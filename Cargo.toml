@@ -4,6 +4,7 @@ members = ["crates/*"]
 exclude = ["third_party"]
 default-members = [
     "crates/intui-model",
+    "crates/intui-package",
     "crates/intuicam-geom",
     "crates/intuicam-tooling",
     "crates/intuicam-analysis",
@@ -28,6 +29,8 @@ repository = "https://github.com/niklasdathe/IntuiCAM"
 
 [workspace.dependencies]
 # Internal crates
+intui-model = { path = "crates/intui-model" }
+intui-package = { path = "crates/intui-package" }
 intuicam-geom = { path = "crates/intuicam-geom" }
 intuicam-io = { path = "crates/intuicam-io" }
 intuicam-analysis = { path = "crates/intuicam-analysis" }

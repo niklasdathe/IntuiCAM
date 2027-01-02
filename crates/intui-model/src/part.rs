@@ -14,7 +14,7 @@ use crate::{
 };
 
 /// The draft of version 1 that is read and written; a file of another one is refused.
-pub const DRAFT: u64 = 1;
+pub const DRAFT: u64 = 2;
 
 /// The record of one part.
 #[derive(Debug, Clone, PartialEq)]

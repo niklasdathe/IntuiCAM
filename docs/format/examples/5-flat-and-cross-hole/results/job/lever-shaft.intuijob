@@ -1,7 +1,7 @@
 {
  "format": "intuicam-job",
  "version": 3,
- "draft": 1,
+ "draft": 2,
  "id": "df23ef8b-8849-5f11-bff4-cb37f9941967",
  "writer": {"name": "IntuiCAM", "version": "0.1.0"},
  "part": "Lever shaft",

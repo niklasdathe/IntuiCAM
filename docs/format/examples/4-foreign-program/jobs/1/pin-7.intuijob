@@ -1,7 +1,7 @@
 {
  "format": "intuicam-job",
  "version": 3,
- "draft": 1,
+ "draft": 2,
  "id": "55ecfaf5-566a-5ac6-93e0-62826efad10d",
  "writer": {"name": "IntuiCAM", "version": "0.1.0"},
  "part": "Pin 7 from an old program",

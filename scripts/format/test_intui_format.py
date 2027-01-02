@@ -126,6 +126,24 @@ class Files(unittest.TestCase):
             next(iter(r["designs"]))]["shape"].pop("diameter_mm")
         self.assertTrue(f.check(entries(MILLED, broken)))
 
+        # turning: one of each, and a slip in each
+        ids = [f"00000000-0000-4000-8000-00000000000{i}" for i in range(3)]
+
+        def turned(operation, roughing, angle):
+            def change(r):
+                r["making"]["choices"] = {
+                    ids[0]: {"kind": "operation", "operation": operation, "leave_out": True},
+                    ids[1]: {"kind": "operation", "operation": "contouring_rough",
+                             "extensions": {"turning": {"roughing": roughing}}}}
+                r["requirements"][ids[2]] = {
+                    "kind": "turning:chamfer", "width_mm": 1, "angle_deg": angle, "origin": "typed",
+                    "since": next(iter(r["designs"]))}
+            return change
+        self.assertEqual(f.check(entries(COLLAR, turned("turning:back_turning", "transverse", 45))), [])
+        for slip in (("turning:back_turing", "transverse", 45), ("turning:back_turning", "across", 45),
+                     ("turning:back_turning", "transverse", 95)):
+            self.assertEqual(len(f.check(entries(COLLAR, turned(*slip)))), 1, slip)
+
 
 class Shapes(unittest.TestCase):
     def test_collar_shaft_against_open_cascade(self):

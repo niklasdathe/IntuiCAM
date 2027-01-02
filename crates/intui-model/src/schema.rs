@@ -32,13 +32,21 @@ static RECORD: LazyLock<Value> =
 static JOB: LazyLock<Value> =
     LazyLock::new(|| schema(include_str!("../../../docs/format/job.schema.json")));
 /// Extensions described with the format, by name.
-static EXTENSIONS: LazyLock<[(&str, Value); 1]> = LazyLock::new(|| {
-    [(
-        "milling",
-        schema(include_str!(
-            "../../../docs/format/extensions/milling.schema.json"
-        )),
-    )]
+static EXTENSIONS: LazyLock<[(&str, Value); 2]> = LazyLock::new(|| {
+    [
+        (
+            "milling",
+            schema(include_str!(
+                "../../../docs/format/extensions/milling.schema.json"
+            )),
+        ),
+        (
+            "turning",
+            schema(include_str!(
+                "../../../docs/format/extensions/turning.schema.json"
+            )),
+        ),
+    ]
 });
 
 #[allow(clippy::expect_used)]
@@ -64,14 +72,28 @@ pub fn problems(schema: Schema, value: &Value) -> Vec<Problem> {
 fn extensions(value: &Value, at: &str, bad: &mut Vec<Problem>) {
     match value {
         Value::Object(map) => {
-            let name = map
-                .get("kind")
-                .and_then(Value::as_str)
-                .and_then(|k| k.split_once(':'));
-            if let Some((_, root)) =
-                name.and_then(|(name, _)| EXTENSIONS.iter().find(|(n, _)| *n == name))
-            {
+            let described = |name: &str| EXTENSIONS.iter().find(|(n, _)| *n == name);
+            let word = |key| map.get(key).and_then(Value::as_str)?.split_once(':');
+            if let Some((_, root)) = word("kind").and_then(|(name, _)| described(name)) {
                 Check { root }.value(root, value, at, bad);
+            }
+            // of the kinds the schema itself speaks, of the rest its `$defs`
+            let operation =
+                word("operation").map(|(name, _)| (name, "operation", &map["operation"]));
+            let added = map.get("extensions").and_then(Value::as_object);
+            let added = added.into_iter().flatten();
+            let added = added.map(|(name, v)| (name.as_str(), "extension", v));
+            for (name, part, v) in operation.into_iter().chain(added) {
+                let Some((_, root)) = described(name) else {
+                    continue;
+                };
+                if let Some(schema) = root.pointer(&format!("/$defs/{part}")) {
+                    let at = match part {
+                        "operation" => format!("{at}/operation"),
+                        _ => format!("{at}/extensions/{name}"),
+                    };
+                    Check { root }.value(schema, v, &at, bad);
+                }
             }
             for (key, v) in map {
                 extensions(v, &format!("{at}/{key}"), bad);

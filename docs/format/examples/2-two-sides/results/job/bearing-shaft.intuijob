@@ -1,7 +1,7 @@
 {
  "format": "intuicam-job",
  "version": 3,
- "draft": 1,
+ "draft": 2,
  "id": "f8485a3b-05f6-5062-be9f-43f60b296402",
  "writer": {"name": "IntuiCAM", "version": "0.1.0"},
  "part": "Bearing shaft with thread",

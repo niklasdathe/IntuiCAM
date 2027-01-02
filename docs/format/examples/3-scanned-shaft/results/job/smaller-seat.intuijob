@@ -1,7 +1,7 @@
 {
  "format": "intuicam-job",
  "version": 3,
- "draft": 1,
+ "draft": 2,
  "id": "d9befa02-70b0-56c0-9bba-2e071279bc02",
  "writer": {"name": "IntuiCAM", "version": "0.1.0"},
  "part": "Shaft from the scrap box",

@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niklasdathe/IntuiCAM/docs/format/extensions/turning.schema.json",
+  "title": "Extension turning: what ISO 14649 has no word for, and edges to cut that the drawing does not show",
+  "oneOf": [
+    {
+      "title": "turning:chamfer",
+      "description": "Requirement: the edge between the two linked surfaces gets a chamfer that the drawing does not show. Width along the cylinder, angle against the axis, as the chamfer of a profile.",
+      "type": "object",
+      "required": [
+        "kind",
+        "width_mm",
+        "angle_deg",
+        "origin"
+      ],
+      "properties": {
+        "kind": {
+          "const": "turning:chamfer"
+        },
+        "width_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "angle_deg": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 90
+        },
+        "origin": {
+          "enum": [
+            "drawing",
+            "typed",
+            "template"
+          ]
+        },
+        "since": {
+          "type": "string"
+        },
+        "until": {
+          "type": "string"
+        },
+        "as_written": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "extensions": {
+          "type": "object",
+          "minProperties": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "turning:round",
+      "description": "Requirement: the edge between the two linked surfaces gets a radius that the drawing does not show.",
+      "type": "object",
+      "required": [
+        "kind",
+        "radius_mm",
+        "origin"
+      ],
+      "properties": {
+        "kind": {
+          "const": "turning:round"
+        },
+        "radius_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "origin": {
+          "enum": [
+            "drawing",
+            "typed",
+            "template"
+          ]
+        },
+        "since": {
+          "type": "string"
+        },
+        "until": {
+          "type": "string"
+        },
+        "as_written": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "extensions": {
+          "type": "object",
+          "minProperties": 1
+        }
+      },
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "operation": {
+      "description": "Operations that ISO 14649-12 has no entity for.",
+      "enum": [
+        "turning:back_turning",
+        "turning:rest_boring",
+        "turning:face_grooving"
+      ]
+    },
+    "extension": {
+      "description": "What stands under extensions.turning: on a choice for contouring_rough, the way the passes run (DIN 8589-1: along the axis, or across it).",
+      "type": "object",
+      "required": [
+        "roughing"
+      ],
+      "properties": {
+        "roughing": {
+          "enum": [
+            "longitudinal",
+            "transverse"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

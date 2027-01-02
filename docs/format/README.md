@@ -3,9 +3,9 @@
 One file holds a turned part with everything that belongs to it: the drawing, what each surface
 has to be, how it is made, what was run and what was measured.
 
-**State: draft 1 of version 1.** The crate `intui-model` reads and writes the record and the job;
+**State: draft 2 of version 1.** The crate `intui-model` reads and writes the record and the job;
 the file as a whole follows with #757. It was written down first because
-code can be changed later and saved files cannot (issue #767). Files are marked `"draft": 1`, and
+code can be changed later and saved files cannot (issue #767). Files are marked `"draft": 2`, and
 a reader takes only the draft it was written for, until version 1 is fixed
 ([when](#when-version-1-is-fixed)). From then on it is always readable.
 
@@ -260,6 +260,20 @@ This says which steps to plan again. The program is always checked as a whole.
 
 **`milling`** ([schema](extensions/milling.schema.json)) is the first one: a flat (`milling:flat`) and a
 hole beside the axis or across it (`milling:hole`).
+
+**`turning`** ([schema](extensions/turning.schema.json)) has what turning needs and the standards have no
+word for:
+
+- operations without an entity in ISO 14649-12: `turning:back_turning` (towards the tailstock),
+  `turning:rest_boring` (what the nose of the first bar left) and `turning:face_grooving`, which a choice for
+  all surfaces has to tell from `grooving_finish`;
+- on a choice for `contouring_rough`, `"extensions": {"turning": {"roughing": "transverse"}}`: passes across the
+  axis;
+- the requirements `turning:chamfer` and `turning:round`: an edge to cut that the drawing does not show, tied
+  by `constrains` to the two surfaces that meet there. In a profile it is a piece instead.
+
+What an extension described here adds is checked like the rest: its kinds against its schema, its operations
+and what stands under `extensions` against `$defs/operation` and `$defs/extension` in it.
 
 ## Check a file
 
