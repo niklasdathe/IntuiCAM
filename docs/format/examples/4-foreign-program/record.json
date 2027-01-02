@@ -1,0 +1,98 @@
+{
+ "id": "e16eb77c-b05c-5b73-9be2-28011ab7abfc",
+ "name": "Pin 7 from an old program",
+ "surfaces": {
+  "6c7a0ef3-db07-5f37-963d-50d7a2b1cebe": {
+   "name": "front face",
+   "seen": {
+    "55ecfaf5-566a-5ac6-93e0-62826efad10d": {
+     "state": "certain",
+     "shape": {"kind": "face", "z_mm": 0, "towards": "front", "inner_diameter_mm": 0, "outer_diameter_mm": 16},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "2481fd0f-0e41-5a6a-bd20-ca6314a303a7": {
+   "name": "thin end",
+   "seen": {
+    "55ecfaf5-566a-5ac6-93e0-62826efad10d": {
+     "state": "certain",
+     "shape": {"kind": "cylinder", "side": "outer", "diameter_mm": 16, "z_front_mm": 0, "z_back_mm": -20},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "baf64e4e-5cad-55e0-be9b-974e657a962a": {
+   "name": "shoulder",
+   "seen": {
+    "55ecfaf5-566a-5ac6-93e0-62826efad10d": {
+     "state": "certain",
+     "shape": {"kind": "face", "z_mm": -20, "towards": "front", "inner_diameter_mm": 16, "outer_diameter_mm": 20},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "337827b4-07ff-5035-b8de-e06d943192ec": {
+   "name": "thick end",
+   "seen": {
+    "55ecfaf5-566a-5ac6-93e0-62826efad10d": {
+     "state": "certain",
+     "shape": {"kind": "cylinder", "side": "outer", "diameter_mm": 20, "z_front_mm": -20, "z_back_mm": -30},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  },
+  "166f8e76-30d6-5138-855b-dec5d3830c78": {
+   "name": "back face",
+   "seen": {
+    "55ecfaf5-566a-5ac6-93e0-62826efad10d": {
+     "state": "certain",
+     "shape": {"kind": "face", "z_mm": -30, "towards": "back", "inner_diameter_mm": 0, "outer_diameter_mm": 20},
+     "evidence": [{"kind": "shape"}]
+    }
+   }
+  }
+ },
+ "pieces": {"7f1c83fa-6362-5205-924e-94885da21788": {"label": "first one"}},
+ "requirements": {
+  "6a13ca7e-f75f-5f58-bb04-3a307008aa4e": {"origin": "typed", "kind": "size", "characteristic": "diameter", "tolerance": {"class": "h9"}}
+ },
+ "runs": {
+  "c17a79f6-a70c-5876-b268-33afac1fb76b": {
+   "piece": "7f1c83fa-6362-5205-924e-94885da21788",
+   "job": "55ecfaf5-566a-5ac6-93e0-62826efad10d",
+   "program": "pin-7.ngc",
+   "origin": "simulated",
+   "outcome": "completed"
+  }
+ },
+ "inspections": {
+  "2cfe2534-a25d-5031-8bb2-181b3ce40208": {
+   "piece": "7f1c83fa-6362-5205-924e-94885da21788",
+   "origin": "simulated",
+   "instrument": "micrometer",
+   "after": "c17a79f6-a70c-5876-b268-33afac1fb76b"
+  }
+ },
+ "measurements": {
+  "16c87281-7bc0-5cc6-8257-e1d2accae853": {
+   "inspection": "2cfe2534-a25d-5031-8bb2-181b3ce40208",
+   "characteristic": "diameter",
+   "value_mm": 15.98,
+   "expanded_uncertainty_mm": 0.004,
+   "coverage_factor": 2
+  }
+ },
+ "links": [
+  {
+   "kind": "constrains",
+   "from": "6a13ca7e-f75f-5f58-bb04-3a307008aa4e",
+   "to": "2481fd0f-0e41-5a6a-bd20-ca6314a303a7"
+  },
+  {
+   "kind": "measures",
+   "from": "16c87281-7bc0-5cc6-8257-e1d2accae853",
+   "to": "2481fd0f-0e41-5a6a-bd20-ca6314a303a7"
+  }
+ ]
+}

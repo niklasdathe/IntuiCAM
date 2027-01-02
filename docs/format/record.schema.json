@@ -1,0 +1,1980 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niklasdathe/IntuiCAM/docs/format/record.schema.json",
+  "title": "record.json of an .intui file: the facts",
+  "type": "object",
+  "required": [
+    "id",
+    "name"
+  ],
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "What people call the part."
+    },
+    "part_number": {
+      "type": "string",
+      "minLength": 1
+    },
+    "material": {
+      "$ref": "common.schema.json#/$defs/material"
+    },
+    "designs": {
+      "description": "States of the wanted shape.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "common.schema.json#/$defs/id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/design"
+      }
+    },
+    "surfaces": {
+      "description": "Surfaces.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "common.schema.json#/$defs/id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/surface"
+      }
+    },
+    "requirements": {
+      "description": "What is wanted.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "common.schema.json#/$defs/id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/requirement"
+      }
+    },
+    "making": {
+      "$ref": "#/$defs/making"
+    },
+    "pieces": {
+      "description": "Parts of metal.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "common.schema.json#/$defs/id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/piece_real"
+      }
+    },
+    "runs": {
+      "description": "What was run.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "common.schema.json#/$defs/id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/run"
+      }
+    },
+    "inspections": {
+      "description": "When and how was measured.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "common.schema.json#/$defs/id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/inspection"
+      }
+    },
+    "measurements": {
+      "description": "What was measured.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "common.schema.json#/$defs/id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/measurement"
+      }
+    },
+    "links": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/link"
+      },
+      "description": "Sorted by kind, from, to."
+    },
+    "extensions": {
+      "$ref": "common.schema.json#/$defs/extensions"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "design": {
+      "description": "One state of the wanted shape. The newest, which no other replaces, is the one that counts.",
+      "oneOf": [
+        {
+          "title": "file",
+          "type": "object",
+          "description": "A drawing as it came. It is never changed.",
+          "required": [
+            "kind",
+            "file",
+            "part_frame"
+          ],
+          "properties": {
+            "kind": {
+              "const": "file"
+            },
+            "file": {
+              "$ref": "common.schema.json#/$defs/path"
+            },
+            "part_frame": {
+              "$ref": "common.schema.json#/$defs/part_frame"
+            },
+            "original_name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "unit_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Length of one unit of the file in mm, only where the file does not say it (STL)."
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "profile",
+          "type": "object",
+          "description": "A turned outline that can be edited: one closed loop from the front face over the outside to the back face, then through the bores back to the front.",
+          "required": [
+            "kind",
+            "pieces"
+          ],
+          "properties": {
+            "kind": {
+              "const": "profile"
+            },
+            "pieces": {
+              "type": "array",
+              "minItems": 3,
+              "items": {
+                "$ref": "#/$defs/piece"
+              }
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "$ref": "common.schema.json#/$defs/unknown_kind"
+        }
+      ]
+    },
+    "piece": {
+      "description": "One piece of the outline. It says only what it is itself; where it ends follows from its neighbours.",
+      "oneOf": [
+        {
+          "title": "face",
+          "type": "object",
+          "description": "Plane square to the axis.",
+          "required": [
+            "kind",
+            "z_mm",
+            "surface",
+            "origin"
+          ],
+          "properties": {
+            "kind": {
+              "const": "face"
+            },
+            "z_mm": {
+              "type": "number"
+            },
+            "surface": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "origin": {
+              "enum": [
+                "drawing",
+                "typed",
+                "template",
+                "measured"
+              ],
+              "description": "Where the sizes of this piece come from."
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "cylinder",
+          "type": "object",
+          "description": "Cylinder about the axis.",
+          "required": [
+            "kind",
+            "diameter_mm",
+            "surface",
+            "origin"
+          ],
+          "properties": {
+            "kind": {
+              "const": "cylinder"
+            },
+            "diameter_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "surface": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "origin": {
+              "enum": [
+                "drawing",
+                "typed",
+                "template",
+                "measured"
+              ],
+              "description": "Where the sizes of this piece come from."
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "cone",
+          "type": "object",
+          "description": "Cone through two places. It ends where its neighbours cut it, not at these places.",
+          "required": [
+            "kind",
+            "front",
+            "back",
+            "surface",
+            "origin"
+          ],
+          "properties": {
+            "kind": {
+              "const": "cone"
+            },
+            "front": {
+              "$ref": "common.schema.json#/$defs/point"
+            },
+            "back": {
+              "$ref": "common.schema.json#/$defs/point"
+            },
+            "surface": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "origin": {
+              "enum": [
+                "drawing",
+                "typed",
+                "template",
+                "measured"
+              ],
+              "description": "Where the sizes of this piece come from."
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "chamfer",
+          "type": "object",
+          "description": "Between a cylinder and a face: width along the cylinder, angle against the axis.",
+          "required": [
+            "kind",
+            "width_mm",
+            "angle_deg",
+            "surface",
+            "origin"
+          ],
+          "properties": {
+            "kind": {
+              "const": "chamfer"
+            },
+            "width_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "angle_deg": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "exclusiveMaximum": 90
+            },
+            "surface": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "origin": {
+              "enum": [
+                "drawing",
+                "typed",
+                "template",
+                "measured"
+              ],
+              "description": "Where the sizes of this piece come from."
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "round",
+          "type": "object",
+          "description": "Arc that touches the piece before and the piece after.",
+          "required": [
+            "kind",
+            "radius_mm",
+            "surface",
+            "origin"
+          ],
+          "properties": {
+            "kind": {
+              "const": "round"
+            },
+            "radius_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "surface": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "origin": {
+              "enum": [
+                "drawing",
+                "typed",
+                "template",
+                "measured"
+              ],
+              "description": "Where the sizes of this piece come from."
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "axis",
+          "type": "object",
+          "description": "The outline runs along the axis here: a solid end, or the bottom of a blind bore.",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "axis"
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "unseen",
+          "type": "object",
+          "description": "Nobody knows the shape between these places.",
+          "required": [
+            "kind",
+            "front",
+            "back"
+          ],
+          "properties": {
+            "kind": {
+              "const": "unseen"
+            },
+            "front": {
+              "$ref": "common.schema.json#/$defs/point"
+            },
+            "back": {
+              "$ref": "common.schema.json#/$defs/point"
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "$ref": "common.schema.json#/$defs/unknown_kind"
+        }
+      ]
+    },
+    "surface": {
+      "type": "object",
+      "description": "A surface of the part. It has no size of its own: that is in the designs.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "seen": {
+          "description": "By the ID of the design (of kind file), inspection or job it was found in. In a profile the piece names the surface itself.",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "description": "The surface in one design, scan or job.",
+            "required": [
+              "state"
+            ],
+            "properties": {
+              "state": {
+                "enum": [
+                  "certain",
+                  "check",
+                  "gone"
+                ],
+                "description": "check: two surfaces fit, or none fits well; nothing is released until a person has said which. gone: the surface is no longer there."
+              },
+              "shape": {
+                "$ref": "common.schema.json#/$defs/shape"
+              },
+              "evidence": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "description": "Why it is taken for this surface.",
+                  "oneOf": [
+                    {
+                      "title": "face_name",
+                      "type": "object",
+                      "description": "Lasting name the drawing program gave the face.",
+                      "required": [
+                        "kind",
+                        "value"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "const": "face_name"
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "extensions": {
+                          "$ref": "common.schema.json#/$defs/extensions"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "title": "uuid",
+                      "type": "object",
+                      "description": "UUID of the face in the drawing (AP242 uuid_attribute).",
+                      "required": [
+                        "kind",
+                        "value"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "const": "uuid"
+                        },
+                        "value": {
+                          "$ref": "common.schema.json#/$defs/id"
+                        },
+                        "extensions": {
+                          "$ref": "common.schema.json#/$defs/extensions"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "title": "shape",
+                      "type": "object",
+                      "description": "Kind, place, size and neighbours fit.",
+                      "required": [
+                        "kind"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "const": "shape"
+                        },
+                        "extensions": {
+                          "$ref": "common.schema.json#/$defs/extensions"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "title": "person",
+                      "type": "object",
+                      "description": "A person said so.",
+                      "required": [
+                        "kind"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "const": "person"
+                        },
+                        "extensions": {
+                          "$ref": "common.schema.json#/$defs/extensions"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "common.schema.json#/$defs/unknown_kind"
+                    }
+                  ]
+                }
+              },
+              "extensions": {
+                "$ref": "common.schema.json#/$defs/extensions"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "extensions": {
+          "$ref": "common.schema.json#/$defs/extensions"
+        }
+      },
+      "additionalProperties": false
+    },
+    "requirement": {
+      "description": "What is wanted. One that no link ties to a surface is for the whole part and gives way to one of the same kind on a surface.",
+      "oneOf": [
+        {
+          "title": "size",
+          "type": "object",
+          "description": "A size with its tolerance. Without nominal it is the one the design has.",
+          "required": [
+            "kind",
+            "characteristic",
+            "tolerance",
+            "origin"
+          ],
+          "properties": {
+            "kind": {
+              "const": "size"
+            },
+            "characteristic": {
+              "enum": [
+                "diameter",
+                "length",
+                "radius",
+                "angle",
+                "depth"
+              ]
+            },
+            "tolerance": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "description": "Tolerance class of ISO 286 (h6, H7).",
+                  "required": [
+                    "class"
+                  ],
+                  "properties": {
+                    "class": {
+                      "type": "string",
+                      "pattern": "^([a-z]{1,2}|[A-Z]{1,2})([1-9]|1[0-8]|01|0)$"
+                    },
+                    "extensions": {
+                      "$ref": "common.schema.json#/$defs/extensions"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "description": "Deviations from the nominal size.",
+                  "required": [
+                    "lower_mm",
+                    "upper_mm"
+                  ],
+                  "properties": {
+                    "lower_mm": {
+                      "type": "number"
+                    },
+                    "upper_mm": {
+                      "type": "number"
+                    },
+                    "extensions": {
+                      "$ref": "common.schema.json#/$defs/extensions"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "description": "Deviations of an angle.",
+                  "required": [
+                    "lower_deg",
+                    "upper_deg"
+                  ],
+                  "properties": {
+                    "lower_deg": {
+                      "type": "number"
+                    },
+                    "upper_deg": {
+                      "type": "number"
+                    },
+                    "extensions": {
+                      "$ref": "common.schema.json#/$defs/extensions"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "origin": {
+              "enum": [
+                "drawing",
+                "typed",
+                "template"
+              ]
+            },
+            "nominal_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Only where the drawing names another size than it draws."
+            },
+            "nominal_deg": {
+              "type": "number"
+            },
+            "since": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "The design with which it came; it holds from there on. Needed as soon as there is a design."
+            },
+            "until": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "The first design for which it no longer holds."
+            },
+            "as_written": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Its text on the drawing, for people. Never read by a program."
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "thread",
+          "type": "object",
+          "description": "A thread on a cylinder, in the words of its standard (ISO 965-1, M24x1.5-6g).",
+          "required": [
+            "kind",
+            "standard",
+            "designation",
+            "origin"
+          ],
+          "properties": {
+            "kind": {
+              "const": "thread"
+            },
+            "standard": {
+              "type": "string",
+              "minLength": 1
+            },
+            "designation": {
+              "type": "string",
+              "minLength": 1
+            },
+            "origin": {
+              "enum": [
+                "drawing",
+                "typed",
+                "template"
+              ]
+            },
+            "length_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Usable length from the front end of the surface; all of it without."
+            },
+            "since": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "The design with which it came; it holds from there on. Needed as soon as there is a design."
+            },
+            "until": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "The first design for which it no longer holds."
+            },
+            "as_written": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Its text on the drawing, for people. Never read by a program."
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "finish",
+          "type": "object",
+          "description": "Surface texture (ISO 21920).",
+          "required": [
+            "kind",
+            "parameter",
+            "max_um",
+            "origin"
+          ],
+          "properties": {
+            "kind": {
+              "const": "finish"
+            },
+            "parameter": {
+              "enum": [
+                "Ra",
+                "Rz"
+              ]
+            },
+            "max_um": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "origin": {
+              "enum": [
+                "drawing",
+                "typed",
+                "template"
+              ]
+            },
+            "since": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "The design with which it came; it holds from there on. Needed as soon as there is a design."
+            },
+            "until": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "The first design for which it no longer holds."
+            },
+            "as_written": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Its text on the drawing, for people. Never read by a program."
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "edge",
+          "type": "object",
+          "description": "State of an edge (ISO 13715): negative is material missing, positive is material left.",
+          "required": [
+            "kind",
+            "lower_mm",
+            "upper_mm",
+            "origin"
+          ],
+          "properties": {
+            "kind": {
+              "const": "edge"
+            },
+            "lower_mm": {
+              "type": "number"
+            },
+            "upper_mm": {
+              "type": "number"
+            },
+            "origin": {
+              "enum": [
+                "drawing",
+                "typed",
+                "template"
+              ]
+            },
+            "since": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "The design with which it came; it holds from there on. Needed as soon as there is a design."
+            },
+            "until": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "The first design for which it no longer holds."
+            },
+            "as_written": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Its text on the drawing, for people. Never read by a program."
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "geometric",
+          "type": "object",
+          "description": "Geometrical tolerance (ISO 1101).",
+          "required": [
+            "kind",
+            "characteristic",
+            "zone_mm",
+            "origin"
+          ],
+          "properties": {
+            "kind": {
+              "const": "geometric"
+            },
+            "characteristic": {
+              "enum": [
+                "straightness",
+                "flatness",
+                "roundness",
+                "cylindricity",
+                "line_profile",
+                "surface_profile",
+                "parallelism",
+                "perpendicularity",
+                "angularity",
+                "position",
+                "concentricity",
+                "coaxiality",
+                "symmetry",
+                "circular_run_out",
+                "total_run_out"
+              ]
+            },
+            "zone_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "origin": {
+              "enum": [
+                "drawing",
+                "typed",
+                "template"
+              ]
+            },
+            "zone_shape": {
+              "enum": [
+                "parallel",
+                "cylinder"
+              ]
+            },
+            "material_condition": {
+              "enum": [
+                "maximum",
+                "least"
+              ]
+            },
+            "since": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "The design with which it came; it holds from there on. Needed as soon as there is a design."
+            },
+            "until": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "The first design for which it no longer holds."
+            },
+            "as_written": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Its text on the drawing, for people. Never read by a program."
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "datum",
+          "type": "object",
+          "description": "Datum feature (ISO 5459).",
+          "required": [
+            "kind",
+            "label",
+            "origin"
+          ],
+          "properties": {
+            "kind": {
+              "const": "datum"
+            },
+            "label": {
+              "type": "string",
+              "pattern": "^[A-Z]{1,2}$"
+            },
+            "origin": {
+              "enum": [
+                "drawing",
+                "typed",
+                "template"
+              ]
+            },
+            "since": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "The design with which it came; it holds from there on. Needed as soon as there is a design."
+            },
+            "until": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "The first design for which it no longer holds."
+            },
+            "as_written": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Its text on the drawing, for people. Never read by a program."
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "purpose",
+          "type": "object",
+          "description": "What the surface is for.",
+          "required": [
+            "kind",
+            "purpose",
+            "origin"
+          ],
+          "properties": {
+            "kind": {
+              "const": "purpose"
+            },
+            "purpose": {
+              "enum": [
+                "bearing",
+                "sliding",
+                "sealing",
+                "press",
+                "clearance",
+                "free"
+              ]
+            },
+            "origin": {
+              "enum": [
+                "drawing",
+                "typed",
+                "template"
+              ]
+            },
+            "since": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "The design with which it came; it holds from there on. Needed as soon as there is a design."
+            },
+            "until": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "The first design for which it no longer holds."
+            },
+            "as_written": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Its text on the drawing, for people. Never read by a program."
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "keep",
+          "type": "object",
+          "description": "The surface stays as it is. On a part that exists this holds for every surface whose piece did not change, without being written.",
+          "required": [
+            "kind",
+            "origin"
+          ],
+          "properties": {
+            "kind": {
+              "const": "keep"
+            },
+            "origin": {
+              "enum": [
+                "drawing",
+                "typed",
+                "template"
+              ]
+            },
+            "since": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "The design with which it came; it holds from there on. Needed as soon as there is a design."
+            },
+            "until": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "The first design for which it no longer holds."
+            },
+            "as_written": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Its text on the drawing, for people. Never read by a program."
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "general_tolerance",
+          "type": "object",
+          "description": "For every size without its own (ISO 2768-1, m).",
+          "required": [
+            "kind",
+            "standard",
+            "class",
+            "origin"
+          ],
+          "properties": {
+            "kind": {
+              "const": "general_tolerance"
+            },
+            "standard": {
+              "type": "string",
+              "minLength": 1
+            },
+            "class": {
+              "type": "string",
+              "minLength": 1
+            },
+            "origin": {
+              "enum": [
+                "drawing",
+                "typed",
+                "template"
+              ]
+            },
+            "since": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "The design with which it came; it holds from there on. Needed as soon as there is a design."
+            },
+            "until": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "The first design for which it no longer holds."
+            },
+            "as_written": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Its text on the drawing, for people. Never read by a program."
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "$ref": "common.schema.json#/$defs/unknown_kind"
+        }
+      ]
+    },
+    "making": {
+      "type": "object",
+      "description": "How the part is to be made, as far as a person decided it.",
+      "properties": {
+        "stock": {
+          "$ref": "#/$defs/stock"
+        },
+        "machine": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Name of the lathe."
+        },
+        "tools": {
+          "description": "Tools, by ID.",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "description": "A tool a person chose or that the choices name.",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "number": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Its place on the machine."
+              },
+              "designations": {
+                "description": "By standard: ISO 1832, ISO 5608.",
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "properties": {
+                "description": "Values by their ISO 13399 symbol, in mm and degrees.",
+                "type": "object",
+                "minProperties": 1,
+                "propertyNames": {
+                  "pattern": "^[A-Z][A-Z0-9_]*$"
+                },
+                "additionalProperties": {
+                  "type": [
+                    "number",
+                    "string"
+                  ]
+                }
+              },
+              "extensions": {
+                "$ref": "common.schema.json#/$defs/extensions"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "choices": {
+          "description": "Decisions, by ID.",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/choice"
+          }
+        },
+        "libraries": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "common.schema.json#/$defs/path"
+          },
+          "description": "Files in resources/ with the machine and tool data of the program that wrote this, in its own format. Who cannot read them chooses machine and tools again."
+        },
+        "extensions": {
+          "$ref": "common.schema.json#/$defs/extensions"
+        }
+      },
+      "additionalProperties": false
+    },
+    "stock": {
+      "description": "What the part is made from.",
+      "oneOf": [
+        {
+          "title": "bar",
+          "type": "object",
+          "description": "Round bar or tube.",
+          "required": [
+            "kind",
+            "diameter_mm"
+          ],
+          "properties": {
+            "kind": {
+              "const": "bar"
+            },
+            "diameter_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "bore_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "length_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "hexagon_bar",
+          "type": "object",
+          "description": "Hexagon bar.",
+          "required": [
+            "kind",
+            "across_flats_mm"
+          ],
+          "properties": {
+            "kind": {
+              "const": "hexagon_bar"
+            },
+            "across_flats_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "length_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "part",
+          "type": "object",
+          "description": "A part that exists and is changed.",
+          "required": [
+            "kind",
+            "design"
+          ],
+          "properties": {
+            "kind": {
+              "const": "part"
+            },
+            "design": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "Its shape before."
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "$ref": "common.schema.json#/$defs/unknown_kind"
+        }
+      ]
+    },
+    "choice": {
+      "description": "What a person decided about the making. What nobody decided is the program's to choose and is not written here.",
+      "oneOf": [
+        {
+          "title": "operation",
+          "type": "object",
+          "description": "Changed values of one operation on the linked surfaces, on all of them without a link.",
+          "required": [
+            "kind",
+            "operation"
+          ],
+          "properties": {
+            "kind": {
+              "const": "operation"
+            },
+            "operation": {
+              "$ref": "common.schema.json#/$defs/operation"
+            },
+            "side": {
+              "$ref": "common.schema.json#/$defs/side"
+            },
+            "clamping": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "1 for the first clamping, 2 after the part is turned round."
+            },
+            "tool": {
+              "$ref": "common.schema.json#/$defs/id",
+              "description": "A tool of making.tools."
+            },
+            "cutting_speed_m_per_min": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "feed_mm_per_rev": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "depth_of_cut_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "allowance_mm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "leave_out": {
+              "const": true
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "clampings",
+          "type": "object",
+          "description": "In how many clampings the part is made.",
+          "required": [
+            "kind",
+            "count"
+          ],
+          "properties": {
+            "kind": {
+              "const": "clampings"
+            },
+            "count": {
+              "enum": [
+                1,
+                2
+              ]
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "tailstock",
+          "type": "object",
+          "description": "Whether slender work is held in the tailstock centre.",
+          "required": [
+            "kind",
+            "use"
+          ],
+          "properties": {
+            "kind": {
+              "const": "tailstock"
+            },
+            "use": {
+              "enum": [
+                "off",
+                "when_needed"
+              ]
+            },
+            "reading_mm": {
+              "type": "number"
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "bar_stop",
+          "type": "object",
+          "description": "Pull the bar out against a stop on the turret.",
+          "required": [
+            "kind",
+            "use"
+          ],
+          "properties": {
+            "kind": {
+              "const": "bar_stop"
+            },
+            "use": {
+              "enum": [
+                "off",
+                "pull_to_stop"
+              ]
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "part_off",
+          "type": "object",
+          "description": "Parting off as a program of its own; leave a web where no blade reaches the middle.",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "part_off"
+            },
+            "separately": {
+              "const": true
+            },
+            "leave_web": {
+              "const": true
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "program",
+          "type": "object",
+          "description": "How programs are written. The options belong to the dialect.",
+          "required": [
+            "kind",
+            "dialect"
+          ],
+          "properties": {
+            "kind": {
+              "const": "program"
+            },
+            "dialect": {
+              "type": "string",
+              "minLength": 1
+            },
+            "options": {
+              "type": "object",
+              "minProperties": 1
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "$ref": "common.schema.json#/$defs/unknown_kind"
+        }
+      ]
+    },
+    "piece_real": {
+      "type": "object",
+      "description": "One part of metal.",
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What stands on it, or how people call it."
+        },
+        "extensions": {
+          "$ref": "common.schema.json#/$defs/extensions"
+        }
+      },
+      "additionalProperties": false
+    },
+    "run": {
+      "type": "object",
+      "description": "One program run on one piece.",
+      "required": [
+        "piece",
+        "job",
+        "program",
+        "origin",
+        "outcome"
+      ],
+      "properties": {
+        "piece": {
+          "$ref": "common.schema.json#/$defs/id"
+        },
+        "job": {
+          "$ref": "common.schema.json#/$defs/id",
+          "description": "ID inside the .intuijob file in jobs/."
+        },
+        "program": {
+          "$ref": "common.schema.json#/$defs/file_name",
+          "description": "Which program of the job."
+        },
+        "origin": {
+          "enum": [
+            "machine",
+            "simulated"
+          ]
+        },
+        "outcome": {
+          "enum": [
+            "running",
+            "completed",
+            "stopped"
+          ]
+        },
+        "started": {
+          "$ref": "common.schema.json#/$defs/time"
+        },
+        "ended": {
+          "$ref": "common.schema.json#/$defs/time"
+        },
+        "machine": {
+          "type": "string",
+          "minLength": 1
+        },
+        "last_step": {
+          "$ref": "common.schema.json#/$defs/id",
+          "description": "The last step that was finished."
+        },
+        "extensions": {
+          "$ref": "common.schema.json#/$defs/extensions"
+        }
+      },
+      "additionalProperties": false
+    },
+    "inspection": {
+      "type": "object",
+      "description": "One occasion of measuring.",
+      "required": [
+        "piece",
+        "origin",
+        "instrument"
+      ],
+      "properties": {
+        "piece": {
+          "$ref": "common.schema.json#/$defs/id"
+        },
+        "origin": {
+          "enum": [
+            "measured",
+            "simulated"
+          ],
+          "description": "Only measured proves anything."
+        },
+        "instrument": {
+          "type": "string",
+          "minLength": 1
+        },
+        "at": {
+          "$ref": "common.schema.json#/$defs/time"
+        },
+        "file": {
+          "$ref": "common.schema.json#/$defs/path",
+          "description": "What the instrument wrote, unchanged."
+        },
+        "part_frame": {
+          "$ref": "common.schema.json#/$defs/part_frame"
+        },
+        "after": {
+          "$ref": "common.schema.json#/$defs/id",
+          "description": "The run after which it was measured."
+        },
+        "unseen": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "description": "Nothing was measured here.",
+            "required": [
+              "side",
+              "z_front_mm",
+              "z_back_mm"
+            ],
+            "properties": {
+              "side": {
+                "$ref": "common.schema.json#/$defs/side"
+              },
+              "z_front_mm": {
+                "type": "number"
+              },
+              "z_back_mm": {
+                "type": "number"
+              },
+              "extensions": {
+                "$ref": "common.schema.json#/$defs/extensions"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "extensions": {
+          "$ref": "common.schema.json#/$defs/extensions"
+        }
+      },
+      "additionalProperties": false
+    },
+    "measurement": {
+      "description": "One result. Several for one surface are all kept.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "inspection",
+            "characteristic",
+            "value_mm"
+          ],
+          "properties": {
+            "inspection": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "characteristic": {
+              "type": "string",
+              "pattern": "^[a-z][a-z_]*$"
+            },
+            "value_mm": {
+              "type": "number"
+            },
+            "expanded_uncertainty_mm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "coverage_factor": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "smallest_mm": {
+              "type": "number"
+            },
+            "largest_mm": {
+              "type": "number"
+            },
+            "excludes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Known sources the uncertainty leaves out."
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "inspection",
+            "characteristic",
+            "value_deg"
+          ],
+          "properties": {
+            "inspection": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "characteristic": {
+              "type": "string",
+              "pattern": "^[a-z][a-z_]*$"
+            },
+            "value_deg": {
+              "type": "number"
+            },
+            "expanded_uncertainty_deg": {
+              "type": "number",
+              "minimum": 0
+            },
+            "coverage_factor": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "smallest_deg": {
+              "type": "number"
+            },
+            "largest_deg": {
+              "type": "number"
+            },
+            "excludes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Known sources the uncertainty leaves out."
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "inspection",
+            "characteristic",
+            "value_um"
+          ],
+          "properties": {
+            "inspection": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "characteristic": {
+              "type": "string",
+              "pattern": "^[a-z][a-z_]*$"
+            },
+            "value_um": {
+              "type": "number"
+            },
+            "expanded_uncertainty_um": {
+              "type": "number",
+              "minimum": 0
+            },
+            "coverage_factor": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "smallest_um": {
+              "type": "number"
+            },
+            "largest_um": {
+              "type": "number"
+            },
+            "excludes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Known sources the uncertainty leaves out."
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "A gauge.",
+          "required": [
+            "inspection",
+            "characteristic",
+            "passed"
+          ],
+          "properties": {
+            "inspection": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "characteristic": {
+              "type": "string",
+              "pattern": "^[a-z][a-z_]*$"
+            },
+            "passed": {
+              "type": "boolean"
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "It was tried.",
+          "required": [
+            "inspection",
+            "characteristic",
+            "not_measured"
+          ],
+          "properties": {
+            "inspection": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "characteristic": {
+              "type": "string",
+              "pattern": "^[a-z][a-z_]*$"
+            },
+            "not_measured": {
+              "enum": [
+                "not_seen",
+                "not_reached",
+                "unreliable"
+              ]
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "link": {
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "Requirement to surface. It also holds for surfaces that replace that one.",
+          "required": [
+            "kind",
+            "from",
+            "to"
+          ],
+          "properties": {
+            "kind": {
+              "const": "constrains"
+            },
+            "from": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "to": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Geometrical tolerance to datum; order 1 is the primary one, equal orders are a common datum.",
+          "required": [
+            "kind",
+            "from",
+            "to",
+            "order"
+          ],
+          "properties": {
+            "kind": {
+              "const": "refers_to"
+            },
+            "from": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "to": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "order": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Choice to surface. It also holds for surfaces that replace that one.",
+          "required": [
+            "kind",
+            "from",
+            "to"
+          ],
+          "properties": {
+            "kind": {
+              "const": "steers"
+            },
+            "from": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "to": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Later to earlier: design to design, or surface to surface where one was split or merged.",
+          "required": [
+            "kind",
+            "from",
+            "to"
+          ],
+          "properties": {
+            "kind": {
+              "const": "replaces"
+            },
+            "from": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "to": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Design to the inspection or job it was made from.",
+          "required": [
+            "kind",
+            "from",
+            "to"
+          ],
+          "properties": {
+            "kind": {
+              "const": "comes_from"
+            },
+            "from": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "to": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Measurement to surface (two of them for a length), or to a geometrical tolerance.",
+          "required": [
+            "kind",
+            "from",
+            "to"
+          ],
+          "properties": {
+            "kind": {
+              "const": "measures"
+            },
+            "from": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "to": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "extensions": {
+              "$ref": "common.schema.json#/$defs/extensions"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niklasdathe/IntuiCAM/docs/format/manifest.schema.json",
+  "title": "manifest.json of an .intui file",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "writer",
+    "entries"
+  ],
+  "properties": {
+    "format": {
+      "const": "intui"
+    },
+    "version": {
+      "const": 1
+    },
+    "writer": {
+      "$ref": "common.schema.json#/$defs/writer"
+    },
+    "entries": {
+      "description": "Every other file in the ZIP, by its name.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "common.schema.json#/$defs/path"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "sha256",
+          "bytes",
+          "media_type"
+        ],
+        "properties": {
+          "sha256": {
+            "$ref": "common.schema.json#/$defs/sha256"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "media_type": {
+            "type": "string",
+            "pattern": "^[a-z0-9.+-]+/[a-z0-9.+-]+$"
+          },
+          "extensions": {
+            "$ref": "common.schema.json#/$defs/extensions"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "draft": {
+      "const": 1,
+      "description": "Version 1 is not fixed yet. A reader takes only the draft it was written for, so this file may become unreadable. Left out once version 1 is fixed."
+    },
+    "extensions_used": {
+      "description": "Every extension that occurs in the facts.",
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 1,
+      "items": {
+        "$ref": "common.schema.json#/$defs/extension_name"
+      }
+    },
+    "extensions_required": {
+      "description": "Those without which the file must not be worked with. Each is in extensions_used too.",
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 1,
+      "items": {
+        "$ref": "common.schema.json#/$defs/extension_name"
+      }
+    },
+    "extensions": {
+      "$ref": "common.schema.json#/$defs/extensions"
+    }
+  },
+  "additionalProperties": false
+}

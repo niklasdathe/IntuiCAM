@@ -23,6 +23,9 @@ or from code with `Job::manifest` / `Job::multi_setup_manifest`
 (`intuicam-project::handoff`). The format lives in the crate `intuicam-job` (serde and
 SHA-256 only, no CAM code, builds for wasm), which IntuiGUI depends on.
 
+Version 3, which also says which surface each program line cuts, is described with the
+`.intui` format in [format/README.md](format/README.md#the-job-file-version-3) and not built yet.
+
 ## What the manifest holds
 
 | Field | Meaning |

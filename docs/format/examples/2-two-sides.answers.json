@@ -1,0 +1,295 @@
+{
+ "front face": {
+  "is": "face at z 0",
+  "made_by": [
+   "roughed by facing rough with T1, shaft.ngc line 61",
+   "finished by facing finish with T1, shaft.ngc line 238",
+   "finished by contouring finish with T1, shaft.ngc lines 260 to 261",
+   "finished by contouring finish with T7, shaft.ngc lines 385 to 386"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "front chamfer": {
+  "is": "cone, Ø28 at z 0 to Ø30 at z -1",
+  "made_by": [
+   "roughed by contouring rough with T1, shaft.ngc lines 199 to 201",
+   "finished by contouring finish with T1, shaft.ngc line 263"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "front collar": {
+  "is": "Ø30, z -1 to -14",
+  "wanted": [
+   "Ra 0.8 (typed)"
+  ],
+  "made_by": [
+   "roughed by contouring rough with T1, shaft.ngc lines 74, 202",
+   "finished by contouring finish with T1, shaft.ngc line 265",
+   "finished by contouring finish with T1, shaft_op2.ngc lines 200 to 201"
+  ],
+  "expected": [
+   "diameter 30 mm (calculated)"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "front shoulder": {
+  "is": "face at z -14",
+  "made_by": [
+   "roughed by contouring rough with T1, shaft_op2.ngc lines 59 to 60, 69 to 70, 88 to 89, 98 to 99, 108 to 109, 140 to 141",
+   "finished by contouring finish with T1, shaft_op2.ngc lines 195 to 196"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "bearing seat": {
+  "is": "Ø20, z -14 to -42",
+  "wanted": [
+   "datum A (typed)",
+   "diameter k5 (drawing)"
+  ],
+  "made_by": [
+   "roughed by contouring rough with T1, shaft.ngc lines 187, 211",
+   "finished by contouring finish with T1, shaft.ngc lines 269, 270 to 271",
+   "roughed by contouring rough with T1, shaft_op2.ngc line 106",
+   "finished by contouring finish with T1, shaft_op2.ngc lines 192 to 194, 195 to 196"
+  ],
+  "expected": [
+   "diameter 20.005 mm (calculated)"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "middle shoulder": {
+  "is": "face at z -42",
+  "made_by": [
+   "roughed by contouring rough with T1, shaft.ngc lines 115 to 116, 133 to 134, 151 to 152, 170 to 171, 188 to 189, 212 to 213",
+   "finished by contouring finish with T1, shaft.ngc lines 270 to 271",
+   "finished by contouring finish with T1, shaft_op2.ngc line 191"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "middle collar": {
+  "is": "Ø30, z -42 to -54",
+  "made_by": [
+   "roughed by contouring rough with T1, shaft.ngc lines 74, 217",
+   "finished by contouring finish with T1, shaft.ngc line 275",
+   "finished by contouring finish with T1, shaft_op2.ngc line 187"
+  ],
+  "expected": [
+   "diameter 30 mm (calculated)"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "undercut wall": {
+  "is": "face at z -54",
+  "made_by": [
+   "finished by grooving finish with T3, shaft.ngc lines 409, 418",
+   "roughed by contouring rough with T1, shaft_op2.ngc lines 77, 78",
+   "finished by contouring finish with T1, shaft_op2.ngc lines 182 to 183"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "thread undercut": {
+  "is": "Ø21.7, z -54 to -58.5",
+  "made_by": [
+   "finished by grooving finish with T3, shaft.ngc lines 409, 412, 415 to 417, 418",
+   "finished by contouring finish with T1, shaft_op2.ngc lines 180 to 181, 182 to 183"
+  ],
+  "expected": [
+   "diameter 21.7 mm (calculated)"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "thread end": {
+  "is": "face at z -58.5",
+  "made_by": [
+   "finished by grooving finish with T3, shaft.ngc lines 415 to 417",
+   "roughed by contouring rough with T1, shaft_op2.ngc lines 76, 77, 129 to 130"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "thread": {
+  "is": "Ø24, z -58.5 to -72.5",
+  "wanted": [
+   "coaxiality 0.05 A (typed)",
+   "thread M24x1.5-6g (typed)"
+  ],
+  "made_by": [
+   "roughed by contouring rough with T1, shaft.ngc line 220",
+   "finished by contouring finish with T1, shaft.ngc lines 277 to 278",
+   "finished by contouring finish with T1, shaft_op2.ngc lines 178 to 179, 180 to 181",
+   "finished by threading finish with T4, shaft_op2.ngc lines 222 to 246"
+  ],
+  "expected": [
+   "diameter 23.85 mm (calculated)"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "rear chamfer": {
+  "is": "cone, Ø24 at z -72.5 to Ø21 at z -74",
+  "made_by": [
+   "roughed by contouring rough with T1, shaft_op2.ngc lines 118 to 121",
+   "finished by contouring finish with T1, shaft_op2.ngc line 176"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "back face": {
+  "is": "face at z -74",
+  "made_by": [
+   "roughed by facing rough with T1, shaft_op2.ngc line 33",
+   "finished by facing finish with T1, shaft_op2.ngc lines 157 to 158",
+   "finished by contouring finish with T1, shaft_op2.ngc lines 173 to 174"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "hole bottom": {
+  "is": "cone, Ø8.5 at z -16 to Ø0 at z -18.5537",
+  "made_by": [
+   "finished by drilling with T16, shaft.ngc line 338"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "hole": {
+  "is": "bore Ø8.5, z -6 to -16",
+  "made_by": [
+   "finished by drilling with T16, shaft.ngc line 338"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "counterbore bottom": {
+  "is": "face at z -6",
+  "made_by": [
+   "roughed by drilling with T6, shaft.ngc line 303",
+   "roughed by drilling with T16, shaft.ngc line 338",
+   "roughed by contouring rough with T7, shaft.ngc lines 356, 357, 369, 370 to 371"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ },
+ "counterbore": {
+  "is": "bore Ø12, z 0 to -6",
+  "made_by": [
+   "roughed by contouring rough with T7, shaft.ngc lines 356, 369",
+   "finished by contouring finish with T7, shaft.ngc lines 390 to 391"
+  ],
+  "expected": [
+   "diameter 12 mm (calculated)"
+  ],
+  "measured": [
+   "nothing"
+  ],
+  "for_the_whole_part": [
+   "edge -0.3 to -0.1 mm (typed)",
+   "Ra 1.6 (typed)",
+   "ISO 2768-1-m (typed)"
+  ]
+ }
+}

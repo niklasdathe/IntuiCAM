@@ -1,0 +1,269 @@
+{
+ "format": "intuicam-job",
+ "version": 3,
+ "draft": 1,
+ "id": "7a1c1ed4-baa3-51d0-b4e4-cca27315617d",
+ "writer": {"name": "IntuiCAM", "version": "0.1.0"},
+ "part": "Spacer",
+ "origin": "planned",
+ "record": "0525de85-6936-57a3-ab28-f3a8e3000b58",
+ "design": "10431954-a20d-51a6-acba-6b631bb033be",
+ "machine": "Intui lathe (1.5 kW servo spindle)",
+ "material": {"name": "C45", "standard": "EN 10027-2", "designation": "1.0503"},
+ "surfaces": {
+  "79975b93-883f-5e35-8010-e1c881de6dc3": {
+   "name": "front face",
+   "shape": {"kind": "face", "z_mm": 0, "towards": "front", "inner_diameter_mm": 0, "outer_diameter_mm": 19.05}
+  },
+  "26ad5e57-5629-5cd3-8bc9-17bc2d07107b": {
+   "name": "seat",
+   "shape": {"kind": "cylinder", "side": "outer", "diameter_mm": 19.05, "z_front_mm": 0, "z_back_mm": -25.4},
+   "wanted": [
+    {
+     "requirement": "6fa8c2bd-5d65-5fdb-b6ac-ea0eb42a929a",
+     "text": "Ø.750 +.0000/-.0005",
+     "lower_mm": 19.0373,
+     "upper_mm": 19.05
+    }
+   ],
+   "expected": [{"characteristic": "diameter", "value_mm": 19.041}]
+  },
+  "d0717636-3bb5-52ec-bc63-3059748959ea": {
+   "name": "shoulder",
+   "shape": {"kind": "face", "z_mm": -25.4, "towards": "front", "inner_diameter_mm": 19.05, "outer_diameter_mm": 25.4}
+  },
+  "9548ae87-9987-5bf2-a503-822c58e8b36b": {
+   "name": "flange",
+   "shape": {"kind": "cylinder", "side": "outer", "diameter_mm": 25.4, "z_front_mm": -25.4, "z_back_mm": -44.45},
+   "wanted": [
+    {
+     "requirement": "9df2def9-09d9-5542-b89b-b2d2e594c474",
+     "text": "Ø1.000 ±.005",
+     "lower_mm": 25.273,
+     "upper_mm": 25.527
+    }
+   ],
+   "expected": [{"characteristic": "diameter", "value_mm": 25.4}]
+  },
+  "0dedecc0-2686-5877-a788-eca11ff2fe9a": {
+   "name": "back face",
+   "shape": {"kind": "face", "z_mm": -44.45, "towards": "back", "inner_diameter_mm": 0, "outer_diameter_mm": 25.4}
+  }
+ },
+ "setups": [
+  {
+   "number": 1,
+   "part_frame": {"origin_mm": [0, 0, 0], "z_axis": [0, 0, 1], "x_axis": [1, 0, 0]},
+   "holding": {
+    "diameter_mm": 27,
+    "length_mm": 65.45,
+    "stick_out_mm": 53.45,
+    "front_z_mm": 1,
+    "jaw_face_z_mm": -52.45,
+    "tailstock": {"reading_mm": 440, "quill_out_mm": 4}
+   },
+   "work_mm": [[[-64.45, 0], [1, 0], [1, 13.5], [-64.45, 13.5]]],
+   "tools": [
+    {
+     "number": 1,
+     "name": "SDJCR1212F07 all outside turning",
+     "nose_radius_mm": 0.4,
+     "programmed_point": [-1, -1],
+     "outline_mm": [[0.0001, 0.407], [-0.0003, 0.3878], [0.0027, 0.3495], [0.0094, 0.3116], [0.0197, 0.2746], [0.0335, 0.2387], [0.0506, 0.2043], [0.071, 0.1717], [0.0944, 0.1413], [0.1206, 0.1131], [0.1493, 0.0877], [0.1804, 0.0651], [0.2135, 0.0456], [0.2484, 0.0294], [0.2846, 0.0165], [0.3219, 0.0072], [0.3599, 0.0016], [0.3983, -0.0005], [0.4366, 0.0012], [0.4747, 0.0066], [0.5121, 0.0155], [0.5484, 0.028], [0.5834, 0.044], [0.6, 0.0536], [7.3134, 3.9295], [0.1354, 8.1577]]
+    },
+    {
+     "number": 3,
+     "name": "MGEHR1212-2 grooving and parting",
+     "nose_radius_mm": 0.1,
+     "programmed_point": [-1, -1],
+     "outline_mm": [[0, 0.1], [0, 0.0902], [0.0038, 0.0708], [0.0114, 0.0526], [0.0223, 0.0363], [0.0363, 0.0223], [0.0526, 0.0114], [0.0708, 0.0038], [0.0902, 0], [0.1, 0], [1.9, 0], [1.9098, 0], [1.9292, 0.0038], [1.9474, 0.0114], [1.9637, 0.0223], [1.9777, 0.0363], [1.9886, 0.0526], [1.9962, 0.0708], [2, 0.0902], [2, 0.1], [2, 19.1], [0, 19.1]]
+    }
+   ],
+   "programs": [
+    {
+     "file": "spacer.ngc",
+     "sha256": "bdc6259b16e7f54b75f7a74c51a91acaaef8913963bbb4da6b84dd3dea6875c7",
+     "bytes": 2913,
+     "dialect": "linuxcnc",
+     "cycle_time_s": 66,
+     "steps": [
+      {
+       "id": "2613ee51-3816-5e9c-8157-9be45f9e8954",
+       "operation": "facing_rough",
+       "side": "outer",
+       "tool": 1,
+       "made_from": {
+        "79975b93-883f-5e35-8010-e1c881de6dc3": "sha256:7ff2fdd12e591e4301f31f8e51c21fbaa877fa058c6b44687d2a820148ce459e",
+        "a4d4d7ac-11fa-599f-aba5-a249096e3e4f": "sha256:2cf656ebdae375eaced4f6c33fc526efbc8f75333ff0013e5098f81eca2895cb",
+        "machine": "sha256:ae23a4e480cb7fec57f5f194aebbf6fa09b290ca615e3c7add8cf5c22073c5c8",
+        "material": "sha256:3cf76ddd7659aa1bbd67d1bea8d0be57de751dccaeded4044aeb843cd2c3ecdf",
+        "stock": "sha256:a79e093ce7a8233286eb22baf083f246c0cfa5f5b9a56fe4a27a63fccd1d7774"
+       }
+      },
+      {
+       "id": "d4a7e125-9646-52d7-9483-bb1f34b1e01b",
+       "operation": "contouring_rough",
+       "side": "outer",
+       "tool": 1,
+       "made_from": {
+        "26ad5e57-5629-5cd3-8bc9-17bc2d07107b": "sha256:dcb3fc489db13dbc573cbd647820d64ca640ffd8f7bdd726dc9e23bca355f435",
+        "6fa8c2bd-5d65-5fdb-b6ac-ea0eb42a929a": "sha256:964e5cb6554c75f537471133214c6948ff1e1972482abc1bcb736848d4528170",
+        "9548ae87-9987-5bf2-a503-822c58e8b36b": "sha256:94982af05686d4bace16f2ae1ec5877d9650436760134f8cf15be13e69ac29f1",
+        "9df2def9-09d9-5542-b89b-b2d2e594c474": "sha256:1aade44b28d28d9df587dd3c098ec4107c70d88ee159597a9ab41ba014253548",
+        "a4d4d7ac-11fa-599f-aba5-a249096e3e4f": "sha256:2cf656ebdae375eaced4f6c33fc526efbc8f75333ff0013e5098f81eca2895cb",
+        "d0717636-3bb5-52ec-bc63-3059748959ea": "sha256:4523a8de7696c6ff20dbb1724c69b1c3b03449fd39dd84a7485fc820c2945b85",
+        "machine": "sha256:ae23a4e480cb7fec57f5f194aebbf6fa09b290ca615e3c7add8cf5c22073c5c8",
+        "material": "sha256:3cf76ddd7659aa1bbd67d1bea8d0be57de751dccaeded4044aeb843cd2c3ecdf",
+        "stock": "sha256:a79e093ce7a8233286eb22baf083f246c0cfa5f5b9a56fe4a27a63fccd1d7774"
+       }
+      },
+      {
+       "id": "93043e35-afcc-50c1-aa15-35b1b45f9b91",
+       "operation": "facing_finish",
+       "side": "outer",
+       "tool": 1,
+       "made_from": {
+        "79975b93-883f-5e35-8010-e1c881de6dc3": "sha256:7ff2fdd12e591e4301f31f8e51c21fbaa877fa058c6b44687d2a820148ce459e",
+        "a4d4d7ac-11fa-599f-aba5-a249096e3e4f": "sha256:2cf656ebdae375eaced4f6c33fc526efbc8f75333ff0013e5098f81eca2895cb",
+        "machine": "sha256:ae23a4e480cb7fec57f5f194aebbf6fa09b290ca615e3c7add8cf5c22073c5c8",
+        "material": "sha256:3cf76ddd7659aa1bbd67d1bea8d0be57de751dccaeded4044aeb843cd2c3ecdf",
+        "stock": "sha256:a79e093ce7a8233286eb22baf083f246c0cfa5f5b9a56fe4a27a63fccd1d7774"
+       }
+      },
+      {
+       "id": "bbfbedb1-a533-5fee-ac14-4fe1ddc6ea4e",
+       "operation": "contouring_finish",
+       "side": "outer",
+       "tool": 1,
+       "made_from": {
+        "26ad5e57-5629-5cd3-8bc9-17bc2d07107b": "sha256:dcb3fc489db13dbc573cbd647820d64ca640ffd8f7bdd726dc9e23bca355f435",
+        "6fa8c2bd-5d65-5fdb-b6ac-ea0eb42a929a": "sha256:964e5cb6554c75f537471133214c6948ff1e1972482abc1bcb736848d4528170",
+        "79975b93-883f-5e35-8010-e1c881de6dc3": "sha256:7ff2fdd12e591e4301f31f8e51c21fbaa877fa058c6b44687d2a820148ce459e",
+        "9548ae87-9987-5bf2-a503-822c58e8b36b": "sha256:94982af05686d4bace16f2ae1ec5877d9650436760134f8cf15be13e69ac29f1",
+        "9df2def9-09d9-5542-b89b-b2d2e594c474": "sha256:1aade44b28d28d9df587dd3c098ec4107c70d88ee159597a9ab41ba014253548",
+        "a4d4d7ac-11fa-599f-aba5-a249096e3e4f": "sha256:2cf656ebdae375eaced4f6c33fc526efbc8f75333ff0013e5098f81eca2895cb",
+        "d0717636-3bb5-52ec-bc63-3059748959ea": "sha256:4523a8de7696c6ff20dbb1724c69b1c3b03449fd39dd84a7485fc820c2945b85",
+        "machine": "sha256:ae23a4e480cb7fec57f5f194aebbf6fa09b290ca615e3c7add8cf5c22073c5c8",
+        "material": "sha256:3cf76ddd7659aa1bbd67d1bea8d0be57de751dccaeded4044aeb843cd2c3ecdf",
+        "stock": "sha256:a79e093ce7a8233286eb22baf083f246c0cfa5f5b9a56fe4a27a63fccd1d7774"
+       }
+      },
+      {
+       "id": "4ebefafb-a977-5686-9177-de90b492d931",
+       "operation": "cutting_in",
+       "side": "outer",
+       "tool": 3,
+       "made_from": {
+        "0dedecc0-2686-5877-a788-eca11ff2fe9a": "sha256:bd94610fe48c28653ab62c3803aa8f3ee7ec50822fff4d6ea58795139ade9571",
+        "a4d4d7ac-11fa-599f-aba5-a249096e3e4f": "sha256:2cf656ebdae375eaced4f6c33fc526efbc8f75333ff0013e5098f81eca2895cb",
+        "machine": "sha256:ae23a4e480cb7fec57f5f194aebbf6fa09b290ca615e3c7add8cf5c22073c5c8",
+        "material": "sha256:3cf76ddd7659aa1bbd67d1bea8d0be57de751dccaeded4044aeb843cd2c3ecdf",
+        "stock": "sha256:a79e093ce7a8233286eb22baf083f246c0cfa5f5b9a56fe4a27a63fccd1d7774"
+       }
+      }
+     ],
+     "lines": [
+      {
+       "first": 31,
+       "last": 32,
+       "step": "2613ee51-3816-5e9c-8157-9be45f9e8954",
+       "roughs": ["79975b93-883f-5e35-8010-e1c881de6dc3"]
+      },
+      {
+       "first": 55,
+       "last": 56,
+       "step": "d4a7e125-9646-52d7-9483-bb1f34b1e01b",
+       "roughs": ["d0717636-3bb5-52ec-bc63-3059748959ea"]
+      },
+      {
+       "first": 61,
+       "last": 62,
+       "step": "d4a7e125-9646-52d7-9483-bb1f34b1e01b",
+       "roughs": ["d0717636-3bb5-52ec-bc63-3059748959ea"]
+      },
+      {
+       "first": 65,
+       "last": 65,
+       "step": "d4a7e125-9646-52d7-9483-bb1f34b1e01b",
+       "roughs": ["26ad5e57-5629-5cd3-8bc9-17bc2d07107b"]
+      },
+      {
+       "first": 67,
+       "last": 68,
+       "step": "d4a7e125-9646-52d7-9483-bb1f34b1e01b",
+       "roughs": ["d0717636-3bb5-52ec-bc63-3059748959ea"]
+      },
+      {
+       "first": 78,
+       "last": 78,
+       "step": "d4a7e125-9646-52d7-9483-bb1f34b1e01b",
+       "roughs": ["26ad5e57-5629-5cd3-8bc9-17bc2d07107b"]
+      },
+      {
+       "first": 80,
+       "last": 81,
+       "step": "d4a7e125-9646-52d7-9483-bb1f34b1e01b",
+       "roughs": ["d0717636-3bb5-52ec-bc63-3059748959ea"]
+      },
+      {
+       "first": 83,
+       "last": 83,
+       "step": "d4a7e125-9646-52d7-9483-bb1f34b1e01b",
+       "roughs": ["9548ae87-9987-5bf2-a503-822c58e8b36b"]
+      },
+      {
+       "first": 99,
+       "last": 100,
+       "step": "93043e35-afcc-50c1-aa15-35b1b45f9b91",
+       "finishes": ["79975b93-883f-5e35-8010-e1c881de6dc3"]
+      },
+      {
+       "first": 121,
+       "last": 122,
+       "step": "bbfbedb1-a533-5fee-ac14-4fe1ddc6ea4e",
+       "finishes": ["79975b93-883f-5e35-8010-e1c881de6dc3"]
+      },
+      {
+       "first": 124,
+       "last": 124,
+       "step": "bbfbedb1-a533-5fee-ac14-4fe1ddc6ea4e",
+       "finishes": ["26ad5e57-5629-5cd3-8bc9-17bc2d07107b"]
+      },
+      {
+       "first": 125,
+       "last": 126,
+       "step": "bbfbedb1-a533-5fee-ac14-4fe1ddc6ea4e",
+       "finishes": ["26ad5e57-5629-5cd3-8bc9-17bc2d07107b", "d0717636-3bb5-52ec-bc63-3059748959ea"]
+      },
+      {
+       "first": 128,
+       "last": 128,
+       "step": "bbfbedb1-a533-5fee-ac14-4fe1ddc6ea4e",
+       "finishes": ["9548ae87-9987-5bf2-a503-822c58e8b36b"]
+      },
+      {
+       "first": 146,
+       "last": 147,
+       "step": "4ebefafb-a977-5686-9177-de90b492d931",
+       "finishes": ["0dedecc0-2686-5877-a788-eca11ff2fe9a"]
+      }
+     ],
+     "findings": [
+      {
+       "source": "plan",
+       "severity": "quality",
+       "message": "Ø19.05 h6: finish turning holds IT6 only under the best conditions; make a test cut, measure it and correct the tool wear",
+       "action": {"when": "after", "text": "Measure the diameter and correct the tool wear"}
+      },
+      {
+       "source": "plan",
+       "severity": "quality",
+       "message": "workholding: VDI 3106 asks for 23944 N of clamping force with its safety factors, the chuck gives 14000 N (336 N cut on Ø26.5, 53.4 mm in front of the jaws)",
+       "action": {"when": "before", "text": "Clamp the bar firmly and stand clear at the first cuts"}
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
