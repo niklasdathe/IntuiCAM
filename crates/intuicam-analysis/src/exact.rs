@@ -486,7 +486,7 @@ fn dist(p: Zr, poly: &[Zr]) -> f64 {
 /// than the coaxiality tolerance of `exact_section`. The surfaces of revolution know the true
 /// axis: take the first coaxial-looking one (within 0.1 mrad and 0.05 mm of the fitted axis),
 /// pointing the way the setup's `z` does, with its origin the point nearest the setup's.
-fn refined_axis(faces: &[ExactFace], setup: &LatheSetup) -> PartAxis {
+pub(crate) fn refined_axis(faces: &[ExactFace], setup: &LatheSetup) -> PartAxis {
     use intuicam_geom::exact::ExactSurface as S;
     let f = &setup.frame;
     let fitted = PartAxis {

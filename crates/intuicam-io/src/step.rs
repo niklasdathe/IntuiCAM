@@ -2,6 +2,7 @@
 //! the solidcore kernel: `solidcore-step` reads the solids into B-rep records, the
 //! kernel makes the pcurves a file leaves out, and `solidcore-tess` meshes each record.
 
+use intuicam_geom::exact::FaceLabel;
 use intuicam_geom::mesh::TriMesh;
 use intuicam_geom::{DMat4, DVec3, SurfaceMesh};
 use serde::{Deserialize, Serialize};
@@ -143,6 +144,8 @@ pub struct StepModel {
     pub gdt: crate::pmi::GeometricSpecification,
     /// The materials the file states for its parts, each once.
     pub materials: Vec<StatedMaterial>,
+    /// Name, UUIDs and free side of every face, numbered as in [`exact_faces`].
+    pub labels: Vec<FaceLabel>,
 }
 
 /// The kernel's own pcurves for edge uses the file gives none of (SMLib's trims, through
@@ -730,18 +733,8 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
     let placements = placements(&ex, &mut failures);
     let mut callouts = crate::pmi::tolerance_callouts(&ex);
     let mut gdt = crate::pmi::geometric_specification(&ex);
-    let mut wanted: Vec<u64> = callouts
-        .iter()
-        .flat_map(|c| &c.faces)
-        .chain(gdt.tolerances.iter().flat_map(|t| &t.faces))
-        .chain(gdt.datums.iter().flat_map(|d| &d.faces))
-        .copied()
-        .collect();
-    wanted.sort_unstable();
-    wanted.dedup();
-    // per body: the STEP face ids found in its B-rep, with every local face index that
-    // matches
-    let mut links: Vec<Vec<(u64, Vec<usize>)>> = Vec::new();
+    // per body: the STEP id of each of its faces, and the face of each of its triangles
+    let mut origins: Vec<(Vec<u64>, Vec<u32>)> = Vec::new();
     let mut bodies = Vec::new();
     drop(brep_span);
     for s in read.solids {
@@ -768,10 +761,10 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
                     .map(|p| DVec3::new(p.x, p.y, p.z))
                     .collect();
                 m.triangles = welded.triangles;
-                let found = link_faces(&ex, &s.brep, &wanted, length_factor(&ex, s.item));
+                let found = (s.face_origin, welded.tri_face);
                 let mut analytic_faces =
                     tracing::info_span!("step.faces").in_scope(|| extract_analytic_faces(&s.brep));
-                inner_points_from_mesh(&mut analytic_faces, &m, &welded.tri_face);
+                inner_points_from_mesh(&mut analytic_faces, &m, &found.1);
                 let body = Body {
                     name: s.name,
                     item: s.item,
@@ -788,12 +781,12 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
                     Some(list) => {
                         for t in list {
                             bodies.push(placed(&body, t));
-                            links.push(found.clone());
+                            origins.push(found.clone());
                         }
                     }
                     None => {
                         bodies.push(body);
-                        links.push(found);
+                        origins.push(found);
                     }
                 }
             }
@@ -839,12 +832,12 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
             Some(list) => {
                 for tr in list {
                     bodies.push(placed(&body, tr));
-                    links.push(Vec::new());
+                    origins.push(Default::default());
                 }
             }
             None => {
                 bodies.push(body);
-                links.push(Vec::new());
+                origins.push(Default::default());
             }
         }
     }
@@ -854,30 +847,12 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
     // face indices as `exact_faces` numbers them: each body's after the faces of the
     // bodies before it; a face of a body placed twice is linked in both places
     let offsets = face_offsets(&bodies);
-    let resolve = |faces: &[u64]| {
-        let mut indices: Vec<usize> = Vec::new();
-        for (l, off) in links.iter().zip(&offsets) {
-            for id in faces {
-                let Some((_, hits)) = l.iter().find(|x| x.0 == *id) else {
-                    continue;
-                };
-                // faces with the same vertices (the two halves of a split cylinder) cannot
-                // be told apart: they are linked only when the callout names as many such
-                // faces as there are, so it names them all
-                let alike = faces
-                    .iter()
-                    .filter(|o| l.iter().any(|x| x.0 == **o && x.1 == *hits))
-                    .count();
-                if hits.len() == 1 || alike >= hits.len() {
-                    for h in hits {
-                        if !indices.contains(&(off + h)) {
-                            indices.push(off + h);
-                        }
-                    }
-                }
-            }
-        }
-        indices
+    let resolve = |faces: &[u64]| -> Vec<usize> {
+        let of_body = origins.iter().zip(&offsets).flat_map(|((ids, _), off)| {
+            let named = ids.iter().enumerate().filter(|(_, id)| faces.contains(id));
+            named.map(move |(i, _)| off + i)
+        });
+        of_body.collect()
     };
     for c in &mut callouts {
         c.face_indices = resolve(&c.faces);
@@ -888,12 +863,35 @@ pub fn read_step(text: &str, options: &StepOptions) -> Result<StepModel, ImportE
     for d in &mut gdt.datums {
         d.face_indices = resolve(&d.faces);
     }
+    let uuids = crate::pmi::uuids(&ex);
+    let labels = bodies
+        .iter()
+        .zip(&origins)
+        .zip(&offsets)
+        .flat_map(|((body, (ids, tri_face)), off)| {
+            let mut labels = free_sides(&body.mesh, tri_face, ids.len());
+            for ((i, label), id) in labels.iter_mut().enumerate().zip(ids) {
+                label.face_index = off + i;
+                let name = ex.get(*id).and_then(|e| {
+                    // in a complex instance the name stands with the supertype
+                    let of = e
+                        .record("REPRESENTATION_ITEM")
+                        .unwrap_or_else(|| e.params());
+                    of.first()?.as_str()
+                });
+                label.name = name.unwrap_or_default().trim().to_owned();
+                label.uuids = uuids.get(id).cloned().unwrap_or_default();
+            }
+            labels
+        })
+        .collect();
     Ok(StepModel {
         bodies,
         failures,
         callouts,
         gdt,
         materials: stated_materials(&ex),
+        labels,
     })
 }
 
@@ -1070,104 +1068,32 @@ pub fn surface_of(breps: &[Brep], chord: f64) -> Result<SurfaceMesh, String> {
     Ok(out)
 }
 
-/// Largest distance (file units) between a STEP vertex and the B-rep's for the faces to
-/// be the same: the 12 digits STEP writers print, with some room.
-const LINK_TOL: f64 = 1e-7;
-
-/// Which B-rep faces each `ADVANCED_FACE` in `wanted` may be, as `(entity id,
-/// face_indices)`; faces with no partner are left out.
-///
-/// The solidcore reader does not keep the source entity id per B-rep face, so the face is
-/// found by geometry: the `VERTEX_POINT`s on its boundary loops must be the same point set
-/// as a face's of the B-rep (within [`LINK_TOL`]) and, for a `CYLINDRICAL_SURFACE`, the
-/// radius must be the same. A face bounded by whole circles, such as a cylinder without a
-/// seam, gets a seam and more vertices from the reader; where no face has the same points,
-/// one that has them all and else only points the file does not know is the partner (#647).
-/// More than one partner is possible: the two halves of a
-/// cylinder split along two seams have the same four vertices.
-///
-/// `scale` is the solid's length unit in mm ([`length_factor`]): the reader gives the
-/// B-rep in mm, the STEP vertices are in the file's unit.
-fn link_faces(
-    ex: &p21::Exchange,
-    brep: &Brep,
-    wanted: &[u64],
-    scale: f64,
-) -> Vec<(u64, Vec<usize>)> {
-    let tol = LINK_TOL * scale.max(1.0);
-    let near = |a: &[f64; 3], b: &[f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() <= tol);
-    let same = |a: &[[f64; 3]], b: &[[f64; 3]]| {
-        !a.is_empty()
-            && a.iter().all(|p| b.iter().any(|q| near(p, q)))
-            && b.iter().all(|q| a.iter().any(|p| near(p, q)))
-    };
-    // every vertex of the file, collected when a face needs it
-    let mut known: Option<Vec<[f64; 3]>> = None;
-    let mut out = Vec::new();
-    for &id in wanted {
-        if out.iter().any(|l: &(u64, Vec<usize>)| l.0 == id) {
+/// Area, middle and free side of each of a body's `count` faces, from its triangles, which run
+/// counter-clockwise seen from outside.
+fn free_sides(mesh: &TriMesh, tri_face: &[u32], count: usize) -> Vec<FaceLabel> {
+    let mut out = vec![FaceLabel::default(); count];
+    let mut largest = vec![0.0_f64; count];
+    for (t, &face) in mesh.triangles.iter().zip(tri_face) {
+        let face = face as usize;
+        let Some(label) = out.get_mut(face) else {
             continue;
-        }
-        let (pts, radius) = crate::pmi::face_vertices(ex, id);
-        let pts: Vec<[f64; 3]> = pts.iter().map(|p| p.map(|v| v * scale)).collect();
-        let radius = radius.map(|r| r * scale);
-        let faces_with = |fits: &dyn Fn(&[[f64; 3]]) -> bool| -> Vec<usize> {
-            brep.faces
-                .iter()
-                .enumerate()
-                .filter(|(_, f)| {
-                    let radius_ok = match (radius, &f.surface) {
-                        (Some(r), Surface::Cylinder { radius, .. }) => {
-                            (r - radius).abs() <= LINK_TOL
-                        }
-                        (Some(_), _) => false,
-                        _ => true,
-                    };
-                    radius_ok && fits(&face_vertex_points(brep, f))
-                })
-                .map(|(i, _)| i)
-                .collect()
         };
-        let mut hits = faces_with(&|q| same(&pts, q));
-        if hits.is_empty() && !pts.is_empty() {
-            let known = known.get_or_insert_with(|| {
-                let points = crate::pmi::vertex_points(ex).into_iter();
-                points.map(|p| p.map(|v| v * scale)).collect()
-            });
-            hits = faces_with(&|q| {
-                pts.iter().all(|p| q.iter().any(|x| near(p, x)))
-                    && q.iter().all(|x| {
-                        pts.iter().any(|p| near(p, x)) || !known.iter().any(|k| near(k, x))
-                    })
-            });
+        let [a, b, c] = t.map(|i| mesh.positions[i as usize]);
+        let twice = (b - a).cross(c - a);
+        let (area, middle) = (0.5 * twice.length(), (a + b + c) / 3.0);
+        label.area += area;
+        for k in 0..3 {
+            label.middle[k] += area * middle[k];
         }
-        if !hits.is_empty() {
-            out.push((id, hits));
+        if area > largest[face] {
+            largest[face] = area;
+            label.outward = Some((middle.to_array(), (twice / (2.0 * area)).to_array()));
         }
+    }
+    for label in out.iter_mut().filter(|l| l.area > 0.0) {
+        label.middle = label.middle.map(|m| m / label.area);
     }
     out
-}
-
-/// The length unit (mm) of the representation context of solid `item`: the context of a
-/// representation that lists it (ISO 10303-43), as the solidcore reader scales the solid
-/// by. 1 when none is found. NIST's STC 9 and FTC 8 AP242 files are in inches.
-fn length_factor(ex: &p21::Exchange, item: u64) -> f64 {
-    for e in ex.entities.values() {
-        for r in &e.records {
-            if !r.name.ends_with("REPRESENTATION") {
-                continue;
-            }
-            let lists = r
-                .params
-                .get(1)
-                .and_then(p21::Param::as_list)
-                .is_some_and(|l| l.iter().any(|i| i.as_ref_id() == Some(item)));
-            if let (true, Some(ctx)) = (lists, r.params.get(2).and_then(p21::Param::as_ref_id)) {
-                return solidcore_step::units::context(ex, ctx).units.len;
-            }
-        }
-    }
-    1.0
 }
 
 fn frame_axis(frame: &Frame) -> DVec3 {

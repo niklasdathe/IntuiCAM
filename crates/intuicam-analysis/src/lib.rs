@@ -8,7 +8,8 @@
 //! 2. [`setup`]: orient the part on the lathe (which end faces the chuck, work zero),
 //! 3. [`profile`]: extract the outer and inner turning profiles in the (z, r) half-plane,
 //! 4. [`features`]: recognise turning features (ISO 14649-12 vocabulary),
-//! 5. [`stock`]: choose bar stock.
+//! 5. [`stock`]: choose bar stock,
+//! 6. [`surfaces`]: the surfaces of the part, for its record.
 //!
 //! [`edges`] finishes the profile's edges (chamfers, ISO 13715 edge breaks) before it
 //! goes to planning.
@@ -20,10 +21,12 @@ pub mod detail;
 pub mod edges;
 pub mod exact;
 pub mod features;
+pub mod identity;
 mod math;
 pub mod profile;
 pub mod setup;
 pub mod stock;
+pub mod surfaces;
 
 use intuicam_geom::exact::{ExactFace, ExactSection};
 use intuicam_geom::TriMesh;
@@ -34,9 +37,11 @@ pub use edges::{
     finish_edges, finish_outer_edges, ChamferRequest, EdgeFinish, FinishedProfile, RoundRequest,
 };
 pub use features::{back_bore_features, recognize_features, Feature, FeatureKind};
+pub use identity::{add_drawing, add_scan, settle, Recognised, Says};
 pub use profile::{extract_profile, TurnProfile, BACK_BORE_WARNING};
 pub use setup::{LatheSetup, Orientation};
 pub use stock::{size_stock, StockForm, StockOptions, StockSpec};
+pub use surfaces::{surfaces, surfaces_of_outline, Found, FoundSurface};
 
 /// Errors of the analysis.
 #[derive(Debug, Clone, PartialEq, thiserror::Error, Serialize, Deserialize)]

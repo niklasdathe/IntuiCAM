@@ -682,3 +682,16 @@ photo estimates in the thread of #275, and only the plan (top view) enters the C
 - **Content:** the material's name and density as each program writes it. Open CASCADE writes the
   density in g³·cm², which is no unit of density. Used by `crates/intuicam-io/tests/step.rs` and
   the app's tests.
+
+## `identity/make.py`, `identity/*_solidcraft.step`, `identity/*_occt.step`
+
+- **What:** one shaft in seven versions (`a` and six edits of it: a groove cut into a seat, the
+  groove moved, another collar, a longer seat, another seat diameter, many at once). SolidCraft
+  writes its lasting name on each face, so the names say which face is which before and after
+  an edit. Three copies by Open CASCADE have no names; `groove_elsewhere_occt.step` is turned end
+  for end and moved by (5, 7, 11) mm.
+- **Source:** written with SolidCraft CLI 0.72.0 (command `file.export_step`,
+  `persistent_face_names`) and Open CASCADE (`cadquery-ocp` from PyPI) by `make.py`, which was
+  written for IntuiCAM.
+- **Licence:** our own design; no third-party model.
+- **Regenerate:** `python3 tests/reference/identity/make.py <solidcraft-cli>`
