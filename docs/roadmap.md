@@ -258,8 +258,9 @@ In order; each item names its reference, as in the phase tables above.
    centred in a fit's zone (#448), a blind hole's cone gets a dwell (#450), and
    a cylinder that can bend out of its fit is reported (#449). P5 real parts **done**:
    45 parts fetched by `scripts/fetch_real_parts.py`, measured by Open CASCADE, run by
-   `intuicam-bench real` (`tests/reference/parts/`); 18 are made completely in the
-   simulation, 2 are refused, none fails, the rest is recorded with its reason (#544, #545, #546). P6 order of work **done**: eight rules
+   `intuicam-bench real` (`tests/reference/parts/`); 21 are made completely in the
+   simulation, 24 partly, none is refused and none fails; each is recorded with its reason
+   (#544, #545, #546, #590). P6 order of work **done**: eight rules
    and the fewest tool changes on every plan (`order-*`), Kendall's τ against published
    programs (`intuicam-bench order`, `tests/reference/order/`). Every plan takes the
    fewest tool changes its order rules allow (#525), and no turning cut asks more of the

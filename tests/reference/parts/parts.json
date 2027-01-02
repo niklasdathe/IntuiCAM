@@ -122,8 +122,8 @@
     "faces": 13
    },
    "expect": {
-    "outcome": "refused",
-    "why": "wall too thin for the finishing cut"
+    "outcome": "partly",
+    "why": "the bore narrows behind its mouth and no boring bar reaches the rest; its thin wall gets lighter cuts"
    }
   },
   {
@@ -301,8 +301,8 @@
     "faces": 27
    },
    "expect": {
-    "outcome": "refused",
-    "why": "one setup leaves a relief behind a shoulder, and the second finds no safe grip on the thin pin"
+    "outcome": "partly",
+    "why": "a relief behind a shoulder is left, as a second setup finds no safe grip on the thin pin; the rear end keeps a small neck"
    }
   },
   {

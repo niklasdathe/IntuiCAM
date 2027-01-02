@@ -1316,13 +1316,12 @@ fn lighter_in_the_chuck(free: Plan, req: &PlanRequest<'_>, setup_opts: &SetupPla
 }
 
 /// `first`, or where a cut bends its part too far, the first plan with lighter cuts on the
-/// outside ([`crate::slender`], made by `again`) that does not (#556). The same for the wall
-/// over a bore from an earlier setup under a roughing pass (#690), and where the part would slip
-/// or tip in the jaws even without safety factors ([`workholding_findings`], #672).
+/// outside ([`crate::slender`], made by `again`) that does not (#556). The same for a thin
+/// wall under a finishing cut, then in the bore too (#590), for the wall over a bore from an
+/// earlier setup under a roughing pass (#690), and where the part would slip or tip in the jaws even without safety factors ([`workholding_findings`], #672).
 fn with_lighter_cuts(first: Plan, again: impl Fn(LightCuts) -> Option<Plan>) -> Plan {
-    let wall = |f: &Finding| {
-        f.message.starts_with("wall ") && f.message.contains("too thin: the rough turning")
-    };
+    let wall = |f: &Finding| f.message.starts_with("wall ") && f.message.contains("too thin: ");
+    let rough = |f: &Finding| f.message.contains("too thin: the rough turning");
     let slips = |p: &Plan| {
         (p.warnings.iter())
             .any(|f| f.is_critical() && f.message.starts_with("workholding: the part slips"))
@@ -1336,12 +1335,14 @@ fn with_lighter_cuts(first: Plan, again: impl Fn(LightCuts) -> Option<Plan>) -> 
     if !bends(&first) {
         return first;
     }
+    let in_bore = (first.warnings.iter()).any(|f| f.is_critical() && wall(f) && !rough(f));
     for cuts in crate::slender::LIGHTER {
+        let cuts = LightCuts { in_bore, ..cuts };
         let Some(mut light) = again(cuts) else {
             continue;
         };
         if !bends(&light) && critical(&light) < critical(&first) {
-            light.warnings.push(Finding::info(if slips(&first) {
+            let said = if slips(&first) {
                 format!(
                     "workholding: the outside is turned with lighter cuts, roughing at most {} mm \
                      deep at {} mm/rev and finishing {} mm at {} mm/rev, so that the jaws hold \
@@ -1352,6 +1353,13 @@ fn with_lighter_cuts(first: Plan, again: impl Fn(LightCuts) -> Option<Plan>) -> 
                     cuts.finish.1,
                     (light.cycle_time_s - first.cycle_time_s).max(0.0)
                 )
+            } else if in_bore {
+                format!(
+                    "thin wall: lighter cuts, roughing the outside at most {} mm deep at {} \
+                     mm/rev and finishing both sides of the wall {} mm at {} mm/rev, so that it \
+                     does not bend; whether it sings (chatters) is not checked",
+                    cuts.rough.0, cuts.rough.1, cuts.finish.0, cuts.finish.1
+                )
             } else {
                 format!(
                     "thin part: the outside is turned with lighter cuts, roughing at most {} mm \
@@ -1359,7 +1367,13 @@ fn with_lighter_cuts(first: Plan, again: impl Fn(LightCuts) -> Option<Plan>) -> 
                      bend away from the tool",
                     cuts.rough.0, cuts.rough.1, cuts.finish.0, cuts.finish.1
                 )
-            }));
+            };
+            // singing (chatter) is not worked out, and a wall sings sooner than a pin
+            light.warnings.push(if in_bore {
+                Finding::quality(said)
+            } else {
+                Finding::info(said)
+            });
             return light;
         }
     }

@@ -15,13 +15,16 @@ use crate::path::MoveKind;
 use crate::plan::{kienzle_force, part_diameters, Operation, OperationKind, PASSIVE, SLENDER};
 use crate::workpiece::Workpiece;
 
-/// Upper limits of the cuts on the outside of thin work.
+/// Upper limits of the cuts on the outside of thin work, and in its bore where its wall is thin.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct LightCuts {
     /// Depth (mm) and feed (mm/rev) of facing and roughing.
     pub rough: (f64, f64),
     /// Depth (mm) and feed (mm/rev) of finishing.
     pub finish: (f64, f64),
+    /// Whether finishing keeps to it in the bore too: a thin wall bends under a cut from
+    /// either side.
+    pub in_bore: bool,
 }
 
 /// Length out of the chuck over the finished diameter up to which lighter cuts are tried.
@@ -38,23 +41,27 @@ pub(crate) const LIGHTER: [LightCuts; 4] = [
     LightCuts {
         rough: (1.0, 0.12),
         finish: (0.2, 0.08),
+        in_bore: false,
     },
     LightCuts {
         rough: (0.6, 0.08),
         finish: (0.15, 0.06),
+        in_bore: false,
     },
     LightCuts {
         rough: (0.4, 0.06),
         finish: (0.1, 0.05),
+        in_bore: false,
     },
     LightCuts {
         rough: (0.25, 0.05),
         finish: (0.1, 0.05),
+        in_bore: false,
     },
 ];
 
 impl LightCuts {
-    /// `c`, the cutting data of `tool`, no heavier than this on the outside.
+    /// `c`, the cutting data of `tool`, no heavier than this.
     pub(crate) fn cap(
         &self,
         class: OperationClass,
@@ -62,15 +69,12 @@ impl LightCuts {
         material: &Material,
         c: CuttingData,
     ) -> CuttingData {
-        let ToolKind::Turning {
-            internal: false, ..
-        } = tool.kind
-        else {
+        let ToolKind::Turning { internal, .. } = tool.kind else {
             return c;
         };
         let (depth, feed) = match class {
-            OperationClass::Facing | OperationClass::Roughing => self.rough,
-            OperationClass::Finishing => self.finish,
+            OperationClass::Facing | OperationClass::Roughing if !internal => self.rough,
+            OperationClass::Finishing if !internal || self.in_bore => self.finish,
             _ => return c,
         };
         let depth_of_cut = c.depth_of_cut.min(depth);
