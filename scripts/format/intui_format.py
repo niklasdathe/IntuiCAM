@@ -237,6 +237,45 @@ def outline(pieces):
     return out
 
 
+def crossing(loop):
+    """The first two pieces that touch or cross and are no neighbours, else `None`. What is not
+    seen has no shape that could cross another."""
+    lines = []
+    for i, (p, a, b, c) in enumerate(loop):
+        pts = points([(p, a, b, c)]) + [(b[0], b[1] / 2)]
+        lines.append([] if p["kind"] == "unseen" else list(zip(pts, pts[1:])))
+
+    def box(segments):
+        z, r = zip(*(q for s in segments for q in s))
+        return min(z) - TOL, max(z) + TOL, min(r) - TOL, max(r) + TOL
+
+    def apart(a, b):
+        return a[0] > b[1] or b[0] > a[1] or a[2] > b[3] or b[2] > a[3]
+
+    def near(p, a, b):
+        dz, dr = b[0] - a[0], b[1] - a[1]
+        t = ((p[0] - a[0]) * dz + (p[1] - a[1]) * dr) / (dz * dz + dr * dr)
+        t = max(0.0, min(1.0, t))
+        return math.hypot(p[0] - a[0] - t * dz, p[1] - a[1] - t * dr) < TOL
+
+    def side(p, a, b):
+        return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+
+    def touch(a, b, c, d):
+        return (near(a, c, d) or near(b, c, d) or near(c, a, b) or near(d, a, b)
+                or side(a, c, d) * side(b, c, d) < 0 and side(c, a, b) * side(d, a, b) < 0)
+
+    for i, one in enumerate(lines):
+        for j in range(i + 2, len(lines) - (i == 0)):
+            if not one or not lines[j] or apart(box(one), box(lines[j])):
+                continue
+            here = [s for s in one if not apart(box([s]), box(lines[j]))]
+            there = [s for s in lines[j] if not apart(box([s]), box(one))]
+            if any(touch(*s, *t) for s in here for t in there):
+                return loop[i][0], loop[j][0]
+    return None
+
+
 def unit(to, c):
     dz, dr = to[0] - c[0], (to[1] - c[1]) / 2
     n = math.hypot(dz, dr)
@@ -606,6 +645,9 @@ def facts_wrong(p, entries):
             try:
                 if volume(d["pieces"]) <= 0:
                     yield f"design {i}: the outline runs the wrong way round"
+                elif crossed := crossing(outline(d["pieces"])):
+                    yield (f"design {i}: the outline crosses or touches itself: "
+                           f"the {crossed[0]['kind']} and the {crossed[1]['kind']}")
             except Bad as e:
                 yield f"design {i}: {e}"
                 return  # nothing else can be judged without the shape

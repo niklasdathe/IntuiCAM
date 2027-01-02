@@ -119,7 +119,7 @@ end where their lines cross, and a chamfer or radius takes its share from that c
 smaller, one number changes; the shoulder beside it grows and the chamfer stays. An `unseen` piece
 reaches its neighbours with its two places. Refused:
 neighbours that never cross or reach each other, a chamfer or radius that does not fit, an outline beyond the axis, a loop
-that runs the wrong way round (its volume is negative).
+that runs the wrong way round (its volume is negative), one that crosses or touches itself.
 
 Each piece names its surface and where its size comes from (`drawing`, `typed`, `template`,
 `measured`). A groove is three pieces. That they are a groove is recognised, so it is a

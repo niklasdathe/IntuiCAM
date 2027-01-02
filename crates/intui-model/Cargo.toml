@@ -19,3 +19,7 @@ uuid = { version = "1", features = ["v5"] }
 [dev-dependencies]
 # the independent judge of the schema check (MIT)
 jsonschema = { version = "0.68", default-features = false }
+# the independent judge of outlines that cross themselves (MIT OR Apache-2.0)
+geo.workspace = true
+# reads the fits and threads of the templates
+intuicam-tooling.workspace = true

@@ -1,14 +1,15 @@
 //! The turned outline that can be edited: pieces that say only what they are themselves. Where
 //! one ends follows from its neighbours, so a changed size is one changed number.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
 
+use crate::touch::apart;
 use crate::words::words;
 use crate::{Bulge, Extensions, Id, Point, Problem, Shape, Side, Surface, Towards, Unknown};
 
 /// Shorter than this is nothing, mm.
-const TOL: f64 = 1e-6;
+pub(crate) const TOL: f64 = 1e-6;
 
 /// One closed loop of pieces: from the front face over the outside to the back face, then
 /// through the bores back to the front.
@@ -95,6 +96,23 @@ words! {
     }
 }
 
+/// A new size for one piece ([`Profile::changed`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Size {
+    /// Of a cylinder.
+    Diameter(f64),
+    /// Where a face is.
+    Z(f64),
+    /// Of a chamfer, along the cylinder.
+    Width(f64),
+    /// Of a chamfer, against the axis.
+    Angle(f64),
+    /// Of a radius.
+    Radius(f64),
+    /// Two places of a cone.
+    Cone { front: Point, back: Point },
+}
+
 /// A piece with its ends, in the order of the loop; `[z, r]` in mm, `r` a radius.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stretch<'a> {
@@ -105,9 +123,9 @@ pub struct Stretch<'a> {
     pub centre: Option<[f64; 2]>,
 }
 
-type Result<T> = std::result::Result<T, Problem>;
+pub(crate) type Result<T> = std::result::Result<T, Problem>;
 
-fn no<T>(why: impl Into<String>) -> Result<T> {
+pub(crate) fn no<T>(why: impl Into<String>) -> Result<T> {
     Err(Problem(why.into()))
 }
 
@@ -116,13 +134,109 @@ impl Profile {
     ///
     /// # Errors
     /// Why the pieces make no outline: neighbours that never meet, a chamfer or radius that does
-    /// not fit, something beyond the axis, a loop that runs the wrong way round.
+    /// not fit, something beyond the axis, a loop that runs the wrong way round, one that
+    /// crosses or touches itself.
     pub fn outline(&self) -> Result<Vec<Stretch<'_>>> {
         let loop_ = self.stretches()?;
         if volume(&loop_) <= 0.0 {
             return no("the outline runs the wrong way round");
         }
+        // what is not seen has no shape that could cross another
+        let seen = |s: &Stretch<'_>| !matches!(s.segment.kind, SegmentKind::Unseen { .. });
+        let n = loop_.len();
+        for i in 0..n {
+            // neighbours share an end and, being straight or an arc that touches, nothing else
+            for j in i + 2..n - usize::from(i == 0) {
+                let (a, b) = (&loop_[i], &loop_[j]);
+                if seen(a) && seen(b) && apart(a, b) < TOL {
+                    return no(format!(
+                        "the outline crosses or touches itself: the {} and the {}",
+                        label(a.segment),
+                        label(b.segment)
+                    ));
+                }
+            }
+        }
         Ok(loop_)
+    }
+
+    /// The outline with another size of one surface, now `Typed`. The pieces beside it follow;
+    /// all others keep their sizes, and every surface keeps its ID.
+    ///
+    /// # Errors
+    /// Why that shape cannot be: as [`Self::outline`], and if a surface would be turned round,
+    /// so that it is no longer the one that was meant. Nothing is changed then.
+    pub fn changed(&self, surface: Id<Surface>, size: Size) -> Result<Self> {
+        let mut out = self.clone();
+        let segment = out.segment_mut(surface)?;
+        match (&mut segment.kind, size) {
+            (SegmentKind::Cylinder { diameter_mm: x }, Size::Diameter(to))
+            | (SegmentKind::Face { z_mm: x }, Size::Z(to))
+            | (SegmentKind::Chamfer { width_mm: x, .. }, Size::Width(to))
+            | (SegmentKind::Chamfer { angle_deg: x, .. }, Size::Angle(to))
+            | (SegmentKind::Round { radius_mm: x }, Size::Radius(to)) => *x = to,
+            (kind @ SegmentKind::Cone { .. }, Size::Cone { front, back }) => {
+                *kind = SegmentKind::Cone { front, back };
+            }
+            (_, size) => {
+                return no(format!("a {} has no {}", name(segment), size.word()));
+            }
+        }
+        segment.origin = Some(SizedBy::Typed);
+        self.same_way_round(out)
+    }
+
+    /// The outline with some surfaces moved together: along the axis by `z_mm`, and wider by
+    /// `diameter_mm`. So a step gets longer (everything behind it moves), or an undercut goes
+    /// with its seat. Chamfers and radii go with the edge they are on and need not be named;
+    /// a cylinder takes no notice of `z_mm` and a face none of `diameter_mm`.
+    ///
+    /// # Errors
+    /// As [`Self::changed`].
+    pub fn moved(
+        &self,
+        surfaces: &BTreeSet<Id<Surface>>,
+        z_mm: f64,
+        diameter_mm: f64,
+    ) -> Result<Self> {
+        let mut out = self.clone();
+        for surface in surfaces {
+            let segment = out.segment_mut(*surface)?;
+            match &mut segment.kind {
+                SegmentKind::Face { z_mm: z } if z_mm != 0.0 => *z += z_mm,
+                SegmentKind::Cylinder { diameter_mm: d } if diameter_mm != 0.0 => *d += diameter_mm,
+                SegmentKind::Cone { front, back } => {
+                    for p in [front, back] {
+                        p.z_mm += z_mm;
+                        p.diameter_mm += diameter_mm;
+                    }
+                }
+                _ => continue,
+            }
+            segment.origin = Some(SizedBy::Typed);
+        }
+        self.same_way_round(out)
+    }
+
+    fn segment_mut(&mut self, surface: Id<Surface>) -> Result<&mut Segment> {
+        self.segments
+            .iter_mut()
+            .find(|s| s.surface == Some(surface))
+            .ok_or_else(|| Problem(format!("the outline has no surface {surface}")))
+    }
+
+    /// `new`, if it is an outline in which every piece still looks the way it does here.
+    fn same_way_round(&self, new: Self) -> Result<Self> {
+        for (old, now) in self.outline()?.iter().zip(new.stretches()?) {
+            if dot(sub(old.end, old.start), sub(now.end, now.start)) < 0.0 {
+                return no(format!(
+                    "the {} would be turned round: the pieces beside it pass each other",
+                    label(now.segment)
+                ));
+            }
+        }
+        new.outline()?;
+        Ok(new)
     }
 
     /// Volume by Pappus, arcs exactly. What is not seen counts as a straight line.
@@ -150,8 +264,11 @@ impl Profile {
         Ok(out)
     }
 
-    fn stretches(&self) -> Result<Vec<Stretch<'_>>> {
+    pub(crate) fn stretches(&self) -> Result<Vec<Stretch<'_>>> {
         let all = &self.segments;
+        for s in all {
+            possible(s)?;
+        }
         let is_blend = |s: &Segment| {
             matches!(
                 s.kind,
@@ -355,6 +472,65 @@ fn line(s: &Segment) -> Option<([f64; 2], [f64; 2])> {
     }
 }
 
+impl Size {
+    const fn word(&self) -> &'static str {
+        match self {
+            Self::Diameter(_) => "diameter",
+            Self::Z(_) => "place of its own along the axis",
+            Self::Width(_) => "width",
+            Self::Angle(_) => "angle",
+            Self::Radius(_) => "radius",
+            Self::Cone { .. } => "two places",
+        }
+    }
+}
+
+/// Whether the sizes of a piece are sizes at all, as the saved form asks.
+fn possible(s: &Segment) -> Result<()> {
+    let point = |p: &Point| p.z_mm.is_finite() && p.diameter_mm.is_finite();
+    let above = |x: f64| x.is_finite() && x > 0.0;
+    let good = match &s.kind {
+        SegmentKind::Face { z_mm } => z_mm.is_finite(),
+        // below nothing it is beyond the axis, which is said further on
+        SegmentKind::Cylinder { diameter_mm } => diameter_mm.is_finite() && *diameter_mm != 0.0,
+        SegmentKind::Cone { front, back } => {
+            point(front) && point(back) && length(sub(place(front), place(back))) > TOL
+        }
+        SegmentKind::Chamfer {
+            width_mm,
+            angle_deg,
+        } => above(*width_mm) && above(*angle_deg) && *angle_deg < 90.0,
+        SegmentKind::Round { radius_mm } => above(*radius_mm),
+        SegmentKind::Unseen { front, back } => point(front) && point(back),
+        SegmentKind::Axis | SegmentKind::Other(_) => true,
+    };
+    if good {
+        Ok(())
+    } else {
+        no(format!("a {} cannot have this size", label(s)))
+    }
+}
+
+/// A piece with its size, for a person who has to find it.
+pub(crate) fn label(s: &Segment) -> String {
+    let name = name(s);
+    match &s.kind {
+        SegmentKind::Face { z_mm } => format!("{name} at z {} mm", tidy(*z_mm)),
+        SegmentKind::Cylinder { diameter_mm } => format!("{name} Ø{} mm", tidy(*diameter_mm)),
+        SegmentKind::Cone { front, back } => format!(
+            "{name} from Ø{} to Ø{} mm",
+            tidy(front.diameter_mm),
+            tidy(back.diameter_mm)
+        ),
+        SegmentKind::Chamfer {
+            width_mm,
+            angle_deg,
+        } => format!("{name} {} mm × {}°", tidy(*width_mm), tidy(*angle_deg)),
+        SegmentKind::Round { radius_mm } => format!("{name} {} mm", tidy(*radius_mm)),
+        _ => name.to_owned(),
+    }
+}
+
 const fn name(s: &Segment) -> &'static str {
     match s.kind {
         SegmentKind::Face { .. } => "face",
@@ -394,7 +570,7 @@ fn volume(all: &[Stretch<'_>]) -> f64 {
 }
 
 /// Angle from `a` to `b` about `c`, the short way; positive is anticlockwise in (z, r).
-fn sweep(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+pub(crate) fn sweep(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
     let angle = |p: [f64; 2]| (p[1] - c[1]).atan2(p[0] - c[0]);
     (angle(b) - angle(a) + PI).rem_euclid(TAU) - PI
 }
@@ -451,7 +627,7 @@ fn shape(s: &Stretch<'_>) -> Option<Shape> {
 }
 
 /// To 10⁻⁶, as the format asks; below that is rounding of the sums above.
-fn tidy(x: f64) -> f64 {
+pub(crate) fn tidy(x: f64) -> f64 {
     format!("{x:.6}").parse::<f64>().unwrap_or(x) + 0.0
 }
 
@@ -459,23 +635,23 @@ fn place(p: &Point) -> [f64; 2] {
     [p.z_mm, p.diameter_mm / 2.0]
 }
 
-fn sub(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+pub(crate) fn sub(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
     [a[0] - b[0], a[1] - b[1]]
 }
 
-fn scale(a: [f64; 2], by: f64) -> [f64; 2] {
+pub(crate) fn scale(a: [f64; 2], by: f64) -> [f64; 2] {
     [a[0] * by, a[1] * by]
 }
 
-fn dot(a: [f64; 2], b: [f64; 2]) -> f64 {
+pub(crate) fn dot(a: [f64; 2], b: [f64; 2]) -> f64 {
     a[0] * b[0] + a[1] * b[1]
 }
 
-fn cross(a: [f64; 2], b: [f64; 2]) -> f64 {
+pub(crate) fn cross(a: [f64; 2], b: [f64; 2]) -> f64 {
     a[0] * b[1] - a[1] * b[0]
 }
 
-fn length(a: [f64; 2]) -> f64 {
+pub(crate) fn length(a: [f64; 2]) -> f64 {
     a[0].hypot(a[1])
 }
 

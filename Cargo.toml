@@ -28,6 +28,7 @@ repository = "https://github.com/niklasdathe/IntuiCAM"
 
 [workspace.dependencies]
 # Internal crates
+intui-model = { path = "crates/intui-model" }
 intuicam-geom = { path = "crates/intuicam-geom" }
 intuicam-io = { path = "crates/intuicam-io" }
 intuicam-analysis = { path = "crates/intuicam-analysis" }

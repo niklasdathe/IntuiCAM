@@ -33,7 +33,7 @@ pub use pmi::{
 };
 pub use step::{mesh_brep, read_step, read_step_breps, AnalyticFace, Body, StepModel, StepOptions};
 pub use stl::{read_stl, write_stl};
-pub use write::{revolved_section_step, WriteError};
+pub use write::{profile_step, revolved_section_step, WriteError};
 
 /// Why a model could not be imported.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
