@@ -199,6 +199,25 @@ pub struct ExactFace {
     pub body: usize,
 }
 
+/// What a file says of one of its faces besides the surface, and which side of it is free.
+/// Every face has one, also those without an [`ExactFace`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FaceLabel {
+    /// As in [`ExactFace::face_index`].
+    pub face_index: usize,
+    /// The name of its `advanced_face` (ISO 10303-42), empty if it has none.
+    pub name: String,
+    /// Its UUIDs (ISO 10303-242 edition 4, `uuid_attribute`), lower case.
+    pub uuids: Vec<String>,
+    /// Area of its triangles (mm²).
+    pub area: f64,
+    /// Their centroid: on a plane a point of the face.
+    pub middle: [f64; 3],
+    /// A point of the face away from its boundary, and the unit normal there, pointing out of
+    /// the material. `None` for a face the mesher left out.
+    pub outward: Option<([f64; 3], [f64; 3])>,
+}
+
 /// The part axis: a point on it and the unit direction `z` grows along.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PartAxis {

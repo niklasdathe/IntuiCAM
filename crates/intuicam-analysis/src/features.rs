@@ -317,6 +317,15 @@ fn circumradius(a: Zr, b: Zr, c: Zr) -> f64 {
 }
 
 fn classify(poly: &[Zr], side: Side, length: f64) -> Vec<Feature> {
+    classify_with(poly, side, length, true)
+}
+
+/// The features of an outline with every groove as its walls and floor.
+pub(crate) fn segments(poly: &[Zr], side: Side, length: f64) -> Vec<Feature> {
+    classify_with(poly, side, length, false)
+}
+
+fn classify_with(poly: &[Zr], side: Side, length: f64, grooves: bool) -> Vec<Feature> {
     let mut feats = Vec::new();
     let n = poly.len();
     if n < 2 {
@@ -326,7 +335,7 @@ fn classify(poly: &[Zr], side: Side, length: f64) -> Vec<Feature> {
     while i + 1 < n {
         let (a, b) = (poly[i], poly[i + 1]);
         // Groove: an inward radial wall, a bottom, an outward radial wall.
-        if let Some((j, depth)) = groove_at(poly, i, side) {
+        if let Some((j, depth)) = groove_at(poly, i, side).filter(|_| grooves) {
             feats.push(feature(FeatureKind::Groove, side, &poly[i..=j], depth));
             i = j;
             continue;

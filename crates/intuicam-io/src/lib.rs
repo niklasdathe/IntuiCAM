@@ -101,6 +101,8 @@ pub struct Model {
     /// file, each with its body), in the file's world frame; empty for STL. Freeform faces
     /// other than surfaces of revolution of a line or B-spline are left out.
     pub faces: Vec<intuicam_geom::exact::ExactFace>,
+    /// Name, UUIDs and free side of every face, by the same numbers; empty for STL.
+    pub labels: Vec<intuicam_geom::exact::FaceLabel>,
 }
 
 impl Model {
@@ -140,6 +142,7 @@ pub fn read_model(name: &str, bytes: &[u8]) -> Result<Model, ImportError> {
                 gdt: m.gdt,
                 materials: m.materials,
                 faces,
+                labels: m.labels,
             })
         }
         Format::Stl => Ok(Model {
@@ -149,6 +152,7 @@ pub fn read_model(name: &str, bytes: &[u8]) -> Result<Model, ImportError> {
             gdt: GeometricSpecification::default(),
             materials: vec![],
             faces: vec![],
+            labels: vec![],
         }),
     }
 }
