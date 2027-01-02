@@ -99,7 +99,8 @@ fn the_rest_of_the_program_is_the_one_without_the_stop() {
         let text = j.program().unwrap().text.clone();
         let code: Vec<String> = text
             .lines()
-            .filter(|l| !l.starts_with('('))
+            // but for what keeps the step the program has reached
+            .filter(|l| !l.starts_with(['(', 'O', '#']))
             .map(str::to_string)
             .collect();
         let at = code.iter().position(|l| l.starts_with("T1 ")).unwrap();

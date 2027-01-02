@@ -512,6 +512,11 @@ pub struct MachineProfile {
     /// It measures the finished part on its bar with an optical scanner (IntuiSCAN), so the
     /// part is cut off in a program of its own unless the user wants it otherwise (#678).
     pub scanner: bool,
+    /// An open lid takes the power from the drives, and LinuxCNC then ends any program
+    /// (observed, linuxcnc-lathe-sim #92). A program for it ends where somebody has to reach
+    /// into the machine, and goes on when it is started again (issues #704 and #722).
+    #[serde(default)]
+    pub lid_ends_program: bool,
     /// How tools are held and changed (a turret unless configured otherwise).
     pub tool_changer: ToolChanger,
     /// Slide strokes and optional soft limits, when known.
@@ -561,6 +566,7 @@ impl MachineProfile {
             tailstock: None,
             bar_stop: None,
             scanner: false,
+            lid_ends_program: false,
             tool_changer: ToolChanger::Turret {
                 stations: 12,
                 index_axis: IndexAxis::ParallelToZ,
@@ -618,6 +624,7 @@ impl MachineProfile {
             tailstock: None,
             bar_stop: None,
             scanner: false,
+            lid_ends_program: false,
             tool_changer: ToolChanger::default(),
             travel: None,
             chuck: Chuck {
@@ -764,6 +771,7 @@ impl MachineProfile {
             }),
             bar_stop: Some(Self::intui_bar_stop()),
             scanner: true,
+            lid_ends_program: true,
             tool_changer: ToolChanger::Turret {
                 stations: 8,
                 index_axis: IndexAxis::ParallelToZ,
@@ -894,6 +902,7 @@ impl MachineProfile {
             tailstock: None,
             bar_stop: None,
             scanner: false,
+            lid_ends_program: false,
             tool_changer: ToolChanger::Turret {
                 stations: 6,
                 // the model's drum indexes about an axis parallel to the spindle, at
@@ -969,6 +978,7 @@ impl MachineProfile {
             tailstock: None,
             bar_stop: None,
             scanner: false,
+            lid_ends_program: false,
             tool_changer: ToolChanger::Toolpost { positions: 1 },
             // Soft limits of the virtual machine (linuxcnc-lathe-sim configs/modulathe_v2,
             // machine zero = tool tip on the axis at the stock face, jaw face at Z -40):

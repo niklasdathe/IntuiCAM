@@ -228,6 +228,15 @@ pub struct NcProgram {
     pub path_tolerance_mm: Option<f64>,
 }
 
+impl NcProgram {
+    /// How often the operator starts it for one part ([`StopKind::StartAgain`]).
+    #[must_use]
+    pub fn starts(&self) -> usize {
+        let again = |s: &&Stop| s.kind == StopKind::StartAgain;
+        1 + self.stops.iter().filter(again).count()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MotionMode {
     Rapid,
@@ -520,6 +529,8 @@ struct Block {
     spindle: Option<u32>,
     coolant: Option<u32>,
     m6: bool,
+    /// `M66 E0 L0`: LinuxCNC reads on only once the slides stand.
+    waits: bool,
     letters: Vec<(char, f64)>,
 }
 
@@ -641,6 +652,7 @@ pub(crate) fn block(
                         }
                         b.m6 = true;
                     }
+                    (66, true) => b.waits = true,
                     (7, true) if by_hand => set(&mut b.coolant, m, "coolant")?,
                     // the override knobs move nothing
                     (48 | 49, true) if by_hand => {}
@@ -663,6 +675,14 @@ pub(crate) fn block(
         }
     }
 
+    if b.waits {
+        // LinuxCNC G-code reference, "M66 Wait on Input": L0 waits for no input
+        let alone = words.iter().filter(|w| w.0 != 'N').count() == 3;
+        if !alone || b.get('E') != Some(0.0) || b.get('L') != Some(0.0) {
+            return Err("M66 is read only as M66 E0 L0".into());
+        }
+        return Ok(());
+    }
     if b.dwell {
         // LinuxCNC G-code reference, "G4 Dwell": `G4 P-`, P in seconds. Fanuc: P in
         // whole milliseconds (unverified). Read only alone in its block, as written.
@@ -1485,6 +1505,11 @@ mod tests {
         ] {
             let e = lcnc(body).unwrap_err().to_string();
             assert!(e.contains(why), "{body}: {e}");
+        }
+        // Reference: LinuxCNC G-code reference, "M66 Wait on Input": L0 waits for nothing
+        assert_eq!(lcnc("M66 E0 L0\n").unwrap(), lcnc("").unwrap());
+        for body in ["M66 P0 L3 Q1\n", "M66 E0 L0 X1.\n", "M66 E0 L1\n"] {
+            assert!(lcnc(body).is_err(), "{body}");
         }
         // what is not reached stops nothing
         assert!(lcnc("O1 if [0]\n(ABORT, no)\nO1 endif\nG0 X1. Z1.\n").is_ok());

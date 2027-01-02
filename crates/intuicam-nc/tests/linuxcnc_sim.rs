@@ -210,6 +210,9 @@ fn run_virtual_sim_with_args(
     if let Some(ref tbl) = tbl_path {
         cmd.arg("--tool-table").arg(tbl);
     }
+    // a program that ends for the lid is started again; hand-written ones may not read
+    let starts = read(ngc_text, Dialect::LinuxCnc).map_or(1, |p| p.starts());
+    cmd.args(["--starts", &starts.to_string()]);
     for a in extra_args {
         cmd.arg(a);
     }
@@ -768,7 +771,8 @@ fn intui_lathe_changes_tools_where_its_turret_may_turn() {
 }
 
 // A shaft held in the Intui lathe's tailstock (IntuiLATHE #123). The simulator puts the
-// tailstock where the program's comments say at each stop, and switches off when the turret
+// tailstock where the program's messages say at each end, as the operator does with the lid
+// open (#722), starts it again, and switches off when the turret
 // or its slide meets it.
 // Reference: live LinuxCNC and the simulator's own model of the tailstock
 // (`hal/tailstock.py`), whose sizes are tested against the lathe's solids there.
@@ -845,7 +849,9 @@ fn intui_lathe_turns_a_shaft_in_its_tailstock() {
         res.ok && !res.soft_limit_error && !res.timed_out && res.errors.is_empty(),
         "{res:?}"
     );
-    assert_eq!(res.m00_pauses, 3, "the check, centre in, centre out");
+    assert_eq!(res.m00_pauses, 1, "the check before the first move");
+    let starts = read(&prog.text, Dialect::LinuxCnc).unwrap().starts();
+    assert_eq!(starts, 3, "to begin, centre in, centre out");
     let room = res
         .tailstock_room_mm
         .expect("a simulator that knows the tailstock");
@@ -863,14 +869,14 @@ fn intui_lathe_turns_a_shaft_in_its_tailstock() {
 }
 
 // A stepped bore drilled with two drills that share station 6 of the Intui turret (#506):
-// the program stands at its own stops for the change by hand, and the tool table names one
-// pocket for both.
-// Reference: live LinuxCNC (`M0` pauses the program until the operator restarts it, the
-// runner does; `T n M6` turns the simulated turret to the tool's pocket), and the closed
+// the program ends for the change by hand, because the lid has to be opened (#722), and the
+// tool table names one pocket for both.
+// Reference: live LinuxCNC (`M2` ends the program, the runner starts it again from its first
+// line, and only the step the program wrote down leads it past the drilling; `T n M6` turns the simulated turret to the tool's pocket), and the closed
 // form of the drill point (DIN 1897, 118°): the tip lies (D/2)/tan 59° below full diameter.
 #[test]
 #[ignore = "needs LINUXCNC_DIR and LINUXCNC_LATHE_SIM_DIR"]
-fn intui_lathe_stops_for_drills_that_share_a_station() {
+fn intui_lathe_ends_for_drills_that_share_a_station() {
     let (lcnc, sim) = live_env();
     let _guard = SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let machine = MachineProfile::intui_lathe();
@@ -935,7 +941,8 @@ fn intui_lathe_stops_for_drills_that_share_a_station() {
         res.ok && !res.soft_limit_error && !res.timed_out && res.errors.is_empty(),
         "{res:?}"
     );
-    assert_eq!(res.m00_pauses, 2, "the check at the start and the change");
+    assert_eq!(res.m00_pauses, 1, "the check before the first move");
+    assert_eq!(nc.starts(), 2, "to begin, and after the change");
     let csv = std::fs::read_to_string(&trace_path).expect("trace CSV");
     let _ = std::fs::remove_file(&trace_path);
     if let Ok(keep) = std::env::var("INTUICAM_KEEP_SHARED_TRACE") {

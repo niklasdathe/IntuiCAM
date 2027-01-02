@@ -21,10 +21,12 @@ use intuicam_cam::{plan, Plan, PlanRequest, Severity, ThreadRequest};
 use intuicam_geom::lathe::Zr;
 use intuicam_geom::mesh::TriMesh;
 use intuicam_nc::{
-    check, read, read_by_hand, Dialect, Modes, MotionKind, Start, StopKind, ToolTableEntry,
+    check, read, read_by_hand, Dialect, Modes, Motion, MotionKind, Start, StopKind, ToolTableEntry,
 };
 use intuicam_post::{post, PostOptions, Program, ProgrammedPoint};
-use intuicam_tooling::{builtin_material, MachineProfile, MetricThread, Quality, ToolLibrary};
+use intuicam_tooling::{
+    builtin_material, MachineProfile, MetricThread, Quality, StationAssignment, ToolLibrary,
+};
 
 fn plan_of(mesh: &TriMesh, thread: Option<&str>, machine: &MachineProfile) -> Plan {
     let a = analyze(mesh, &machine.chuck, &AnalysisOptions::default()).expect("analysis");
@@ -723,7 +725,8 @@ fn tool_change_moves(linuxcnc: bool) {
     }
 }
 
-// The bar stop's program is started again where the lid was open (#704).
+// The program is started again where the lid was open: for the bar stop (#704) and for tools of
+// one station (#722).
 // Reference: LinuxCNC's interpreter on the same program (differential). `rs274` starts without
 // a tool at machine zero, so blocks in front bring it to where the run before ended.
 #[test]
@@ -740,12 +743,27 @@ fn a_program_started_again_reads_like_linuxcnc() {
 
 fn started_again(linuxcnc: bool) {
     let machine = MachineProfile::intui_lathe();
-    for (take_out, line_numbers) in [(false, false), (true, false), (true, true)] {
+    // the ends for the bar stop, whether two tools share a station, N words
+    let cases = [
+        (1, false, false),
+        (2, false, false),
+        (2, true, true),
+        (0, true, false),
+    ];
+    for (for_the_bar, shared, line_numbers) in cases {
         let mut p = shaft(&machine);
-        p.pull_bar_to_stop(&machine, &ToolLibrary::intui_standard());
-        let b = p.bar_stop.as_mut().expect("a stop");
-        b.take_out = take_out;
-        let front = b.at.z;
+        if for_the_bar > 0 {
+            p.pull_bar_to_stop(&machine, &ToolLibrary::intui_standard());
+            p.bar_stop.as_mut().expect("a stop").take_out = for_the_bar == 2;
+        }
+        if shared {
+            let first = p.operations[0].tool_number;
+            let last = p.operations.last().unwrap().tool_number;
+            assert_ne!(first, last);
+            p.shared_stations = [first, last]
+                .map(|tool| StationAssignment { tool, pocket: 3 })
+                .to_vec();
+        }
         let opts = PostOptions {
             line_numbers,
             ..PostOptions::default()
@@ -756,34 +774,56 @@ fn started_again(linuxcnc: bool) {
             .filter(|s| s.kind == StopKind::StartAgain)
             .map(|s| s.after_motions)
             .collect();
-        assert_eq!(ends.len(), if take_out { 2 } else { 1 });
+        assert_eq!(ends.len(), for_the_bar + usize::from(shared));
+        // what the start before leaves, as the program itself writes it down (its own number
+        // is no outside value)
+        let number = (prog.text.split("#<_intuicam_program> = ").nth(1))
+            .and_then(|t| t.lines().next())
+            .unwrap();
+        let left = |step: usize, tool: u32, at: Zr| {
+            format!(
+                "#<_intuicam_step> = {step}\n#<_intuicam_program> = {number}\n\
+                 #<_intuicam_tool> = {tool}\n#<_intuicam_x> = {}\n#<_intuicam_z> = {}\n",
+                at.r, at.z
+            )
+        };
         let mut begins = vec![0];
         begins.extend(&ends);
         let all = ours(&prog.text);
         assert_eq!(all.len(), nc.motions.len());
         for (k, &from) in begins.iter().enumerate().filter(|_| linuxcnc) {
             let to = ends.get(k).copied().unwrap_or(all.len());
-            let (before, moves) = match from.checked_sub(1).map(|i| nc.motions[i].to) {
-                Some(at) => (
+            let (before, moves) = match from.checked_sub(1).map(|i| nc.motions[i]) {
+                Some(Motion {
+                    to: at,
+                    tool: Some(tool),
+                    ..
+                }) => (
                     format!(
-                        "G7 G18 G21 G90\nT9 M06 G43\nG00 X{} Z{}\n",
+                        "G7 G18 G21 G90\nT{tool} M06 G43\nG00 X{} Z{}\n{}",
                         2.0 * at.r,
-                        at.z
+                        at.z,
+                        left(k, tool, at)
                     ),
                     1,
                 ),
                 // the reader knows no place before the first tool: X clear is LinuxCNC's alone
-                None => (String::new(), 1),
+                _ => (String::new(), 1),
             };
             let text = before + prog.text.trim_start_matches("%\n");
             let lc = rs274(&text, &prog.linuxcnc_tool_table());
             let lc = canon(&lc.expect("LinuxCNC reads the program"));
             same(&all[from..to], &lc[moves..])
-                .unwrap_or_else(|e| panic!("start {}, take out {take_out}: {e}", k + 1));
+                .unwrap_or_else(|e| panic!("start {}, {for_the_bar}, {shared}: {e}", k + 1));
         }
+        let Some(front) = p.bar_stop.as_ref().map(|b| b.at.z) else {
+            continue;
+        };
         // by hand, it goes on from where the machine stands
         let zero = Zr::new(0.0, 0.0);
-        let start = |z: f64| Start {
+        let mut names = Vec::new();
+        let start = |z: f64, names: &[(String, f64)]| Start {
+            names: names.to_vec(),
             modes: Modes::from_codes(["G18", "G21", "G90", "G7", "G94", "G54"]),
             position: Some(Zr::new(z, 0.0)),
             work_offset: Some(1),
@@ -793,6 +833,10 @@ fn started_again(linuxcnc: bool) {
             tools: Some(prog.tools.iter().map(|t| (t.number, zero)).collect()),
             ..Start::default()
         };
+        let whole = read_by_hand(&prog.text, &start(front, &names)).unwrap();
+        assert_eq!(whole.names.len(), ends.len());
+        names.clone_from(&whole.names[0]);
+        let start = |z: f64| start(z, &names);
         let on = read_by_hand(&prog.text, &start(front)).unwrap();
         let (first, last) = (nc.motions[begins[1]], nc.motions.last().unwrap());
         let place = |m: &intuicam_nc::Motion| (m.from, m.to);
@@ -802,6 +846,28 @@ fn started_again(linuxcnc: bool) {
         assert!(read_by_hand(&prog.text, &start(front - 0.04)).is_ok());
         let e = read_by_hand(&prog.text, &start(front - 0.06)).unwrap_err();
         assert!(e.message.contains("ABORT"), "{e}");
+        // moved on, with another tool or after another program it begins anew
+        let begins_anew = |s: &Start| {
+            let p = read_by_hand(&prog.text, s).unwrap().program;
+            p.stops
+                .iter()
+                .filter(|s| s.kind == StopKind::StartAgain)
+                .count()
+                == ends.len()
+        };
+        let moved = start(front + 10.0);
+        let other_tool = Start {
+            tool: Some(2),
+            ..start(front)
+        };
+        let mut other_program = start(front);
+        for (name, v) in &mut other_program.names {
+            *v += f64::from(u8::from(name == "_intuicam_program"));
+        }
+        assert!(!begins_anew(&start(front)));
+        for s in [&moved, &other_tool, &other_program] {
+            assert!(begins_anew(s), "{s:?}");
+        }
     }
 }
 

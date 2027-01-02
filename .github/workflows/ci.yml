@@ -59,7 +59,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           git init lathe-sim && cd lathe-sim
-          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git a57d3904fbdcb1cfc5c589e4c193af91e62e6f20
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 541afa92f6bc5e7e3436792087827e8383dc4e31
           git checkout FETCH_HEAD
       - name: Recorded LinuxCNC runs against the ModuLathe's model (closed loop C2, C3)
         if: runner.os == 'Linux'
@@ -77,7 +77,7 @@ jobs:
       - name: Semantic PMI of NIST's MBE PMI test models (not in the repository)
         if: runner.os == 'Linux'
         run: |
-          curl -sSfL --retry 5 -o nist-pmi.zip https://www.nist.gov/document/nist-pmi-step-files
+          curl -sSfL --retry 5 --retry-delay 5 --retry-all-errors -o nist-pmi.zip https://www.nist.gov/document/nist-pmi-step-files
           unzip -q nist-pmi.zip -d nist-pmi
           INTUICAM_NIST_PMI_DIR="$PWD/nist-pmi/NIST-PMI-STEP-Files" \
             cargo test --workspace --test nist_pmi --locked -- --include-ignored --nocapture
@@ -115,7 +115,7 @@ jobs:
       - name: Fetch SolidCraft's CLI (release asset, checked against its SHA-256)
         run: |
           f=solidcraft-cli-$SOLIDCRAFT-linux-x86_64.tar.gz
-          curl -sSfLO https://github.com/tangency-labs/solidcraft/releases/download/v$SOLIDCRAFT/$f
+          curl -sSfLO --retry 5 --retry-delay 5 --retry-all-errors https://github.com/tangency-labs/solidcraft/releases/download/v$SOLIDCRAFT/$f
           echo "$SOLIDCRAFT_SHA256  $f" | sha256sum -c
           tar xzf $f
           echo "SOLIDCRAFT_CLI=$PWD/solidcraft-cli-$SOLIDCRAFT-linux-x86_64/solidcraft-cli" >> "$GITHUB_ENV"
@@ -234,7 +234,7 @@ jobs:
           # the virtual LinuxCNC machines and the run_sim.py / read_ini.py harness live in
           # their own repo; bump this commit to pick up sim changes
           git init lathe-sim && cd lathe-sim
-          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git a57d3904fbdcb1cfc5c589e4c193af91e62e6f20
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 541afa92f6bc5e7e3436792087827e8383dc4e31
           git checkout FETCH_HEAD
       - name: Posted programs and machine limits match LinuxCNC
         if: matrix.group == 'posted programs'
