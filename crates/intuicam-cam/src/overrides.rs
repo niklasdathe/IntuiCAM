@@ -25,7 +25,6 @@ pub const MAX_FEED_PER_NOSE_RADIUS: f64 = 0.8;
 
 /// All edits of one plan.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
 pub struct PlanOverrides {
     /// Per-operation edits, matched by kind (first match wins).
     pub operations: Vec<OperationOverride>,
@@ -97,7 +96,6 @@ impl PlanOverrides {
 
 /// The edit of one kind of operation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct OperationOverride {
     /// Which operations it edits.
     pub kind: OperationKind,

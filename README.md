@@ -111,14 +111,22 @@ z −60 to be sawn off by hand.
 
 ![Toolpaths: partial parting off with the Paulimot set](docs/images/partial-parting.png)
 
+**Reaching into the machine.** On the Intui lathe an open lid ends any program, so a program
+cannot wait while the operator changes a tool, moves the tailstock or pulls the bar out. It ends
+there with a message saying what to do. Shut the lid and start the same program again: it goes on
+from that step. It knows the step by its own number, the tool and where the slides stand; after
+another program, or once Z was moved by 10 mm, it begins a new part. Machines without such a lid
+wait with `M00`.
+
+![A shaft turned in three starts, the tailstock moved between them](docs/images/issues/722/three-starts.png)
+
 **Pulling the bar out against a stop.** With `--bar-stop` (the app: "Pull the bar out against
 a stop") the program begins with the turret bringing a stop to where the bar's front has to be,
-and ends there. Open the lid, pull the bar out until it touches, clamp it, shut the lid and start
-the same program again: the bar then stands out of the jaws as planned. The program cannot wait
-instead, because on the lathe an open lid ends any program. The second start first compares where
-the stop stands and refuses if a hard pull has pushed the slide by more than 0.05 mm. For the Intui lathe (T9 in station 5, a design), in the first
-setup only. Where the turret would meet the parked tailstock, from about 175 mm of part length
-on, the plan says so and the bar is set by measuring.
+and ends there for the bar to be pulled out until it touches, and clamped: it then stands out of
+the jaws as planned. The next start first compares where the stop stands and refuses if a hard
+pull has pushed the slide by more than 0.05 mm. For the Intui lathe (T9 in station 5, a design),
+in the first setup only. Where the turret would meet the parked tailstock, from about 175 mm of
+part length on, the plan says so and the bar is set by measuring.
 
 ![The stop comes in, the bar is pulled out against it, the stop backs off](docs/images/issues/bar-stop/steps.png)
 

@@ -105,7 +105,6 @@ impl RoundRequest {
 
 /// How the part's edges are finished.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct EdgeFinish {
     /// Break every sharp convex edge that has no chamfer or radius (ISO 13715).
     pub deburr: bool,
@@ -198,7 +197,6 @@ pub struct EdgeChange {
     /// tangent length of a roundover.
     pub size: f64,
     /// Radius of a roundover (mm); 0 for a break or chamfer.
-    #[serde(default)]
     pub radius: f64,
     /// Outside or in the bore.
     pub side: Side,

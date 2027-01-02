@@ -8,7 +8,7 @@ use intuicam_cam::thread::RUN_IN_PITCHES;
 use intuicam_geom::lathe::Zr;
 use intuicam_project::hollow::{Bore, Inside};
 use intuicam_project::rework::{plan, Clamping, Edit, End, Rework};
-use intuicam_project::scan::MeasuredProfile;
+use intuicam_project::scan::{MeasuredProfile, Source};
 use intuicam_project::scan_part::ScannedPart;
 use intuicam_project::{FitRequest, Settings};
 use intuicam_tooling::thread::MetricThread;
@@ -132,10 +132,9 @@ fn write(p: &Path, text: &str) -> Result<(), String> {
 pub fn text(part: &ScannedPart) -> String {
     let mut s = format!(
         "source    {}\n",
-        match part.source.as_deref() {
-            Some("sim") => "SIMULATED, not a measurement",
-            Some("sensor") => "scanner",
-            _ => "unknown: the file does not say whether it was simulated",
+        match part.source {
+            Source::Sim => "SIMULATED, not a measurement",
+            Source::Sensor => "scanner",
         }
     );
     for (i, f) in part.features.iter().enumerate() {

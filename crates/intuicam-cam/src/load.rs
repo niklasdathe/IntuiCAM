@@ -53,7 +53,6 @@ pub struct PeakCut {
     /// Force (N) with which the edge pushes the work in the `(z, r)` plane, each part of
     /// the edge along its own normal ([`in_plane_ratio`]): towards the chuck `z < 0`, away
     /// from the tool `r < 0`.
-    #[serde(default)]
     pub push_n: Zr,
 }
 

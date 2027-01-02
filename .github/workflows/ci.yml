@@ -53,7 +53,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           git init lathe-sim && cd lathe-sim
-          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 7a0ab932ad3a9d7f84be1470fb8a57769680024a
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git c70ef4a07ce6f63d8f56f4e0221aa4e583c242ea
           git checkout FETCH_HEAD
       - name: Recorded LinuxCNC runs against the ModuLathe's model (closed loop C2, C3)
         if: runner.os == 'Linux'
@@ -121,7 +121,7 @@ jobs:
             id=${f%.json}
             "$SOLIDCRAFT_CLI" run "$f" --params-file "measurements/$f" --save "../../../out/$id.sc" --out "../../../out/$id.step" --quiet
             "$SOLIDCRAFT_CLI" snapshot --in "../../../out/$id.sc" --out "../../../out/$id.png" --width 600 --height 420 \
-              --camera '{"target":[0,20,-6],"yaw":-0.8,"pitch":0.6,"distance":75}' --no-grid || true
+              --camera '{"target":[0,20,-6],"yaw":-0.8,"pitch":0.6,"distance":75}' --no-grid
           done
       - name: The committed B-rep tool models (step/, drawn by the app) are SolidCraft's current output
         run: SOLIDCRAFT_OUT=$PWD/out cargo test --workspace --test solidcraft_step --locked
@@ -226,7 +226,7 @@ jobs:
           # the virtual LinuxCNC machines and the run_sim.py / read_ini.py harness live in
           # their own repo; bump this commit to pick up sim changes
           git init lathe-sim && cd lathe-sim
-          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git 7a0ab932ad3a9d7f84be1470fb8a57769680024a
+          git fetch --depth 1 https://github.com/niklasdathe/linuxcnc-lathe-sim.git c70ef4a07ce6f63d8f56f4e0221aa4e583c242ea
           git checkout FETCH_HEAD
       - name: Posted programs and machine limits match LinuxCNC
         if: matrix.group == 'posted programs'

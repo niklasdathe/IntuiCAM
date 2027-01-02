@@ -163,13 +163,11 @@ pub struct DimensionCheck {
     /// Process-capability remark when the decision was limited by the achievable
     /// tolerance of the process rather than by a measurement (drilled bores, see
     /// [`apply_drilling_capability`]).
-    #[serde(default)]
     pub process_note: Option<String>,
 }
 
 /// Settings controlling dimensional inspection of the simulated workpiece.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct DimensionOptions {
     /// Expanded measurement uncertainty `U` (mm, ISO 14253-1). Default `0.002` (2 µm,
     /// matching IntuiCAM's 2 µm mesh chord tolerance).
@@ -277,7 +275,6 @@ pub struct DrilledBore {
     /// Nominal drill diameter (mm).
     pub diameter_mm: f64,
     /// Drill material, which decides the achievable hole tolerance.
-    #[serde(default)]
     pub material: DrillMaterial,
 }
 

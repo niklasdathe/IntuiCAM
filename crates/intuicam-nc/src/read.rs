@@ -166,7 +166,6 @@ pub struct Motion {
     /// `true` for a `G53` move: the radius of `to` is a machine coordinate, which no work
     /// zero or tool offset shifts. It is the part's radius too when `X` 0 is on the
     /// spindle axis for the tool (ISO 841), which is how it is drawn and timed.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub machine_x: bool,
 }
 
@@ -212,13 +211,12 @@ pub struct NcProgram {
     /// Program stops.
     pub stops: Vec<Stop>,
     /// Dwells.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dwells: Vec<Dwell>,
     /// Every tool the program selects, with its line: the control refuses one that its
     /// tool table lacks (LinuxCNC: "Requested tool not found in the tool table").
     pub selected_tools: Vec<(usize, u32)>,
     /// Active work coordinate system (`54`..=`59` for `G54`..`G59`), if explicitly set.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub work_offset: Option<u32>,
     /// The largest path tolerance in force for any motion, mm (LinuxCNC path control
     /// mode, modal group 13): `G61` (exact path) is `0`, `G64 P<p>` is `p`. `None` when
@@ -226,8 +224,17 @@ pub struct NcProgram {
     /// without `P`) or `G64` without `P`, where the trajectory planner rounds corners as
     /// far as velocity and acceleration need (about 25 µm at finishing feeds, #228).
     /// The readback itself assumes the exact path. Always `None` for Fanuc.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub path_tolerance_mm: Option<f64>,
+}
+
+impl NcProgram {
+    /// How often the operator starts it for one part ([`StopKind::StartAgain`]).
+    #[must_use]
+    pub fn starts(&self) -> usize {
+        let again = |s: &&Stop| s.kind == StopKind::StartAgain;
+        1 + self.stops.iter().filter(again).count()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -522,6 +529,8 @@ struct Block {
     spindle: Option<u32>,
     coolant: Option<u32>,
     m6: bool,
+    /// `M66 E0 L0`: LinuxCNC reads on only once the slides stand.
+    waits: bool,
     letters: Vec<(char, f64)>,
 }
 
@@ -643,6 +652,7 @@ pub(crate) fn block(
                         }
                         b.m6 = true;
                     }
+                    (66, true) => b.waits = true,
                     (7, true) if by_hand => set(&mut b.coolant, m, "coolant")?,
                     // the override knobs move nothing
                     (48 | 49, true) if by_hand => {}
@@ -665,6 +675,14 @@ pub(crate) fn block(
         }
     }
 
+    if b.waits {
+        // LinuxCNC G-code reference, "M66 Wait on Input": L0 waits for no input
+        let alone = words.iter().filter(|w| w.0 != 'N').count() == 3;
+        if !alone || b.get('E') != Some(0.0) || b.get('L') != Some(0.0) {
+            return Err("M66 is read only as M66 E0 L0".into());
+        }
+        return Ok(());
+    }
     if b.dwell {
         // LinuxCNC G-code reference, "G4 Dwell": `G4 P-`, P in seconds. Fanuc: P in
         // whole milliseconds (unverified). Read only alone in its block, as written.
@@ -1487,6 +1505,11 @@ mod tests {
         ] {
             let e = lcnc(body).unwrap_err().to_string();
             assert!(e.contains(why), "{body}: {e}");
+        }
+        // Reference: LinuxCNC G-code reference, "M66 Wait on Input": L0 waits for nothing
+        assert_eq!(lcnc("M66 E0 L0\n").unwrap(), lcnc("").unwrap());
+        for body in ["M66 P0 L3 Q1\n", "M66 E0 L0 X1.\n", "M66 E0 L1\n"] {
+            assert!(lcnc(body).is_err(), "{body}");
         }
         // what is not reached stops nothing
         assert!(lcnc("O1 if [0]\n(ABORT, no)\nO1 endif\nG0 X1. Z1.\n").is_ok());

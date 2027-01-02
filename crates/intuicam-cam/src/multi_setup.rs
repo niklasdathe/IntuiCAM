@@ -125,7 +125,7 @@ pub struct DatumTransfer {
     /// Why the selected grip does not hold the part (#303): no cylinder of setup 2 can
     /// be gripped without the end behind it entering the jaws or the chuck body.
     /// `None` when it holds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub grip_problem: Option<String>,
 }
 
@@ -145,15 +145,9 @@ pub struct MultiSetupOptions {
     /// Stock form on Op1 (default `RoundBar`).
     pub stock_form: StockForm,
     /// Partial parting off on Op1 when the blade is too short ([`SetupPlanOptions::partial_parting`]).
-    #[serde(default = "default_true")]
     pub partial_parting: bool,
     /// Tailstock centre in each setup whose work is slender ([`SetupPlanOptions::tailstock`]).
-    #[serde(default)]
     pub tailstock: TailstockUse,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 impl Default for MultiSetupOptions {

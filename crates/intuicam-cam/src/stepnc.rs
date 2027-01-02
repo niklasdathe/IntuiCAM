@@ -51,27 +51,23 @@ pub struct StepNcWorkingstep {
     /// Associated cutting technology.
     pub technology: StepNcTechnology,
     /// Corner / nose radius (mm) or 0.0 for drills.
-    #[serde(default)]
     pub nose_radius_mm: f64,
     /// `true` when operating inside a bore.
-    #[serde(default)]
     pub internal: bool,
     /// Nominal feature diameter (mm).
-    #[serde(default)]
     pub nominal_diameter_mm: f64,
     /// Nominal axial feature span (mm).
-    #[serde(default)]
     pub feature_length_mm: f64,
     /// Blade cutting width for grooving / parting operations (mm).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cutting_width_mm: Option<f64>,
     /// Thread pitch for single-point threading operations (mm).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub thread_pitch_mm: Option<f64>,
     /// Feed direction `(x, y, z)` of a roughing strategy
     /// ([`crate::RoughingStrategy::feed_direction`]): the `feed_direction` of its
     /// `unidirectional_turning`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub feed_direction: Option<[f64; 3]>,
 }
 

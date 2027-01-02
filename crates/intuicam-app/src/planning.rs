@@ -15,7 +15,6 @@ struct Request {
     part: Option<Project>,
     settings: Settings,
     /// Take the end that leaves less open ([`Job::turn_to_better_end`]).
-    #[serde(default)]
     choose_end: bool,
 }
 

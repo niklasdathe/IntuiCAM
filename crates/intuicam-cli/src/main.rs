@@ -302,9 +302,10 @@ struct PlanArgs {
     #[arg(long)]
     part_off_separately: bool,
     /// Hold a part too slender for the chuck alone in a tailstock centre as well: drills
-    /// a centre hole (ISO 6411 form A) into the front face, and stops the program with
-    /// M00 to run the centre in and to back it off before parting. Needs a centre drill in
-    /// the tool set. On a machine whose tailstock is known (the Intui lathe) the program says
+    /// a centre hole (ISO 6411 form A) into the front face, and stops the program to run
+    /// the centre in and to back it off before parting: with M00, or on the Intui lathe,
+    /// whose open lid ends any program, by ending it to be started again. Needs a centre
+    /// drill in the tool set. On a machine whose tailstock is known (the Intui lathe) the program says
     /// where to put it on the scale of its rail; `--tailstock=236` plans for it standing at
     /// 236 mm there instead, and keeps the tools off it when the part does not need it.
     #[arg(
@@ -317,8 +318,8 @@ struct PlanArgs {
     )]
     tailstock: TailstockUse,
     /// Begin the program with the turret bringing the bar stop to where the bar's front has
-    /// to be, and wait with M00 until the bar is pulled out against it and clamped. For a
-    /// machine that has a stop (the Intui lathe).
+    /// to be, and end there for the bar to be pulled out against it and clamped. Started
+    /// again it goes on. For a machine that has a stop (the Intui lathe).
     #[arg(long)]
     bar_stop: bool,
 }

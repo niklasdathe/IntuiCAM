@@ -31,7 +31,6 @@ pub struct ThreadRequest {
     /// The thread (ISO 965-1 designation, e.g. `M20x1.5-6g`).
     pub thread: MetricThread,
     /// Usable length from the front end of the cylinder (mm); `None`: the whole cylinder.
-    #[serde(default)]
     pub length: Option<f64>,
 }
 

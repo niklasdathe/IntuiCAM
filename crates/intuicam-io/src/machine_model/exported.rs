@@ -176,7 +176,6 @@ struct Manifest {
     parts: Vec<PartEntry>,
     bellows: Vec<BellowsEntry>,
     contacts: Vec<DesignedContact>,
-    #[serde(default)]
     running_gaps: Vec<RunningGap>,
 }
 

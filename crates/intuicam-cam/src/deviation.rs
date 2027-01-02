@@ -30,7 +30,6 @@ use crate::config::polygon;
 
 /// Settings of the face deviation.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct DeviationOptions {
     /// Largest spacing (mm) of the stations along a piece.
     pub station_step_mm: f64,
