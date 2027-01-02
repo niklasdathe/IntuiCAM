@@ -399,6 +399,7 @@ pub fn trace_cuts_by(
                     out.cuts.push(Cut {
                         outline: shape.outline,
                         holder: shape.holder,
+                        bar: shape.bar,
                         path,
                         centre,
                     });

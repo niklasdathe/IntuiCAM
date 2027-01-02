@@ -367,7 +367,13 @@ fn every_model_stands_on_its_insert_outline() {
         } else {
             outline
         };
-        let s = tool_solids(step, &outline, &t.holder_parts()).unwrap();
+        let mut holder = t.holder_parts();
+        if inside {
+            for p in holder.iter_mut().flatten() {
+                p.r = -p.r;
+            }
+        }
+        let s = tool_solids(step, &outline, &holder).unwrap();
         println!(
             "{:14} insert {:.3} holder {:.3}",
             t.id, s.fit_mm, s.holder_mm

@@ -204,11 +204,13 @@ fn measured_plans_split_into_convex_parts() {
                 assert!(cross > -1e-9, "{}: part not convex at {b:?}", tool.id);
             }
         }
-        // the external tools sweep exactly these parts
-        if !tool.is_internal() {
-            assert_eq!(tool.holder_parts(), parts, "{}", tool.id);
+        // the tools sweep exactly these parts, a bar with its length along the axis
+        let swept = if tool.is_internal() {
+            let across = |p: &Vec<Zr>| p.iter().rev().map(|q| Zr::new(q.r, q.z)).collect();
+            parts.iter().map(across).collect()
         } else {
-            assert!(tool.holder_parts().is_empty(), "{}", tool.id);
-        }
+            parts
+        };
+        assert_eq!(tool.holder_parts(), swept, "{}", tool.id);
     }
 }

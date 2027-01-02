@@ -596,6 +596,7 @@ impl Stock {
             &[crate::simulate::Cut {
                 outline: self.insert.clone(),
                 holder: self.holder.clone(),
+                bar: None,
                 path: pass.clone(),
                 centre: Vec::new(),
             }],
@@ -850,8 +851,11 @@ pub fn contour_pass(cs: &ConfigSpace, chain: &[Zr], feed: f64, home: Zr) -> Tool
         p.rapid(home);
         return p;
     }
+    // off the wall, but no further than home: a bar in a narrow bore has the far wall behind
+    // it there
+    let off = |q: Zr| Zr::new(q.z, (q.r + CLEARANCE).min(home.r).max(q.r));
     let rise = |q: Zr| {
-        let off = Zr::new(q.z, q.r + CLEARANCE);
+        let off = off(q);
         cs.segment_is_free(q, off) && cs.segment_is_free(off, Zr::new(q.z, home.r))
     };
     let mut at = chain.len() - 1;
@@ -865,7 +869,7 @@ pub fn contour_pass(cs: &ConfigSpace, chain: &[Zr], feed: f64, home: Zr) -> Tool
         p.feed(approach, feed);
         p.rapid(Zr::new(approach.z, home.r));
     } else {
-        p.feed(Zr::new(last.z, last.r + CLEARANCE), feed);
+        p.feed(off(last), feed);
         p.rapid(Zr::new(last.z, home.r));
     }
     p.rapid(home);
@@ -962,6 +966,85 @@ pub fn face_walls(
         p.rapid(home);
     }
     (!p.moves.is_empty()).then_some(p)
+}
+
+/// Roughs what a drill's point left at the bottom of a blind bore (planned mirrored): the
+/// passes along the bore stop at the point's mouth, since the front of the bar, wider than
+/// the insert, would run into that cone. It goes in steps no higher than the insert stands
+/// out before the bar, each fed from the wall to the cone's edge.
+///
+/// `cone` is what stands inside the drilled hole of radius `r_hole`, on the bore's side
+/// (`r < 0`), from `z_top` down; `r_min` the widest section's radius (negative) and `home`
+/// where the tool comes from and goes back to.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn rough_floor(
+    cs: &ConfigSpace,
+    cone: &MultiPolygon<f64>,
+    z_top: f64,
+    r_hole: f64,
+    r_min: f64,
+    nose_radius: f64,
+    step: f64,
+    feed: f64,
+    home: Zr,
+) -> Toolpath {
+    /// the height over the floor cut before at which the tool goes back to the wall
+    const OVER: f64 = 0.2;
+    let mut p = Toolpath::new(home);
+    let c_top = z_top + nose_radius;
+    let floor = cs
+        .free_intervals_at_r(-r_hole + nose_radius, z_top - 1e4, c_top)
+        .first()
+        .map(|&(lo, _)| lo);
+    let Some(floor) = floor.filter(|lo| *lo < c_top - 1e-6) else {
+        return p;
+    };
+    let mut over = c_top + OVER;
+    for zc in levels(c_top, floor + CONTACT_CLEARANCE, step) {
+        // the cone's edge at the height of the nose's lowest point
+        let slab = cone.intersection(&MultiPolygon(vec![crate::config::rect(
+            zc - nose_radius,
+            over,
+            -1e4,
+            0.0,
+        )]));
+        let edge = slab
+            .iter()
+            .flat_map(|q| q.exterior().coords())
+            .map(|c| c.y)
+            .fold(-r_hole, f64::max);
+        let free = cs.free_intervals_at_z(zc, r_min - 1.0, 0.0);
+        let Some(&(lo, hi)) = free
+            .iter()
+            .find(|(lo, hi)| *lo < -r_hole + nose_radius && *hi > -r_hole)
+        else {
+            continue;
+        };
+        let wall = Zr::new(zc, lo + CONTACT_CLEARANCE);
+        let end = Zr::new(zc, edge.min(hi - CONTACT_CLEARANCE));
+        let lift = Zr::new(over, wall.r + RETRACT);
+        let above = Zr::new(over, wall.r);
+        let back = Zr::new(zc + OVER, end.r);
+        let from = p.end();
+        let start = Zr::new(over, from.r);
+        let way = [from, start, lift, above, wall, end, back];
+        if end.r <= wall.r || way.windows(2).any(|w| !cs.segment_is_free(w[0], w[1])) {
+            continue;
+        }
+        p.rapid(start);
+        p.rapid(lift);
+        for q in [above, wall, end, back] {
+            p.feed(q, feed);
+        }
+        over = zc + OVER;
+    }
+    if p.moves.is_empty() {
+        return p;
+    }
+    p.rapid(Zr::new(p.end().z, home.r));
+    p.rapid(home);
+    p
 }
 
 /// Spindle turns a grooving blade stands at full depth. One closes the floor (a plunge

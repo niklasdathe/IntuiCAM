@@ -748,6 +748,21 @@ impl ToolLibrary {
                     body: None,
                 },
             };
+        // a round bar, its axis `f` from the cutting corner: rows of distance from the
+        // cutting corner along the bar and diameter
+        let round_bar = |f: f64, rows: &[[f64; 2]], nose: f64, source: &str| HolderBody {
+            h: rows[0][1],
+            b: rows[0][1],
+            f,
+            l1: rows[rows.len() - 1][0],
+            l2: rows[1][0],
+            source: source.into(),
+            plan: rows
+                .iter()
+                .map(|&[s, d]| [s - nose, f - nose - d / 2.0, f - nose + d / 2.0])
+                .collect(),
+            round: true,
+        };
         let drill = |number, d: f64, flute_length: f64, collet: ErColletSize| Tool {
             id: format!("drill-{d}"),
             name: format!("Drill Ø{d} ({collet})"),
@@ -819,26 +834,30 @@ impl ToolLibrary {
                         body: None,
                     },
                 },
+                // smallest bores: Hoffmann Group articles 250036 16/09 and 260724 16/09
+                // (A16, insert 09T3, Ø20); the Ø8 bar with insert 0602 enters Ø10 (Sandvik
+                // and Garant, as in IntuiLATHE's `mechanics/params/tools.yaml`)
                 turning(
                     "id-rough",
                     "Boring bar 95° CCMT",
                     6,
                     "CCMT 09T304-PM",
-                    "SCLCR 1616H09",
+                    "A16R-SCLCR09",
                     true,
-                    16.0,
+                    20.0,
                 ),
                 turning(
                     "id-finish",
-                    "Boring bar 93° DCMT",
+                    "Boring bar 95° CCMT, small",
                     7,
-                    "DCMT 070202-PF",
-                    "SDUCR 1212F07",
+                    "CCMT 060202-PF",
+                    "A08H-SCLCR06",
                     true,
                     10.0,
                 ),
-                // a laydown insert of size 11 on a Ø10 bar; the smallest bore and the
-                // pitch range are typical catalogue values, unverified
+                // Carmex SIR 0010 K11, a laydown insert of size 11: neck Ø10 and 25 long,
+                // shank Ø16, 125 long, smallest bore Ø12 (as its sellers list it); where
+                // the neck stands to the tip and the pitch range are assumed
                 Tool {
                     id: "id-thread-60".into(),
                     name: "ID threading 60°".into(),
@@ -849,11 +868,19 @@ impl ToolLibrary {
                         max_pitch: 2.0,
                         internal: true,
                         min_bore_diameter: 12.0,
-                        body: None,
+                        body: Some(round_bar(
+                            6.5,
+                            &[[-1.5, 10.0], [23.5, 10.0], [23.5, 16.0], [123.5, 16.0]],
+                            0.0,
+                            "Carmex SIR 0010 K11: neck, reach, shank, length and smallest \
+                             bore read; f and the front end 1.5 before the tip assumed",
+                        )),
                     },
                 },
-                // an internal grooving bar; width and reach are typical catalogue values,
-                // unverified
+                // Hoffmann Group article 274170 20/3, a bar for grooving: 3 mm wide and
+                // deep, from Ø16 (its text says Ø14 as well), 30 out of the shank Ø20, 88
+                // long; the neck's thickness and place are assumed: as deep behind the edge
+                // as it grooves, and 0.4 mm clear of the far wall of a Ø16 bore
                 Tool {
                     id: "id-groove-3".into(),
                     name: "ID grooving 3 mm".into(),
@@ -863,8 +890,15 @@ impl ToolLibrary {
                         corner_radius: 0.2,
                         max_depth: 3.0,
                         internal: true,
-                        min_bore_diameter: 0.0,
-                        body: None,
+                        min_bore_diameter: 16.0,
+                        body: Some(round_bar(
+                            9.4,
+                            &[[0.1, 12.4], [30.0, 12.4], [30.0, 20.0], [88.0, 20.0]],
+                            0.2,
+                            "Hoffmann 274170 20/3: groove, smallest bore, reach, shank and \
+                             length read; neck diameter, f and the 0.1 the edge stands in \
+                             front of the neck assumed",
+                        )),
                     },
                 },
                 // Typical DIN 340 long-series / DIN 1869-1 extra-long flute lengths
@@ -1270,6 +1304,53 @@ mod tests {
             let far = p.iter().map(|q| q.r).fold(f64::MIN, f64::max) + r_tip;
             assert!(far < min_bore_diameter / 2.0, "{far}");
         }
+    }
+
+    // Reference: closed form. With the tip on the wall of a bore a point (x, y) of the bar
+    // lies √(x² + y²) from the axis and must stay within the bore; the smallest bores are
+    // the makers' (named at each tool). The bar goes in at least 1.5 times as deep as that
+    // bore is wide, which leaves the shank or sleeve behind it outside. SWUCR1012J06 is only
+    // known from a photo, to ±0.5 mm (issue #714: a 16 mm square shank for a 16 mm bore).
+    #[test]
+    fn every_inside_tool_enters_its_smallest_bore() {
+        let mut checked = 0;
+        for lib in ToolLibrary::builtin() {
+            for t in lib.tools.iter().filter(|t| t.is_internal()) {
+                let (ToolKind::Turning {
+                    min_bore_diameter, ..
+                }
+                | ToolKind::Grooving {
+                    min_bore_diameter, ..
+                }
+                | ToolKind::Threading {
+                    min_bore_diameter, ..
+                }) = t.kind
+                else {
+                    panic!("{}: not an inside tool", t.id)
+                };
+                let body = t.bar_body().unwrap_or_else(|| panic!("{}: no bar", t.id));
+                let half_height = if body.round { 0.0 } else { body.h / 2.0 };
+                let wall = min_bore_diameter / 2.0;
+                let tip = wall - t.nose_radius();
+                let inside = body
+                    .plan
+                    .iter()
+                    .take_while(|row| row[0] < 1.5 * min_bore_diameter);
+                let far = inside
+                    .flat_map(|row| [tip - row[1], tip - row[2]])
+                    .map(|x| x.hypot(half_height))
+                    .fold(0.0, f64::max);
+                let tolerance = if t.id == "swucr-1012" { 0.5 } else { 0.0 };
+                assert!(
+                    far > 0.0 && far <= wall + tolerance,
+                    "{} {}: {far:.3} mm from the axis in a bore of radius {wall}",
+                    lib.id,
+                    t.id
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked >= 14, "{checked}");
     }
 
     // Reference: ISO 724 minor diameters D1 = D − 1.0825·P of the coarse threads of ISO 261:

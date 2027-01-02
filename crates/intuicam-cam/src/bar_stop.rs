@@ -107,6 +107,8 @@ pub struct PlannedShape {
     pub outline: Vec<Zr>,
     /// The holder, in parts.
     pub holder: Vec<Vec<Zr>>,
+    /// For an inside tool half the height of its bar ([`crate::simulate::Cut::bar`]).
+    pub bar: Option<f64>,
 }
 
 impl Plan {
@@ -123,12 +125,14 @@ impl Plan {
             return Some(PlannedShape {
                 outline: b.outline(),
                 holder: b.holder(),
+                bar: None,
             });
         }
         let op = self.operations.iter().find(|o| o.tool_number == number)?;
         Some(PlannedShape {
             outline: op.outline.clone(),
             holder: op.holder.clone(),
+            bar: op.bar,
         })
     }
 

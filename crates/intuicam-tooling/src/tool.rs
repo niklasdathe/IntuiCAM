@@ -7,7 +7,7 @@
 
 use crate::centre::{CentreHole, PILOT_POINT_ANGLE_DEG};
 use crate::drill_holder::{DrillHolder, StationMountKind};
-use crate::holder::{round_bar_parts, HolderBody};
+use crate::holder::{mirror_if_left, HolderBody};
 use crate::iso::{BarSpec, Hand, HolderSpec, InsertSpec, IsoError};
 use intuicam_geom::Zr;
 use serde::{Deserialize, Serialize};
@@ -160,6 +160,8 @@ enum Holder {
     Turning(HolderBody, CuttingGeometry, Hand),
     /// A measured holder kept whole (parting blade, threading tool).
     Measured(HolderBody),
+    /// The bar of an inside tool.
+    Bar(HolderBody, Hand),
     /// An axial drill chuck, ER collet holder, or Morse taper at `stickout`.
     Drill(DrillHolder, f64),
 }
@@ -312,14 +314,16 @@ impl Tool {
     /// [`HolderBody::outline`]); for a parting or threading tool from its measured plan
     /// ([`HolderBody::plan_outline`], kept whole: the photographed holder there excludes
     /// the insert); for a drill from its [`DrillHolder`] (chuck, ER collet holder, or
-    /// Morse taper). `None` for boring bars (a bar's radial projection depends on its
-    /// height; [`ToolKind::Turning::min_bore_diameter`] bounds it) and tools without a
-    /// known body.
+    /// Morse taper). For an inside tool the plan view of its bar ([`Tool::bar_body`]) in
+    /// the same frame, as if it cut outside: mirrored in `r` it lies on the axis side of
+    /// the tip, and may reach past the axis; [`Tool::bar_half_height`] says how high the
+    /// bar is there. `None` for tools without a known body.
     #[must_use]
     pub fn holder_outline(&self) -> Option<Vec<Zr>> {
         let p = match self.holder()? {
             Holder::Turning(body, g, hand) => body.outline(&g, hand),
             Holder::Measured(body) => body.plan_outline(None),
+            Holder::Bar(body, hand) => mirror_if_left(body.bar_outline(), hand),
             Holder::Drill(dh, stickout) => dh.outline(stickout),
         };
         (p.len() >= 3).then_some(p)
@@ -333,6 +337,11 @@ impl Tool {
         match self.holder() {
             Some(Holder::Turning(body, g, hand)) => body.parts(&g, hand),
             Some(Holder::Measured(body)) => body.plan_parts(None),
+            Some(Holder::Bar(body, hand)) => body
+                .bar_parts()
+                .into_iter()
+                .map(|p| mirror_if_left(p, hand))
+                .collect(),
             Some(Holder::Drill(dh, stickout)) => dh.parts(stickout),
             None => Vec::new(),
         }
@@ -348,50 +357,53 @@ impl Tool {
     /// ([`crate::holder::circle_radial_interval`]), nearest to farthest corner for a
     /// rectangular one ([`crate::holder::rect_radial_interval`]).
     ///
-    /// Sources, in order: the measured body ([`HolderBody::internal_parts`], the Paulimot
-    /// bars); an ISO 5608 bar code `S10K-SWUCR06` ([`BarSpec`]): a round bar of the
-    /// code's diameter and length, `f = d/2` (the tip on the bar's surface line,
-    /// **unverified**: real heads protrude beyond the shank); a toolholder-style code
-    /// (`SWUCR1012J06`) through [`HolderBody::from_code`]. Empty for external tools,
-    /// tools without a known body, or `r_tip ≤ 0`. The insert is not included
-    /// ([`Tool::insert_outline`]); the minimum bore is
-    /// [`ToolKind::Turning::min_bore_diameter`].
+    /// The body is [`Tool::bar_body`]. Empty for external tools, tools without a known
+    /// body, or `r_tip ≤ 0`. The insert is not included ([`Tool::insert_outline`]); the
+    /// minimum bore is [`ToolKind::Turning::min_bore_diameter`].
     #[must_use]
     pub fn boring_bar_parts(&self, r_tip: f64) -> Vec<Vec<Zr>> {
-        let (holder, body) = match &self.kind {
-            ToolKind::Turning {
-                holder,
-                internal: true,
-                body,
-                ..
-            } => (Some(holder), body),
-            ToolKind::Grooving {
-                internal: true,
-                body,
-                ..
-            }
-            | ToolKind::Threading {
-                internal: true,
-                body,
-                ..
-            } => (None, body),
-            _ => return Vec::new(),
+        self.bar_body()
+            .map_or_else(Vec::new, |b| b.internal_parts(r_tip, self.bar_hand()))
+    }
+
+    /// The body of an inside tool's bar: as measured or listed by its maker, else for a
+    /// boring bar the round bar of its code (`A16R-SCLCR09`, [`HolderBody::from_bar`]) or
+    /// the shank of a toolholder-style code (`SWUCR1012J06`, [`HolderBody::from_code`]).
+    /// `None` for external tools and where neither is known.
+    #[must_use]
+    pub fn bar_body(&self) -> Option<HolderBody> {
+        if !self.is_internal() {
+            return None;
+        }
+        if let Some(b) = self.body() {
+            return Some(b.clone());
+        }
+        let ToolKind::Turning { holder, .. } = &self.kind else {
+            return None;
         };
-        if r_tip.is_nan() || r_tip <= 0.0 {
-            return Vec::new();
+        match BarSpec::parse(holder) {
+            Ok(bar) => HolderBody::from_bar(&bar, self.nose_radius()),
+            Err(_) => HolderBody::from_code(&HolderSpec::parse(holder).ok()?),
         }
-        let spec = holder.and_then(|h| HolderSpec::parse(h).ok());
-        let hand = spec.as_ref().map_or(Hand::Right, |s| s.hand);
-        if let Some(b) = body {
-            return b.internal_parts(r_tip, hand);
+    }
+
+    /// Half the height (mm) of an inside tool's bar at right angles to the plan view of
+    /// [`Tool::holder_parts`], over which that plan is as wide: 0 for a round bar, whose
+    /// points farthest from and nearest to the spindle axis lie in the plan. `None` for
+    /// external tools and bars without a known body.
+    #[must_use]
+    pub fn bar_half_height(&self) -> Option<f64> {
+        let b = self.bar_body()?;
+        Some(if b.round { 0.0 } else { b.h / 2.0 })
+    }
+
+    fn bar_hand(&self) -> Hand {
+        match &self.kind {
+            ToolKind::Turning { holder, .. } => {
+                HolderSpec::parse(holder).map_or(Hand::Right, |s| s.hand)
+            }
+            _ => Hand::Right,
         }
-        if let Some(bar) = holder.and_then(|h| BarSpec::parse(h).ok()) {
-            return bar.length.map_or_else(Vec::new, |l1| {
-                round_bar_parts(bar.diameter / 2.0, bar.diameter / 2.0, l1, r_tip, hand)
-            });
-        }
-        spec.and_then(|s| HolderBody::from_code(&s))
-            .map_or_else(Vec::new, |b| b.internal_parts(r_tip, hand))
     }
 
     /// The insert's plan outline about its nose centre, in the frame of
@@ -462,6 +474,9 @@ impl Tool {
     }
 
     fn holder(&self) -> Option<Holder> {
+        if self.is_internal() {
+            return Some(Holder::Bar(self.bar_body()?, self.bar_hand()));
+        }
         match &self.kind {
             ToolKind::Turning {
                 holder,
@@ -730,13 +745,14 @@ mod tests {
     // e from it, of circular section radius a: a point (x, y) lies sqrt(x² + y²) from the
     // axis, so the radial projection is r ∈ [max(0, e − a), e + a]. The ISO 5608:2012
     // §2.2 code S10K-SWUCR06 gives a = 5 mm, l1 = 125 mm (Table 6, K); the tip at
-    // r_tip = e + f with f = d/2 (**unverified**, see `boring_bar_parts`).
+    // r_tip = e + f − rε, f = 7 mm for a 10 mm bar (Hoffmann Group article 260342 10/07,
+    // "centre-line offset"), rε = 0.4 mm, as r_tip is the nose centre's radius.
     #[test]
     fn round_bar_projects_to_closed_form_interval() {
         let t = boring("S10K-SWUCR06", None);
         assert!(t.geometry().is_ok());
-        for (r_tip, near, far) in [(12.0, 2.0, 12.0), (8.0, 0.0, 8.0), (5.0, 0.0, 5.0)] {
-            // e = r_tip − 5
+        for (r_tip, near, far) in [(12.0, 0.4, 10.4), (8.0, 0.0, 6.4), (5.0, 0.0, 6.6)] {
+            // e = r_tip − 6.6
             let parts = t.boring_bar_parts(r_tip);
             assert_eq!(parts.len(), 1);
             assert_convex_ccw(&parts);
@@ -744,12 +760,15 @@ mod tests {
             assert!((lo - (near - r_tip)).abs() < 1e-12, "{r_tip}: {lo}");
             assert!((hi - (far - r_tip)).abs() < 1e-12, "{r_tip}: {hi}");
             let zs = parts[0].iter().map(|p| p.z);
-            assert!((zs.clone().fold(f64::NEG_INFINITY, f64::max) - 125.0).abs() < 1e-12);
-            assert!(zs.fold(f64::INFINITY, f64::min).abs() < 1e-12);
+            assert!((zs.clone().fold(f64::NEG_INFINITY, f64::max) - 124.6).abs() < 1e-12);
+            // the front 0.5 mm behind the nose centre: an assumption, no reference
+            assert!((zs.fold(f64::INFINITY, f64::min) - 0.5).abs() < 1e-12);
         }
         // a left-hand bar clamps towards −z
         let l = boring("S10K-SWUCL06", None).boring_bar_parts(12.0);
-        assert!(l[0].iter().all(|p| p.z <= 1e-12 && p.z >= -125.0 - 1e-12));
+        assert!(l[0]
+            .iter()
+            .all(|p| p.z <= -0.5 + 1e-12 && p.z >= -124.6 - 1e-12));
         assert_convex_ccw(&l);
         // external tools and non-positive radii give nothing
         assert!(turning("SCMT09T304", "SSSCR1215H09")
@@ -869,8 +888,8 @@ mod tests {
             (
                 boring("S10K-SWUCR06", None),
                 12.0,
-                (0..=n).map(|i| lerp(0.0, 125.0, i)).collect(),
-                Box::new(|_| (2.0, 12.0, 5.0)),
+                (0..=n).map(|i| lerp(0.5, 124.6, i)).collect(),
+                Box::new(|_| (0.4, 10.4, 5.0)),
                 true,
             ),
         ];

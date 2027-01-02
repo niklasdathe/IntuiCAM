@@ -149,6 +149,42 @@ pub fn shadow(material: &MultiPolygon<f64>, theta_deg: f64) -> MultiPolygon<f64>
     union_all(pieces)
 }
 
+/// Largest step (mm) along an edge of [`at_height`]'s section: between two points the true
+/// curve leaves the straight line by less than `step²/(8·height)`.
+const HEIGHT_STEP: f64 = 0.2;
+
+/// The section of the turned `material` (both sides of the axis) in the plane `height`
+/// above it: what stands at the radius `r` there stands at `√(r² − height²)` in the plane,
+/// and what is nearer to the axis than `height` does not reach it.
+#[must_use]
+pub fn at_height(material: &MultiPolygon<f64>, height: f64) -> MultiPolygon<f64> {
+    let ring = |ring: &LineString<f64>| -> LineString<f64> {
+        let mut out: Vec<Coord<f64>> = Vec::new();
+        for w in ring.0.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let n = ((b.y - a.y).abs() / HEIGHT_STEP).ceil().max(1.0) as usize;
+            #[allow(clippy::cast_precision_loss)]
+            out.extend((0..n).map(|k| {
+                let c = a + (b - a) * (k as f64 / n as f64);
+                let y = (c.y * c.y - height * height).max(0.0).sqrt();
+                Coord {
+                    x: c.x,
+                    y: y.copysign(c.y),
+                }
+            }));
+        }
+        LineString::from(out)
+    };
+    MultiPolygon(
+        material
+            .0
+            .iter()
+            .map(|p| Polygon::new(ring(p.exterior()), p.interiors().iter().map(ring).collect()))
+            .collect(),
+    )
+}
+
 /// Union of many polygons on the fixed grid of [`crate::grid`]: the obstacle near the part
 /// then depends on pieces far from it, and on the order the pieces come in, by no more
 /// than the grid's step (issue #322).
@@ -222,6 +258,29 @@ impl ConfigSpace {
         let mut pieces = minkowski_pieces(cutting_material, outline);
         for part in parts.iter().filter(|p| p.len() >= 3) {
             pieces.extend(minkowski_pieces(holder_material, part));
+        }
+        Self::from_obstacle(union_all(pieces))
+    }
+
+    /// Builds the configuration space of an inside tool, planned mirrored in `material`
+    /// that holds both sides of the bore: where its cutting `outline` and the plan `parts`
+    /// of its bar stay off it. A bar that is not round (`half_height` > 0) also meets the
+    /// bore with its top edges, where the bore is narrower ([`at_height`]).
+    #[must_use]
+    pub fn with_bar(
+        material: &MultiPolygon<f64>,
+        outline: &[Zr],
+        parts: &[Vec<Zr>],
+        half_height: Option<f64>,
+    ) -> Self {
+        let mut pieces = minkowski_pieces(material, outline);
+        let above = half_height
+            .filter(|h| *h > 0.0)
+            .map(|h| at_height(material, h));
+        for part in parts.iter().filter(|p| p.len() >= 3) {
+            for m in std::iter::once(material).chain(&above) {
+                pieces.extend(minkowski_pieces(m, part));
+            }
         }
         Self::from_obstacle(union_all(pieces))
     }

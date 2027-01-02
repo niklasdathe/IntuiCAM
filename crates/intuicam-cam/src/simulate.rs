@@ -182,11 +182,154 @@ pub struct Cut {
     pub outline: Vec<Zr>,
     /// Holder, in convex parts.
     pub holder: Vec<Vec<Zr>>,
+    /// For an inside tool half the height of its bar
+    /// ([`intuicam_tooling::Tool::bar_half_height`]): `holder` is then the bar's plan view,
+    /// which may reach past the axis to the far side of the bore ([`holder_sweeps`]).
+    pub bar: Option<f64>,
     /// Path of the reference point.
     pub path: Toolpath,
     /// The tailstock centre holding the work during this cut, in parts: no tool or holder
     /// may touch it. Empty when the work is held in the chuck only.
     pub centre: Vec<Vec<Zr>>,
+}
+
+/// What a holder part passes over in one move, in the half-plane of the material.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HolderSweep {
+    /// The region swept.
+    pub region: Polygon<f64>,
+    /// The part about the reference point, mirrored where this is what it does beyond the
+    /// axis.
+    outline: Vec<Zr>,
+    from: Zr,
+    to: Zr,
+    /// Height (mm) above the plan the region is taken at.
+    lift: f64,
+}
+
+impl HolderSweep {
+    fn hit(&self, inside: &MultiPolygon<f64>, bbox: Option<Rect<f64>>) -> (f64, f64) {
+        if !overlap(self.region.bounding_rect(), bbox) {
+            return (0.0, 0.0);
+        }
+        let h = MultiPolygon(vec![self.region.clone()]).intersection(inside);
+        let a = h.unsigned_area();
+        if a <= 0.0 {
+            return (0.0, 0.0);
+        }
+        let moved = lifted_move_depth(&self.outline, self.from, self.to, self.lift, inside, &h);
+        (a, depth_into(&h, inside).max(moved))
+    }
+}
+
+/// Largest step (mm) along an edge of a bar's plan between the points that are carried to
+/// the height of its top edge: over it the true curve leaves the straight line by less
+/// than `step²/(8·height)`, 1 µm for a 5 mm half height.
+const LIFT_STEP: f64 = 0.2;
+
+/// What the convex `holder` parts of a tool pass over from `from` to `to`.
+///
+/// An inside tool (`bar` its half height) works on one side of a hole that is all round
+/// it. Its bar is parallel to the spindle axis, so a point `(x, y)` of its section lies
+/// `√(x² + y²)` from the axis: the plan (`y = 0`) meets the bore at `|x|`, beyond the axis
+/// on the far side, and the top edge of a bar that is not round (`y = bar`) at
+/// `√(x² + bar²)`. The section spans every radius between the two. Both are taken from the
+/// region the plan sweeps, so nothing depends on where along the move the tool is.
+#[must_use]
+pub fn holder_sweeps(holder: &[Vec<Zr>], bar: Option<f64>, from: Zr, to: Zr) -> Vec<HolderSweep> {
+    let of = |outline: &Vec<Zr>, from: Zr, to: Zr| HolderSweep {
+        region: sweep(outline, from, to),
+        outline: outline.clone(),
+        from,
+        to,
+        lift: 0.0,
+    };
+    let Some(half_height) = bar else {
+        return holder.iter().map(|k| of(k, from, to)).collect();
+    };
+    let mut out = Vec::new();
+    for part in holder {
+        let near = of(part, from, to);
+        let far = of(&mirrored(part), across_axis(from), across_axis(to));
+        for mut side in [near, far] {
+            let ring: Vec<Zr> = above_axis(&side.region);
+            if ring.len() < 3 {
+                continue;
+            }
+            side.region = polygon(&ring);
+            if half_height > 0.0 {
+                let mut top = side.clone();
+                top.lift = half_height;
+                top.region = polygon(&lifted(&ring, half_height));
+                out.push(top);
+            }
+            out.push(side);
+        }
+    }
+    out
+}
+
+/// What the insert `outline` of an inside tool passes over beyond the axis. Nothing is cut
+/// there: the work comes at its heel from behind, so it counts like the holder.
+fn heel_sweep(outline: &[Zr], from: Zr, to: Zr) -> Option<HolderSweep> {
+    let outline = mirrored(outline);
+    let (from, to) = (across_axis(from), across_axis(to));
+    let ring = above_axis(&sweep(&outline, from, to));
+    (ring.len() >= 3).then(|| HolderSweep {
+        region: polygon(&ring),
+        outline,
+        from,
+        to,
+        lift: 0.0,
+    })
+}
+
+/// `p` on the other side of the axis.
+fn across_axis(p: Zr) -> Zr {
+    Zr::new(p.z, -p.r)
+}
+
+/// A counter-clockwise outline mirrored in the axis.
+fn mirrored(outline: &[Zr]) -> Vec<Zr> {
+    outline.iter().rev().map(|p| across_axis(*p)).collect()
+}
+
+/// The part of a convex region at `r ≥ 0`.
+fn above_axis(region: &Polygon<f64>) -> Vec<Zr> {
+    let ring: Vec<Zr> = region
+        .exterior()
+        .0
+        .iter()
+        .map(|c| Zr::new(c.x, c.y))
+        .collect();
+    let mut out = Vec::new();
+    for w in ring.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if a.r >= 0.0 {
+            out.push(a);
+        }
+        if (a.r > 0.0 && b.r < 0.0) || (a.r < 0.0 && b.r > 0.0) {
+            out.push(Zr::new(a.z + (b.z - a.z) * a.r / (a.r - b.r), 0.0));
+        }
+    }
+    out
+}
+
+/// `ring` (at `r ≥ 0`) carried to the height `h` over the plan.
+fn lifted(ring: &[Zr], h: f64) -> Vec<Zr> {
+    let mut out = Vec::new();
+    for (i, &a) in ring.iter().enumerate() {
+        let b = ring[(i + 1) % ring.len()];
+        // only where r changes does a straight edge become a curve
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let n = ((b.r - a.r).abs() / LIFT_STEP).ceil().max(1.0) as usize;
+        #[allow(clippy::cast_precision_loss)]
+        out.extend((0..n).map(|k| {
+            let q = a.lerp(b, k as f64 / n as f64);
+            Zr::new(q.z, q.r.hypot(h))
+        }));
+    }
+    out
 }
 
 fn overlap(a: Option<Rect<f64>>, b: Option<Rect<f64>>) -> bool {
@@ -318,6 +461,20 @@ pub fn move_depth(
     material: &MultiPolygon<f64>,
     hit: &MultiPolygon<f64>,
 ) -> f64 {
+    lifted_move_depth(outline, from, to, 0.0, material, hit)
+}
+
+/// [`move_depth`] for the edge of a bar `lift` above its plan `outline`: a point of the
+/// plan at `r` stands `√(r² + lift²)` from the axis there. Points beyond the axis do not
+/// count.
+fn lifted_move_depth(
+    outline: &[Zr],
+    from: Zr,
+    to: Zr,
+    lift: f64,
+    material: &MultiPolygon<f64>,
+    hit: &MultiPolygon<f64>,
+) -> f64 {
     let Some(hb) = hit.bounding_rect() else {
         return 0.0;
     };
@@ -363,7 +520,13 @@ pub fn move_depth(
         #[allow(clippy::cast_precision_loss)]
         let at = from + d * (i as f64 / n as f64);
         for &k in &pts {
-            let q = k + at;
+            let mut q = k + at;
+            if lift > 0.0 {
+                if q.r < 0.0 {
+                    continue;
+                }
+                q.r = q.r.hypot(lift);
+            }
             if q.z < hb.min().x || q.z > hb.max().x || q.r < hb.min().y || q.r > hb.max().y {
                 continue;
             }
@@ -516,6 +679,7 @@ pub fn verify(
         .map(|(outline, path)| Cut {
             outline: outline.clone(),
             holder: Vec::new(),
+            bar: None,
             path: path.clone(),
             centre: Vec::new(),
         })
@@ -528,7 +692,8 @@ pub fn verify(
 const AIR_IN_PART: f64 = 1e-6;
 
 /// [`verify`] with the tools' holders and the chuck (`fixture`): every holder part is
-/// swept along the path like the cutting outline and checked against the material
+/// swept along the path like the cutting outline, a bar on both sides of the axis
+/// ([`holder_sweeps`]), and checked against the material
 /// standing at that moment, less what its own insert has removed up to that move; every
 /// tool and holder sweep is checked against the fixture.
 ///
@@ -625,8 +790,11 @@ pub fn verify_with(
         };
         for (a, to, cuts) in straight_moves(&cut.path) {
             let s = sweep(&cut.outline, a, to);
-            let hs: Vec<Polygon<f64>> = cut.holder.iter().map(|k| sweep(k, a, to)).collect();
-            for p in std::iter::once(&s).chain(&hs) {
+            let mut hs = holder_sweeps(&cut.holder, cut.bar, a, to);
+            if cut.bar.is_some() {
+                hs.extend(heel_sweep(&cut.outline, a, to));
+            }
+            for p in std::iter::once(&s).chain(hs.iter().map(|h| &h.region)) {
                 let (ar, d) = hit(p, fixture, fixture_box);
                 fixture_hit += ar;
                 fixture_depth = fixture_depth.max(d);
@@ -634,7 +802,7 @@ pub fn verify_with(
             if cuts {
                 batch.push(s);
                 let n = batch.len();
-                holders.extend(hs.into_iter().map(|h| (n, h)));
+                holders.extend(hs.into_iter().map(|h| (n, h.region)));
             } else {
                 flush(
                     &mut wp,
@@ -649,8 +817,8 @@ pub fn verify_with(
                 let (ar, d) = hit_moving(&s, &cut.outline, a, to, &wp, wp_box);
                 rapid_hit += ar;
                 rapid_depth = rapid_depth.max(d);
-                for (h, k) in hs.iter().zip(&cut.holder) {
-                    let (ar, d) = hit_moving(h, k, a, to, &wp, wp_box);
+                for h in &hs {
+                    let (ar, d) = h.hit(&wp, wp_box);
                     holder_hit += ar;
                     holder_depth = holder_depth.max(d);
                 }

@@ -273,9 +273,9 @@ fn tool_table_orientations() {
     let table = prog.linuxcnc_tool_table();
     assert!(table.contains("T1 P1 X0 Z0 D1.6 I85. J5. Q2 ;"), "{table}"); // CNMG 120408: rε 0.8
     assert!(
-        table.contains("T7 P7 X0 Z0 D0.4 I273. J328. Q3 ;"),
+        table.contains("T7 P7 X0 Z0 D0.4 I275. J355. Q3 ;"),
         "{table}"
-    ); // DCMT 070202: rε 0.2
+    ); // CCMT 060202 at 95 deg: rε 0.2
     assert!(table.contains("T3 P3 X0 Z0 D0.4 I90. J0. Q2 ;"), "{table}"); // square blade
     assert!(
         table.contains("T4 P4 X0 Z0 D0.1 I120. J60. Q2 ;"),

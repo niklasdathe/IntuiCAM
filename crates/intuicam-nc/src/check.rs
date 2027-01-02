@@ -146,6 +146,7 @@ pub fn check(
                     cuts.push(Cut {
                         outline: p.shape.outline,
                         holder: p.shape.holder,
+                        bar: p.shape.bar,
                         path,
                         centre,
                     });

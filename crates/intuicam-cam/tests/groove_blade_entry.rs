@@ -122,6 +122,7 @@ fn plunge_into_material_left_above_the_rim_feeds_from_just_above_it() {
     let cut = Cut {
         outline: blade(),
         holder: Vec::new(),
+        bar: None,
         path,
         centre: Vec::new(),
     };
@@ -149,6 +150,7 @@ fn plunge_that_would_reach_the_part_is_left_a_rapid() {
     let cut = Cut {
         outline: blade(),
         holder: Vec::new(),
+        bar: None,
         path,
         centre: Vec::new(),
     };
